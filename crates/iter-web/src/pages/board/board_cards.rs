@@ -90,7 +90,11 @@ mod tests {
 
     #[test]
     fn a_card_has_its_edge_shows_no_time_and_only_wip() {
-        let ctx = CardCtx { picked: Some(1) };
+        let states = std::collections::HashMap::new();
+        let ctx = CardCtx {
+            picked: Some(1),
+            states: &states,
+        };
         let card = Card {
             label: "p/t".into(),
             task: task(Some("2026-09-29 09:00"), Some(30)),
@@ -104,5 +108,55 @@ mod tests {
         assert_eq!(view.time, "", "a card says no time: its hour row does");
         assert_eq!(view.status, None);
         assert!(view.picked);
+    }
+
+    /// R6 of task 340: a card's chip is the state its task is in now (the board hands the
+    /// states in as `CardCtx::states`): one for Wip, Live, Running and Awaiting, none for Queue;
+    /// a task the map leaves out shows its stored status. The edge stays whatever the state.
+    /// Fails today: `CardCtx` has no `states`, and `CardView::status` is a `TaskStatus`.
+    #[test]
+    fn a_card_shows_the_state_now_for_all_but_queue() {
+        use iter_core::models::{TaskState, TaskStatus};
+        let card = Card {
+            label: "p/t".into(),
+            task: task(None, None),
+            priority: Priority {
+                urgent: true,
+                important: false,
+            },
+        };
+        for (state, shown) in [
+            (TaskState::Queue, None),
+            (TaskState::Wip, Some(TaskState::Wip)),
+            (TaskState::Live, Some(TaskState::Live)),
+            (TaskState::Running, Some(TaskState::Running)),
+            (TaskState::Awaiting, Some(TaskState::Awaiting)),
+        ] {
+            let states = std::collections::HashMap::from([(1, state)]);
+            let ctx = CardCtx {
+                picked: None,
+                states: &states,
+            };
+            let view = ctx.view(&card, "Move", "/x".into());
+            assert_eq!(view.status, shown, "{state:?}");
+            assert_eq!(view.edge, Edge::Urgent, "{state:?}");
+        }
+        let none = std::collections::HashMap::new();
+        let ctx = CardCtx {
+            picked: None,
+            states: &none,
+        };
+        assert_eq!(ctx.view(&card, "Move", "/x".into()).status, None);
+        let wip = Card {
+            task: Task {
+                status: TaskStatus::Wip,
+                ..card.task.clone()
+            },
+            ..card.clone()
+        };
+        assert_eq!(
+            ctx.view(&wip, "Move", "/x".into()).status,
+            Some(TaskState::Wip)
+        );
     }
 }

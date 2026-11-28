@@ -67,6 +67,10 @@ pub(super) fn isolated_in(module: &str, name: &str, yaml: Option<&str>) -> bool 
         .env(CHILD, "1")
         .env("XDG_CONFIG_HOME", &config_home)
         .env("HOME", &home)
+        // a tmux the code asks (the tasks' states list the sessions) finds no server: its
+        // socket would be in the scratch home, never the user's
+        .env("TMUX_TMPDIR", &home)
+        .env_remove("TMUX")
         .output()
         .expect("the test binary runs");
     let stdout = String::from_utf8_lossy(&out.stdout);
