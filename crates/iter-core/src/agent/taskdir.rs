@@ -10,6 +10,9 @@ use crate::notes;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
+/// The name of the awaiting marker in a task folder.
+pub const AWAITING: &str = "awaiting";
+
 #[derive(Clone, Debug)]
 pub struct TaskDir {
     root: PathBuf,
@@ -46,6 +49,32 @@ impl TaskDir {
 
     pub fn sketches_dir(&self) -> PathBuf {
         self.root.join("sketches")
+    }
+
+    /// The marker the claude hooks leave while claude waits for the user (task 340).
+    pub fn awaiting_path(&self) -> PathBuf {
+        self.root.join(AWAITING)
+    }
+
+    pub fn is_awaiting(&self) -> bool {
+        self.awaiting_path().is_file()
+    }
+
+    /// Makes (`true`) or removes (`false`) the marker; idempotent, and the file is only
+    /// touched when it changes, so the live version moves only on a real change.
+    pub fn set_awaiting(&self, awaiting: bool) -> std::io::Result<()> {
+        let path = self.awaiting_path();
+        match (awaiting, path.is_file()) {
+            (true, false) => {
+                std::fs::create_dir_all(&self.root)?;
+                std::fs::write(path, "")
+            }
+            (false, true) => match std::fs::remove_file(path) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+                _ => Ok(()),
+            },
+            _ => Ok(()),
+        }
     }
 
     pub fn ensure(&self) -> AgentResult<()> {

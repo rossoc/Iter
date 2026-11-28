@@ -16,6 +16,14 @@ impl Db {
         )
     }
 
+    /// Every session-config of the tasks `task_ids`, in one query.
+    pub fn session_configs_for_tasks(&self, task_ids: &[i64]) -> Result<Vec<SessionConfig>> {
+        self.find_all(
+            "WHERE task_id IN (SELECT value FROM json_each(?1))",
+            params![json_ids(task_ids)],
+        )
+    }
+
     pub fn find_session_config_by_tmux_name(
         &self,
         tmux_name: &str,

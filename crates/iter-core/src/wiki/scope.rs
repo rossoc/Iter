@@ -1,14 +1,15 @@
 //! Which wikis a question sees: turns what the database knows (task, project, organization) into the [`Level`]s the graph is built from.
 //! A task sees its own folder, its project's wiki and its organization's, innermost first; an organization may go `down` into its projects' wikis, never a task's folder (private).
 
-use super::graph::{Level, Wiki};
+use super::graph::{Level, TaskFact, Wiki};
 use super::ontology::{LevelKind, Ontology};
 use crate::db::{Db, Table};
 use crate::error::{IterError, Result, failed};
 use crate::locate::{self, current_project, current_task};
-use crate::models::{Organization, Project, Task};
+use crate::models::{Organization, Project, Task, TaskState};
 use crate::notes;
 use crate::text;
+use std::collections::HashMap;
 use std::path::PathBuf;
 
 #[derive(Default, Debug)]
@@ -17,6 +18,9 @@ pub struct Spec {
     pub project: Option<String>,
     pub org: Option<String>,
     pub down: bool,
+    /// What the tasks in scope are doing now, by id; the wiki cannot ask tmux or the runs, so
+    /// the caller hands them in. A task left out shows its stored status.
+    pub states: HashMap<i64, TaskState>,
 }
 
 enum Asked {
@@ -94,7 +98,13 @@ impl Chain {
 
 /// The levels `spec` sees, innermost first (index 0 is where ids are written from); an error if none has a folder.
 pub fn levels(db: &Db, spec: &Spec) -> Result<Vec<Level>> {
+    Ok(scoped(db, spec)?.0)
+}
+
+/// The levels `spec` sees, and the project of each project level (by its label).
+fn scoped(db: &Db, spec: &Spec) -> Result<(Vec<Level>, Vec<(String, i64)>)> {
     let asked = ask(db, spec)?;
+    let mut projects: Vec<(String, i64)> = Vec::new();
     let (mut chain, mut siblings) = (Chain(Vec::new()), Chain(Vec::new()));
     let (org, project, task) = match &asked {
         Asked::Task(p, t, o) => (o.as_ref(), Some(p), Some(t)),
@@ -115,6 +125,7 @@ pub fn levels(db: &Db, spec: &Spec) -> Result<Vec<Level>> {
         let label = project_label(p);
         let dir = notes::project_dir(p, &org.cloned());
         let task_level = task.map(|t| (t, dir.as_deref().map(|d| notes::task_dir(d, t.id()))));
+        projects.push((label.clone(), p.id()));
         chain.push(LevelKind::Project, &label, &p.name, dir);
         if let Some((t, task_dir)) = task_level {
             let task_label = format!("{label}.task-{}", t.id());
@@ -126,7 +137,9 @@ pub fn levels(db: &Db, spec: &Spec) -> Result<Vec<Level>> {
         for p in db.list::<Project>()? {
             if p.organization_id == Some(o.id()) {
                 let dir = notes::project_dir(&p, &Some(o.clone()));
-                siblings.push(LevelKind::Project, &project_label(&p), &p.name, dir);
+                let label = project_label(&p);
+                projects.push((label.clone(), p.id()));
+                siblings.push(LevelKind::Project, &label, &p.name, dir);
             }
         }
     }
@@ -142,7 +155,39 @@ pub fn levels(db: &Db, spec: &Spec) -> Result<Vec<Level>> {
             "no notes folder to keep a wiki in: set `notes_path` on the project or its organization",
         ));
     }
-    Ok(levels)
+    Ok((levels, projects))
+}
+
+/// Every task of the projects in scope (done ones too), each with its state: the one in
+/// `states`, else its stored status. A project with no level (no folder) has none.
+fn task_facts(
+    db: &Db,
+    levels: &[Level],
+    projects: &[(String, i64)],
+    states: &HashMap<i64, TaskState>,
+) -> Result<Vec<TaskFact>> {
+    let mut facts = Vec::new();
+    for (label, project_id) in projects {
+        let Some(at) = levels
+            .iter()
+            .position(|l| l.kind == LevelKind::Project && &l.label == label)
+        else {
+            continue;
+        };
+        for task in db.tasks_for_project(*project_id)? {
+            let state = states
+                .get(&task.id())
+                .copied()
+                .unwrap_or(task.status.into());
+            facts.push(TaskFact {
+                label: format!("{label}.task-{}", task.id()),
+                title: task.name.clone(),
+                project: at,
+                status: state.as_str().to_string(),
+            });
+        }
+    }
+    Ok(facts)
 }
 
 /// The ontology extended by the levels' `wiki/ontology.ttl` (outermost first, so the nearest has the last word).
@@ -158,9 +203,10 @@ pub fn ontology(levels: &[Level]) -> Result<Ontology> {
 }
 
 pub fn wiki(db: &Db, spec: &Spec) -> Result<Wiki> {
-    let levels = levels(db, spec)?;
+    let (levels, projects) = scoped(db, spec)?;
     let ontology = ontology(&levels)?;
-    Wiki::build(levels, ontology)
+    let tasks = task_facts(db, &levels, &projects, &spec.states)?;
+    Wiki::build_with_tasks(levels, tasks, ontology)
 }
 
 #[cfg(test)]

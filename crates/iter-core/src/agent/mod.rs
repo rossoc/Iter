@@ -8,6 +8,7 @@ pub mod plan;
 pub mod prompt;
 pub mod run;
 pub mod solve;
+pub mod state;
 #[cfg(test)]
 mod state_tests;
 pub mod task_prompt;

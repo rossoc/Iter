@@ -68,8 +68,24 @@ pub struct Dangling {
     pub target: String,
 }
 
+/// A task of a project in scope, as a node of its own (task 340): `iter:Task`, its name,
+/// `iter:in` its project's level and `iter:status` what it is doing now. It comes from the
+/// database, not from a folder, so a project scope shows its tasks without reading their
+/// (private) folders.
+#[derive(Clone, Debug)]
+pub struct TaskFact {
+    /// The node's label, as a task level's: `<project label>.task-<id>`.
+    pub label: String,
+    pub title: String,
+    /// The level of its project.
+    pub project: usize,
+    /// A [`crate::models::TaskState`] word.
+    pub status: String,
+}
+
 pub struct Wiki {
     pub levels: Vec<Level>,
+    pub tasks: Vec<TaskFact>,
     pub nodes: Vec<Node>,
     pub dangling: Vec<Dangling>,
     pub ontology: Ontology,
@@ -182,6 +198,15 @@ pub(super) fn md_files(at: &Path) -> Vec<PathBuf> {
 impl Wiki {
     /// Reads every level's files and builds the graph; a missing directory is empty.
     pub fn build(levels: Vec<Level>, ontology: Ontology) -> Result<Wiki> {
+        Wiki::build_with_tasks(levels, Vec::new(), ontology)
+    }
+
+    /// [`Wiki::build`], plus the tasks of the projects in scope as nodes of their own.
+    pub fn build_with_tasks(
+        levels: Vec<Level>,
+        tasks: Vec<TaskFact>,
+        ontology: Ontology,
+    ) -> Result<Wiki> {
         // list the files first, then read them side by side (most of the time is I/O)
         let mut jobs: Vec<(usize, &Place, PathBuf, String)> = Vec::new();
         let mut seen: HashSet<PathBuf> = HashSet::new();
@@ -224,6 +249,7 @@ impl Wiki {
             .collect();
         let mut wiki = Wiki {
             levels,
+            tasks,
             nodes,
             dangling: Vec::new(),
             ontology,
@@ -325,6 +351,14 @@ impl Wiki {
             if let Some(p) = level.parent {
                 add(&iri, &in_, level_iri(&self.levels[p].label).into());
             }
+        }
+        let status = ns("status");
+        for task in &self.tasks {
+            let iri = level_iri(&task.label);
+            add(&iri, &type_, LevelKind::Task.class().into());
+            add(&iri, &label, lit(&task.title));
+            add(&iri, &in_, level_iri(&self.levels[task.project].label).into());
+            add(&iri, &status, lit(&task.status));
         }
         let mut dangling = Vec::new();
         for (i, node) in self.nodes.iter().enumerate() {

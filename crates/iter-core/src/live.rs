@@ -1,7 +1,7 @@
 //! The live version: one number that moves when what the pages show may have changed, so the web
 //! app can update itself (`GET /live`). It moves when iter.db gets a commit from another
 //! connection (SQLite's `data_version`, read on a connection kept open only for that) and when a
-//! `.md` or `.yaml` file, or a run's log, is made, changed or removed under an organization's or project's notes
+//! `.md` or `.yaml` file, a run's log or a task's `awaiting` marker, is made, changed or removed under an organization's or project's notes
 //! folder or the config folder's `tasks/` (a task's notes, sketches, runs and plan). Anything
 //! else leaves it alone. Asking costs a pragma, two small selects and a walk of those folders.
 
@@ -126,7 +126,19 @@ fn is_run_log(path: &Path) -> bool {
             .is_some_and(|dir| dir == "runs")
 }
 
-/// The `.md` and `.yaml` files, and the run logs, under `dir`, hidden files and folders (`.git`, `.obsidian`) and
+/// The claude hooks' `tasks/<id>/awaiting` marker (task 340): made and removed as claude waits
+/// for the user and goes back to work, so the pages show the task Awaiting without a reload. The
+/// name is `agent::taskdir::AWAITING`, which this module ranks below.
+fn is_awaiting_marker(path: &Path) -> bool {
+    path.file_name().is_some_and(|n| n == "awaiting")
+        && path
+            .parent()
+            .and_then(Path::parent)
+            .and_then(Path::file_name)
+            .is_some_and(|dir| dir == "tasks")
+}
+
+/// The `.md` and `.yaml` files, the run logs and the awaiting markers, under `dir`, hidden files and folders (`.git`, `.obsidian`) and
 /// links skipped.
 fn walk(dir: &Path, depth: usize, out: &mut Vec<Seen>) {
     let Ok(entries) = std::fs::read_dir(dir) else {
@@ -146,7 +158,9 @@ fn walk(dir: &Path, depth: usize, out: &mut Vec<Seen>) {
                 walk(&path, depth - 1, out);
             }
         } else if kind.is_file()
-            && (matches!(ext, Some("md" | "yaml" | "yml")) || is_run_log(&path))
+            && (matches!(ext, Some("md" | "yaml" | "yml"))
+                || is_run_log(&path)
+                || is_awaiting_marker(&path))
             && let Ok(meta) = entry.metadata()
         {
             out.push(Seen {

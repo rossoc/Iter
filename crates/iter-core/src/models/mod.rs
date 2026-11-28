@@ -15,6 +15,7 @@ pub(crate) mod sqltypes;
 mod tag;
 mod task;
 mod task_ref;
+mod task_state;
 #[cfg(test)]
 mod task_state_tests;
 mod traits;
@@ -32,6 +33,7 @@ pub use tag::{IMPORTANT_TAG, Priority, Tag, URGENT_TAG};
 pub use task::parse_start_time;
 pub use task::{Duration, START_TIME_FMT, Task, TaskEdit, TaskStatus, end_text};
 pub use task_ref::{TaskLabel, TaskRef};
+pub use task_state::TaskState;
 pub use traits::{Editable, MarkdownBody};
 pub use traits::{Named, ProjectGroup, Table, read_wrapped, require_name, require_no_comma};
 
