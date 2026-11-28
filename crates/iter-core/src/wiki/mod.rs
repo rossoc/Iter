@@ -11,6 +11,8 @@ pub mod ontology;
 pub mod retrieve;
 pub mod schema;
 pub mod scope;
+#[cfg(test)]
+mod task_graph_tests;
 
 #[cfg(test)]
 pub mod testutil;

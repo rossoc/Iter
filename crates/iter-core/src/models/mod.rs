@@ -15,6 +15,8 @@ pub(crate) mod sqltypes;
 mod tag;
 mod task;
 mod task_ref;
+#[cfg(test)]
+mod task_state_tests;
 mod traits;
 
 pub use board::{Board, Card};

@@ -222,3 +222,24 @@ fn other_files_leave_it() {
         write(&elsewhere.join("x.md"), "x")
     });
 }
+
+/// R8 of task 340: the claude hook's `awaiting` marker (`tasks/<id>/awaiting`, no extension)
+/// made or removed moves the version, so an open page shows the task Awaiting, and Live or
+/// Running again, without a reload. Fails today: only `.md`, `.yaml` and run logs are watched.
+#[test]
+fn the_awaiting_marker_made_or_removed_changes_it() {
+    if isolated(
+        module_path!(),
+        "the_awaiting_marker_made_or_removed_changes_it",
+        None,
+    ) {
+        return;
+    }
+    let World { app, .. } = world();
+    let marker = app.join("tasks").join("1").join("awaiting");
+    let mut version = version();
+    moves(&mut version, "the marker made", || write(&marker, ""));
+    moves(&mut version, "the marker removed", || {
+        std::fs::remove_file(&marker).expect("removed")
+    });
+}
