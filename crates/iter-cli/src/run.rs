@@ -6,7 +6,16 @@ use clap::{CommandFactory, Parser};
 use clap_complete::env::CompleteEnv;
 use iter_core::app::App;
 use iter_core::error::Result;
-use iter_core::models::TaskStatus;
+use iter_core::models::TaskState;
+
+/// What bare `iter task` lists: every state but done.
+const UNFINISHED: [TaskState; 5] = [
+    TaskState::Queue,
+    TaskState::Wip,
+    TaskState::Live,
+    TaskState::Running,
+    TaskState::Awaiting,
+];
 
 /// A parsed subcommand that can be carried out. Implemented per enum, not per variant, and used with static dispatch:
 /// the bodies borrow from the parsed `Args`, which a `dyn Run` would force to be owned.
@@ -54,7 +63,7 @@ pub fn run(args: &Args, app: &App) -> Result<()> {
         // express. So this one keeps an explicit arm.
         Command::Task { action } => match action {
             Some(action) => action.run(app),
-            None => task::task_list(app, None, &[TaskStatus::Queue, TaskStatus::Wip]),
+            None => task::task_list(app, None, &UNFINISHED),
         },
         Command::Wiki { action } => action.run(app),
         Command::Note { action } => match action {

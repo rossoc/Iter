@@ -71,9 +71,15 @@ pub enum TaskCommand {
         #[clap(long, add = ArgValueCompleter::new(project_completer))]
         project: Option<String>,
 
-        /// queue, wip, or done
+        /// What the task is doing now: queue, wip, live (its session is
+        /// open), running (an agent works on it), awaiting (claude waits for
+        /// the user) or done
         #[clap(long)]
         status: Option<String>,
+
+        /// Output format: each task with its state
+        #[clap(long, short = 'f', value_enum, default_value_t = DataFormat::Text)]
+        format: DataFormat,
     },
 
     /// The plan of a task: its goal, how, and a checklist with the state of

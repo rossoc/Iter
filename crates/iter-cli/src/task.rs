@@ -4,10 +4,11 @@
 use crate::args::{ReportOpts, TaskCommand};
 use crate::editor::edited;
 use crate::ingest;
-use crate::output::{print_yaml, report_header};
+use crate::output::{Format, emit, print_yaml, report_header};
 use crate::sync::{task_pull, task_push};
 use crate::{Run, agent, solve};
 use iter_core::agent::ingest_job::{self, Trigger};
+use iter_core::agent::state::task_states;
 use iter_core::app::App;
 use iter_core::config::config;
 use iter_core::db::{Db, Table};
@@ -16,11 +17,12 @@ use iter_core::git;
 use iter_core::github::{self, GhCli, IssueTracker};
 use iter_core::locate::{project_or_current, require_git_repo, require_github, task_or_current};
 use iter_core::models::{Named, require_name};
-use iter_core::models::{Project, SessionConfig, Tag, Task, TaskEdit, TaskStatus};
+use iter_core::models::{Project, SessionConfig, Tag, Task, TaskEdit, TaskState, TaskStatus};
 use iter_core::reporting::{TaskInfo, WeekdayReport, print_report, session_rows, weekday_averages};
 use iter_core::tmux::{Multiplexer, TmuxClient};
 use iter_core::workspace::clock::close_open_session;
 use iter_core::workspace::teardown_and_kill;
+use serde::Serialize;
 
 /// Bare `iter task` (unfinished work across projects) is handled in `run::run`: no `TaskCommand` variant expresses it.
 impl Run for TaskCommand {
@@ -48,15 +50,19 @@ impl Run for TaskCommand {
             Self::Edit { task, .. } => task_edit(app, task.name()),
             Self::Delete { task } => task_delete(app, &TmuxClient::system(), task.name()),
             Self::Info { task, report } => task_info(app, task.name(), report),
-            Self::List { project, status } => {
-                let statuses = match status {
+            Self::List {
+                project,
+                status,
+                format,
+            } => {
+                let states = match status {
                     Some(s) => vec![
-                        TaskStatus::parse(s)
+                        TaskState::parse(s)
                             .ok_or_else(|| IterError::InvalidStatus(s.to_string()))?,
                     ],
                     None => Vec::new(),
                 };
-                task_list(app, project.as_deref(), &statuses)
+                task_list_as(app, project.as_deref(), &states, *format)
             }
             Self::Plan(a) => agent::plan(app, a),
             Self::Prompt(a) => agent::prompt_cmd(app, a),
@@ -301,13 +307,72 @@ fn task_info(app: &App, task_ref: Option<&str>, opts: &ReportOpts) -> Result<()>
 
 /// Prints the label (`<project>/<title> #<id>`) of every task matching both filters, as a YAML
 /// list; empty `statuses` and `None` project mean all.
+/// One task of `iter task list`, with what it is doing now.
+#[derive(Serialize)]
+struct Listed {
+    task: String,
+    id: i64,
+    project: String,
+    title: String,
+    status: TaskState,
+}
+
+/// The tasks (of `project_filter`, in `states` when any is given), each with its state, as text.
 pub(crate) fn task_list(
     app: &App,
     project_filter: Option<&str>,
-    statuses: &[TaskStatus],
+    states: &[TaskState],
 ) -> Result<()> {
-    let labels = app.db.task_labels(project_filter, statuses)?;
-    print_yaml(&labels.iter().map(ToString::to_string).collect::<Vec<_>>())
+    task_list_as(app, project_filter, states, Format::Text)
+}
+
+/// [`task_list`] in `format`. The states are computed (tmux asked once), so the filter runs
+/// after the query: a queued task an agent works on is `running`, not `queue`.
+pub(crate) fn task_list_as(
+    app: &App,
+    project_filter: Option<&str>,
+    states: &[TaskState],
+    format: Format,
+) -> Result<()> {
+    let db = &app.db;
+    // done is only ever stored: the query can leave done tasks out, or keep only them
+    let stored: Vec<TaskStatus> = match states {
+        [] => Vec::new(),
+        s if s == [TaskState::Done] => vec![TaskStatus::Done],
+        s if !s.contains(&TaskState::Done) => vec![TaskStatus::Queue, TaskStatus::Wip],
+        _ => Vec::new(),
+    };
+    let labels = db.task_labels(project_filter, &stored)?;
+    let wanted: std::collections::HashSet<i64> = labels.iter().map(|l| l.id).collect();
+    let tasks: Vec<Task> = db
+        .list::<Task>()?
+        .into_iter()
+        .filter(|t| wanted.contains(&t.id()))
+        .collect();
+    let now = task_states(db, &TmuxClient::system(), &tasks)?;
+    let listed: Vec<Listed> = labels
+        .into_iter()
+        .filter_map(|label| {
+            let status = *now.get(&label.id)?;
+            (states.is_empty() || states.contains(&status)).then(|| Listed {
+                task: label.to_string(),
+                id: label.id,
+                project: label.project,
+                title: label.title,
+                status,
+            })
+        })
+        .collect();
+    emit(format, &listed, || {
+        let width = listed.iter().map(|l| l.task.chars().count()).max();
+        listed
+            .iter()
+            .map(|l| {
+                let pad = width.unwrap_or(0) - l.task.chars().count();
+                format!("{}{}  {}\n", l.task, " ".repeat(pad), l.status)
+            })
+            .collect()
+    })
 }
 
 fn task_done(app: &App, mux: &dyn Multiplexer, task_ref: Option<&str>, save: bool) -> Result<()> {

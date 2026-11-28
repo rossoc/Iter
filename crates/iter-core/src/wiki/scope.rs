@@ -101,10 +101,13 @@ pub fn levels(db: &Db, spec: &Spec) -> Result<Vec<Level>> {
     Ok(scoped(db, spec)?.0)
 }
 
+/// A project level's label and the project's id.
+type ProjectAt = (String, i64);
+
 /// The levels `spec` sees, and the project of each project level (by its label).
-fn scoped(db: &Db, spec: &Spec) -> Result<(Vec<Level>, Vec<(String, i64)>)> {
+fn scoped(db: &Db, spec: &Spec) -> Result<(Vec<Level>, Vec<ProjectAt>)> {
     let asked = ask(db, spec)?;
-    let mut projects: Vec<(String, i64)> = Vec::new();
+    let mut projects: Vec<ProjectAt> = Vec::new();
     let (mut chain, mut siblings) = (Chain(Vec::new()), Chain(Vec::new()));
     let (org, project, task) = match &asked {
         Asked::Task(p, t, o) => (o.as_ref(), Some(p), Some(t)),
@@ -171,7 +174,7 @@ pub fn tasks(db: &Db, spec: &Spec) -> Result<Vec<Task>> {
 fn task_facts(
     db: &Db,
     levels: &[Level],
-    projects: &[(String, i64)],
+    projects: &[ProjectAt],
     states: &HashMap<i64, TaskState>,
 ) -> Result<Vec<TaskFact>> {
     let mut facts = Vec::new();

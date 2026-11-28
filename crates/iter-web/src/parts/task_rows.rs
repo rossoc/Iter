@@ -61,10 +61,7 @@ fn task_row<'a>(
     }
 }
 
-pub fn project_rows<'a>(
-    tasks: &'a [Task],
-    states: &HashMap<i64, TaskState>,
-) -> Vec<TaskRow<'a>> {
+pub fn project_rows<'a>(tasks: &'a [Task], states: &HashMap<i64, TaskState>) -> Vec<TaskRow<'a>> {
     tasks.iter().map(|t| task_row(t, None, states)).collect()
 }
 

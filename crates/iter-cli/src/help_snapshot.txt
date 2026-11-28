@@ -582,10 +582,20 @@ Options:
 
 
       --status <STATUS>
-          queue, wip, or done
+          What the task is doing now: queue, wip, live (its session is open), running (an agent works on it), awaiting (claude waits for the user) or done
+
+  -f, --format <FORMAT>
+          Output format: each task with its state
+
+          Possible values:
+          - text: Readable lines
+          - yaml: The same answer as YAML
+          - json: The same answer as JSON
+
+          [default: text]
 
   -h, --help
-          Print help
+          Print help (see a summary with '-h')
 ===== iter task plan
 The plan of a task: its goal, how, and a checklist with the state of every step. Alone it opens the plan in the editor
 
@@ -1966,6 +1976,7 @@ Commands:
   kill-server  Stops the clock of every task with a tmux session, then kills the tmux server -- tmux has no hook of its own for the server exiting
   restore      Re-links iter's sessions to a freshly started tmux server: recreates the tmux sessions it lacks, installs the hooks, closes the clocks the previous server left open and starts those of attached sessions. Meant for tmux-resurrect's `@resurrect-hook-post-restore-all`
   paste        Started detached by `session new` for a window with `paste` in `session.windows`: waits until the window's program runs, then pastes the prompt of `instruction` into it, without pressing Enter
+  agent        Called by the Claude Code hooks `session new` installs: `awaiting` when claude waits for the user (Stop, Notification), `working` when it works again (UserPromptSubmit, PreToolUse). Makes or removes the task's `awaiting` marker; never fails, so a hook never breaks claude
   help         Print this message or the help of the given subcommand(s)
 
 Options:
@@ -2041,3 +2052,20 @@ Arguments:
 
 
   <INSTRUCTION>
+===== iter internal agent
+Called by the Claude Code hooks `session new` installs: `awaiting` when claude waits for the user (Stop, Notification), `working` when it works again (UserPromptSubmit, PreToolUse). Makes or removes the task's `awaiting` marker; never fails, so a hook never breaks claude
+
+Usage: iter internal agent <TASK> <STATE>
+
+Arguments:
+  <TASK>
+          The task's id
+
+  <STATE>
+          Possible values:
+          - awaiting: It waits for the user
+          - working:  It works
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')

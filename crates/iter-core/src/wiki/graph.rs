@@ -357,7 +357,11 @@ impl Wiki {
             let iri = level_iri(&task.label);
             add(&iri, &type_, LevelKind::Task.class().into());
             add(&iri, &label, lit(&task.title));
-            add(&iri, &in_, level_iri(&self.levels[task.project].label).into());
+            add(
+                &iri,
+                &in_,
+                level_iri(&self.levels[task.project].label).into(),
+            );
             add(&iri, &status, lit(&task.status));
         }
         let mut dangling = Vec::new();
