@@ -2,7 +2,7 @@
 //! the hidden `iter internal hook`/`kill-server`/`restore` that tmux invokes.
 
 use crate::Run;
-use crate::args::{HookEvent, InternalCommand};
+use crate::args::{AgentState, HookEvent, InternalCommand};
 use iter_core::app::App;
 use iter_core::error::Result;
 use iter_core::github::{GhCli, IssueTracker};
@@ -134,6 +134,30 @@ impl Run for InternalCommand {
                 window,
                 instruction,
             } => crate::session::paste(app, &TmuxClient::system(), session, window, instruction),
+            Self::Agent { task, state } => {
+                agent_cmd(app, *task, *state);
+                Ok(())
+            }
         }
+    }
+}
+
+/// Makes (`awaiting`) or removes (`working`) task `task_id`'s `awaiting` marker. A hook must
+/// never break claude: an unknown task, or a folder that cannot be written, is said on stderr
+/// and is not an error.
+fn agent_cmd(app: &App, task_id: i64, state: AgentState) {
+    let set = || -> Result<bool> {
+        let Some(task) = app.db.get::<Task>(task_id)? else {
+            return Ok(false);
+        };
+        let Some(project) = app.db.get::<Project>(task.project_id)? else {
+            return Ok(false);
+        };
+        let dir = iter_core::agent::taskdir::of(&app.db, &project, &task)?;
+        dir.set_awaiting(state == AgentState::Awaiting)?;
+        Ok(true)
+    };
+    if let Err(e) = set() {
+        eprintln!("iter internal agent: {e}");
     }
 }

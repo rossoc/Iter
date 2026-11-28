@@ -158,6 +158,14 @@ fn scoped(db: &Db, spec: &Spec) -> Result<(Vec<Level>, Vec<(String, i64)>)> {
     Ok((levels, projects))
 }
 
+/// Every task of the projects `spec` sees (done ones too): the ones a caller computes the
+/// states of before it hands them in as [`Spec::states`].
+pub fn tasks(db: &Db, spec: &Spec) -> Result<Vec<Task>> {
+    let (_, projects) = scoped(db, spec)?;
+    let ids: Vec<i64> = projects.iter().map(|(_, id)| *id).collect();
+    db.tasks_for_projects(&ids)
+}
+
 /// Every task of the projects in scope (done ones too), each with its state: the one in
 /// `states`, else its stored status. A project with no level (no folder) has none.
 fn task_facts(

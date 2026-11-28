@@ -31,6 +31,26 @@ pub enum InternalCommand {
         #[clap(allow_hyphen_values = true)]
         instruction: String,
     },
+
+    /// Called by the Claude Code hooks `session new` installs: `awaiting`
+    /// when claude waits for the user (Stop, Notification), `working` when
+    /// it works again (UserPromptSubmit, PreToolUse). Makes or removes the
+    /// task's `awaiting` marker; never fails, so a hook never breaks claude
+    Agent {
+        /// The task's id
+        task: i64,
+        #[clap(value_enum)]
+        state: AgentState,
+    },
+}
+
+/// What the claude in a task's session is doing, as its hooks report it.
+#[derive(clap::ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AgentState {
+    /// It waits for the user
+    Awaiting,
+    /// It works
+    Working,
 }
 
 /// The tmux events `iter` tracks time on, each with exactly the arguments

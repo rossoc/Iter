@@ -142,6 +142,13 @@ fn session_new(
         }
     }
 
+    // before claude starts in its window: its hooks tell iter when it waits for the user
+    if std::path::Path::new(&cwd).is_dir()
+        && let Some(warning) = crate::claude_hooks::install(std::path::Path::new(&cwd), task_id)
+    {
+        eprintln!("warning: the claude hooks were not installed: {warning}");
+    }
+
     // the other windows once the row is written: the paste worker finds the task by the tmux name
     if let Some(name) = &config.tmux_session_name {
         open_windows(

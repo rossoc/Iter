@@ -3,7 +3,9 @@
 use crate::args::{WikiCommand, WikiScope};
 use crate::output::emit;
 use crate::{Run, ingest};
+use iter_core::agent::state::task_states;
 use iter_core::app::App;
+use iter_core::tmux::TmuxClient;
 use iter_core::error::{IterError, Result};
 use iter_core::wiki::check::{self, Severity};
 use iter_core::wiki::graph::{Answer, Wiki};
@@ -19,11 +21,16 @@ fn spec(s: &WikiScope) -> Spec {
         project: s.project.clone(),
         org: s.org.clone(),
         down: s.down,
+        states: Default::default(),
     }
 }
 
+/// The graph of the scope, its tasks holding the state they are in now (one tmux call).
 fn load(app: &App, s: &WikiScope) -> Result<Wiki> {
-    scope::wiki(&app.db, &spec(s))
+    let mut spec = spec(s);
+    let tasks = scope::tasks(&app.db, &spec)?;
+    spec.states = task_states(&app.db, &TmuxClient::system(), &tasks)?;
+    scope::wiki(&app.db, &spec)
 }
 
 fn page(wiki: &Wiki, id: &str) -> Result<usize> {
