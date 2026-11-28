@@ -1,11 +1,12 @@
-//! One task on a board as a card: title link, start, status when under way, and
+//! One task on a board as a card: title link, start, its state unless queued, and
 //! one action link. `board.js` drags it: a card with `data-task` is made
 //! draggable by the script, and is a plain card without.
 
 use super::{all::*, kit::*};
-use iter_core::models::{Priority, TaskStatus};
+use iter_core::models::{Priority, TaskState};
 
-/// The colored left edge for priority; never the only cue (a chip says it too).
+/// The colored left edge for priority. A card shows its task's state in words, not its
+/// priority (task 340): the matrix's quadrants say the priority, the agenda's edge only hints.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Edge {
     None,
@@ -36,18 +37,6 @@ impl Edge {
     }
 }
 
-impl Edge {
-    /// The flags in words, Urgent first, shown as chips so priority is not only a color.
-    pub fn words(self) -> &'static [&'static str] {
-        match self {
-            Edge::None => &[],
-            Edge::Urgent => &["Urgent"],
-            Edge::Important => &["Important"],
-            Edge::Both => &["Urgent", "Important"],
-        }
-    }
-}
-
 /// The card's link ("Schedule"); `label` is followed by the title as hidden text.
 pub struct CardAction<'a> {
     pub label: &'a str,
@@ -61,8 +50,8 @@ pub struct CardView<'a> {
     /// A date for an overdue card, else empty (the hour row gives the time).
     pub time: String,
     pub edge: Edge,
-    /// Shown only for work in progress.
-    pub status: Option<TaskStatus>,
+    /// What the task is doing now; none for a queued one.
+    pub status: Option<TaskState>,
     pub action: Option<CardAction<'a>>,
     /// The card being moved (pick mode): `aria-current`, and marked in words.
     pub picked: bool,
@@ -84,9 +73,6 @@ pub async fn task_card(card: CardView<'_>, #[default] draggable: bool) -> Result
             if card.picked { aria-current="true" }>
             <a id=(title_id.as_str()) class="tcard-title" href=(card.href.as_str())>(card.title)</a>
             <div class="tcard-meta">
-                for word in card.edge.words().iter() {
-                    <span class="tcard-prio">(*word)</span>
-                }
                 if card.picked {
                     <span class="tcard-moving">"Being moved"</span>
                 }
@@ -120,9 +106,6 @@ mod tests {
         assert_eq!(of(false, false), Edge::None);
         assert_eq!(Edge::Both.modifier(), "edge edge-both");
         assert_eq!(Edge::None.modifier(), "edge");
-        assert_eq!(Edge::Both.words(), ["Urgent", "Important"]);
-        assert_eq!(Edge::Urgent.words(), ["Urgent"]);
-        assert!(Edge::None.words().is_empty());
     }
 
     #[test]

@@ -2,8 +2,10 @@
 
 use crate::prelude::*;
 use iter_core::{
+    agent::state::task_states,
     db::{Db, Table},
-    models::{Board, Card, Organization, Project, ProjectGroup, Task},
+    models::{Board, Card, Organization, Project, ProjectGroup, Task, TaskState},
+    tmux::TmuxClient,
 };
 use std::collections::HashMap;
 
@@ -48,6 +50,16 @@ pub fn unfinished(db: &Db, board_id: i64) -> iter_core::error::Result<Vec<Card>>
     let mut cards = db.cards_unfinished(board_id)?;
     cards.sort_by(|a, b| (b.priority.urgent, &a.label).cmp(&(a.priority.urgent, &b.label)));
     Ok(cards)
+}
+
+/// What each of `tasks` is doing now (task 340): one `list-sessions` asked of tmux per page,
+/// whatever the number of tasks.
+pub fn states_of<'a>(
+    db: &Db,
+    tasks: impl IntoIterator<Item = &'a Task>,
+) -> iter_core::error::Result<HashMap<i64, TaskState>> {
+    let tasks: Vec<Task> = tasks.into_iter().cloned().collect();
+    task_states(db, &TmuxClient::system(), &tasks)
 }
 
 /// Rows only when `wanted`; on other tabs just a `COUNT` for the badge.

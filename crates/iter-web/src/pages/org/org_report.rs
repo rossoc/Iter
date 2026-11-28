@@ -206,7 +206,7 @@ async fn task_section(t: &TaskReport) -> Result<impl View> {
         <article class="task">
             <header>
                 <h3><a class="u" href=(task_url(t.id))>(t.name.clone())</a></h3>
-                status_icon(state: t.status)
+                status_icon(state: t.status.into())
                 <span class="time">(t.total.total_hhmm.clone())</span>
             </header>
             if let Some(d) = &t.description {

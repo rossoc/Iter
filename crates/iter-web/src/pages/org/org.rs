@@ -2,7 +2,7 @@
 
 use crate::{
     assets::{Asset, serve},
-    load::tasks_or_count,
+    load::{states_of, tasks_or_count},
     pages::org::{
         org_report::{
             self, Report, report_url, report_view, share_dialog as share_dialog_of, tab_url,
@@ -16,8 +16,9 @@ use chrono::{NaiveDate, NaiveDateTime};
 use iter_core::{
     db::{Db, Table},
     front::query::TaskQuery,
-    models::{Configured, Organization, Project, Task},
+    models::{Configured, Organization, Project, Task, TaskState},
 };
+use std::collections::HashMap;
 
 pub(super) fn assets(builder: RouterBuilder) -> RouterBuilder {
     serve(builder, &[("/org.js", &ORG_JS)])
@@ -29,6 +30,8 @@ pub struct Loaded {
     pub org: Organization,
     pub projects: Vec<Project>,
     pub tasks: Vec<(String, Task)>,
+    /// What each of `tasks` is doing now.
+    pub states: HashMap<i64, TaskState>,
     pub task_count: usize,
     pub notes: NotesTab,
     pub report: Option<Report>,
@@ -52,6 +55,7 @@ pub fn load(
     )?;
     // the badge keeps the total; the rows are the ones the search lets by
     let tasks = TaskQuery::of(q).filter_named(&|ids| db.tag_names_for_tasks(ids), tasks)?;
+    let states = states_of(db, tasks.iter().map(|(_, t)| t))?;
     let report = match section {
         Section::Report => Some(org_report::load(db, &projects, from, to, now)?),
         _ => None,
@@ -61,6 +65,7 @@ pub fn load(
         org,
         projects,
         tasks,
+        states,
         task_count,
         notes,
         report,
@@ -158,6 +163,7 @@ pub async fn screen(
         org,
         projects,
         tasks,
+        states,
         task_count,
         notes,
         report,
@@ -172,7 +178,7 @@ pub async fn screen(
         tab_url(&base, today),
     );
     let parts = [section.title("Organization"), org.name.as_str()];
-    let rows = group_rows(tasks);
+    let rows = group_rows(tasks, states);
     // the first row of Tasks opens New task, when there is a project to put it in
     let add_task = (!projects.is_empty()).then(|| TaskHome::Org(org.id()).open_url(q));
     let add_project = Home::Org(org.id()).open_url();

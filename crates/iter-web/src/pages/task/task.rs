@@ -2,7 +2,7 @@
 
 use crate::pages::agent::task_agent;
 use crate::{
-    load::{Parents, parents_of},
+    load::{Parents, parents_of, states_of},
     pages::{
         agent::{
             task_agent::{AgentTab, agent_tab, files_block, plan_block},
@@ -16,11 +16,13 @@ use crate::{
 use chrono::NaiveDateTime;
 use iter_core::{
     db::{Db, Table},
-    models::{Session, Tag, Task},
+    models::{Session, Tag, Task, TaskState},
 };
 
 pub struct Loaded {
     pub task: Task,
+    /// What the task is doing now.
+    pub state: TaskState,
     pub parents: Parents,
     pub sessions: Vec<Session>,
     pub tags: Vec<Tag>,
@@ -31,8 +33,12 @@ pub fn load(db: &Db, id: i64) -> Result<Loaded> {
     let parents = parents_of(db, task.project_id)?;
     let sessions = db.sessions_for_task(id)?;
     let tags = db.tags_for_task(id)?;
+    let state = states_of(db, [&task])?
+        .remove(&id)
+        .unwrap_or(task.status.into());
     Ok(Loaded {
         task,
+        state,
         parents,
         sessions,
         tags,
@@ -105,6 +111,7 @@ async fn sessions_block(
 #[component]
 async fn task_info(
     task: &Task,
+    state: TaskState,
     tags: &[Tag],
     plan: Option<&iter_core::agent::plan::Plan>,
 ) -> Result<impl View> {
@@ -114,7 +121,7 @@ async fn task_info(
                 prose_text(text: &task.description)
                 plan_block(task_id: task.id(), plan: plan)
             </div>
-            task_panel(task: task, tags: tags)
+            task_panel(task: task, state: state, tags: tags)
         )
     })
 }
@@ -133,6 +140,7 @@ pub async fn screen(
 ) -> Result<impl View> {
     let Loaded {
         task,
+        state,
         parents,
         sessions: rows,
         tags,
@@ -169,7 +177,7 @@ pub async fn screen(
                 files_block(task_id: task.id(), kind: TaskFile::Note, label: "Notes", noun: "notes", docs: &files.notes, add: Some(AddRow::link(&new_note, "New note\u{2026}")))
                 files_block(task_id: task.id(), kind: TaskFile::Sketch, label: "Sketches", noun: "sketches", docs: &files.sketches)
             } else {
-                task_info(task: task, tags: tags, plan: plan)
+                task_info(task: task, state: *state, tags: tags, plan: plan)
             }
         )
     })

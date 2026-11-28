@@ -87,6 +87,7 @@ async fn screen(
         colors,
         picked,
         moved,
+        states,
         data: split,
     } = page;
     let id = board.id();
@@ -118,7 +119,10 @@ async fn screen(
         board: id,
         day,
         folded,
-        ctx: CardCtx { picked: pick },
+        ctx: CardCtx {
+            picked: pick,
+            states,
+        },
     };
     Ok(view! {
         board_screen(board: board, section: BoardSection::Agenda, title: &title, post: &schedule, style: &style, note: &note, folded: folded,

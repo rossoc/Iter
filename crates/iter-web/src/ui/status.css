@@ -2,3 +2,7 @@
   font-size:.8125rem;color:var(--muted);white-space:nowrap}
 .status.wip{color:var(--accent);border-color:color-mix(in srgb,var(--accent) 45%,transparent);background:var(--accent-tint)}
 .status.done{color:var(--ok);border-color:color-mix(in srgb,var(--ok) 45%,transparent)}
+/* what a task is doing now (task 340): its session is open, an agent works on it, claude waits for the user */
+.status.live{color:var(--fg);border-color:var(--accent)}
+.status.running{color:var(--on-accent);border-color:var(--accent);background:var(--accent)}
+.status.awaiting{color:var(--danger);border-color:color-mix(in srgb,var(--danger) 55%,transparent);font-weight:550}

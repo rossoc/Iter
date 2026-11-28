@@ -2,15 +2,15 @@
 //! generic `ui::panel` rows (like `parts/settings_panel.rs` for a `Settings`).
 
 use crate::{parts::all::*, prelude::*};
-use iter_core::models::{Tag, Task};
+use iter_core::models::{Tag, Task, TaskState};
 
 /// Start and Duration are the slot the task is booked for (the edit form
 /// groups them as "Schedule"), not what its sessions add up to (those are in
 /// the Sessions table).
 #[component]
-pub async fn task_panel(task: &Task, tags: &[Tag]) -> Result<impl View> {
+pub async fn task_panel(task: &Task, state: TaskState, tags: &[Tag]) -> Result<impl View> {
     let rows = [
-        Row::Status("Status", task.status),
+        Row::Status("Status", state),
         Row::Text("GitHub issue", issue_label(task.github_issue)),
         Row::Text("Branch prefix", task.branch_prefix.clone()),
         Row::Text("Start", task.start_text()),

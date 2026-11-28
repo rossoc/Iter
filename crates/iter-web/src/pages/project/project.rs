@@ -2,7 +2,7 @@
 
 use crate::pages::project::project_wiki;
 use crate::{
-    load::{Parents, parents_of, tasks_or_count},
+    load::{Parents, parents_of, states_of, tasks_or_count},
     pages::project::project_wiki::{WikiTab, wiki_tab},
     parts::all::*,
     prelude::*,
@@ -10,8 +10,9 @@ use crate::{
 use iter_core::{
     db::{Db, Table},
     front::query::TaskQuery,
-    models::{Configured, Organization, Project, Task},
+    models::{Configured, Organization, Project, Task, TaskState},
 };
+use std::collections::HashMap;
 
 /// A project has no Report tab: that value falls to Info.
 pub fn section(tab: Option<&str>) -> Section {
@@ -24,6 +25,8 @@ pub fn section(tab: Option<&str>) -> Section {
 pub struct Loaded {
     pub parents: Parents,
     pub tasks: Vec<Task>,
+    /// What each of `tasks` is doing now.
+    pub states: HashMap<i64, TaskState>,
     pub task_count: usize,
     pub notes: NotesTab,
     /// The Wiki tab's review, when that tab is open.
@@ -43,6 +46,7 @@ pub fn load(db: &Db, id: i64, section: Section, q: Option<&str>) -> Result<Loade
         tasks,
         &parents.project.name,
     )?;
+    let states = states_of(db, &tasks)?;
     let notes = NotesTab::load(
         iter_core::notes::project_dir(&parents.project, &parents.org),
         section == Section::Notes,
@@ -51,6 +55,7 @@ pub fn load(db: &Db, id: i64, section: Section, q: Option<&str>) -> Result<Loade
     Ok(Loaded {
         parents,
         tasks,
+        states,
         task_count,
         notes,
         wiki,
@@ -66,6 +71,7 @@ pub(super) async fn show(cx: &Cx) -> Result<impl View> {
     let Loaded {
         parents: Parents { project, org },
         tasks,
+        states,
         task_count,
         notes,
         wiki,
@@ -74,7 +80,7 @@ pub(super) async fn show(cx: &Cx) -> Result<impl View> {
     let create = (tab == Section::Tasks && query.new.as_deref() == Some("task"))
         .then(|| TaskCreate::in_project(&project, q));
     Ok(view! {
-        screen(project: &project, org: &org, tasks: &tasks, task_count: task_count, notes: Some(&notes), wiki: wiki.as_ref(), section: tab, q: q, task_create: create.as_ref())
+        screen(project: &project, org: &org, tasks: &tasks, states: &states, task_count: task_count, notes: Some(&notes), wiki: wiki.as_ref(), section: tab, q: q, task_create: create.as_ref())
     })
 }
 
@@ -99,6 +105,7 @@ pub async fn screen(
     project: &Project,
     org: &Option<Organization>,
     tasks: &[Task],
+    states: &HashMap<i64, TaskState>,
     task_count: usize,
     section: Section,
     #[default] notes: Option<&NotesTab>,
@@ -112,7 +119,7 @@ pub async fn screen(
     // The page has tabs, so the current tab is the current item; the crumb
     // is plain text, and with no organization the kicker is just a label.
     let crumbs = trail(org, None, Crumb::label("Project"));
-    let rows = project_rows(tasks);
+    let rows = project_rows(tasks, states);
     let add = TaskHome::Project(project.id()).open_url(q);
     let dialog = task_create.map(|create| Child::new(view! { task_modal(create: create) }));
     let refused = task_create.and_then(|c| c.error.as_ref());

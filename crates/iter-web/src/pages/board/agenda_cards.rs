@@ -47,14 +47,14 @@ pub fn day_url(id: i64, day: NaiveDate, picked: Option<i64>) -> String {
 }
 
 #[derive(Clone, Copy)]
-pub struct Cards {
+pub struct Cards<'s> {
     pub board: i64,
     pub day: NaiveDate,
     pub folded: bool,
-    pub ctx: CardCtx,
+    pub ctx: CardCtx<'s>,
 }
 
-impl Cards {
+impl Cards<'_> {
     pub fn view<'a>(&self, card: &'a Card) -> CardView<'a> {
         let label = if card.task.start_time.is_some() {
             "Move"
@@ -86,7 +86,7 @@ pub struct Fold {
 
 /// The lists of tasks not on the day: overdue first, then waiting (drop zones that unschedule), or one hint when the board has no unfinished task.
 #[component]
-pub async fn side(split: &Day, ctx: &Cards, to: &Fold) -> Result<impl View> {
+pub async fn side(split: &Day, ctx: &Cards<'_>, to: &Fold) -> Result<impl View> {
     Ok(view! {
         if ctx.folded {
             side_rail(href: to.unfold.as_str(), label: LABEL, total: split.unscheduled(), overdue: split.overdue.len())

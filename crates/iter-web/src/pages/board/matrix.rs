@@ -82,11 +82,13 @@ async fn screen(page: &BoardPage<Matrix>, lead: &str, folded: bool) -> Result<im
         colors,
         picked,
         moved,
+        states,
         data: matrix,
     } = page;
     let id = board.id();
     let ctx = CardCtx {
         picked: picked.as_ref().map(|p| p.id),
+        states,
     };
     let base = board_matrix_url(id);
     let kept = with_side(base.clone(), folded);

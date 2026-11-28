@@ -95,7 +95,7 @@ pub(super) async fn save(Form(new): Form<NewTask>) -> Result<impl View> {
         if let Some(page) = &org_page {
             org_screen(page: page, section: Section::Tasks, today: now.date(), q: q.as_deref(), task_create: Some(&create))
         } else if let Some(page) = &project_page {
-            project_screen(project: &page.parents.project, org: &page.parents.org, tasks: &page.tasks, task_count: page.task_count, section: Section::Tasks, q: q.as_deref(), task_create: Some(&create))
+            project_screen(project: &page.parents.project, org: &page.parents.org, tasks: &page.tasks, states: &page.states, task_count: page.task_count, section: Section::Tasks, q: q.as_deref(), task_create: Some(&create))
         }
     })
 }

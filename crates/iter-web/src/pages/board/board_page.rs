@@ -1,7 +1,7 @@
 //! Lookups and screen shared by the agenda and the matrix.
 
 use crate::{
-    load::{board_of, unfinished},
+    load::{board_of, states_of, unfinished},
     pages::board::{
         board_cards::{BOARD_EMPTY, Colors},
         pick::{Picked, picked_in},
@@ -9,13 +9,16 @@ use crate::{
     parts::all::*,
     prelude::*,
 };
-use iter_core::models::{Board, Card};
+use iter_core::models::{Board, Card, TaskState};
+use std::collections::HashMap;
 
 pub struct BoardPage<D> {
     pub board: Board,
     pub colors: Colors,
     pub picked: Option<Picked>,
     pub moved: Option<Picked>,
+    /// What each card's task is doing now.
+    pub states: HashMap<i64, TaskState>,
     pub data: D,
 }
 
@@ -30,7 +33,9 @@ pub fn load_board<D>(
     let board = board_of(&db, id)?;
     let colors = Colors::load(&db)?;
     let cards = unfinished(&db, id)?;
+    let states = states_of(&db, cards.iter().map(|c| &c.task))?;
     Ok(BoardPage {
+        states,
         picked: picked_in(&cards, pick),
         moved: picked_in(&cards, moved),
         board,

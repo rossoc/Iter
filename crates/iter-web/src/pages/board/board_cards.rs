@@ -4,8 +4,9 @@ use crate::prelude::*;
 use iter_core::{
     db::{Db, Table},
     error::Result,
-    models::{Card, TaskStatus, is_hex_color},
+    models::{Card, TaskState, is_hex_color},
 };
+use std::collections::HashMap;
 
 pub const BOARD_EMPTY: &str =
     "No unfinished tasks yet. Add some to the board's projects, and they show up here.";
@@ -36,11 +37,14 @@ impl Colors {
 pub const CLOCK_FMT: &str = "%H:%M";
 
 #[derive(Clone, Copy)]
-pub struct CardCtx {
+pub struct CardCtx<'s> {
     pub picked: Option<i64>,
+    /// What each task is doing now (`agent::state::task_states`); a task left out shows its
+    /// stored status.
+    pub states: &'s HashMap<i64, TaskState>,
 }
 
-impl CardCtx {
+impl CardCtx<'_> {
     pub fn view<'a>(&self, card: &'a Card, label: &'static str, href: String) -> CardView<'a> {
         let Card {
             label: title,
@@ -53,7 +57,13 @@ impl CardCtx {
             title,
             time: String::new(),
             edge: Edge::of(*priority),
-            status: (task.status == TaskStatus::Wip).then_some(TaskStatus::Wip),
+            status: Some(
+                self.states
+                    .get(&task.id())
+                    .copied()
+                    .unwrap_or(task.status.into()),
+            )
+            .filter(|s| *s != TaskState::Queue),
             action: Some(CardAction { label, href }),
             picked: self.picked == Some(task.id()),
         }

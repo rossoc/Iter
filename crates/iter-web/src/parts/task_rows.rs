@@ -4,8 +4,9 @@ use crate::prelude::*;
 use iter_core::{
     db::Table,
     front::query::TaskQuery,
-    models::{Tag, Task},
+    models::{Tag, Task, TaskState},
 };
+use std::collections::HashMap;
 
 const SYNTAX: &[(&str, &str)] = &[
     ("is:open", "queued or in progress (the default)"),
@@ -42,21 +43,35 @@ pub fn chips(tags: &[Tag]) -> Vec<Chip<'_>> {
         .collect()
 }
 
-fn task_row<'a>(task: &'a Task, project: Option<ProjectLink<'a>>) -> TaskRow<'a> {
+/// A row; its status is the state in `states`, else the stored one.
+fn task_row<'a>(
+    task: &'a Task,
+    project: Option<ProjectLink<'a>>,
+    states: &HashMap<i64, TaskState>,
+) -> TaskRow<'a> {
     TaskRow {
         name: &task.name,
         href: task_url(task.id()),
         project,
-        status: task.status,
+        status: states
+            .get(&task.id())
+            .copied()
+            .unwrap_or(task.status.into()),
         issue: issue_label(task.github_issue),
     }
 }
 
-pub fn project_rows(tasks: &[Task]) -> Vec<TaskRow<'_>> {
-    tasks.iter().map(|t| task_row(t, None)).collect()
+pub fn project_rows<'a>(
+    tasks: &'a [Task],
+    states: &HashMap<i64, TaskState>,
+) -> Vec<TaskRow<'a>> {
+    tasks.iter().map(|t| task_row(t, None, states)).collect()
 }
 
-pub fn group_rows(tasks: &[(String, Task)]) -> Vec<TaskRow<'_>> {
+pub fn group_rows<'a>(
+    tasks: &'a [(String, Task)],
+    states: &HashMap<i64, TaskState>,
+) -> Vec<TaskRow<'a>> {
     tasks
         .iter()
         .map(|(project, t)| {
@@ -64,7 +79,7 @@ pub fn group_rows(tasks: &[(String, Task)]) -> Vec<TaskRow<'_>> {
                 name: project,
                 href: project_url(t.project_id),
             };
-            task_row(t, Some(link))
+            task_row(t, Some(link), states)
         })
         .collect()
 }
@@ -86,7 +101,7 @@ mod tests {
     #[test]
     fn rows_link_the_task_and_label_the_issue() {
         let tasks = [task(1, 9, Some(12)), task(2, 9, None)];
-        let rows = project_rows(&tasks);
+        let rows = project_rows(&tasks, &HashMap::new());
         assert_eq!(rows[0].href, "/task/1");
         assert_eq!(
             (rows[0].issue.as_str(), rows[1].issue.as_str()),
@@ -120,7 +135,7 @@ mod tests {
     #[test]
     fn group_rows_carry_their_project() {
         let pairs = [("app".to_string(), task(3, 9, None))];
-        let rows = group_rows(&pairs);
+        let rows = group_rows(&pairs, &HashMap::new());
         let p = rows[0].project.as_ref().expect("project");
         assert_eq!((p.name, p.href.as_str()), ("app", "/project/9"));
     }

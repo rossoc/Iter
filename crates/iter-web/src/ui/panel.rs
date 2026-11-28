@@ -1,13 +1,13 @@
 //! A titled aside of label / value rows; the caller decides what the rows say.
 
 use super::{all::*, kit::*};
-use iter_core::models::TaskStatus;
+use iter_core::models::TaskState;
 
 pub enum Row<'a> {
     Text(&'a str, String),
     Flag(&'a str, bool),
     Chips(&'a str, Vec<Chip<'a>>),
-    Status(&'a str, TaskStatus),
+    Status(&'a str, TaskState),
 }
 
 impl Row<'_> {

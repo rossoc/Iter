@@ -1,26 +1,32 @@
-//! A task's status as a glyph pill: icon (decorative) plus the word.
+//! A task's state as a glyph pill: icon (decorative) plus the word.
 
 use super::{all::*, kit::*};
-use iter_core::models::TaskStatus;
+use iter_core::models::TaskState;
 
-fn glyph(state: TaskStatus) -> &'static str {
+fn glyph(state: TaskState) -> &'static str {
     match state {
-        TaskStatus::Queue => CIRCLE,
-        TaskStatus::Wip => HALF,
-        TaskStatus::Done => CIRCLE_CHECK,
+        TaskState::Queue => CIRCLE,
+        TaskState::Wip => HALF,
+        TaskState::Live => TERMINAL,
+        TaskState::Running => BOT,
+        TaskState::Awaiting => MESSAGE,
+        TaskState::Done => CIRCLE_CHECK,
     }
 }
 
-fn class(state: TaskStatus) -> &'static str {
+fn class(state: TaskState) -> &'static str {
     match state {
-        TaskStatus::Queue => "status queue",
-        TaskStatus::Wip => "status wip",
-        TaskStatus::Done => "status done",
+        TaskState::Queue => "status queue",
+        TaskState::Wip => "status wip",
+        TaskState::Live => "status live",
+        TaskState::Running => "status running",
+        TaskState::Awaiting => "status awaiting",
+        TaskState::Done => "status done",
     }
 }
 
 #[component]
-pub async fn status_icon(state: TaskStatus) -> Result<impl View> {
+pub async fn status_icon(state: TaskState) -> Result<impl View> {
     Ok(view! {
         <span class=(class(state))>
             (icon(glyph(state)))

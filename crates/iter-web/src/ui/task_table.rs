@@ -1,7 +1,7 @@
 //! A table of tasks: name, optionally project, status, issue.
 
 use super::{all::*, kit::*};
-use iter_core::models::TaskStatus;
+use iter_core::models::TaskState;
 
 pub struct ProjectLink<'a> {
     pub name: &'a str,
@@ -14,7 +14,8 @@ pub struct TaskRow<'a> {
     pub href: String,
     /// Shown in the Project column, present when any row has one.
     pub project: Option<ProjectLink<'a>>,
-    pub status: TaskStatus,
+    /// What the task is doing now.
+    pub status: TaskState,
     pub issue: String,
 }
 
