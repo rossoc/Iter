@@ -68,6 +68,9 @@ impl Home {
             .env_remove("ITER_PROJECT")
             .env_remove("TMUX")
             .env_remove("TMUX_PANE")
+            // a tmux the binary asks (`list-sessions` for the tasks' states) finds no server
+            // here: its socket would be in this scratch home, never the user's
+            .env("TMUX_TMPDIR", &self.root)
             .current_dir(&self.root)
             .stdin(Stdio::null());
         command
@@ -544,4 +547,268 @@ fn instruction_show_prints_the_nearest_one() {
         !show("nope").status.success(),
         "an unknown name is an error"
     );
+}
+
+// ---- task 340: the states of a task ----
+
+/// Task `name` of project `app` (id 1), stored as `status`: its id.
+fn add_task_as(home: &Home, name: &str, status: TaskStatus) -> i64 {
+    home.db()
+        .insert(&Task {
+            status,
+            ..fixtures::task(1, name)
+        })
+        .expect("task inserts")
+}
+
+/// The folder of task `id`: the project keeps its notes in `<home>/notes`.
+fn task_folder(home: &Home, id: i64) -> PathBuf {
+    home.notes.join("tasks").join(id.to_string())
+}
+
+/// An open subagent run on task `id`: running until it is closed, no process to watch.
+fn start_subagent_run(home: &Home, id: i64) {
+    use iter_core::agent::run::{Harness, RunRecord, Status};
+    use iter_core::agent::taskdir::TaskDir;
+    TaskDir::new(task_folder(home, id))
+        .write_run(&RunRecord {
+            n: 1,
+            agent: Harness::Claude,
+            model: "haiku".into(),
+            effort: "low".into(),
+            instruction: "develop".into(),
+            wants_worktree: false,
+            status: Status::Running,
+            started: "2026-11-29 10:00:00".into(),
+            ended: None,
+            exit_code: None,
+            branch: None,
+            worktree: None,
+            pid: None,
+            subagent: true,
+        })
+        .expect("the run is written");
+}
+
+/// `Fix it` (1, queue), `Ship` (wip), `Agent` (queue, with an open subagent run) and `Old`
+/// (done): the home and the ids of the last three.
+fn home_with_states(tag: &str) -> (Home, [i64; 3]) {
+    let home = Home::new(tag, None);
+    let ship = add_task_as(&home, "Ship", TaskStatus::Wip);
+    let agent = add_task_as(&home, "Agent", TaskStatus::Queue);
+    let old = add_task_as(&home, "Old", TaskStatus::Done);
+    start_subagent_run(&home, agent);
+    (home, [ship, agent, old])
+}
+
+/// The line of `stdout` naming `label`.
+fn line_of<'a>(stdout: &'a str, label: &str) -> &'a str {
+    let found: Vec<&str> = stdout.lines().filter(|l| l.contains(label)).collect();
+    assert_eq!(found.len(), 1, "one line names {label}:\n{stdout}");
+    found[0]
+}
+
+fn words(line: &str) -> Vec<&str> {
+    line.split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect()
+}
+
+/// R4: `iter internal agent <id> awaiting` leaves the marker `awaiting` in the task's folder,
+/// `working` takes it away; both may run again and again; the stored status is not touched.
+/// Fails today: there is no `iter internal agent`.
+#[test]
+fn internal_agent_writes_and_removes_the_awaiting_marker() {
+    let home = Home::new("agent-marker", None);
+    let marker = task_folder(&home, 1).join("awaiting");
+    for _ in 0..2 {
+        ok(
+            &home.run(&["internal", "agent", "1", "awaiting"]),
+            "iter internal agent 1 awaiting",
+        );
+        assert!(marker.is_file(), "the marker {}", marker.display());
+    }
+    assert_eq!(
+        home.task("Fix it").status,
+        TaskStatus::Queue,
+        "storage unchanged"
+    );
+    for _ in 0..2 {
+        ok(
+            &home.run(&["internal", "agent", "1", "working"]),
+            "iter internal agent 1 working",
+        );
+        assert!(!marker.exists(), "the marker is gone");
+    }
+    assert_eq!(
+        home.task("Fix it").status,
+        TaskStatus::Queue,
+        "storage unchanged"
+    );
+}
+
+/// R4: a hook must never break claude: an unknown task fails quietly, exit 0, nothing written.
+/// Fails today: there is no `iter internal agent` (clap exits 2).
+#[test]
+fn internal_agent_on_an_unknown_task_exits_zero() {
+    let home = Home::new("agent-unknown", None);
+    for word in ["awaiting", "working"] {
+        let out = home.run(&["internal", "agent", "999", word]);
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "{word}:\n--- stdout\n{}\n--- stderr\n{}",
+            text(&out.stdout),
+            text(&out.stderr)
+        );
+        assert!(
+            text(&out.stdout).trim().is_empty(),
+            "quiet: {}",
+            text(&out.stdout)
+        );
+    }
+    assert!(
+        !task_folder(&home, 999).exists(),
+        "nothing made for a task that is not there"
+    );
+}
+
+/// R10: `iter task list` prints each task with its state, the word `--status` takes (no tmux
+/// here, so nothing is live): done tasks too. Fails today: it prints the labels only.
+#[test]
+fn task_list_prints_each_task_with_its_state() {
+    let (home, [ship, agent, old]) = home_with_states("list-text");
+    for args in [&["task", "list"][..], &["task", "list", "--format", "text"]] {
+        let stdout = ok(&home.run(args), &format!("iter {args:?}"));
+        for (label, state) in [
+            ("app/Fix it #1".to_string(), "queue"),
+            (format!("app/Ship #{ship}"), "wip"),
+            (format!("app/Agent #{agent}"), "running"),
+            (format!("app/Old #{old}"), "done"),
+        ] {
+            let line = line_of(&stdout, &label);
+            assert!(words(line).contains(&state), "{label} is {state}: {line:?}");
+        }
+    }
+}
+
+/// R10: `--format json` and `--format yaml` give the same list as data: each task with its
+/// `status`.
+#[test]
+fn task_list_as_json_and_yaml_carries_the_state() {
+    let (home, [ship, agent, old]) = home_with_states("list-data");
+    let json = ok(
+        &home.run(&["task", "list", "--format", "json"]),
+        "iter task list --format json",
+    );
+    let json: serde_json::Value =
+        serde_json::from_str(&json).unwrap_or_else(|e| panic!("{e}: {json}"));
+    let yaml = ok(
+        &home.run(&["task", "list", "--format", "yaml"]),
+        "iter task list --format yaml",
+    );
+    let yaml: serde_json::Value =
+        serde_yaml::from_str(&yaml).unwrap_or_else(|e| panic!("{e}: {yaml}"));
+    assert_eq!(json, yaml, "the same answer");
+    let items = json
+        .as_array()
+        .unwrap_or_else(|| panic!("a list: {json:#}"));
+    assert_eq!(items.len(), 4, "{json:#}");
+    let status_of = |name: &str, id: i64| {
+        let item = items
+            .iter()
+            .find(|i| i.to_string().contains(name) && i.to_string().contains(&id.to_string()))
+            .unwrap_or_else(|| panic!("{name} in {json:#}"));
+        item["status"].as_str().map(String::from)
+    };
+    assert_eq!(status_of("Fix it", 1).as_deref(), Some("queue"));
+    assert_eq!(status_of("Ship", ship).as_deref(), Some("wip"));
+    assert_eq!(status_of("Agent", agent).as_deref(), Some("running"));
+    assert_eq!(status_of("Old", old).as_deref(), Some("done"));
+}
+
+/// R10: `--status` takes the new states and filters by the state a task is in now: `running`
+/// finds the task an agent works on, which `queue` then leaves out. Fails today: `running` is
+/// not a status.
+#[test]
+fn task_list_filters_by_the_state_now() {
+    let (home, [ship, agent, old]) = home_with_states("list-filter");
+    let listed = |status: &str| {
+        ok(
+            &home.run(&["task", "list", "--status", status]),
+            &format!("iter task list --status {status}"),
+        )
+    };
+    let running = listed("running");
+    assert!(
+        running.contains(&format!("app/Agent #{agent}")),
+        "{running}"
+    );
+    for other in ["Fix it", "Ship", "Old"] {
+        assert!(
+            !running.contains(other),
+            "{other} is not running: {running}"
+        );
+    }
+    let queue = listed("queue");
+    assert!(queue.contains("app/Fix it #1"), "{queue}");
+    assert!(
+        !queue.contains("Agent"),
+        "a running task is not queued: {queue}"
+    );
+    let wip = listed("wip");
+    assert!(wip.contains(&format!("app/Ship #{ship}")), "{wip}");
+    let done = listed("done");
+    assert!(
+        done.contains(&format!("app/Old #{old}")) && !done.contains("Ship"),
+        "{done}"
+    );
+    for state in ["live", "awaiting"] {
+        let none = listed(state);
+        assert!(
+            !none.contains("app/"),
+            "nothing is {state} without tmux: {none}"
+        );
+    }
+    assert!(
+        !home
+            .run(&["task", "list", "--status", "sleeping"])
+            .status
+            .success(),
+        "an unknown state is an error"
+    );
+}
+
+/// R9: the graph an agent asks through `iter wiki sparql` holds the state iter computes, not
+/// only the stored one: the task with a working run is `running`. Fails today: there are no
+/// task nodes in a project's wiki.
+#[test]
+fn the_wiki_graph_of_a_project_holds_its_tasks_states() {
+    let (home, [_, agent, _]) = home_with_states("wiki-states");
+    let stdout = ok(
+        &home.run(&[
+            "wiki",
+            "sparql",
+            "--project",
+            "app",
+            "--format",
+            "json",
+            "SELECT ?label ?status WHERE { ?t a iter:Task ; rdfs:label ?label ; iter:status ?status }",
+        ]),
+        "iter wiki sparql",
+    );
+    let answer: serde_json::Value =
+        serde_json::from_str(&stdout).unwrap_or_else(|e| panic!("{e}: {stdout}"));
+    let flat = answer.to_string();
+    for (label, state) in [
+        ("Fix it", "queue"),
+        ("Ship", "wip"),
+        ("Agent", "running"),
+        ("Old", "done"),
+    ] {
+        assert!(
+            flat.contains(&format!("[\"{label}\",\"{state}\"]")),
+            "{label} is {state} (task {agent} runs): {answer:#}"
+        );
+    }
 }

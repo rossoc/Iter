@@ -7,6 +7,8 @@ mod args;
 #[cfg(test)]
 mod argv_tests;
 mod board;
+#[cfg(test)]
+mod claude_hooks_tests;
 mod complete;
 #[cfg(test)]
 mod config_instructions_tests;

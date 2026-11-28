@@ -431,6 +431,69 @@ mod tests {
         assert_eq!(stored.tmux_session_name.as_deref(), Some(session.as_str()));
     }
 
+    /// R5 of task 340: `session new` merges the Claude Code hooks for its task into
+    /// `<cwd>/.claude/settings.local.json` (here the project's folder: no worktree), keeping what
+    /// the file held, so the claude in the session reports when it waits and when it works.
+    /// Fails today: no hooks are written.
+    #[test]
+    fn session_new_installs_the_claude_hooks_for_its_task() {
+        if fixtures::in_scratch_config(
+            module_path!(),
+            "session_new_installs_the_claude_hooks_for_its_task",
+            None,
+        ) {
+            return;
+        }
+        let home = std::path::PathBuf::from(std::env::var_os("HOME").expect("a scratch home"));
+        let base = home.join("web");
+        std::fs::create_dir_all(base.join(".claude")).unwrap();
+        let file = base.join(".claude").join("settings.local.json");
+        std::fs::write(&file, r#"{"permissions":{"allow":["Bash(ls:*)"]}}"#).unwrap();
+        let app = App::open().expect("the scratch config and database open");
+        let project = Project {
+            tmux: true,
+            github: false,
+            base_path: base.display().to_string(),
+            ..fixtures::project("web")
+        };
+        let project_id = app.db.insert(&project).unwrap();
+        let task_id = fixtures::add_task(&app.db, project_id, "login");
+        let runner = FakeRunner::default();
+        runner.fail("tmux has-session");
+
+        session_new(
+            &app,
+            &TmuxClient::new(&runner, false),
+            "web/login",
+            None,
+            false,
+        )
+        .unwrap();
+
+        let text = std::fs::read_to_string(&file).expect("the settings file");
+        let settings: serde_json::Value = serde_json::from_str(&text).expect("still JSON");
+        assert_eq!(
+            settings["permissions"]["allow"][0], "Bash(ls:*)",
+            "kept: {text}"
+        );
+        for (event, word) in [
+            ("Stop", "awaiting"),
+            ("Notification", "awaiting"),
+            ("UserPromptSubmit", "working"),
+            ("PreToolUse", "working"),
+        ] {
+            let wanted = format!("internal agent {task_id} {word}");
+            let found = settings["hooks"][event]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .flat_map(|g| g["hooks"].as_array().into_iter().flatten())
+                .filter_map(|h| h["command"].as_str())
+                .any(|c| c.ends_with(&wanted));
+            assert!(found, "{event} runs `{wanted}`: {text}");
+        }
+    }
+
     /// R4b/R4c with the default windows: the shell comes with the session, `claude` is opened
     /// running `claude`, and one paste worker is started for it with `complete`.
     #[test]

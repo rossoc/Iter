@@ -128,3 +128,29 @@ fn the_snapshot_covers_the_commands_a_person_runs() {
         );
     }
 }
+
+/// R10 and R4 of task 340: the snapshot is regenerated with `iter task list --format` and the
+/// states `--status` takes, and with the hidden `iter internal agent` the claude hooks call.
+/// Fails today: neither is there.
+#[test]
+fn the_snapshot_has_the_states_of_task_340() {
+    let snapshot = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/src/help_snapshot.txt"
+    ))
+    .expect("crates/iter-cli/src/help_snapshot.txt");
+    let list = section(&snapshot, "iter task list");
+    for words in ["--format", "--status", "live", "running", "awaiting"] {
+        assert!(
+            list.contains(words),
+            "`iter task list` --help has no {words}:\n{list}"
+        );
+    }
+    let agent = section(&snapshot, "iter internal agent");
+    for words in ["awaiting", "working"] {
+        assert!(
+            agent.contains(words),
+            "`iter internal agent` --help has no {words}:\n{agent}"
+        );
+    }
+}
