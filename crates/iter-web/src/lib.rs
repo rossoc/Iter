@@ -36,6 +36,8 @@ mod task_state_tests;
 mod toast_tests;
 mod ui;
 mod url;
+#[cfg(test)]
+mod voice_tests;
 
 use iter_core::error::Result;
 use topcoat::router::{LayerFn, Router};

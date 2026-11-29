@@ -95,7 +95,7 @@ pub(super) struct Answer {
 }
 
 impl Answer {
-    fn header(&self, name: &str) -> Option<&str> {
+    pub(super) fn header(&self, name: &str) -> Option<&str> {
         self.headers
             .iter()
             .find(|(k, _)| k == name)
@@ -126,7 +126,7 @@ impl Answer {
     }
 
     /// The page with its `<main>` cut out: the frame around it, where the toasts live.
-    fn outside_main(&self) -> String {
+    pub(super) fn outside_main(&self) -> String {
         let start = self.body.find("<main").expect("a page with a <main>");
         let end = self.body.find("</main>").expect("a closed <main>");
         format!("{}{}", &self.body[..start], &self.body[end..])
@@ -152,7 +152,7 @@ fn percent_decode(text: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-fn send(method: Method, path: &str, headers: &[(&str, &str)], body: &str) -> Answer {
+pub(super) fn send(method: Method, path: &str, headers: &[(&str, &str)], body: &str) -> Answer {
     let mut req = Request::builder().method(method).uri(path);
     for (k, v) in headers {
         req = req.header(*k, *v);
