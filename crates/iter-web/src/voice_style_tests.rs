@@ -376,6 +376,12 @@ fn keyframes(css: &str) -> Vec<String> {
 /// R9: the button shows what the agent does (`#voice[data-activity]`): listening, thinking and
 /// talking each animate, inside `prefers-reduced-motion:no-preference`, with its own `@keyframes`
 /// of this sheet (three different ones); idle never animates. Fails today: no activity rules.
+///
+/// Round 3 (R28, sketch `icons`) adapted it: one motion per state, carried by the state's icon
+/// (the spokes of the thinking loader, the bars of the talking icon, the listening breath), so the
+/// animation may hang on the activity's rule or on its icon (`[data-voice-icon="<state>"]`, or the
+/// moving paths `.bar`/`.lv` inside `.voice`); the button's bounce (`voice-talk`) and the orbiting
+/// arc (`voice-orbit`) are retired. The keyframe names were never pinned here.
 #[test]
 fn each_activity_has_its_own_animation() {
     let css = uncommented(&source(SHEET));
@@ -387,10 +393,11 @@ fn each_activity_has_its_own_animation() {
     let mut names = Vec::new();
     for activity in ["listening", "thinking", "talking"] {
         let marker = format!("[data-activity=\"{activity}\"]");
+        let icon = format!("[data-voice-icon=\"{activity}\"]");
         let animation = moving.iter().find_map(|(list, d)| {
             selectors(list)
                 .iter()
-                .any(|s| s.contains(&marker))
+                .any(|s| s.contains(&marker) || s.contains(&icon))
                 .then(|| value(d, "animation").or(value(d, "animation-name")))
                 .flatten()
         });
@@ -1773,3 +1780,522 @@ fn the_round_3_readers_read_right() {
     assert!(!is_the_button(".voice-chat") && !is_the_button(".voice-pie .voice-dot"));
     assert_eq!(shadows("-12px 0 8px var(--chat-bg)")[0].0, -12.0);
 }
+
+// ---- task 351, round 3, second part: the icon of each state, the close top left, maximize ------
+
+/// The state the button's icon is chosen in (R28).
+#[derive(Clone, Copy, Debug)]
+struct IconState {
+    activity: &'static str,
+    draft: bool,
+    hover: bool,
+}
+
+/// `text` split at its top-level (outside brackets) commas.
+fn arguments(text: &str) -> Vec<String> {
+    selectors(text)
+}
+
+/// The simple selectors of a compound or a descendant chain (`.voice[data-activity="x"]
+/// .voice-button:hover`): `[...]`, `:name(...)`, `:name`, `::name`, `.class`, `#id`, a type,
+/// with the combinators dropped.
+fn simple_selectors(selector: &str) -> Vec<String> {
+    let chars: Vec<char> = selector.chars().collect();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        if c.is_whitespace() || matches!(c, '>' | '+' | '~') {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        if c == '[' {
+            while i < chars.len() && chars[i] != ']' {
+                i += 1;
+            }
+            i += 1;
+        } else {
+            i += 1;
+            if c == ':' && i < chars.len() && chars[i] == ':' {
+                i += 1;
+            }
+            while i < chars.len()
+                && (chars[i].is_alphanumeric() || chars[i] == '-' || chars[i] == '_')
+            {
+                i += 1;
+            }
+            if i < chars.len() && chars[i] == '(' {
+                let mut depth = 0;
+                while i < chars.len() {
+                    match chars[i] {
+                        '(' => depth += 1,
+                        ')' => {
+                            depth -= 1;
+                            if depth == 0 {
+                                i += 1;
+                                break;
+                            }
+                        }
+                        _ => {}
+                    }
+                    i += 1;
+                }
+            }
+        }
+        out.push(chars[start..i.min(chars.len())].iter().collect());
+    }
+    out
+}
+
+/// Whether `selector` picks the icon `role` of the button in `state`, and its specificity, read
+/// the way the sheet is meant to write it: `[data-activity="x"]`, `[data-draft]`, `[data-open]`,
+/// `:hover`/`:focus-visible`/`:focus-within`, `[data-voice-icon]`/`[data-voice-icon="role"]`,
+/// `:not()`, `:is()`, `:where()`; classes, ids and types are taken as the structure; any other
+/// attribute (`[data-place]`, `[inert]`, ...) is another context, and a pseudo-element is not the
+/// icon. `None` when it does not pick it.
+fn picks(selector: &str, state: IconState, role: &str) -> Option<(u32, u32, u32)> {
+    let mut spec = (0, 0, 0);
+    for simple in simple_selectors(selector) {
+        let (holds, s) = simple_holds(&simple, state, role)?;
+        if !holds {
+            return None;
+        }
+        spec = (spec.0 + s.0, spec.1 + s.1, spec.2 + s.2);
+    }
+    Some(spec)
+}
+
+/// One simple selector of [`picks`]: whether it holds, and its specificity; `None` for a
+/// pseudo-element.
+fn simple_holds(simple: &str, state: IconState, role: &str) -> Option<(bool, (u32, u32, u32))> {
+    let class = (0, 1, 0);
+    if simple.starts_with("::") {
+        return None;
+    }
+    if let Some(inner) = simple.strip_prefix('[') {
+        let inner = inner.trim_end_matches(']');
+        let (name, wanted) = match inner.split_once('=') {
+            Some((n, v)) => (n.trim(), Some(v.trim().trim_matches(['"', '\'']))),
+            None => (inner.trim(), None),
+        };
+        let holds = match (name, wanted) {
+            ("data-activity", Some(v)) => v == state.activity,
+            ("data-activity", None) => true,
+            ("data-draft", _) => state.draft,
+            ("data-open", _) => true,
+            ("data-voice-icon", Some(v)) => v == role,
+            ("data-voice-icon", None) => true,
+            _ => false,
+        };
+        return Some((holds, class));
+    }
+    if let Some(rest) = simple.strip_prefix(':') {
+        let (name, args) = match rest.split_once('(') {
+            Some((n, a)) => (n, Some(a.strip_suffix(')').unwrap_or(a))),
+            None => (rest, None),
+        };
+        let any = |args: &str| {
+            arguments(args)
+                .iter()
+                .filter_map(|a| picks(a, state, role))
+                .max()
+        };
+        return Some(match (name, args) {
+            ("hover" | "focus-visible" | "focus-within" | "focus", _) => (state.hover, class),
+            ("not", Some(a)) => {
+                let inner = arguments(a)
+                    .iter()
+                    .filter_map(|x| {
+                        simple_selectors(x)
+                            .iter()
+                            .map(|s| simple_holds(s, state, role).map(|h| h.0))
+                            .collect::<Option<Vec<bool>>>()
+                            .map(|all| all.iter().all(|h| *h))
+                    })
+                    .any(|h| h);
+                (!inner, class)
+            }
+            ("is", Some(a)) => match any(a) {
+                Some(s) => (true, s),
+                None => (false, class),
+            },
+            ("where", Some(a)) => (any(a).is_some(), (0, 0, 0)),
+            ("has", _) => (false, class),
+            _ => (true, class),
+        });
+    }
+    if simple.starts_with('.') {
+        return Some((true, class));
+    }
+    if simple.starts_with('#') {
+        return Some((true, (1, 0, 0)));
+    }
+    Some((true, (0, 0, 1)))
+}
+
+/// The icons of the button that show in `state`: the cascade (specificity, then order) of
+/// `display`, `opacity` and `visibility` over the rules of the sheet whose last part names an icon
+/// (`data-voice-icon` or `.voice-icon`), outside forced-colors and reduced motion (a device that
+/// hovers is assumed: `(hover:hover)` blocks count).
+fn icons_shown(sheet: &str, state: IconState) -> Vec<&'static str> {
+    let css = uncommented(sheet);
+    let css = without_media(&css, "forced-colors");
+    let css = without_media(&css, "prefers-reduced-motion:reduce");
+    let found: Vec<(String, String)> = rules(&css)
+        .into_iter()
+        .flat_map(|(list, d)| {
+            selectors(&list)
+                .into_iter()
+                .map(move |s| (s, d.clone()))
+                .collect::<Vec<_>>()
+        })
+        .filter(|(s, _)| {
+            let tail = s
+                .rsplit(|c: char| c.is_whitespace() || c == '>')
+                .next()
+                .unwrap_or("");
+            tail.contains("data-voice-icon") || tail.contains(".voice-icon")
+        })
+        .collect();
+    let roles = [
+        "idle",
+        "thinking",
+        "talking",
+        "pause",
+        "play",
+        "listening",
+        "send",
+    ];
+    roles
+        .into_iter()
+        .filter(|role| {
+            let winner = |property: &str| {
+                let mut best: Option<((u32, u32, u32), String)> = None;
+                for (s, d) in &found {
+                    if let (Some(spec), Some(v)) = (picks(s, state, role), value(d, property))
+                        && best.as_ref().is_none_or(|(b, _)| spec >= *b)
+                    {
+                        best = Some((spec, v.trim_end_matches("!important").trim().to_string()));
+                    }
+                }
+                best.map(|(_, v)| v)
+            };
+            winner("display").as_deref() != Some("none")
+                && winner("opacity")
+                    .and_then(|o| o.trim_end_matches('%').parse::<f64>().ok())
+                    .is_none_or(|o| o > 0.0)
+                && winner("visibility").as_deref() != Some("hidden")
+        })
+        .collect()
+}
+
+/// R28 (round 3, sketch `icons`): the button shows exactly one icon (`[data-voice-icon]` inside
+/// it), the first that matches: a draft (`#voice[data-draft]`) → send; paused → play; talking or
+/// listening with hover or keyboard focus → pause (what a click does); then talking, listening,
+/// thinking, idle. Every activity is read with and without a draft and with and without hover; a
+/// hidden icon is `display:none`, `opacity:0` or `visibility:hidden` (a fade between them is
+/// fine). Fails today: the button has one icon and no rule names one.
+#[test]
+fn the_button_shows_the_icon_of_its_state() {
+    let wrong = icon_state_errors(&source(SHEET));
+    assert!(
+        wrong.is_empty(),
+        "{SHEET}: the button's icon does not follow its state:\n{}",
+        wrong.join("\n")
+    );
+}
+
+/// The states in which `sheet` shows other icons than the one wanted (see
+/// [`the_button_shows_the_icon_of_its_state`]).
+fn icon_state_errors(sheet: &str) -> Vec<String> {
+    let mut wrong = Vec::new();
+    for activity in ["idle", "thinking", "talking", "listening", "paused"] {
+        for draft in [false, true] {
+            for hover in [false, true] {
+                let state = IconState {
+                    activity,
+                    draft,
+                    hover,
+                };
+                let wanted = if draft {
+                    "send"
+                } else if activity == "paused" {
+                    "play"
+                } else if hover && matches!(activity, "talking" | "listening") {
+                    "pause"
+                } else {
+                    activity
+                };
+                let shown = icons_shown(sheet, state);
+                if shown != [wanted] {
+                    wrong.push(format!("{state:?}: shows {shown:?}, not [{wanted:?}]"));
+                }
+            }
+        }
+    }
+    wrong
+}
+
+/// The `@keyframes` an animation value of `d` names, among `defined`.
+fn animated_with(d: &str, defined: &[String]) -> Option<String> {
+    let a = value(d, "animation").or(value(d, "animation-name"))?;
+    defined
+        .iter()
+        .find(|k| a.split([' ', ',']).any(|w| w == k.as_str()))
+        .cloned()
+}
+
+/// R28 (round 3, sketch `icons`): the icons carry the motion, only inside
+/// `prefers-reduced-motion:no-preference` (outside it nothing animates: held by
+/// `the_voice_motion_respects_reduced_motion`): the thinking loader's spokes chase
+/// (`[data-voice-icon="thinking"] ...`), the talking bars (`.bar`) and the listening level lines
+/// (`.lv`) move, three different `@keyframes` of this sheet; the bars `.b1`..`.b6` and the lines
+/// `.l1`..`.l4` each have their own rule and are out of step (not all the same delay and
+/// duration). Fails today: the icon does not move.
+#[test]
+fn the_icons_move_only_with_motion() {
+    if let Err(why) = icon_motion(&source(SHEET)) {
+        panic!("{SHEET}: {why}");
+    }
+}
+
+/// Why `sheet`'s icons do not move as [`the_icons_move_only_with_motion`] wants, if they do not.
+fn icon_motion(sheet: &str) -> Result<(), String> {
+    let css = uncommented(sheet);
+    let defined = keyframes(&css);
+    let moving: Vec<(String, String)> = media(&css, "prefers-reduced-motion:no-preference")
+        .iter()
+        .flat_map(|b| rules(b))
+        .flat_map(|(list, d)| {
+            selectors(&list)
+                .into_iter()
+                .map(move |s| (s, d.clone()))
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    let in_voice = |s: &str| s.contains("voice");
+    let motion = |what: &str, pick: &dyn Fn(&str) -> bool| {
+        moving
+            .iter()
+            .filter(|(s, _)| pick(s))
+            .find_map(|(_, d)| animated_with(d, &defined))
+            .ok_or(format!(
+                "{what} has no animation of this sheet inside no-preference"
+            ))
+    };
+    let spokes = motion("the thinking loader", &|s| {
+        s.contains("[data-voice-icon=\"thinking\"]")
+    })?;
+    let bars = motion("the talking bars (.bar)", &|s| {
+        in_voice(s) && simple_selectors(s).iter().any(|x| x == ".bar")
+    })?;
+    let level = motion("the listening level lines (.lv)", &|s| {
+        in_voice(s) && simple_selectors(s).iter().any(|x| x == ".lv")
+    })?;
+    if spokes == bars || bars == level || spokes == level {
+        return Err(format!(
+            "the spokes, the bars and the level share an animation: {spokes}, {bars}, {level}"
+        ));
+    }
+    for (what, prefix, count) in [("bar", ".b", 6), ("level line", ".l", 4)] {
+        let mut timings = Vec::new();
+        for n in 1..=count {
+            let class = format!("{prefix}{n}");
+            let timing = moving
+                .iter()
+                .filter(|(s, _)| in_voice(s) && simple_selectors(s).contains(&class))
+                .find_map(|(_, d)| {
+                    let parts: Vec<&str> = ["animation", "animation-delay", "animation-duration"]
+                        .iter()
+                        .filter_map(|p| value(d, p))
+                        .collect();
+                    (!parts.is_empty()).then(|| parts.join(" "))
+                })
+                .ok_or(format!(
+                    "the {what} {class} has no timing of its own inside no-preference"
+                ))?;
+            timings.push(timing);
+        }
+        let mut distinct = timings.clone();
+        distinct.sort();
+        distinct.dedup();
+        if distinct.len() < 3 {
+            return Err(format!(
+                "the {what}s move in step (their timings: {timings:?})"
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// R29 (round 3): the close (×) sits at the chat's top left: the rule that places it (`.voice-
+/// close`, `[data-voice-close]` or the tools row `.voice-tools`) sets `top` and `left` (or
+/// `inset-inline-start`), and none of them pins it by `right`. Fails today: the tools sit at the
+/// top right.
+#[test]
+fn the_close_sits_at_the_chats_top_left() {
+    let placing = rules_where(|s| {
+        s.ends_with(".voice-tools")
+            || s.ends_with(".voice-close")
+            || s.ends_with("[data-voice-close]")
+    });
+    let set = |p: &str| {
+        placing
+            .iter()
+            .filter_map(|(_, d)| value(d, p))
+            .filter(|v| *v != "auto")
+            .count()
+            > 0
+    };
+    assert!(
+        set("left") || set("inset-inline-start"),
+        "{SHEET}: the close is not placed from the left: {placing:?}"
+    );
+    assert!(
+        set("top"),
+        "{SHEET}: the close is not placed from the top: {placing:?}"
+    );
+    assert!(
+        !set("right") && !set("inset-inline-end"),
+        "{SHEET}: the close is still pinned to the right: {placing:?}"
+    );
+}
+
+/// R32 (round 3): the maximize link takes the pointer back in the chat that lets it through
+/// (`.voice-chat{pointer-events:none}`): a `pointer-events:auto` rule names it (`.voice-maximize`,
+/// `[data-voice-maximize]`, the chat's tools `.voice-tool`, or the chat's links `.voice-chat a`).
+/// Fails today: only the chat's buttons take it back.
+#[test]
+fn the_maximize_link_takes_the_pointer() {
+    let auto: Vec<String> = rules_where(|_| true)
+        .into_iter()
+        .filter(|(_, d)| value(d, "pointer-events") == Some("auto"))
+        .map(|(s, _)| s)
+        .collect();
+    let takes = auto.iter().any(|s| {
+        s.contains("voice-maximize")
+            || s.contains("data-voice-maximize")
+            || s.ends_with(".voice-tool")
+            || (s.contains(".voice-chat") && s.ends_with(" a"))
+    });
+    assert!(
+        takes,
+        "{SHEET}: the maximize link does not take the pointer (pointer-events:auto): {auto:?}"
+    );
+}
+
+/// The icon readers read right (passes today).
+#[test]
+fn the_icon_readers_read_right() {
+    assert_eq!(
+        simple_selectors(
+            ".voice[data-activity=\"talking\"] .voice-button:hover [data-voice-icon=\"pause\"]"
+        ),
+        [
+            ".voice",
+            "[data-activity=\"talking\"]",
+            ".voice-button",
+            ":hover",
+            "[data-voice-icon=\"pause\"]"
+        ]
+    );
+    let talking_hover = IconState {
+        activity: "talking",
+        draft: false,
+        hover: true,
+    };
+    let s = ".voice[data-activity=\"talking\"] .voice-button:hover [data-voice-icon=\"pause\"]";
+    assert_eq!(picks(s, talking_hover, "pause"), Some((0, 5, 0)));
+    assert_eq!(picks(s, talking_hover, "talking"), None);
+    assert_eq!(
+        picks(
+            s,
+            IconState {
+                hover: false,
+                ..talking_hover
+            },
+            "pause"
+        ),
+        None
+    );
+    let not_draft = ".voice:not([data-draft]) [data-voice-icon=\"idle\"]";
+    assert!(picks(not_draft, talking_hover, "idle").is_some());
+    assert!(
+        picks(
+            not_draft,
+            IconState {
+                draft: true,
+                ..talking_hover
+            },
+            "idle"
+        )
+        .is_none()
+    );
+    assert!(
+        picks(
+            ".voice:is([data-activity=\"talking\"],[data-activity=\"listening\"]) [data-voice-icon=\"talking\"]",
+            talking_hover,
+            "talking"
+        )
+        .is_some()
+    );
+    assert!(picks(".voice-icon::after", talking_hover, "idle").is_none());
+    // a sheet written as the sketch `icons` says passes both icon tests; the present one fails
+    assert_eq!(icon_state_errors(ICON_SHEET), Vec::<String>::new());
+    assert_eq!(icon_motion(ICON_SHEET), Ok(()));
+    let no_pause = ICON_SHEET.replace(
+        "[data-voice-icon=\"pause\"]{display:flex}",
+        "[data-voice-icon=\"pause\"]{}",
+    );
+    assert_eq!(
+        icon_state_errors(&no_pause).len(),
+        2,
+        "pause on hover, talking and listening"
+    );
+    let no_draft = ICON_SHEET.replace(
+        ".voice[data-draft] [data-voice-icon",
+        ".voice [data-voice-icon",
+    );
+    assert!(!icon_state_errors(&no_draft).is_empty(), "send wins");
+    let in_step = ICON_SHEET
+        .replace("-.45s", "-.1s")
+        .replace("-.8s", "-.1s")
+        .replace("-.25s", "-.1s")
+        .replace("-.6s", "-.1s")
+        .replace("-.95s", "-.1s");
+    assert!(icon_motion(&in_step).is_err(), "bars in step");
+}
+
+/// A sheet that shows the button's icons as the sketch `icons` says (the readers' check).
+const ICON_SHEET: &str = r#"
+.voice-icon{display:none}
+.voice:not([data-draft])[data-activity="idle"] [data-voice-icon="idle"],
+.voice:not([data-draft])[data-activity="thinking"] [data-voice-icon="thinking"],
+.voice:not([data-draft])[data-activity="talking"] [data-voice-icon="talking"],
+.voice:not([data-draft])[data-activity="listening"] [data-voice-icon="listening"],
+.voice:not([data-draft])[data-activity="paused"] [data-voice-icon="play"],
+.voice[data-draft] [data-voice-icon="send"]{display:flex}
+@media (hover:hover){
+.voice:not([data-draft]):is([data-activity="talking"],[data-activity="listening"]) .voice-button:hover [data-voice-icon="pause"]{display:flex}
+.voice:not([data-draft]):is([data-activity="talking"],[data-activity="listening"]) .voice-button:hover :is([data-voice-icon="talking"],[data-voice-icon="listening"]){opacity:0}
+}
+@media (prefers-reduced-motion:no-preference){
+.voice [data-voice-icon="thinking"] path{animation:voice-spoke .8s linear infinite}
+.voice .bar{animation:voice-bar .9s ease-in-out infinite}
+.voice .b1{animation-delay:-.1s}
+.voice .b2{animation-delay:-.45s}
+.voice .b3{animation-delay:-.8s}
+.voice .b4{animation-delay:-.25s}
+.voice .b5{animation-delay:-.6s}
+.voice .b6{animation-delay:-.95s}
+.voice .lv{animation:voice-level 1.2s infinite}
+.voice .l1{animation-delay:-.2s}
+.voice .l2{animation-delay:-.6s}
+.voice .l3{animation-delay:-.9s}
+.voice .l4{animation-delay:-.4s}
+}
+@keyframes voice-spoke{0%{opacity:1}100%{opacity:.2}}
+@keyframes voice-bar{0%{transform:scaleY(.35)}100%{transform:scaleY(1)}}
+@keyframes voice-level{0%{transform:scaleY(.5)}100%{transform:scaleY(1)}}
+"#;
