@@ -31,8 +31,8 @@
 //         <form class="voice-compose" data-voice-compose method="post" action="/voice/send">
 //           <textarea id="voice-text" rows="1"></textarea></form>   round 3 (R29): no send button,
 //                                                         the AI button sends
-//         <p class="voice-status" data-voice-status hidden></p>   round 3 (R29): a small line, beside
-//                                                         the composer in talk mode
+//         (round 8, R61: no status line: the button's icon tells listen's state, an error is a
+//         toast through window.iterToast)
 //       </div>
 //     </section>
 //
@@ -251,8 +251,8 @@ function page(doc) {
         "form.voice-compose",
         { "data-voice-compose": "", method: "post", action: "/voice/send" },
         e("textarea#voice-text", { rows: "1" })
-      ),
-      e("p.voice-status", { "data-voice-status": "", hidden: "" })
+      )
+      // round 8 (R61): no status line (it was `p.voice-status[data-voice-status]` here)
     )
   );
   // R25: under a pop-up form the frame makes the bar, <main> and #voice inert
@@ -900,7 +900,8 @@ function chatOn(mode, why) {
   if (mode === "chat") {
     check(shown(compose()), why + ": the composer shows in chat mode");
   } else if (mode === "talk") {
-    check(shown(status()), why + ": the talk status shows in talk mode");
+    // round 8 (R61): no status line shows in talk mode any more; the button's icon tells it
+    check(!status(), why + ": a status line is in the chat (R61: the button's icon tells the state)");
     check(shown(compose()), why + ": the composer is hidden in talk mode (R29: the chat always has its write bar)");
   }
 }
@@ -1232,14 +1233,15 @@ const scenarios = {
   // R5 (replaces 347's talk_starts_and_stops_the_loop): Talk starts iter listen and shows its
   // status; Talk again stops it; Talk, then Close, stops it too. Round 3 (R29) adapted it: the
   // composer stays beside the status (chatOn), and Talk again is picked from Q's pie, since a
-  // click on the button in the open chat pauses instead of opening the pie.
+  // click on the button in the open chat pauses instead of opening the pie. Round 8 (R61) adapted
+  // it: no status line says it listens; #voice's data-activity (the button's icon) does.
   async talk_starts_listen_and_talk_or_close_stops_it() {
     await clickOn(button());
     await clickOn(dot("talk"));
     check(fetchesOf("/voice/listen/start").length === 1, "Talk starts iter listen: " + JSON.stringify(world.fetches));
     await advance(2000);
     chatOn("talk", "after Talk");
-    check(/listening/i.test(textOf(status())), "the status says it listens: " + textOf(status()));
+    check(voice().getAttribute("data-activity") === "listening", "the button does not say it listens: data-activity=" + voice().getAttribute("data-activity"));
     await qPick("talk");
     check(fetchesOf("/voice/listen/stop").length === 1, "Talk again stops it: " + JSON.stringify(world.fetches));
     await advance(2000);
@@ -1252,14 +1254,19 @@ const scenarios = {
   },
 
   // R5 (347 R10, kept): when the loop cannot run (an iter built without `voice`), the talk status
-  // shows the log's last line.
+  // shows the log's last line. Round 8 (R61) adapted it: there is no status line and no error line
+  // in the chat; the log's last line comes as an error toast.
   async talk_shows_why_the_loop_did_not_start() {
     world.now = { ...quiet(), log: "error: this iter was built without the voice feature" };
     await clickOn(button());
     await clickOn(dot("talk"));
     world.now = { ...quiet(), log: "error: this iter was built without the voice feature" };
     await advance(2000);
-    check(textOf(chat()).includes("built without the voice feature"), "the log's last line shows: " + textOf(chat()));
+    check(
+      world.toasts.some((t) => t.kind === "error" && t.text.includes("built without the voice feature")),
+      "the log's last line is not said in an error toast: " + JSON.stringify(world.toasts)
+    );
+    check(!textOf(chat()).includes("built without the voice feature"), "the log's last line shows in the chat (R61: a toast, not a line): " + textOf(chat()));
   },
 
   // R4, R5 (347 R10, adapted to bubbles): while a reply is due the chat says thinking; then the
@@ -1491,7 +1498,8 @@ const scenarios = {
     await advance(3000);
     check(fetchesOf("/voice/listen/start").length === 0, "the next page started listen again: " + JSON.stringify(world.fetches));
     check(fetchesOf("/voice/listen/stop").length === 0, "the next page stopped listen: " + JSON.stringify(world.fetches));
-    check(/listening/i.test(textOf(status())), "the status says it listens: " + textOf(status()));
+    // round 8 (R61): the button's icon says it listens, not a status line
+    check(voice().getAttribute("data-activity") === "listening", "the button does not say it listens: data-activity=" + voice().getAttribute("data-activity"));
   },
 
   // R16 (round 2): a wheel up on the chat's opaque core itself (between the bubbles, not on one)
@@ -2137,41 +2145,116 @@ const scenarios = {
     world.reducedMotion = false;
   },
 
-  // R57 (round 6): the status line is one short word: "Listening", "Paused", "Thinking…",
-  // "Talking", "Not listening"; a closing ingest's log line ("ingesting it into the wiki of Iter
-  // (`iter wiki pending --project Iter` to review)") shows as "Ingesting", the full line in the
-  // status's `title`; a real error (a log line `error: …`) still shows in full in the chat as
-  // `.voice-error`, the status saying "Not listening". Fails today: "Listening." with its dot, and
-  // the log's line appended to "Not listening.".
-  async the_status_says_one_short_word() {
-    const word = () => textOf(status()).trim();
+  // ---- round 8 -------------------------------------------------------------------------------
+
+  // R61 (round 8; replaces R57's the_status_says_one_short_word, which asked the status line for
+  // one word): there is no status line. Through listening, pause, thinking, talking and a closing
+  // ingest the script writes no state word into the chat and makes no `.voice-status` /
+  // `[data-voice-status]` element (the button's icon tells the state). A real error from
+  // /voice/now (a log line `error: …` with listen off, or `error`, a failed typed turn) reaches the
+  // user as an error toast (`window.iterToast("error", …)`), once per distinct error however many
+  // polls bring it again, and never as a `.voice-error` line in the chat; the ingest's log line is
+  // no error and raises no toast. Fails today: the error is a `.voice-error` line, and no toast.
+  async no_status_line_and_errors_come_as_toasts() {
+    const madeStatus = () => world.document.querySelector("[data-voice-status], .voice-status");
+    const words = /\b(Listening|Paused|Talking|Starting|Not listening|Ingesting)\b/;
     await clickOn(button());
     await clickOn(dot("talk"));
     await advance(2000);
     chatOn("talk", "after Talk");
-    const cases = [
-      [{ ...quiet(), listening: true, activity: "listening" }, "Listening"],
-      [{ ...quiet(), listening: true, activity: "paused" }, "Paused"],
-      [{ ...quiet(), listening: true, thinking: true, activity: "thinking" }, "Thinking…"],
-      [{ ...quiet(), listening: true, activity: "talking" }, "Talking"],
-    ];
-    for (const [now, said] of cases) {
+    for (const now of [
+      { ...quiet(), listening: true, activity: "listening", conversation: OPEN },
+      { ...quiet(), listening: true, activity: "paused", conversation: OPEN },
+      { ...quiet(), listening: true, thinking: true, activity: "thinking", conversation: OPEN },
+      { ...quiet(), listening: true, activity: "talking", conversation: OPEN },
+    ]) {
       world.now = now;
       await advance(2000);
-      check(word() === said, "the status while " + now.activity + " says " + JSON.stringify(word()) + ", not " + JSON.stringify(said));
+      check(!madeStatus(), "while " + now.activity + " the script made a status line: " + describe(madeStatus()));
+      check(!words.test(textOf(chat())), "while " + now.activity + " the chat says the state in words: " + textOf(chat()));
+      check(voice().getAttribute("data-activity") === now.activity, "#voice's data-activity is " + voice().getAttribute("data-activity") + ", not " + now.activity);
     }
     const INGEST = "ingesting it into the wiki of Iter (`iter wiki pending --project Iter` to review)";
-    world.now = { ...quiet(), log: INGEST };
+    world.now = { ...quiet(), log: INGEST, conversation: OPEN };
     await advance(2000);
-    check(word() === "Ingesting", "the closing ingest's status says " + JSON.stringify(word()) + ", not \"Ingesting\"");
-    check(status().getAttribute("title") === INGEST, "the status's title is not the full log line: " + JSON.stringify(status().getAttribute("title")));
-    check(!textOf(list()).includes("ingesting it into"), "the ingest's line shows in the chat as well: " + textOf(list()));
-    const ERROR = "error: this iter was built without the voice feature";
-    world.now = { ...quiet(), log: ERROR };
+    check(!words.test(textOf(chat())) && !textOf(chat()).includes("ingesting it into"), "the closing ingest shows in the chat: " + textOf(chat()));
+    check(world.toasts.length === 0, "the closing ingest raised a toast: " + JSON.stringify(world.toasts));
+    const errorToasts = (text) => world.toasts.filter((t) => t.kind === "error" && t.text.includes(text));
+    const ERROR = "error: whisper could not load its model";
+    world.now = { ...quiet(), log: ERROR, conversation: OPEN };
     await advance(2000);
-    check(word() === "Not listening", "with listen stopped by an error the status says " + JSON.stringify(word()) + ", not \"Not listening\"");
-    const errors = [...list().querySelectorAll(".voice-error")].map(textOf);
-    check(errors.some((t) => t.includes(ERROR)), "the error does not show in full as .voice-error: " + JSON.stringify(errors));
+    check(errorToasts(ERROR).length === 1, "listen's error is not said in one error toast: " + JSON.stringify(world.toasts));
+    check(list().querySelectorAll(".voice-error").length === 0, "the error is a line in the chat: " + textOf(list()));
+    check(!textOf(chat()).includes("whisper could not load"), "the error shows in the chat: " + textOf(chat()));
+    await advance(6000);
+    check(errorToasts(ERROR).length === 1, "the same error, polled again, raised " + errorToasts(ERROR).length + " toasts");
+    const FAILED = "claude exited with 1";
+    world.now = { ...quiet(), error: FAILED, conversation: OPEN };
+    await advance(2000);
+    check(errorToasts(FAILED).length === 1, "a failed typed turn is not said in one error toast: " + JSON.stringify(world.toasts));
+    await advance(6000);
+    check(errorToasts(FAILED).length === 1, "the failed turn, polled again, raised " + errorToasts(FAILED).length + " toasts");
+    check(list().querySelectorAll(".voice-error").length === 0, "the failed turn is a line in the chat: " + textOf(list()));
+  },
+
+  // R66 (round 8; replaces round 1's "Close stops listen only in talk mode"): closing the chat (×
+  // or Esc) while iter listen runs posts /voice/listen/stop once, in chat mode as in talk mode (the
+  // loop may have been started elsewhere, e.g. `iter listen` or the /voice page). With listen off
+  // closing posts nothing. What does not close the chat stops nothing: a navigation with the chat
+  // open (a restore), a pop-up over the page (R25) and the search palette (R52). Fails today: in
+  // chat mode × and Esc leave listen running.
+  async closing_the_chat_stops_listening() {
+    const stops = () => posts("/voice/listen/stop").length;
+    const listen = () => (world.now = { ...quiet(), listening: true, activity: "listening", conversation: OPEN });
+    listen();
+    await openChat();
+    await clickOn($("[data-voice-close]"));
+    await advance(100);
+    chatClosed("after ×");
+    check(stops() === 1, "× with listen on posted " + stops() + " stops, not 1: " + JSON.stringify(world.fetches));
+    listen();
+    await openChat();
+    field().focus();
+    await press("Escape");
+    await advance(100);
+    chatClosed("after Esc in the compact chat");
+    check(stops() === 2, "Esc with listen on posted " + (stops() - 1) + " stops, not 1: " + JSON.stringify(world.fetches));
+    world.now = { ...quiet(), conversation: OPEN };
+    await openChat();
+    await clickOn($("[data-voice-close]"));
+    await advance(2000);
+    check(stops() === 2, "× with listen off posted a stop: " + JSON.stringify(world.fetches));
+    // each page has its own fetches (build): the stops a page posts as it leaves count too
+    let left = 0;
+    const leave = async () => {
+      const before = world.fetches;
+      await navigate();
+      left += before.filter((f) => f.method === "POST" && f.path === "/voice/listen/stop").length;
+    };
+    listen();
+    await openChat();
+    const earlier = stops();
+    await leave();
+    left -= earlier;
+    chatOn("chat", "restored after a navigation");
+    await advance(2000);
+    check(left + stops() === 0, "the leaving page or the restore stopped listen: " + JSON.stringify(world.fetches));
+    world.inert = true;
+    await leave();
+    await advance(2000);
+    check(left + stops() === 0, "a pop-up stopped listen: " + JSON.stringify(world.fetches));
+    world.inert = false;
+    await leave();
+    chatOn("chat", "back after the pop-up");
+    world.document.body.focus();
+    await press("/");
+    check(world.document.documentElement.classList.contains("palette-open"), "the harness: search.js did not open the palette on `/`");
+    await advance(2000);
+    world.document.body.focus();
+    await press("Escape");
+    await advance(2000);
+    chatOn("chat", "the palette closed");
+    check(left + stops() === 0, "the palette (or the page under the pop-up as it left) stopped listen: " + JSON.stringify(world.fetches));
   },
 };
 

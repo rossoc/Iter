@@ -67,7 +67,7 @@ fn every_scenario_of_the_voice_harness_has_a_test() {
     assert_eq!(listed, tested);
 }
 
-const SCENARIOS: [&str; 54] = [
+const SCENARIOS: [&str; 55] = [
     "a_click_shows_the_dots_and_does_not_leave_the_page",
     "a_click_on_chat_opens_the_chat",
     "a_release_picks_the_nearest_dot",
@@ -121,7 +121,8 @@ const SCENARIOS: [&str; 54] = [
     "the_early_restore_marks_the_page_before_voice_js",
     "the_script_never_moves_the_open_button",
     "the_button_rests_in_the_bar_and_flips_only_for_the_user",
-    "the_status_says_one_short_word",
+    "no_status_line_and_errors_come_as_toasts",
+    "closing_the_chat_stops_listening",
 ];
 
 /// R1 (347 R2, kept): a click on the resting button shows the three dots (chat, talk, open) round
@@ -234,14 +235,16 @@ fn chat_posts_the_typed_line_and_stays() {
 /// R5 (replaces 347's talk_starts_and_stops_the_loop): Talk starts iter listen and shows its
 /// status; Talk again stops it; Talk, then Close, stops it too. Round 3 (R29) adapted it: the
 /// composer stays in talk mode, and Talk again is picked from Q's pie (a click on the button in the
-/// open chat pauses). Fails today: talk mode hides the composer.
+/// open chat pauses). Fails today: talk mode hides the composer. Round 8 (R61): `#voice`'s
+/// `data-activity` says it listens, and no status line shows.
 #[test]
 fn talk_starts_listen_and_talk_or_close_stops_it() {
     scenario("talk_starts_listen_and_talk_or_close_stops_it");
 }
 
 /// R5 (347 R10, kept): when the loop cannot run (an iter built without `voice`), the talk status
-/// shows the log's last line.
+/// shows the log's last line. Round 8 (R61) adapted it: no status line and no error line in the
+/// chat; the log's last line comes as an error toast. Fails today: it is a `.voice-error` line.
 #[test]
 fn talk_shows_why_the_loop_did_not_start() {
     scenario("talk_shows_why_the_loop_did_not_start");
@@ -327,7 +330,8 @@ fn the_chat_comes_back_after_a_navigation() {
 
 /// R12 (new): talk mode comes back after a navigation without starting listen again (it is its
 /// own process), and the focus is not taken (the composer did not have it). Round 3 (R29): talk
-/// mode keeps the composer (fails today: it hides it).
+/// mode keeps the composer (fails today: it hides it). Round 8 (R61): `#voice[data-activity]`
+/// says it listens, not a status line.
 #[test]
 fn talk_comes_back_after_a_navigation_without_a_new_listen() {
     scenario("talk_comes_back_after_a_navigation_without_a_new_listen");
@@ -530,10 +534,19 @@ fn the_button_rests_in_the_bar_and_flips_only_for_the_user() {
     scenario("the_button_rests_in_the_bar_and_flips_only_for_the_user");
 }
 
-/// R57 (round 6): the status is one word ("Listening", "Paused", "Thinking…", "Talking", "Not
-/// listening", "Ingesting" with the ingest's line in `title`); an `error:` log line shows in full
-/// as `.voice-error`. Fails today: "Listening." and the log line appended to the status.
+/// R61 (round 8; replaces R57's `the_status_says_one_short_word`): no status line, no state word
+/// in the chat; an error from /voice/now (listen's `error:` log line, a failed typed turn) is one
+/// error toast per distinct error, never a `.voice-error` line; the closing ingest raises none.
+/// Fails today: the error is a `.voice-error` line and no toast.
 #[test]
-fn the_status_says_one_short_word() {
-    scenario("the_status_says_one_short_word");
+fn no_status_line_and_errors_come_as_toasts() {
+    scenario("no_status_line_and_errors_come_as_toasts");
+}
+
+/// R66 (round 8; replaces round 1's "Close stops listen only in talk mode"): × and Esc with listen
+/// on post one `/voice/listen/stop`, in chat mode too; with listen off nothing; a restore, a pop-up
+/// and the palette stop nothing. Fails today: in chat mode closing leaves listen running.
+#[test]
+fn closing_the_chat_stops_listening() {
+    scenario("closing_the_chat_stops_listening");
 }
