@@ -30,13 +30,15 @@ pub(super) fn document_title(parts: &[&str], error: bool) -> String {
 /// `current` is the nav `href` that gets `aria-current`. `dialog` is a pop-up
 /// (`modal.rs`): the rest becomes `inert` and `modal.js` is loaded for Esc and the focus trap.
 /// `<main>` is a live region (`data-live`): `live.js` swaps it for a fresh copy of the page when
-/// the data behind it changes (`GET /live`). The voice button (`voice.rs`) sits outside it.
+/// the data behind it changes (`GET /live`). The AI button (`voice.rs`) sits outside it, with the
+/// bottom chat unless `chat_page` (the `/voice` page is the chat itself).
 #[component]
 pub async fn frame(
     title: &[&str],
     #[default] error: Option<&FormError>,
     #[default] current: &str,
     #[default] dialog: Option<Child<'_>>,
+    #[default] chat_page: bool,
     child: Child<'_>,
 ) -> Result<impl View> {
     let covered = dialog.is_some();
@@ -60,7 +62,7 @@ pub async fn frame(
             </header>
             <main id="main" tabindex="-1" data-live="" if covered { inert="" }>(child)</main>
             palette()
-            voice(covered: covered)
+            voice(covered: covered, chat: !chat_page)
             toasts(error: error)
             if let Some(dialog) = dialog {
                 (dialog)

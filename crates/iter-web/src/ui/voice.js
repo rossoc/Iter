@@ -1,41 +1,166 @@
-// The voice button (ui/voice.rs, task 347). Without this script the button is a link to /voice.
-// With it, a click fans out three dots (History, Send, Talk); a click on a dot, or a press on the
-// button dragged towards a dot and released, opens that feature in the panel above the button.
-// The panel is not modal and lives outside <main>, so a live swap (iter:live) never touches it.
-//
-// History lists /voice/history newest first and asks for the older page when scrolled to its
-// end, or at once while the list does not fill the panel. Send posts a typed turn to /voice/send and stays. Talk starts and stops `iter listen`.
-// While Send or Talk is open, /voice/now is polled about every 1.5 s: the open conversation,
-// "thinking…" while a reply is due, why the loop stopped.
+// The AI button (ui/voice.rs, tasks 347 and 351). Without this script the button is a link to
+// /voice. With it:
+// - A click on the button, or a press dragged towards a dot and released, fans out three dots
+//   round it (data-place "top" at rest, "bottom" inside the open chat): Chat, Talk, Open chat.
+//   Q held outside a text field opens them at the mouse (data-place "cursor"); letting Q go picks
+//   the dot nearest the mouse, a quick tap leaves them open for a click. Esc folds them wherever
+//   the focus is.
+// - Chat and Talk open the bottom chat (#voice[data-open]): the latest line of each side as
+//   bubbles, then a composer (Chat, posting to /voice/send) or iter listen's status (Talk, which
+//   starts the loop; Talk again or Close stops it). A wheel up or a touch drag down expands it to
+//   half the page (data-expanded) with the open conversation's older lines, and older
+//   conversations from /voice/history as it is scrolled to the top. Esc collapses, then closes.
+// - /voice/now is polled every 5 s, every 1.5 s while the chat is open or listen runs: the button
+//   shows the agents waiting (a badge, while the chat is closed) and listen's activity
+//   (#voice[data-activity]).
+// - The chat's state is kept in sessionStorage `iter.voice` as it changes, so the next page shows
+//   it as it was, before the first paint. Close forgets it.
+// - On the /voice page (no bottom chat; [data-voice-page]) the script sends the page's composer
+//   without leaving it, shows the open conversation as it goes on and loads older conversations
+//   when scrolled to the top.
+// The button lives outside <main>, so a live swap (iter:live) never touches it.
 (function () {
   "use strict";
   if (window.iterVoice) return;
   window.iterVoice = true;
 
-  var POLL_EVERY = 1500;
-  var NEAR_END = 80; // px from the end of the history list that asks for the older page
+  var FAST = 1500; // ms between polls while the chat is open or listen runs
+  var SLOW = 5000; // ms between polls otherwise
+  var NEAR_TOP = 80; // px from the top of the scroll-back that asks for older conversations
+  var HOLD = 200; // ms of Q held that makes its release a pick, not a tap
+  var MOVED = 8; // px the mouse moves while Q is held that makes its release a pick
+  var MARGIN = 96; // px the pie at the mouse keeps from the window's edges
+  var DRAG_DOWN = 30; // px of a touch drag down that expands the chat
+  var KEY = "iter.voice";
+
+  function el(tag, cls, text) {
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text != null) e.textContent = text;
+    return e;
+  }
+
+  // One line as a bubble, as ui/voice.rs writes it: the text, then who said it (for screen
+  // readers) and when.
+  function bubble(line) {
+    var iter = line.who === "iter";
+    var li = el("li", "voice-bubble " + (iter ? "iter" : "user"));
+    li.appendChild(document.createTextNode(line.text));
+    var meta = el("span", "voice-meta");
+    meta.appendChild(el("span", "sr", ", " + (iter ? "iter" : "you") + " at "));
+    meta.appendChild(el("time", null, String(line.at || "").slice(0, 5)));
+    li.appendChild(meta);
+    return li;
+  }
+
+  function heading(c) {
+    var li = el("li", "voice-started");
+    li.setAttribute("data-voice-conversation", c.id);
+    li.appendChild(el("time", null, c.started || c.id));
+    return li;
+  }
+
+  // A conversation's heading and bubbles.
+  function conversationItems(c) {
+    return [heading(c)].concat((c.lines || []).map(bubble));
+  }
+
+  function failed(why) {
+    if (typeof window.iterToast === "function") window.iterToast("error", why);
+  }
+
+  function answerOf(response) {
+    if (!response.ok) {
+      return response.text().then(function (text) {
+        throw new Error(text || "The server said " + response.status + ".");
+      });
+    }
+    return response.json();
+  }
+
+  function getJson(url) {
+    return fetch(url, { headers: { Accept: "application/json" } }).then(answerOf);
+  }
+
+  function post(url, body) {
+    return fetch(url, { method: "POST", body: body, headers: { Accept: "application/json" } }).then(answerOf);
+  }
+
+  // Whether typing a key here types it: a text field, a text area, a list or an editable region.
+  function typing(target) {
+    if (!target || target.nodeType !== 1) return false;
+    if (target.isContentEditable) return true;
+    var tag = target.tagName;
+    if (tag === "TEXTAREA" || tag === "SELECT") return true;
+    if (tag !== "INPUT") return false;
+    return !/^(button|checkbox|radio|submit|reset|range|color|file|image)$/i.test(target.type || "text");
+  }
 
   function start() {
     var root = document.getElementById("voice");
     if (!root) return;
     var button = document.getElementById("voice-button");
     var pie = document.getElementById("voice-pie");
-    var panel = document.getElementById("voice-panel");
+    var badge = root.querySelector(".voice-badge");
     var dots = Array.prototype.slice.call(pie.querySelectorAll("[data-voice-feature]"));
-    var historyView = panel.querySelector('[data-voice-view="history"]');
-    var list = panel.querySelector("[data-voice-list]");
-    var empty = panel.querySelector("[data-voice-empty]");
-    var sendForm = panel.querySelector('[data-voice-view="send"]');
-    var listen = panel.querySelector("[data-voice-listen]");
+    var chat = document.getElementById("voice-chat");
+    var list = chat && chat.querySelector("[data-voice-list]");
+    var compose = chat && chat.querySelector("[data-voice-compose]");
+    var field = compose && compose.querySelector("textarea, input");
+    var status = chat && chat.querySelector("[data-voice-status]");
+    var collapser = chat && chat.querySelector("[data-voice-collapse]");
+    var closer = chat && chat.querySelector("[data-voice-close]");
+    var label = button.getAttribute("aria-label") || "AI";
 
-    var feature = null; // the feature open in the panel
+    var open = false; // the chat is open
+    var mode = "chat"; // "chat" (the composer) or "talk" (listen's status)
+    var expanded = false; // scrolled back to half the page
+    var now = null; // the last answer of /voice/now
+    var listening = false; // iter listen runs (or is starting)
+    var history = []; // the older conversations loaded, newest first
+    var older; // the cursor of the next older page: undefined before the first, null after the last
+    var loading = false;
+    var shown = null; // what the list shows, to redraw only when it changes
     var press = null; // a press on the button: where, and whether the dots were open before
     var pressHandled = false; // the click after a press is the press's, already handled
-    var poll = null;
-    var polling = false;
-    var listening = false;
-    var older = null; // the cursor of the older page of the history
-    var loading = false;
+    var q = null; // Q held: where the mouse was, and whether it was held long enough to pick
+    var mouse = null; // the last place of the mouse
+    var fromBottom = null; // a scroll-back position to give back once the list is drawn
+
+    // ---- the saved state --------------------------------------------------------------------
+
+    function save() {
+      if (!chat) return;
+      try {
+        if (!open) {
+          window.sessionStorage.removeItem(KEY);
+          return;
+        }
+        var scroller = expanded ? list : null;
+        window.sessionStorage.setItem(
+          KEY,
+          JSON.stringify({
+            open: true,
+            mode: mode,
+            expanded: expanded,
+            fromBottom: scroller ? (scroller.scrollHeight || 0) - (scroller.scrollTop || 0) : null,
+            draft: field ? field.value : "",
+            focus: !!field && document.activeElement === field,
+          })
+        );
+      } catch (e) {
+        // no storage (a private window): the chat just does not come back
+      }
+    }
+
+    function saved() {
+      try {
+        var raw = window.sessionStorage.getItem(KEY);
+        return raw ? JSON.parse(raw) : null;
+      } catch (e) {
+        return null;
+      }
+    }
 
     // ---- the pie ----------------------------------------------------------------------------
 
@@ -43,18 +168,30 @@
       return !pie.hasAttribute("hidden");
     }
 
-    function showPie(on) {
+    // Shows the dots round the button ("top" at rest, "bottom" in the open chat) or at (x, y).
+    function showPie(on, at) {
+      if (on) {
+        if (at) {
+          pie.setAttribute("data-place", "cursor");
+          pie.style.setProperty("--voice-x", at.x + "px");
+          pie.style.setProperty("--voice-y", at.y + "px");
+        } else {
+          pie.setAttribute("data-place", open ? "bottom" : "top");
+          pie.style.removeProperty("--voice-x");
+          pie.style.removeProperty("--voice-y");
+        }
+      }
       pie.hidden = !on;
       button.setAttribute("aria-expanded", on ? "true" : "false");
     }
 
-    function centre(el) {
-      var r = el.getBoundingClientRect();
+    function centre(e) {
+      var r = e.getBoundingClientRect();
       return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
     }
 
-    function inside(el, x, y) {
-      var r = el.getBoundingClientRect();
+    function inside(e, x, y) {
+      var r = e.getBoundingClientRect();
       return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
     }
 
@@ -75,7 +212,7 @@
 
     button.addEventListener("pointerdown", function (ev) {
       if (ev.button !== 0) return;
-      press = { x: ev.clientX, y: ev.clientY, wasOpen: pieOpen() };
+      press = { x: ev.clientX, y: ev.clientY, wasOpen: pieOpen() && pie.getAttribute("data-place") !== "cursor" };
       pressHandled = false;
       showPie(true);
       if (button.setPointerCapture) {
@@ -87,7 +224,7 @@
       }
     });
 
-    function release(ev) {
+    button.addEventListener("pointerup", function (ev) {
       if (!press) return;
       var was = press;
       press = null;
@@ -98,10 +235,8 @@
         return;
       }
       var dot = nearest(ev.clientX, ev.clientY);
-      if (dot) openFeature(dot.getAttribute("data-voice-feature"));
-    }
-
-    button.addEventListener("pointerup", release);
+      if (dot) pick(dot.getAttribute("data-voice-feature"));
+    });
     // the browser took the pointer (a scroll, a drag): the press picks nothing
     button.addEventListener("pointercancel", function () {
       press = null;
@@ -129,20 +264,17 @@
     dots.forEach(function (dot) {
       dot.addEventListener("click", function (ev) {
         ev.preventDefault();
-        openFeature(dot.getAttribute("data-voice-feature"));
+        pick(dot.getAttribute("data-voice-feature"));
       });
     });
 
     pie.addEventListener("keydown", function (ev) {
       var at = dots.indexOf(document.activeElement);
-      if (ev.key === "Escape") {
-        ev.preventDefault();
-        showPie(false);
-        button.focus();
-      } else if (at >= 0 && (ev.key === "ArrowRight" || ev.key === "ArrowDown")) {
+      if (at < 0) return;
+      if (ev.key === "ArrowRight" || ev.key === "ArrowDown") {
         ev.preventDefault();
         dots[Math.min(at + 1, dots.length - 1)].focus();
-      } else if (at >= 0 && (ev.key === "ArrowLeft" || ev.key === "ArrowUp")) {
+      } else if (ev.key === "ArrowLeft" || ev.key === "ArrowUp") {
         ev.preventDefault();
         dots[Math.max(at - 1, 0)].focus();
       }
@@ -153,225 +285,542 @@
       if (pieOpen() && !root.contains(ev.target)) showPie(false);
     });
 
-    // ---- the panel --------------------------------------------------------------------------
+    function track(ev) {
+      mouse = { x: ev.clientX, y: ev.clientY };
+    }
+    document.addEventListener("pointermove", track);
+    document.addEventListener("mousemove", track);
 
-    function openFeature(name) {
-      showPie(false);
-      panel.hidden = false;
-      show(name);
+    // ---- the keys: Q and Esc ------------------------------------------------------------------
+
+    function isQ(ev) {
+      return (ev.key === "q" || ev.key === "Q" || ev.code === "KeyQ") && !ev.ctrlKey && !ev.metaKey && !ev.altKey;
     }
 
-    function show(name) {
-      feature = name;
-      panel.querySelectorAll("[data-voice-view]").forEach(function (view) {
-        view.hidden = view.getAttribute("data-voice-view") !== name;
-      });
-      panel.querySelectorAll("[data-voice-show]").forEach(function (tab) {
-        tab.setAttribute("aria-pressed", tab.getAttribute("data-voice-show") === name ? "true" : "false");
-      });
-      if (name === "history") loadHistory(null);
-      if (name === "send" || name === "talk") startPolling();
-      else stopPolling();
-      if (name === "send") {
-        var field = sendForm && sendForm.querySelector("textarea");
-        if (field) field.focus();
-      } else {
-        var tab = panel.querySelector('[data-voice-show="' + name + '"]');
-        if (tab) tab.focus();
+    // Whether the page lets Q open the pie: the button is not under a pop-up.
+    function available() {
+      return !root.closest("[inert]") && !document.querySelector("dialog[open]");
+    }
+
+    // The pie's centre at the mouse, kept far enough from the window's edges for its dots.
+    function atMouse() {
+      var w = window.innerWidth || 0;
+      var h = window.innerHeight || 0;
+      var m = mouse || { x: w / 2, y: h / 2 };
+      return {
+        x: Math.round(Math.min(Math.max(m.x, MARGIN), Math.max(MARGIN, w - MARGIN))),
+        y: Math.round(Math.min(Math.max(m.y, MARGIN), Math.max(MARGIN, h - MARGIN))),
+      };
+    }
+
+    document.addEventListener("keydown", function (ev) {
+      if (ev.key === "Escape") {
+        if (pieOpen()) {
+          ev.preventDefault();
+          var wasInPie = pie.contains(document.activeElement);
+          showPie(false);
+          if (wasInPie) button.focus();
+        } else if (open && root.contains(ev.target)) {
+          ev.preventDefault();
+          if (expanded) expand(false);
+          else close();
+        }
+        return;
       }
+      if (!isQ(ev)) return;
+      if (q) {
+        ev.preventDefault(); // the repeats of a held Q
+        return;
+      }
+      if (ev.repeat || ev.defaultPrevented || typing(ev.target) || !available()) return;
+      ev.preventDefault();
+      var at = atMouse();
+      q = { x: mouse ? mouse.x : at.x, y: mouse ? mouse.y : at.y, held: false };
+      var held = q;
+      setTimeout(function () {
+        held.held = true;
+      }, HOLD);
+      showPie(true, at);
+    });
+
+    document.addEventListener("keyup", function (ev) {
+      if (!q || !isQ(ev)) return;
+      var was = q;
+      q = null;
+      ev.preventDefault();
+      if (!pieOpen()) return;
+      var m = mouse || { x: was.x, y: was.y };
+      var moved = Math.abs(m.x - was.x) > MOVED || Math.abs(m.y - was.y) > MOVED;
+      if (!was.held && !moved) return; // a tap: the dots stay for a click
+      var dot = nearest(m.x, m.y);
+      if (dot) pick(dot.getAttribute("data-voice-feature"));
+    });
+
+    // ---- the features ---------------------------------------------------------------------------
+
+    function pick(feature) {
+      showPie(false);
+      if (feature === "open") {
+        save();
+        window.location.assign("/voice");
+      } else if (feature === "talk") {
+        talk();
+      } else {
+        openChat("chat", { focus: true });
+      }
+    }
+
+    function talk() {
+      if (!chat) {
+        // the /voice page: start or stop the loop, its status shows on the page
+        toggleListen(!listening);
+        return;
+      }
+      if (open && mode === "talk" && listening) {
+        toggleListen(false);
+        setMode("chat");
+        return;
+      }
+      openChat("talk", {});
+      if (!listening) toggleListen(true);
+    }
+
+    function toggleListen(on) {
+      listening = on;
+      if (on && now) now = Object.assign({}, now, { starting: true });
+      drawStatus();
+      post(on ? "/voice/listen/start" : "/voice/listen/stop", new URLSearchParams())
+        .catch(function (e) {
+          failed(e.message);
+        })
+        .then(kick);
+    }
+
+    function setMode(m) {
+      mode = m;
+      if (compose) compose.hidden = m !== "chat";
+      if (status) status.hidden = m !== "talk";
+      drawStatus();
+      save();
+    }
+
+    // Opens the chat in `m`; `how.focus` puts the focus in the composer, `how.restore` comes back
+    // from the saved state.
+    function openChat(m, how) {
+      if (!chat) {
+        var page = document.querySelector("[data-voice-page] textarea");
+        if (page) page.focus();
+        return;
+      }
+      open = true;
+      root.setAttribute("data-open", "");
+      chat.hidden = false;
+      setMode(m);
+      drawBadge();
+      draw();
+      if (how.focus && field && m === "chat") field.focus();
+      if (!how.restore) kick();
+      save();
     }
 
     function close() {
-      panel.hidden = true;
-      feature = null;
-      stopPolling();
+      if (!chat) return;
+      if (mode === "talk" && listening) toggleListen(false);
+      open = false;
+      expand(false);
+      chat.hidden = true;
+      root.removeAttribute("data-open");
       showPie(false);
+      drawBadge();
+      save();
       button.focus();
+      kick();
     }
 
-    panel.querySelectorAll("[data-voice-show]").forEach(function (tab) {
-      tab.addEventListener("click", function () {
-        show(tab.getAttribute("data-voice-show"));
-      });
-    });
-    var closer = panel.querySelector("[data-voice-close]");
     if (closer) closer.addEventListener("click", close);
-    panel.addEventListener("keydown", function (ev) {
-      if (ev.key === "Escape") {
-        ev.preventDefault();
-        close();
-      }
-    });
-
-    // ---- what the server answers --------------------------------------------------------------
-
-    function el(tag, cls, text) {
-      var e = document.createElement(tag);
-      if (cls) e.className = cls;
-      if (text != null) e.textContent = text;
-      return e;
-    }
-
-    function lineItem(line) {
-      var li = el("li", "voice-line " + (line.who === "iter" ? "iter" : "user"));
-      li.appendChild(el("span", "voice-who", line.who === "iter" ? "iter" : "You"));
-      li.appendChild(document.createTextNode(" "));
-      li.appendChild(el("span", "voice-text", line.text));
-      li.appendChild(document.createTextNode(" "));
-      li.appendChild(el("time", "voice-at", line.at));
-      return li;
-    }
-
-    function conversationItem(c) {
-      var li = el("li", "voice-conversation");
-      var head = el("p", "voice-started");
-      head.appendChild(el("time", null, c.started || c.id));
-      li.appendChild(head);
-      var lines = el("ol", "voice-lines");
-      (c.lines || []).forEach(function (line) {
-        lines.appendChild(lineItem(line));
+    if (collapser)
+      collapser.addEventListener("click", function () {
+        expand(false);
+        if (field && mode === "chat") field.focus();
       });
-      li.appendChild(lines);
-      return li;
-    }
 
-    function failed(why) {
-      if (typeof window.iterToast === "function") window.iterToast("error", why);
-    }
+    // ---- scrolling back ---------------------------------------------------------------------------
 
-    function answerOf(response) {
-      if (!response.ok) {
-        return response.text().then(function (text) {
-          throw new Error(text || "The server said " + response.status + ".");
-        });
+    function expand(on) {
+      if (!chat || expanded === on) return;
+      expanded = on;
+      chat.toggleAttribute("data-expanded", on);
+      if (collapser) collapser.hidden = !on;
+      draw();
+      if (on) {
+        toBottom();
+        // a half page the open conversation does not fill asks for older ones at once
+        if (older !== null && !overflows()) loadOlder();
       }
-      return response.json();
+      save();
     }
 
-    // ---- history ------------------------------------------------------------------------------
+    function toBottom() {
+      [chat, list].forEach(function (s) {
+        if (s.scrollHeight != null) s.scrollTop = s.scrollHeight;
+      });
+    }
 
-    // The first page when `before` is null (the list starts again), else the page older than it.
-    function loadHistory(before) {
-      if (loading && before) return;
+    // Whether the scroll-back overflows, so a scroll can ask for older conversations.
+    function overflows() {
+      return [chat, list].some(function (s) {
+        return s.scrollHeight > s.clientHeight;
+      });
+    }
+
+    // Loads the first history page, or the one older than the last loaded.
+    function loadOlder() {
+      if (loading || older === null) return;
       loading = true;
-      var url = "/voice/history" + (before ? "?before=" + encodeURIComponent(before) : "");
-      fetch(url, { headers: { Accept: "application/json" } })
-        .then(answerOf)
+      var url = "/voice/history" + (older ? "?before=" + encodeURIComponent(older) : "");
+      getJson(url)
         .then(function (page) {
-          if (!before) list.replaceChildren();
-          (page.conversations || []).forEach(function (c) {
-            list.appendChild(conversationItem(c));
-          });
+          var before = list.scrollHeight || 0;
+          history = history.concat(page.conversations || []);
           older = page.before || null;
-          if (empty) empty.hidden = list.children.length > 0;
+          draw();
+          var after = list.scrollHeight || 0;
+          if (after > before) list.scrollTop = (list.scrollTop || 0) + (after - before);
         })
         .catch(function (e) {
-          failed("The history did not load: " + e.message);
+          older = null;
+          failed("The older conversations did not load: " + e.message);
         })
         .then(function () {
           loading = false;
-          if (feature === "history" && older && !overflows()) loadHistory(older);
+          if (expanded && older && !overflows()) loadOlder();
         });
     }
 
-    // Whether the history overflows the panel, so a scroll can ask for the older page.
-    function overflows() {
-      return [historyView, list].some(function (scroller) {
-        return scroller.scrollHeight > scroller.clientHeight;
-      });
-    }
-
-    function nearTheEnd(scroller) {
-      return scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - NEAR_END;
-    }
-
     function scrolled(ev) {
-      if (feature !== "history" || !older || loading) return;
-      if (nearTheEnd(ev.currentTarget || historyView)) loadHistory(older);
+      if (!expanded || loading || older === null) return;
+      var s = ev.currentTarget || list;
+      if ((s.scrollTop || 0) <= NEAR_TOP) loadOlder();
     }
-    historyView.addEventListener("scroll", scrolled);
-    list.addEventListener("scroll", scrolled);
 
-    // ---- now: Send and Talk ---------------------------------------------------------------------
-
-    function render(now) {
-      // while the loop loads (no pid file yet) Stop already stops it
-      listening = !!now.listening || !!now.starting;
-      if (listen) listen.textContent = listening ? "Stop talking" : "Start talking";
-      panel.querySelectorAll("[data-voice-now]").forEach(function (box) {
-        var parts = [];
-        var status = now.listening ? "Listening." : now.starting ? "Starting…" : now.exited ? "Not listening: " + now.exited + "." : "Not listening.";
-        if (box.closest('[data-voice-view="talk"]')) parts.push(el("p", "voice-status", status));
-        if (now.conversation && now.conversation.lines && now.conversation.lines.length) {
-          var lines = el("ol", "voice-lines");
-          now.conversation.lines.forEach(function (line) {
-            lines.appendChild(lineItem(line));
-          });
-          parts.push(lines);
-        } else {
-          parts.push(el("p", "voice-quiet", "No conversation is open."));
-        }
-        if (now.thinking) parts.push(el("p", "voice-thinking", "thinking…"));
-        if (now.error) parts.push(el("p", "voice-error", now.error));
-        if (!listening && now.log) parts.push(el("p", "voice-log", now.log));
-        box.replaceChildren.apply(box, parts);
+    if (chat) {
+      chat.addEventListener("scroll", scrolled);
+      list.addEventListener("scroll", scrolled);
+      chat.addEventListener(
+        "wheel",
+        function (ev) {
+          if (!expanded && ev.deltaY < 0) {
+            ev.preventDefault();
+            expand(true);
+          }
+        },
+        { passive: false }
+      );
+      var touchY = null;
+      chat.addEventListener(
+        "touchstart",
+        function (ev) {
+          var t = ev.touches && ev.touches[0];
+          touchY = t ? t.clientY : null;
+        },
+        { passive: true }
+      );
+      chat.addEventListener(
+        "touchmove",
+        function (ev) {
+          var t = ev.touches && ev.touches[0];
+          if (expanded || touchY === null || !t) return;
+          if (t.clientY - touchY > DRAG_DOWN) {
+            touchY = null;
+            expand(true);
+          }
+        },
+        { passive: true }
+      );
+      chat.addEventListener("touchend", function () {
+        touchY = null;
       });
     }
+
+    // ---- drawing ------------------------------------------------------------------------------------
+
+    function conversation() {
+      return now && now.conversation && now.conversation.lines ? now.conversation : null;
+    }
+
+    // The latest line of each side, in the order they were said.
+    function latest(lines) {
+      var user = -1;
+      var iter = -1;
+      lines.forEach(function (l, i) {
+        if (l.who === "iter") iter = i;
+        else user = i;
+      });
+      return lines.filter(function (l, i) {
+        return i === user || i === iter;
+      });
+    }
+
+    function draw() {
+      if (!list) return;
+      var c = conversation();
+      var thinking = !!(now && now.thinking);
+      var error = now && now.error;
+      var key = JSON.stringify([expanded, c, thinking, error, expanded ? history.length : 0]);
+      if (key === shown) return;
+      shown = key;
+      var items = [];
+      if (expanded) {
+        history
+          .slice()
+          .reverse()
+          .forEach(function (h) {
+            if (!c || h.id !== c.id) items = items.concat(conversationItems(h));
+          });
+        if (c) items = items.concat(conversationItems(c));
+        if (!items.length && older === null) items.push(el("li", "voice-quiet", "No conversations yet."));
+      } else if (c) {
+        items = latest(c.lines).map(bubble);
+      }
+      if (thinking) items.push(el("li", "voice-thinking", "thinking…"));
+      if (error) items.push(el("li", "voice-error", error));
+      list.replaceChildren.apply(list, items);
+      if (fromBottom !== null && list.scrollHeight != null) {
+        list.scrollTop = Math.max(0, list.scrollHeight - fromBottom);
+        if (history.length || older === null) fromBottom = null;
+      } else if (!expanded) {
+        toBottom();
+      }
+    }
+
+    function drawStatus() {
+      if (!status) return;
+      var n = now || {};
+      var text;
+      if (n.listening) text = "Listening.";
+      else if (listening || n.starting) text = "Starting…";
+      else if (n.exited) text = "Not listening: " + n.exited + ".";
+      else text = "Not listening.";
+      if (!n.listening && !listening && n.log) text += " " + n.log;
+      status.textContent = text;
+    }
+
+    function drawBadge() {
+      var waiting = (now && now.waiting) | 0;
+      var words = waiting === 1 ? "1 agent waiting" : waiting + " agents waiting";
+      if (badge) {
+        badge.textContent = waiting ? String(waiting) : "";
+        badge.hidden = !waiting || open;
+        if (waiting) badge.setAttribute("aria-label", words);
+        else badge.removeAttribute("aria-label");
+      }
+      button.setAttribute("aria-label", waiting ? label + ", " + words : label);
+    }
+
+    function render(answer) {
+      now = answer || {};
+      listening = !!now.listening || !!now.starting;
+      root.setAttribute("data-activity", now.activity || "idle");
+      drawBadge();
+      drawStatus();
+      draw();
+      if (page) page.render(now);
+    }
+
+    // ---- polling ------------------------------------------------------------------------------------
+
+    var inFlight = null;
+    var timer = null;
+    var round = 0;
 
     function refresh() {
-      if (polling) return;
-      polling = true;
-      fetch("/voice/now", { headers: { Accept: "application/json" } })
-        .then(answerOf)
+      if (inFlight) return inFlight;
+      if (document.hidden) return Promise.resolve();
+      inFlight = getJson("/voice/now")
         .then(render)
         .catch(function () {
           // the next poll tries again
         })
         .then(function () {
-          polling = false;
+          inFlight = null;
         });
+      return inFlight;
     }
 
-    function startPolling() {
-      refresh();
-      if (poll === null) poll = setInterval(refresh, POLL_EVERY);
+    function wait(r) {
+      clearTimeout(timer);
+      timer = setTimeout(
+        function () {
+          refresh().then(function () {
+            if (r === round) wait(r);
+          });
+        },
+        open || listening ? FAST : SLOW
+      );
     }
 
-    function stopPolling() {
-      if (poll !== null) clearInterval(poll);
-      poll = null;
+    // Asks now, then polls at the pace the new state needs.
+    function kick() {
+      var r = ++round;
+      clearTimeout(timer);
+      refresh().then(function () {
+        if (r === round) wait(r);
+      });
     }
 
-    function post(url, body) {
-      return fetch(url, { method: "POST", body: body, headers: { Accept: "application/json" } }).then(answerOf);
-    }
+    document.addEventListener("visibilitychange", function () {
+      if (!document.hidden) kick();
+    });
 
-    if (sendForm) {
-      sendForm.addEventListener("submit", function (ev) {
+    // ---- the composer ---------------------------------------------------------------------------
+
+    function sender(form, text) {
+      return function (ev) {
         ev.preventDefault();
-        var field = sendForm.querySelector("textarea");
-        var text = field ? field.value.trim() : "";
-        if (!text) return;
-        field.value = "";
-        post(sendForm.getAttribute("action") || "/voice/send", new URLSearchParams({ text: text }))
-          .then(refresh)
+        var f = text();
+        var value = f ? f.value.trim() : "";
+        if (!value) return;
+        f.value = "";
+        save();
+        post(form.getAttribute("action") || "/voice/send", new URLSearchParams({ text: value }))
+          .then(kick)
           .catch(function (e) {
-            if (field && !field.value) field.value = text;
+            if (f && !f.value) f.value = value;
             failed(e.message);
           });
+      };
+    }
+
+    // Enter sends, Shift+Enter is a new line.
+    function enterSends(form, f) {
+      f.addEventListener("keydown", function (ev) {
+        if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing) {
+          ev.preventDefault();
+          if (form.requestSubmit) form.requestSubmit();
+          else form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+        }
       });
     }
 
-    if (listen) {
-      listen.addEventListener("click", function () {
-        var url = listening ? "/voice/listen/stop" : "/voice/listen/start";
-        post(url, new URLSearchParams())
-          .then(refresh)
-          .catch(function (e) {
-            failed(e.message);
-          });
-      });
+    if (compose) {
+      compose.addEventListener(
+        "submit",
+        sender(compose, function () {
+          return field;
+        })
+      );
+      if (field) {
+        enterSends(compose, field);
+        field.addEventListener("input", save);
+      }
     }
+
+    window.addEventListener("pagehide", save);
+
+    // ---- the /voice page ------------------------------------------------------------------------
+
+    var page = voicePage();
+
+    function voicePage() {
+      var main = document.querySelector("[data-voice-page]");
+      if (!main) return null;
+      var log = main.querySelector("[data-voice-log]");
+      var form = main.querySelector("form[data-voice-page-send]");
+      var pageStatus = main.querySelector("[data-voice-page-status]");
+      var more = main.querySelector("[data-voice-older]");
+      var cursor = more ? more.getAttribute("data-voice-older") : null;
+      var newest = !main.hasAttribute("data-voice-before");
+      var busy = false;
+      if (form) {
+        form.addEventListener(
+          "submit",
+          sender(form, function () {
+            return form.querySelector("textarea");
+          })
+        );
+        var t = form.querySelector("textarea");
+        if (t) enterSends(form, t);
+      }
+      function nearTop() {
+        return (window.scrollY || 0) <= NEAR_TOP;
+      }
+      function loadPage() {
+        if (busy || !cursor || !log) return;
+        busy = true;
+        var height = document.documentElement.scrollHeight || 0;
+        getJson("/voice/history?before=" + encodeURIComponent(cursor))
+          .then(function (p) {
+            var first = log.firstChild;
+            (p.conversations || []).forEach(function (c) {
+              conversationItems(c).forEach(function (item) {
+                log.insertBefore(item, first);
+              });
+              first = log.firstChild;
+            });
+            cursor = p.before || null;
+            if (more) {
+              if (cursor) more.setAttribute("href", "/voice?before=" + encodeURIComponent(cursor));
+              else more.hidden = true;
+            }
+            var grown = (document.documentElement.scrollHeight || 0) - height;
+            if (grown > 0 && window.scrollBy) window.scrollBy(0, grown);
+          })
+          .catch(function (e) {
+            failed("The older conversations did not load: " + e.message);
+          })
+          .then(function () {
+            busy = false;
+          });
+      }
+      window.addEventListener("scroll", function () {
+        if (nearTop()) loadPage();
+      });
+      if (newest && window.scrollTo && document.documentElement) {
+        window.scrollTo(0, document.documentElement.scrollHeight || 0);
+      }
+      return {
+        // the open conversation as it goes on: its bubbles replace the page's copy of it, or join
+        // the page when it is new (only on the newest page)
+        render: function (n) {
+          if (pageStatus) {
+            pageStatus.textContent = n.listening ? "iter listen is running." : n.starting ? "iter listen is starting…" : "iter listen is not running.";
+          }
+          var c = n.conversation;
+          if (!newest || !log || !c || !c.lines) return;
+          var head = log.querySelector('[data-voice-conversation="' + (window.CSS && CSS.escape ? CSS.escape(c.id) : c.id) + '"]');
+          var atEnd = window.innerHeight + (window.scrollY || 0) >= (document.documentElement.scrollHeight || 0) - 40;
+          if (head) {
+            var x = head.nextSibling;
+            while (x) {
+              var next = x.nextSibling;
+              log.removeChild(x);
+              x = next;
+            }
+          } else {
+            log.appendChild(heading(c));
+          }
+          c.lines.forEach(function (l) {
+            log.appendChild(bubble(l));
+          });
+          if (n.thinking) log.appendChild(el("li", "voice-thinking", "thinking…"));
+          if (atEnd && window.scrollTo) window.scrollTo(0, document.documentElement.scrollHeight || 0);
+        },
+      };
+    }
+
+    // ---- at load ----------------------------------------------------------------------------------
+
+    var state = chat ? saved() : null;
+    if (state && state.open) {
+      if (field && typeof state.draft === "string") field.value = state.draft;
+      if (typeof state.fromBottom === "number") fromBottom = state.fromBottom;
+      openChat(state.mode === "talk" ? "talk" : "chat", { restore: true, focus: !!state.focus });
+      if (state.expanded) expand(true);
+    } else if (chat) {
+      setMode("chat");
+    }
+    drawBadge();
+    kick();
   }
 
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start);

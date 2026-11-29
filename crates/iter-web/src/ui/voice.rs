@@ -1,59 +1,60 @@
-//! The voice button (task 347): fixed at the bottom right of every page, outside `<main>` so a
-//! live swap never replaces it. Without script it is a link to `/voice`; `voice.js` makes a click
-//! fan out three dots (History, Send, Talk: a pie, see the note `pie-menu-for-the-voice-button`)
-//! and a dot open its feature in a panel anchored above the button, not modal (not a
-//! `<dialog>`). The history list here is the `/voice` page's; the panel's is built by the script
-//! from `/voice/history` with the same classes.
+//! The AI button (tasks 347, 351): outside `<main>` on every page, so a live swap never replaces
+//! it. It rests at the top right; without script it is a link to `/voice`. `voice.js` makes a
+//! click (or Q held at the mouse) fan out three dots: Chat, Talk and Open chat. Chat and Talk
+//! open the chat, a layer fixed at the bottom of the page that fades out and takes the pointer
+//! only on its bubbles and controls; the button then moves to its bottom right. Open chat goes to
+//! `/voice`, the full chat page, which carries the button but not the bottom chat (it is the
+//! chat). The badge counts the agents waiting for an answer while the chat is closed; `#voice`'s
+//! `data-activity` follows what `iter listen` does.
 
 use super::{all::*, kit::*};
-use iter_core::voice::transcript::{Conversation, Who};
+use iter_core::voice::transcript::{Conversation, Said, Who};
 
-/// The pie's features: `(data-voice-feature, label, icon)`, in the order the dots fan out
-/// (left of the button, up-left, above).
+/// The pie's features: `(data-voice-feature, label, icon)`, in the order the dots fan out and the
+/// arrow keys walk them.
 pub const FEATURES: [(&str, &str, &str); 3] = [
-    ("history", "History", HISTORY),
-    ("send", "Send", SEND),
+    ("chat", "Chat", MESSAGE),
     ("talk", "Talk", MIC),
+    ("open", "Open chat", ARROW),
 ];
 
-/// The button, its pie and its panel; `covered` when a pop-up makes the rest of the page inert.
-/// The panel's textarea has no `name`: `voice.js` posts its text itself, and a page's own form
-/// field `text` (a note's editor) stays the only one on the page.
+/// The button, its pie and (unless `chat` is false: the `/voice` page) the bottom chat;
+/// `covered` when a pop-up makes the rest of the page inert. The chat's textarea has no `name`:
+/// `voice.js` posts its text itself, and a page's own form field `text` (a note's editor) stays
+/// the only one on the page.
 #[component]
-pub async fn voice(covered: bool) -> Result<impl View> {
+pub async fn voice(covered: bool, chat: bool) -> Result<impl View> {
     Ok(view! {
-        <div id="voice" class="voice" if covered { inert="" }>
-            <a id="voice-button" class="voice-button" href="/voice" aria-label="Voice" draggable="false"
-                aria-haspopup="menu" aria-expanded="false" aria-controls="voice-pie">(icon(MIC))</a>
-            <div id="voice-pie" class="voice-pie" role="menu" aria-label="Voice" hidden="">
+        <div id="voice" class="voice" data-activity="idle" if covered { inert="" }>
+            <a id="voice-button" class="voice-button" href="/voice" aria-label="AI" title="AI (hold Q)" draggable="false"
+                aria-haspopup="menu" aria-expanded="false" aria-controls="voice-pie">
+                (icon(SPARKLES))
+                <span class="voice-badge" hidden=""></span>
+            </a>
+            <div id="voice-pie" class="voice-pie" role="menu" aria-label="AI" hidden="">
                 for (feature, label, svg) in FEATURES.iter() {
                     <button type="button" class="voice-dot" role="menuitem" data-voice-feature=(*feature)
                         aria-label=(*label) title=(*label)>(icon(svg))</button>
                 }
             </div>
-            <section id="voice-panel" class="voice-panel" aria-label="Voice" hidden="">
-                <nav class="voice-tabs" aria-label="Voice features">
-                    for (feature, label, svg) in FEATURES.iter() {
-                        <button type="button" class="voice-tab" data-voice-show=(*feature)>(icon(svg)) (*label)</button>
-                    }
-                    <button type="button" class="voice-close" data-voice-close="" aria-label="Close">(icon(X))</button>
-                </nav>
-                <div class="voice-view voice-scroll" data-voice-view="history">
-                    <ol class="voice-history" data-voice-list=""></ol>
-                    <p class="voice-quiet" data-voice-empty="" hidden="">"No conversations yet."</p>
-                </div>
-                <form class="voice-view voice-send" data-voice-view="send" method="post" action="/voice/send">
-                    <div class="voice-now voice-scroll" data-voice-now=""></div>
-                    <label class="sr" for="voice-text">"Message"</label>
-                    <textarea class="control" id="voice-text" rows="3"
-                        placeholder="Type to the voice agent…"></textarea>
-                    <button type="submit" class="button primary">(icon(SEND)) "Send"</button>
-                </form>
-                <div class="voice-view voice-talk" data-voice-view="talk">
-                    <button type="button" class="button" data-voice-listen="">"Start talking"</button>
-                    <div class="voice-now voice-scroll" data-voice-now=""></div>
-                </div>
-            </section>
+            if chat {
+                <section id="voice-chat" class="voice-chat" aria-label="Chat with the agent" hidden="">
+                    <div class="voice-tools">
+                        <button type="button" class="voice-tool voice-collapse" data-voice-collapse=""
+                            aria-label="Collapse" title="Collapse" hidden="">(icon(MINUS))</button>
+                        <button type="button" class="voice-tool voice-close" data-voice-close=""
+                            aria-label="Close the chat" title="Close">(icon(X))</button>
+                    </div>
+                    <ol class="voice-list" data-voice-list="" aria-label="Conversation"></ol>
+                    <form class="voice-compose" data-voice-compose="" method="post" action="/voice/send">
+                        <label class="sr" for="voice-text">"Message"</label>
+                        <textarea class="control" id="voice-text" rows="1"
+                            placeholder="Message the agent…"></textarea>
+                        <button type="submit" class="voice-send" aria-label="Send" title="Send">(icon(SEND))</button>
+                    </form>
+                    <p class="voice-status" data-voice-status="" role="status" hidden=""></p>
+                </section>
+            }
         </div>
         <script src="/voice.js" defer=""></script>
     })
@@ -64,26 +65,32 @@ fn started(c: &Conversation) -> String {
     c.started.format("%Y-%m-%d %H:%M").to_string()
 }
 
-/// Conversations, both sides of each, in the order given (newest first).
+/// One line as a chat bubble: the agent's on the left (`iter`), the user's on the right (`user`).
+/// The text comes first in the bubble; who said it is for screen readers, then the time.
 #[component]
-pub async fn voice_history(conversations: &[Conversation]) -> Result<impl View> {
+pub async fn voice_bubble(line: &Said) -> Result<impl View> {
+    let (class, who) = match line.who {
+        Who::User => ("voice-bubble user", "you"),
+        Who::Iter => ("voice-bubble iter", "iter"),
+    };
     Ok(view! {
-        <ol class="voice-history">
-            for c in conversations.iter() {
-                <li class="voice-conversation">
-                    <p class="voice-started"><time datetime=(c.started.format("%Y-%m-%dT%H:%M").to_string())>(started(c))</time></p>
-                    <ol class="voice-lines">
-                        for l in c.lines.iter() {
-                            <li class=(match l.who { Who::User => "voice-line user", Who::Iter => "voice-line iter" })>
-                                <span class="voice-who">(match l.who { Who::User => "You", Who::Iter => "iter" })</span>
-                                " "
-                                <span class="voice-text">(l.text.as_str())</span>
-                                " "
-                                <time class="voice-at">(l.at.format("%H:%M:%S").to_string())</time>
-                            </li>
-                        }
-                    </ol>
+        <li class=(class)>(line.text.as_str())<span class="voice-meta"><span class="sr">(format!(", {who} at "))</span><time>(line.at.format("%H:%M").to_string())</time></span></li>
+    })
+}
+
+/// Conversations as one chat, oldest first, each read oldest to newest under the time it began
+/// (the `/voice` page; `voice.js` builds the same from `/voice/history`).
+#[component]
+pub async fn voice_log(conversations: &[Conversation]) -> Result<impl View> {
+    Ok(view! {
+        <ol class="voice-list voice-log" data-voice-log="" aria-label="Conversations">
+            for c in conversations.iter().rev() {
+                <li class="voice-started" data-voice-conversation=(c.id.as_str())>
+                    <time datetime=(c.started.format("%Y-%m-%dT%H:%M").to_string())>(started(c))</time>
                 </li>
+                for l in c.lines.iter() {
+                    voice_bubble(line: l)
+                }
             }
         </ol>
     })
