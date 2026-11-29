@@ -21,6 +21,7 @@ pub mod locate;
 pub mod models;
 pub mod note_ref;
 pub mod notes;
+pub mod observe;
 pub mod platform;
 pub mod process;
 pub mod push;
