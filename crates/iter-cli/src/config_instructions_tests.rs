@@ -363,14 +363,18 @@ fn run_records_keep_loading_and_carry_the_instruction_name() {
     assert_eq!(name_of(now), "review");
 }
 
-/// `complete` names its subagents with `-i`, and says `-k` nowhere.
+/// `complete` starts its subagents with `-i <instruction>`, names each one as a run, and
+/// says `-k` nowhere.
 #[test]
 fn complete_names_its_subagents_with_i() {
     let path = shipped_dir().join("complete.md");
     let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-    for name in ["test", "develop", "check", "ingest"] {
-        let wanted = format!("iter task solve -i {name} --subagent");
-        assert!(text.contains(&wanted), "{wanted}");
+    for wanted in [
+        "iter task solve -i <instruction> --subagent",
+        "runs `test`, `develop`, `check`",
+        "the run `ingest`",
+    ] {
+        assert!(text.contains(wanted), "{wanted}");
     }
     assert!(!text.contains("-k "), "complete.md still says -k");
     assert!(!text.contains("--kind"), "complete.md still says --kind");

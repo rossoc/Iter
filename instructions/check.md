@@ -9,6 +9,10 @@ code and do not commit: you give a verdict.
 
 {{task.description}}
 
+## What the project already knows
+
+{{onboarding}}
+
 ## The plan
 
 {{plan}}
