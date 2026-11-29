@@ -5,7 +5,7 @@
 
 use crate::awaiting::Announcer;
 use crate::brain::Brain;
-use crate::listen::{CLOSE_AFTER, Heard, POLL_EVERY, Parts, Watch, run};
+use crate::listen::{CLOSE_AFTER, Heard, POLL_EVERY, PROJECTS_QUESTION, Parts, Watch, run};
 use crate::mouth::Mouth;
 use chrono::{Duration as Span, NaiveDate, NaiveDateTime};
 use std::path::{Path, PathBuf};
@@ -39,17 +39,29 @@ fn scratch(tag: &str) -> PathBuf {
     dir
 }
 
-/// Replies `REPLY <n>: <words>`; a session id `fake-<k>` per conversation.
+/// Replies `REPLY <n>: <words>`; a session id `fake-<k>` per conversation. The closing
+/// question (which projects) is kept apart: it is answered with `close_answer` (or fails with
+/// `fail_close`), counted in `asked_in` with the session it was asked in, and not in `heard`.
 #[derive(Default)]
 struct FakeBrain {
     heard: Vec<String>,
     forgets: usize,
     session: Option<String>,
     fail_on: Option<String>,
+    close_answer: Option<String>,
+    fail_close: bool,
+    asked_in: Vec<Option<String>>,
 }
 
 impl Brain for FakeBrain {
     fn reply(&mut self, said: &str) -> crate::Result<String> {
+        if said == PROJECTS_QUESTION {
+            self.asked_in.push(self.session.clone());
+            if self.fail_close {
+                return Err(std::io::Error::other("claude failed at close").into());
+            }
+            return Ok(self.close_answer.clone().unwrap_or_default());
+        }
         if self.fail_on.as_deref() == Some(said) {
             // a stand-in for `claude` failing; the error type is the crate's
             return Err(std::io::Error::other("claude failed").into());
@@ -106,9 +118,11 @@ impl Watch for FakeWatch {
     }
 }
 
-/// What a run left: the transcripts closed (in order), what was printed, said and heard.
+/// What a run left: the transcripts closed (in order) and the project names each close was
+/// given, what was printed, said and heard.
 struct Outcome {
     closed: Vec<PathBuf>,
+    named: Vec<Vec<String>>,
     printed: String,
     mouth: FakeMouth,
     brain: FakeBrain,
@@ -117,10 +131,14 @@ struct Outcome {
 
 fn go(dir: &Path, heard: Vec<Heard>, brain: Option<FakeBrain>, watch: FakeWatch) -> Outcome {
     let mut closed = Vec::new();
+    let mut named = Vec::new();
     let mut printed: Vec<u8> = Vec::new();
     let mut mouth = FakeMouth::default();
     let mut watch = watch;
-    let mut on_close = |p: &Path| closed.push(p.to_path_buf());
+    let mut on_close = |p: &Path, names: &[String]| {
+        closed.push(p.to_path_buf());
+        named.push(names.to_vec());
+    };
     let has_brain = brain.is_some();
     let mut brain = brain.unwrap_or_default();
     run(
@@ -137,6 +155,7 @@ fn go(dir: &Path, heard: Vec<Heard>, brain: Option<FakeBrain>, watch: FakeWatch)
     .expect("the loop ends cleanly");
     Outcome {
         closed,
+        named,
         printed: String::from_utf8(printed).unwrap(),
         mouth,
         brain,
@@ -214,6 +233,7 @@ fn without_a_brain_the_turns_are_only_written() {
     assert!(text.contains("Just taking notes.") && text.contains("Second line."), "{text}");
     assert!(out.mouth.said.is_empty(), "{:?}", out.mouth.said);
     assert!(!out.printed.contains("claude --resume"), "{}", out.printed);
+    assert_eq!(out.named, [Vec::<String>::new()], "no agent, no names: the fallback decides");
 }
 
 /// V7: ten minutes without a turn close the conversation while still listening (the ingest
@@ -237,6 +257,11 @@ fn ten_minutes_of_silence_close_the_conversation() {
     assert!(read(&out.closed[0]).contains("Morning words."));
     assert!(!read(&out.closed[0]).contains("Afternoon words."));
     assert!(read(&out.closed[1]).contains("Afternoon words."));
+    // each conversation is asked for its projects in its own session, before it is forgotten
+    assert_eq!(
+        out.brain.asked_in,
+        [Some("fake-1".to_string()), Some("fake-2".to_string())]
+    );
 }
 
 /// Two turns more than ten minutes apart with no Quiet between them (the ears gave none) are
@@ -266,7 +291,7 @@ fn the_close_happens_at_the_quiet_that_crosses_ten_minutes() {
         let mut printed = Vec::new();
         let mut mouth = FakeMouth::default();
         let mut watch = FakeWatch::new(&[&[]]);
-        let mut on_close = |_: &Path| log.borrow_mut().push("closed".into());
+        let mut on_close = |_: &Path, _: &[String]| log.borrow_mut().push("closed".into());
         let items = heard.into_iter().inspect(|h| {
             if let Heard::Quiet { at: when } = h {
                 log.borrow_mut().push(format!("quiet {}", (*when - t0()).num_seconds()));
@@ -355,4 +380,68 @@ fn a_waiting_task_is_spoken_once_and_polled_every_ten_seconds() {
     assert_eq!(spoken.len(), 1, "{:?}", out.mouth.said);
     assert!(out.printed.contains("app/fix-it"), "{}", out.printed);
     assert!(!read(&out.closed[0]).contains("fix-it"), "an announcement reached the transcript");
+}
+
+// ---- V7, round 3 finding 4: the agent says which projects the conversation was about ----
+
+/// The closing question asks for project names, one per line.
+#[test]
+fn the_closing_question_asks_for_the_projects_one_per_line() {
+    let lower = PROJECTS_QUESTION.to_lowercase();
+    assert!(lower.contains("project"), "{PROJECTS_QUESTION}");
+    assert!(lower.contains("one per line"), "{PROJECTS_QUESTION}");
+}
+
+/// At close, one last turn in the same session asks for the projects; the lines of the answer
+/// reach `on_close`. The question and the answer are the program's, not the user's: neither
+/// reaches the transcript, and the answer is not spoken.
+#[test]
+fn at_close_the_agent_is_asked_for_the_projects_in_the_same_session() {
+    let dir = scratch("listen-close-projects");
+    let brain = FakeBrain {
+        close_answer: Some("iter\ngarden\n".into()),
+        ..FakeBrain::default()
+    };
+    let out = go(
+        &dir,
+        vec![turn(0, "Make a task in iter."), turn(10, "Yes.")],
+        Some(brain),
+        FakeWatch::new(&[&[]]),
+    );
+    assert_eq!(out.brain.asked_in, [Some("fake-1".to_string())], "asked once, in the session");
+    assert_eq!(out.brain.forgets, 0, "the same session, not a new one");
+    assert_eq!(out.closed, [dir.join("2026-11-29/1405.md")]);
+    assert_eq!(out.named, [vec!["iter".to_string(), "garden".to_string()]]);
+    let text = read(&out.closed[0]);
+    assert!(!text.contains(PROJECTS_QUESTION), "the question reached the transcript: {text}");
+    assert!(!text.contains("garden"), "the answer reached the transcript: {text}");
+    assert_eq!(text.lines().filter(|l| l.starts_with("- ")).count(), 2, "{text}");
+    assert!(
+        !out.mouth.said.iter().any(|s| s.contains("garden")),
+        "the answer was spoken: {:?}",
+        out.mouth.said
+    );
+}
+
+/// A closing turn that fails gives no names (the fallback decides) and does not fail the loop.
+#[test]
+fn a_failing_closing_turn_gives_no_names() {
+    let dir = scratch("listen-close-fail");
+    let brain = FakeBrain {
+        fail_close: true,
+        ..FakeBrain::default()
+    };
+    let out = go(&dir, vec![turn(0, "Hello.")], Some(brain), FakeWatch::new(&[&[]]));
+    assert_eq!(out.brain.asked_in.len(), 1);
+    assert_eq!(out.closed.len(), 1);
+    assert_eq!(out.named, [Vec::<String>::new()]);
+}
+
+/// A conversation with no turn closes nothing, so nothing is asked.
+#[test]
+fn an_empty_conversation_asks_nothing() {
+    let dir = scratch("listen-close-empty");
+    let out = go(&dir, vec![quiet(0), quiet(700)], Some(FakeBrain::default()), FakeWatch::new(&[&[]]));
+    assert!(out.brain.asked_in.is_empty(), "{:?}", out.brain.asked_in);
+    assert!(out.named.is_empty());
 }

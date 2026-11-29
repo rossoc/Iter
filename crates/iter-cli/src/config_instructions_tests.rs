@@ -463,3 +463,18 @@ fn the_voice_instruction_names_its_commands_and_its_rules() {
     // `session new`, not `session start` (which only times an existing session)
     assert!(!body.contains("iter session start"), "voice.md says `iter session start`");
 }
+
+/// Task 344, round 3 finding 2: a pause longer than the join (about 1.5 s) still splits a
+/// request. The voice instruction says what to do with half a sentence: ask the user to go on
+/// instead of acting on it.
+#[test]
+fn the_voice_instruction_asks_to_go_on_when_the_words_stop_mid_sentence() {
+    let path = shipped_dir().join("voice.md");
+    let raw = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    let lower = iter_core::agent::instruction::split(&raw).1.to_lowercase();
+    assert!(
+        lower.contains("middle of a sentence"),
+        "voice.md does not say what to do when the words stop in the middle of a sentence"
+    );
+    assert!(lower.contains("go on"), "voice.md does not say to ask the user to go on");
+}
