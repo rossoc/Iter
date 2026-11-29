@@ -505,8 +505,11 @@ class ElementStub extends NodeStub {
   requestSubmit(submitter) {
     this.dispatchEvent(new EventStub("submit", { bubbles: true, cancelable: true, submitter }));
   }
+  // A harness may place an element by setting `_rect` ({left, top, width, height}).
   getBoundingClientRect() {
-    return { top: 0, left: 0, right: 0, bottom: 0, width: 0, height: 0 };
+    const r = this._rect;
+    if (!r) return { top: 0, left: 0, right: 0, bottom: 0, width: 0, height: 0, x: 0, y: 0 };
+    return { ...r, right: r.left + r.width, bottom: r.top + r.height, x: r.left, y: r.top };
   }
   scrollIntoView() {}
   cloneNode(deep) {
@@ -993,8 +996,33 @@ async function main() {
   console.log("ok");
 }
 
-main().catch((e) => {
-  console.log("FAILED: " + (e && e.message ? e.message : e));
-  if (e && e.stack && !/^Error: /.test(String(e.message))) console.log(e.stack);
-  process.exit(1);
-});
+// Run by node: the live.js scenarios. Required (tests/voice_js/harness.js): the DOM, events and
+// clock above, for another script's scenarios; `world` is theirs to fill.
+if (require.main === module) {
+  main().catch((e) => {
+    console.log("FAILED: " + (e && e.message ? e.message : e));
+    if (e && e.stack && !/^Error: /.test(String(e.message))) console.log(e.stack);
+    process.exit(1);
+  });
+}
+
+module.exports = {
+  clock,
+  setTimer,
+  clearTimer,
+  advance,
+  flush,
+  selector,
+  EventStub,
+  CustomEventStub,
+  Listening,
+  NodeStub,
+  TextStub,
+  ElementStub,
+  DocumentStub,
+  moveFocus,
+  h,
+  world,
+  check,
+  describe,
+};

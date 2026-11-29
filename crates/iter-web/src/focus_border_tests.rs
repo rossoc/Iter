@@ -3,7 +3,7 @@
 
 use std::path::PathBuf;
 
-fn source(path: &str) -> String {
+pub(super) fn source(path: &str) -> String {
     let file = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("src")
         .join(path);
@@ -12,7 +12,7 @@ fn source(path: &str) -> String {
 
 /// The `selector { declarations }` rules of a stylesheet, those inside `@media` included (with
 /// their own selector); the `@` rules themselves are left out.
-fn rules(css: &str) -> Vec<(String, String)> {
+pub(super) fn rules(css: &str) -> Vec<(String, String)> {
     let mut out = Vec::new();
     for (open, _) in css.match_indices('{') {
         let before = &css[..open];
@@ -36,7 +36,7 @@ fn rules(css: &str) -> Vec<(String, String)> {
 }
 
 /// The value of `property` in a rule's declarations, if it sets it.
-fn value<'a>(declarations: &'a str, property: &str) -> Option<&'a str> {
+pub(super) fn value<'a>(declarations: &'a str, property: &str) -> Option<&'a str> {
     declarations.split(';').find_map(|d| {
         let (name, value) = d.split_once(':')?;
         (name.trim() == property).then(|| value.trim())
@@ -169,7 +169,7 @@ fn no_focus_rule_draws_a_ring_outside_a_control() {
 
 /// The selectors of a selector list, split at its top-level commas (those inside `:is(...)`,
 /// `:has(...)` and the like stay put).
-fn selectors(list: &str) -> Vec<String> {
+pub(super) fn selectors(list: &str) -> Vec<String> {
     let (mut out, mut depth, mut start) = (Vec::new(), 0usize, 0);
     for (i, c) in list.char_indices() {
         match c {
