@@ -109,7 +109,7 @@ const OUTSIDE: [(&str, &str); 5] = [
     ("ui/toast.js", "the toast region is outside <main>"),
     (
         "ui/voice.js",
-        "the voice button, its pie and its panel are outside <main> (task 347, R11)",
+        "the voice button, its pie and its chat are outside <main> (tasks 347 and 351, R11)",
     ),
 ];
 
@@ -163,10 +163,10 @@ fn every_page_script_that_binds_elements_rearms_on_live() {
 }
 
 /// R2d: the scripts left out of the rule above bind only to elements a swap never replaces: the
-/// palette, its button, the toast region and (task 347) the voice button and panel are outside
+/// palette, its button, the toast region and the voice button and its chat (tasks 347, 351) are outside
 /// `<main>` on every page, and `live.js` holds the swap while a pop-up is open. It fails when one
-/// of them moves into a live region, or a new script is left out without a reason. Fails today
-/// on `ui/voice.js` and the voice markup, which do not exist yet.
+/// of them moves into a live region, or a new script is left out without a reason. Fails today:
+/// the chat (`#voice-chat`, task 351) replaces 347's panel and is not there yet.
 #[test]
 fn the_scripts_left_out_bind_only_outside_the_live_regions() {
     if isolated_in(
@@ -203,7 +203,7 @@ fn the_scripts_left_out_bind_only_outside_the_live_regions() {
             "data-palette-open",
             r#"id="toasts""#,
             r#"id="voice""#,
-            r#"id="voice-panel""#,
+            r#"id="voice-chat""#,
         ] {
             let at = page
                 .body

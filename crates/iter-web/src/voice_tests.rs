@@ -1,3 +1,7 @@
+//! Task 351 changes the button's markup (chat/talk/open, a badge, the chat layer), makes `/voice`
+//! a full chat page (R7) without the bottom chat (R12), and adds `activity` and `waiting` to
+//! `/voice/now` (R8).
+//!
 //! Task 347, the voice panel's server side (R1, R3, R5, R9, R10): the button every page carries
 //! outside `<main>`, the no-JS `/voice` page, the history newest first a page at a time, a typed
 //! turn (to the inbox while `iter listen` runs, else asked in the background), starting and
@@ -125,9 +129,12 @@ fn executable(path: &Path, text: &str) {
 // ---- R1: the button --------------------------------------------------------------------------
 
 /// R1: every framed page has the voice button (`id="voice"`) outside `<main>` (so a live swap
-/// never replaces it), with the three features of the pie (History, Send, Talk); without a script
-/// the button is a link to `/voice`. The page loads `/voice.js`, which is served, and the
-/// stylesheet has the button's rules. Fails today: no button, no script.
+/// never replaces it); without a script the button is a link to `/voice`. The page loads
+/// `/voice.js`, which is served, and the stylesheet has the button's rules. Task 351 (R1, R4, R10,
+/// R11): the pie's dots are chat, talk and open; the button holds a `.voice-badge`; the chat
+/// (`#voice-chat`, not a `<dialog>`, closed at load) has its list, composer (posting to
+/// `/voice/send`, its field with no `name`), talk status, close and collapse controls; 347's
+/// History/Send dots, panel and tabs are gone. Fails today: the markup is 347's.
 #[test]
 fn every_page_has_the_voice_button_outside_main() {
     if isolated_in(
@@ -153,23 +160,47 @@ fn every_page_has_the_voice_button_outside_main() {
         );
         for marker in [
             r#"href="/voice""#,
-            r#"data-voice-feature="history""#,
-            r#"data-voice-feature="send""#,
+            r#"data-voice-feature="chat""#,
             r#"data-voice-feature="talk""#,
-            r#"id="voice-panel""#,
+            r#"data-voice-feature="open""#,
+            r#"id="voice-chat""#,
+            "voice-badge",
+            "data-voice-list",
+            "data-voice-compose",
+            "data-voice-status",
+            "data-voice-close",
+            "data-voice-collapse",
         ] {
             assert!(frame.contains(marker), "{path}: {marker} outside <main>");
+        }
+        for gone in [
+            r#"data-voice-feature="history""#,
+            r#"data-voice-feature="send""#,
+            r#"id="voice-panel""#,
+            "data-voice-show",
+        ] {
+            assert!(!frame.contains(gone), "{path}: 347's {gone} is still there");
         }
         assert!(
             page.body.contains(r#"<script src="/voice.js""#),
             "{path}: loads voice.js"
         );
-        let panel = tag_with(&page.body, r#"id="voice-panel""#);
+        let chat = tag_with(&page.body, r#"id="voice-chat""#);
         assert!(
-            !panel.starts_with("<dialog"),
-            "the panel is not a <dialog> (not modal): {panel}"
+            !chat.starts_with("<dialog"),
+            "the chat is not a <dialog> (not modal): {chat}"
         );
-        assert!(panel.contains("hidden"), "the panel starts closed: {panel}");
+        assert!(chat.contains("hidden"), "the chat starts closed: {chat}");
+        let composer = tag_with(&page.body, "data-voice-compose");
+        assert!(
+            composer.contains(r#"action="/voice/send""#),
+            "the composer posts to /voice/send: {composer}"
+        );
+        let field = tag_with(&page.body, r#"id="voice-text""#);
+        assert!(
+            !field.contains("name="),
+            "the chat's field has no name (voice.js posts it; a page's own `text` stays the only one): {field}"
+        );
     }
     let script = get("/voice.js");
     assert_eq!(script.status, StatusCode::OK);
@@ -309,18 +340,23 @@ fn an_empty_history_is_no_error() {
     assert_eq!(before, None);
 }
 
-/// R5: `/voice` works without JavaScript: the history newest first with both sides, a link to the
-/// older page when there is one, and the Send form (`POST /voice/send`, field `text`). Fails
-/// today: no page.
-#[test]
-fn the_voice_page_shows_the_history_and_a_send_form() {
-    if isolated_in(
-        module_path!(),
-        "the_voice_page_shows_the_history_and_a_send_form",
-        None,
-    ) {
-        return;
-    }
+/// The classes of the element that holds `text` (the nearest opening tag before it).
+fn classes_around(html: &str, text: &str) -> String {
+    let at = html
+        .find(text)
+        .unwrap_or_else(|| panic!("{text} in the page"));
+    let open = html[..at].rfind('<').expect("inside an element");
+    let tag = &html[open..at];
+    tag.split("class=\"")
+        .nth(1)
+        .and_then(|c| c.split('"').next())
+        .unwrap_or("")
+        .to_string()
+}
+
+/// Writes forty conversations on 2026-11-02, `words NN` and `reply NN` each, NN = 00..39 in
+/// time order.
+fn forty_conversations() {
     let dir = transcripts();
     let day = chrono::NaiveDate::from_ymd_opt(2026, 11, 2).unwrap();
     for n in 0..40u32 {
@@ -337,23 +373,105 @@ fn the_voice_page_shows_the_history_and_a_send_form() {
             ],
         );
     }
+}
+
+/// R7 (351; replaces 347's history-first `/voice` page test): `/voice` is a full chat page
+/// without script: the agent's lines are `.voice-bubble.iter` and the user's `.voice-bubble.user`;
+/// the newest conversation is at the bottom and each one reads oldest to newest; one page, not all
+/// forty, with a link to the older page; the composer (a `POST /voice/send` form with its `text`
+/// field) comes after the conversations. Fails today: the page is newest first, with the form on
+/// top and no bubbles.
+#[test]
+fn the_voice_page_is_a_full_chat_newest_at_the_bottom() {
+    if isolated_in(
+        module_path!(),
+        "the_voice_page_is_a_full_chat_newest_at_the_bottom",
+        None,
+    ) {
+        return;
+    }
+    forty_conversations();
     let page = get("/voice");
     assert_eq!(page.status, StatusCode::OK, "{}", page.body);
     let open = page.body.find("<main").expect("main");
     let main = &page.body[open..page.body.find("</main>").expect("main")];
     let newest = main.find("words 39").expect("the newest conversation");
     let reply = main.find("reply 39").expect("its reply");
-    let older = main.find("words 38").expect("the one before");
-    assert!(newest < older, "newest first");
-    assert!(newest < reply && reply < older, "both sides, in order");
+    let before = main.find("words 38").expect("the one before");
+    assert!(before < newest, "the newest conversation is at the bottom");
+    assert!(newest < reply, "a conversation reads oldest to newest");
     assert!(!main.contains("words 00"), "one page, not all forty");
+    for (text, who) in [("reply 39", "iter"), ("words 39", "user")] {
+        let classes = classes_around(main, text);
+        let classes: Vec<&str> = classes.split_whitespace().collect();
+        assert!(
+            classes.contains(&"voice-bubble") && classes.contains(&who),
+            "{text} is not in a .voice-bubble.{who}: {classes:?}"
+        );
+    }
     assert!(
         main.contains(r#"href="/voice?before="#),
         "a link to the older page"
     );
-    let form = tag_with(main, r#"action="/voice/send""#);
-    assert!(form.contains(r#"method="post""#), "{form}");
-    assert!(main.contains(r#"name="text""#), "the text field");
+    let form = main.find(r#"action="/voice/send""#).expect("the composer");
+    assert!(form > reply, "the composer comes after the conversations");
+    let tag = tag_with(main, r#"action="/voice/send""#);
+    assert!(tag.contains(r#"method="post""#), "{tag}");
+    assert!(
+        main[form..].contains(r#"name="text""#),
+        "the no-script composer has its text field"
+    );
+}
+
+/// R7: the older page of `/voice` links back to the newer one ("Newer"), and still shows the
+/// composer. Fails today: the link says "Newest".
+#[test]
+fn the_older_voice_page_links_to_the_newer_one() {
+    if isolated_in(
+        module_path!(),
+        "the_older_voice_page_links_to_the_newer_one",
+        None,
+    ) {
+        return;
+    }
+    forty_conversations();
+    let first = get("/voice");
+    let at = first
+        .body
+        .find(r#"href="/voice?before="#)
+        .expect("a link to the older page");
+    let href = &first.body[at + 6..];
+    let href = href[..href.find('"').expect("a closed href")].replace("&amp;", "&");
+    let older = get(&href);
+    assert_eq!(older.status, StatusCode::OK, "{href}: {}", older.body);
+    let open = older.body.find("<main").expect("main");
+    let main = &older.body[open..older.body.find("</main>").expect("main")];
+    assert!(!main.contains("words 39"), "{href} is the older page");
+    assert!(main.contains("Newer"), "{href}: no link to the newer page");
+    assert!(
+        main.contains(r#"action="/voice/send""#),
+        "{href}: no composer"
+    );
+}
+
+/// R12: the `/voice` page is the chat, so it does not carry the bottom chat layer
+/// (`#voice-chat`), while every other page does. Fails today: no page has `#voice-chat`.
+#[test]
+fn the_voice_page_has_no_bottom_chat() {
+    if isolated_in(module_path!(), "the_voice_page_has_no_bottom_chat", None) {
+        return;
+    }
+    let voice = get("/voice");
+    assert_eq!(voice.status, StatusCode::OK, "{}", voice.body);
+    assert!(
+        !voice.body.contains(r#"id="voice-chat""#),
+        "/voice carries the bottom chat too"
+    );
+    let other = get("/settings");
+    assert!(
+        other.body.contains(r#"id="voice-chat""#),
+        "/settings has no bottom chat"
+    );
 }
 
 // ---- R9: send --------------------------------------------------------------------------------
@@ -932,4 +1050,124 @@ fn now_reports_a_loop_that_died_and_clears_its_pid_file() {
         "the loop is said to have exited: {now}"
     );
     assert!(!dir.join("listen.pid").exists(), "the stale pid file stays");
+}
+
+// ---- task 351, R8: activity and waiting --------------------------------------------------------
+
+/// R8: at rest (no loop, no typed turn) `/voice/now` says `activity: "idle"` and
+/// `waiting: 0`. Fails today: neither field is there.
+#[test]
+fn now_says_idle_and_nobody_waiting_at_rest() {
+    if isolated_in(
+        module_path!(),
+        "now_says_idle_and_nobody_waiting_at_rest",
+        None,
+    ) {
+        return;
+    }
+    let now = json(&get("/voice/now"));
+    assert_eq!(now["activity"], "idle", "{now}");
+    assert_eq!(now["waiting"], 0, "{now}");
+}
+
+/// R8: while the loop runs (its pid file names a live process: this one) the activity is what its
+/// `<transcripts>/listen.state` says (`listening`, `thinking`, `talking`), and `listening` with no
+/// state file; a state file left by a loop that is gone is not believed (`idle`). Fails today: no
+/// `activity`.
+#[cfg(unix)]
+#[test]
+fn now_reads_the_activity_from_the_loops_state_file() {
+    if isolated_in(
+        module_path!(),
+        "now_reads_the_activity_from_the_loops_state_file",
+        None,
+    ) {
+        return;
+    }
+    let dir = transcripts();
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("listen.pid"), std::process::id().to_string()).unwrap();
+    let now = json(&get("/voice/now"));
+    assert_eq!(now["activity"], "listening", "no state file yet: {now}");
+    for state in ["listening", "thinking", "talking"] {
+        std::fs::write(dir.join("listen.state"), format!("{state}\n")).unwrap();
+        let now = json(&get("/voice/now"));
+        assert_eq!(now["activity"], state, "listen.state says {state}: {now}");
+    }
+    let mut gone = std::process::Command::new("true").spawn().unwrap();
+    let dead = gone.id();
+    gone.wait().unwrap();
+    std::fs::write(dir.join("listen.pid"), dead.to_string()).unwrap();
+    std::fs::write(dir.join("listen.state"), "talking\n").unwrap();
+    let now = json(&get("/voice/now"));
+    assert_eq!(now["activity"], "idle", "the loop is gone: {now}");
+}
+
+/// R8: a typed turn in flight (the loop off) is `activity: "thinking"` until the reply is
+/// written, then `idle`. Fails today: no `activity`.
+#[cfg(unix)]
+#[test]
+fn now_says_thinking_while_a_typed_turn_is_in_flight() {
+    if isolated_in(
+        module_path!(),
+        "now_says_thinking_while_a_typed_turn_is_in_flight",
+        None,
+    ) {
+        return;
+    }
+    fake_claude("2");
+    let answer = fetch_post("/voice/send", "text=Anything+new%3F");
+    assert!(
+        answer.status.is_success(),
+        "{} {}",
+        answer.status,
+        answer.body
+    );
+    let now = json(&get("/voice/now"));
+    assert_eq!(now["activity"], "thinking", "{now}");
+    wait_for("the reply", Duration::from_secs(15), || {
+        json(&get("/voice/now"))["thinking"] == false
+    });
+    let now = json(&get("/voice/now"));
+    assert_eq!(now["activity"], "idle", "answered: {now}");
+}
+
+/// R8: `waiting` counts the Awaiting tasks only: tasks whose folders hold the `awaiting` marker
+/// but that have no tmux session (no session row, so tmux is never asked) are not waiting, and the
+/// count is 0, a number. The count of real Awaiting tasks is checked in iter-core with a fake
+/// tmux (`agent::state::awaiting_count`). Fails today: no `waiting`.
+#[test]
+fn now_counts_no_agent_waiting_without_a_tmux_session() {
+    use iter_core::db::Table;
+    if isolated_in(
+        module_path!(),
+        "now_counts_no_agent_waiting_without_a_tmux_session",
+        None,
+    ) {
+        return;
+    }
+    let db = iter_core::db::Db::open(
+        iter_core::config::config()
+            .db_path()
+            .expect("a scratch database path"),
+    )
+    .expect("opens");
+    let project_id = iter_core::fixtures::add_project(&db, "app");
+    let project = db
+        .get::<iter_core::models::Project>(project_id)
+        .expect("reads")
+        .expect("the project");
+    for name in ["One", "Two"] {
+        let id = iter_core::fixtures::add_task(&db, project_id, name);
+        let task = db
+            .get::<iter_core::models::Task>(id)
+            .expect("reads")
+            .expect("the task");
+        let dir = iter_core::agent::taskdir::of(&db, &project, &task).expect("the folder");
+        dir.ensure().expect("made");
+        std::fs::write(dir.root().join("awaiting"), "").expect("the marker");
+    }
+    drop(db);
+    let now = json(&get("/voice/now"));
+    assert_eq!(now["waiting"], 0, "{now}");
 }
