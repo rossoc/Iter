@@ -1,6 +1,8 @@
-//! The [`TaskState`] of many tasks at once: the `session_configs` rows read in one query and
-//! tmux asked once (`list_sessions`) for Live, each task's runs for Running, and the `awaiting`
-//! marker the claude hooks leave in its folder for Awaiting.
+//! The [`TaskState`] of many tasks at once: the open time sessions (`sessions` rows with no
+//! end, read in one query) for Live, each task's runs for Running, and for Awaiting the
+//! `awaiting` marker the claude hooks leave in its folder while its tmux session exists (the
+//! `session_configs` rows read in one query and tmux asked once, `list_sessions`), attached or
+//! not.
 
 use crate::agent::taskdir::{self, TaskDir};
 use crate::db::{Db, Table};
@@ -24,6 +26,11 @@ pub fn task_states(
         .into_iter()
         .filter_map(|c| Some((c.task_id, c.tmux_session_name?)))
         .collect();
+    let recording: HashSet<i64> = db
+        .open_sessions_for_tasks(&ids)?
+        .into_iter()
+        .map(|s| s.task_id)
+        .collect();
     let open: HashSet<String> = if session_of.is_empty() {
         HashSet::new()
     } else {
@@ -37,7 +44,8 @@ pub fn task_states(
             states.insert(task.id(), TaskState::Done);
             continue;
         }
-        let live = session_of.get(&task.id()).is_some_and(|s| open.contains(s));
+        let live = recording.contains(&task.id());
+        let in_tmux = session_of.get(&task.id()).is_some_and(|s| open.contains(s));
         let project = match projects.get(&task.project_id) {
             Some(p) => p.clone(),
             None => {
@@ -53,7 +61,7 @@ pub fn task_states(
         let running = dir
             .as_ref()
             .is_some_and(|d| d.runs().iter().any(|r| r.is_running()));
-        let awaiting = live && dir.as_ref().is_some_and(TaskDir::is_awaiting);
+        let awaiting = in_tmux && dir.as_ref().is_some_and(TaskDir::is_awaiting);
         states.insert(
             task.id(),
             TaskState::derive(task.status, live, running, awaiting),

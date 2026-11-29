@@ -10,6 +10,7 @@
 //! Fails today: the pages show the stored status only, and the cards their priority chips.
 
 use super::toast_tests::{get, isolated_in};
+use crate::ui::status::status_class;
 use iter_core::{
     agent::run::{Harness, RunRecord, Status},
     agent::taskdir,
@@ -75,7 +76,7 @@ fn ok(path: &str) -> String {
 
 /// The status chip of `state`, as `ui/status.rs` draws it.
 fn chip(state: TaskState) -> String {
-    format!("class=\"status {}\"", state.as_str())
+    format!("class=\"{}\"", status_class(state))
 }
 
 /// R7: the Details of a task with a working run say Running, with its label, not the stored
@@ -238,14 +239,16 @@ fn source(path: &str) -> String {
 }
 
 /// R7: each new state has its own class with a rule in `status.css` (Live, Running, Awaiting
-/// look different from each other), and `ui/status.rs` gives each a class of its own.
+/// look different from each other), and `ui/status.rs` gives each a class of its own (Live's
+/// is `recording`, as `live` is the dot's).
 #[test]
 fn every_new_state_has_its_class_and_rule() {
     let css = source("ui/status.css");
     let rs = source("ui/status.rs");
     let mut rules = Vec::new();
     for state in [TaskState::Live, TaskState::Running, TaskState::Awaiting] {
-        let selector = format!(".status.{}", state.as_str());
+        let class = status_class(state);
+        let selector = format!(".{}", class.replace(' ', "."));
         let at = css
             .find(&format!("{selector}{{"))
             .or_else(|| css.find(&format!("{selector} {{")))
@@ -255,7 +258,7 @@ fn every_new_state_has_its_class_and_rule() {
         assert!(!body.trim().is_empty(), "{selector} sets nothing");
         rules.push(body.trim().to_string());
         assert!(
-            rs.contains(&format!("\"status {}\"", state.as_str())),
+            rs.contains(&format!("\"{class}\"")),
             "ui/status.rs gives {state:?} no class of its own"
         );
     }
@@ -268,4 +271,120 @@ fn every_new_state_has_its_class_and_rule() {
         "two states look the same: {rules:?}"
     );
     assert!(rs.contains("TaskState"), "status_icon takes a TaskState");
+}
+
+/// Every CSS file of the crate, with its path.
+fn sheets() -> Vec<(PathBuf, String)> {
+    fn walk(dir: &std::path::Path, out: &mut Vec<(PathBuf, String)>) {
+        for entry in std::fs::read_dir(dir).expect("reads the folder").flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                walk(&path, out);
+            } else if path.extension().is_some_and(|e| e == "css") {
+                let css = std::fs::read_to_string(&path).expect("reads the sheet");
+                out.push((path, css));
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(
+        &PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src"),
+        &mut out,
+    );
+    out
+}
+
+/// The overflow's cause: the pill's class words (`"status <word>"` in `ui/status.rs`) must not
+/// be classes the one bundled stylesheet styles on their own. `.live` is the 7px breathing dot
+/// of `sessions_table.css`: a pill of class `status live` became 7px wide and its words spilled
+/// out of the box, on the board's cards, the task panel and the task tables alike.
+#[test]
+fn no_pill_class_is_styled_outside_the_pill() {
+    let rs = source("ui/status.rs");
+    let words: Vec<&str> = rs
+        .split("\"status ")
+        .skip(1)
+        .filter_map(|rest| rest.split('"').next())
+        .flat_map(str::split_whitespace)
+        .collect();
+    assert!(words.len() >= 6, "the pill classes: {words:?}");
+    let ident = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
+    for (path, css) in sheets() {
+        for word in &words {
+            let needle = format!(".{word}");
+            for (at, _) in css.match_indices(&needle) {
+                // a selector of its own (`.live{`, `,.live`), not a descendant (`.points .done`)
+                let before = css[..at].trim_end().chars().next_back();
+                let after = css[at + needle.len()..].chars().next();
+                let alone = before.is_none_or(|c| "{},".contains(c));
+                assert!(
+                    !alone || after.is_some_and(ident),
+                    "{} styles .{word} on its own, and the pill of class `status {word}` takes it",
+                    path.display()
+                );
+            }
+        }
+    }
+}
+
+/// The Live pill: a task whose time is being recorded (an open `sessions` row; no tmux here at
+/// all) shows the breathing dot of `sessions_table.css` and the word "live", never "session
+/// open".
+#[test]
+fn a_task_whose_time_is_recorded_shows_the_live_dot() {
+    if isolated_in(
+        module_path!(),
+        "a_task_whose_time_is_recorded_shows_the_live_dot",
+        None,
+    ) {
+        return;
+    }
+    let db = db();
+    let project = fixtures::add_project(&db, "app");
+    let task = add_task(&db, project, "Fix it", TaskStatus::Wip);
+    let start = chrono::NaiveDate::from_ymd_opt(2026, 11, 29)
+        .and_then(|d| d.and_hms_opt(9, 0, 0))
+        .expect("a time");
+    fixtures::add_session(&db, task, start, None);
+    let page = ok(&format!("/task/{task}"));
+    let at = page
+        .find(&chip(TaskState::Live))
+        .unwrap_or_else(|| panic!("the Live pill: {page}"));
+    let pill = &page[at..];
+    let pill = &pill[..pill.find("</span></span>").expect("the pill ends") + 14];
+    assert!(
+        pill.contains("<span class=\"live\" aria-hidden=\"true\"></span>"),
+        "the breathing dot: {pill}"
+    );
+    assert!(
+        pill.contains("<span class=\"status-word\">live</span>"),
+        "the word: {pill}"
+    );
+    assert!(!page.contains("session open"), "{page}");
+}
+
+/// A pill fits its box wherever it is: it never grows past its container (the card's meta row,
+/// the panel's `<dd>`, a table cell) and its word ends in an ellipsis when there is no room.
+#[test]
+fn a_pill_never_overflows_its_box() {
+    let css = source("ui/status.css");
+    let rule = |selector: &str| {
+        let at = css
+            .find(&format!("{selector}{{"))
+            .unwrap_or_else(|| panic!("no rule for {selector}:\n{css}"));
+        let body = &css[at..];
+        body[body.find('{').expect("{") + 1..body.find('}').expect("}")].to_string()
+    };
+    let pill = rule(".status");
+    for decl in ["max-width:100%", "min-width:0", "box-sizing:border-box"] {
+        assert!(pill.contains(decl), ".status lacks {decl}: {pill}");
+    }
+    let word = rule(".status-word");
+    for decl in ["overflow:hidden", "text-overflow:ellipsis", "min-width:0"] {
+        assert!(word.contains(decl), ".status-word lacks {decl}: {word}");
+    }
+    assert!(
+        source("ui/status.rs").contains("class=\"status-word\""),
+        "the word sits in .status-word"
+    );
 }

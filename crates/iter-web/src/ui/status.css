@@ -1,8 +1,11 @@
+/* it never grows past its box (a card's meta row, the panel's <dd>, a table cell): the word ends in an ellipsis */
 .status{display:inline-flex;align-items:center;gap:6px;padding:2px 10px 2px 7px;border:1px solid var(--line-2);border-radius:var(--r-pill);
-  font-size:.8125rem;color:var(--muted);white-space:nowrap}
+  font-size:.8125rem;color:var(--muted);white-space:nowrap;box-sizing:border-box;max-width:100%;min-width:0}
+.status > .i,.status > .live{flex:none}
+.status-word{overflow:hidden;text-overflow:ellipsis;min-width:0}
 .status.wip{color:var(--accent);border-color:color-mix(in srgb,var(--accent) 45%,transparent);background:var(--accent-tint)}
 .status.done{color:var(--ok);border-color:color-mix(in srgb,var(--ok) 45%,transparent)}
-/* what a task is doing now (task 340): its session is open, an agent works on it, claude waits for the user */
-.status.live{color:var(--fg);border-color:var(--accent)}
+/* what a task is doing now (task 340): its time is being recorded (the breathing .live dot), an agent works on it, claude waits for the user */
+.status.recording{color:var(--fg);border-color:var(--accent)}
 .status.running{color:var(--on-accent);border-color:var(--accent);background:var(--accent)}
 .status.awaiting{color:var(--danger);border-color:color-mix(in srgb,var(--danger) 55%,transparent);font-weight:550}

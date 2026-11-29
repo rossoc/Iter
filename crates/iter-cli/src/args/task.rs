@@ -71,9 +71,9 @@ pub enum TaskCommand {
         #[clap(long, add = ArgValueCompleter::new(project_completer))]
         project: Option<String>,
 
-        /// What the task is doing now: queue, wip, live (its session is
-        /// open), running (an agent works on it), awaiting (claude waits for
-        /// the user) or done
+        /// What the task is doing now: queue, wip, live (its time is being
+        /// recorded), running (an agent works on it), awaiting (claude waits
+        /// for the user) or done
         #[clap(long)]
         status: Option<String>,
 

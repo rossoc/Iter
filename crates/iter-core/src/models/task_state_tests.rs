@@ -1,6 +1,6 @@
 //! R1 of task 340: [`TaskState`], what a task is doing now, on top of the stored [`TaskStatus`]:
-//! `Queue`, `Wip`, `Live` (its tmux session is open), `Running` (an agent run works on it),
-//! `Awaiting` (the claude in its session waits for the user) and `Done`.
+//! `Queue`, `Wip`, `Live` (its time is being recorded), `Running` (an agent run works on it),
+//! `Awaiting` (the claude in its tmux session waits for the user) and `Done`.
 //!
 //! The API these tests assume: `models::TaskState` with `ALL`, `as_str`, `label` and `parse`,
 //! and the pure precedence function `TaskState::derive(stored, live, running, awaiting)`.
@@ -8,12 +8,12 @@
 
 use crate::models::{TaskState, TaskStatus};
 
-/// The precedence, written out on its own: a stored `Done` wins, then `Awaiting` (only while
-/// the session is live), then `Running`, then `Live`, then the stored `Wip`/`Queue`.
+/// The precedence, written out on its own: a stored `Done` wins, then `Awaiting`, then
+/// `Running`, then `Live`, then the stored `Wip`/`Queue`.
 fn expected(stored: TaskStatus, live: bool, running: bool, awaiting: bool) -> TaskState {
     if stored == TaskStatus::Done {
         TaskState::Done
-    } else if awaiting && live {
+    } else if awaiting {
         TaskState::Awaiting
     } else if running {
         TaskState::Running
@@ -55,25 +55,32 @@ fn the_cases_that_decide_it() {
     assert_eq!(TaskState::derive(d, false, false, false), Done);
     // done stays done, whatever is still open
     assert_eq!(TaskState::derive(d, true, true, true), Done);
-    // claude waits in a live session: that is what the user must know, even with a run working
+    // claude waits: that is what the user must know, even with a run working
     assert_eq!(TaskState::derive(w, true, false, true), Awaiting);
     assert_eq!(TaskState::derive(w, true, true, true), Awaiting);
-    // an agent works on it: running, open session or not
+    // an agent works on it: running, time recorded or not
     assert_eq!(TaskState::derive(q, false, true, false), Running);
     assert_eq!(TaskState::derive(w, true, true, false), Running);
-    // a session is open and nothing else
+    // its time is being recorded and nothing else
     assert_eq!(TaskState::derive(w, true, false, false), Live);
     assert_eq!(TaskState::derive(q, true, false, false), Live);
 }
 
-/// The hard edge: a marker left behind with no session (claude killed, the session closed
-/// before its hook ran) is not Awaiting; the task is Running, Live or its stored status.
+/// The main case of Awaiting: claude waits while the user is detached, so no time is being
+/// recorded (not live); it is Awaiting all the same. (A stale marker, with no tmux session, is
+/// the caller's to drop: `agent::state` passes `awaiting` only while the session exists.)
 #[test]
-fn a_stale_marker_without_a_live_session_is_ignored() {
+fn awaiting_needs_no_time_being_recorded() {
     let (q, w) = (TaskStatus::Queue, TaskStatus::Wip);
-    assert_eq!(TaskState::derive(w, false, false, true), TaskState::Wip);
-    assert_eq!(TaskState::derive(q, false, false, true), TaskState::Queue);
-    assert_eq!(TaskState::derive(w, false, true, true), TaskState::Running);
+    assert_eq!(
+        TaskState::derive(w, false, false, true),
+        TaskState::Awaiting
+    );
+    assert_eq!(
+        TaskState::derive(q, false, false, true),
+        TaskState::Awaiting
+    );
+    assert_eq!(TaskState::derive(w, false, true, true), TaskState::Awaiting);
 }
 
 /// The words: `as_str` is what `--status` takes and the graph's `iter:status` says, and

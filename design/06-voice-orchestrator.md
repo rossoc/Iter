@@ -364,7 +364,8 @@ claude in a session reports through Claude Code hooks: `Stop` and
 `Notification` run `iter internal agent <task> awaiting`, `UserPromptSubmit`
 and `PreToolUse` run `… working` (`crates/iter-cli/src/claude_hooks.rs`); the
 hook leaves an `awaiting` marker in the task folder, and `iter task list
---status awaiting` reports the tasks whose session is live and marked.
+--status awaiting` reports the tasks whose tmux session exists and is marked
+(attached or not).
 
 - **Now: poll.** The orchestrator runs `iter task list --format json --status
   awaiting` every 10 s (measured: 0.032 s per call) and diffs it with the

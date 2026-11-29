@@ -123,4 +123,4 @@ iter:confidence a owl:DatatypeProperty ;
 iter:updated    a owl:DatatypeProperty ; rdfs:range xsd:string ;
     rdfs:comment "When the page was last (re)written, as ISO 8601. A Note newer than this has not been ingested." .
 iter:status     a owl:DatatypeProperty ; rdfs:domain iter:Task ; rdfs:range xsd:string ;
-    rdfs:comment "What a task is doing now: queue, wip, live (its session is open), running (an agent works on it), awaiting (claude waits for the user) or done. Computed when the graph is built, never written in a page." .
+    rdfs:comment "What a task is doing now: queue, wip, live (its time is being recorded), running (an agent works on it), awaiting (claude waits for the user) or done. Computed when the graph is built, never written in a page." .

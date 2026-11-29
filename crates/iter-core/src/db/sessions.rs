@@ -24,6 +24,15 @@ impl Db {
         )
     }
 
+    /// The open sessions (`end IS NULL`: time being recorded) of the tasks `task_ids`, in one
+    /// query.
+    pub fn open_sessions_for_tasks(&self, task_ids: &[i64]) -> Result<Vec<Session>> {
+        self.find_all(
+            "WHERE end IS NULL AND task_id IN (SELECT value FROM json_each(?1))",
+            params![json_ids(task_ids)],
+        )
+    }
+
     pub fn find_session_config_by_tmux_name(
         &self,
         tmux_name: &str,

@@ -63,7 +63,7 @@ Relations you may write in the front matter (a value or a list):
 
 6. **Tasks and their state.** Every task of the projects in scope is a node
    `iter:Task`, `iter:in` its project, with `iter:status` one of `queue`, `wip`,
-   `live` (its session is open), `running` (an agent works on it), `awaiting`
+   `live` (its time is being recorded), `running` (an agent works on it), `awaiting`
    (claude waits for the user) or `done`. A task is `<urn:iter:PROJECT.task-ID>`,
    for example `<urn:iter:acme.app.task-42>`. The project's tasks that are not
    done, and what each is doing:

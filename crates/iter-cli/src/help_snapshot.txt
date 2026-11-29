@@ -582,7 +582,7 @@ Options:
 
 
       --status <STATUS>
-          What the task is doing now: queue, wip, live (its session is open), running (an agent works on it), awaiting (claude waits for the user) or done
+          What the task is doing now: queue, wip, live (its time is being recorded), running (an agent works on it), awaiting (claude waits for the user) or done
 
   -f, --format <FORMAT>
           Output format: each task with its state

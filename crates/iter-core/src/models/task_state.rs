@@ -1,6 +1,6 @@
 //! [`TaskState`]: what a task is doing now, derived on top of the stored [`TaskStatus`] from
-//! facts that are not stored (an open tmux session, a working agent run, the claude in the
-//! session waiting for the user). Only [`TaskStatus`] reaches the database.
+//! facts that are not stored (its time being recorded, a working agent run, the claude in its
+//! tmux session waiting for the user). Only [`TaskStatus`] reaches the database.
 
 use super::TaskStatus;
 use serde::{Serialize, Serializer};
@@ -9,11 +9,12 @@ use serde::{Serialize, Serializer};
 pub enum TaskState {
     Queue,
     Wip,
-    /// Its tmux session is open.
+    /// Its time is being recorded: an open time session (someone is attached to its tmux
+    /// session).
     Live,
     /// An agent run works on it.
     Running,
-    /// The claude in its live session waits for the user.
+    /// The claude in its tmux session waits for the user, attached or not.
     Awaiting,
     Done,
 }
@@ -46,9 +47,9 @@ impl TaskState {
             TaskState::Queue => TaskStatus::Queue.label(),
             TaskState::Wip => TaskStatus::Wip.label(),
             TaskState::Done => TaskStatus::Done.label(),
-            TaskState::Live => "session open",
-            TaskState::Running => "agent running",
-            TaskState::Awaiting => "awaiting input",
+            TaskState::Live => "live",
+            TaskState::Running => "running",
+            TaskState::Awaiting => "waiting",
         }
     }
 
@@ -56,12 +57,13 @@ impl TaskState {
         Self::ALL.into_iter().find(|state| state.as_str() == s)
     }
 
-    /// The precedence: a stored `Done` wins, then `Awaiting` (only while the session is live, so
-    /// a stale marker is ignored), then `Running`, then `Live`, then the stored `Wip`/`Queue`.
+    /// The precedence: a stored `Done` wins, then `Awaiting`, then `Running`, then `Live` (its
+    /// time is being recorded), then the stored `Wip`/`Queue`. `awaiting` is the caller's: the
+    /// marker counts only while the task's tmux session exists, so a stale one is ignored.
     pub fn derive(stored: TaskStatus, live: bool, running: bool, awaiting: bool) -> TaskState {
         match stored {
             TaskStatus::Done => TaskState::Done,
-            _ if awaiting && live => TaskState::Awaiting,
+            _ if awaiting => TaskState::Awaiting,
             _ if running => TaskState::Running,
             _ if live => TaskState::Live,
             TaskStatus::Wip => TaskState::Wip,
