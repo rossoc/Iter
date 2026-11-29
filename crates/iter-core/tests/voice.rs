@@ -429,9 +429,7 @@ fn a_running_listen_holds_its_pid_file_and_a_second_is_refused() {
     let pid = std::process::id();
     assert_eq!(read(&dir.join("listen.pid")).trim(), pid.to_string());
     assert_eq!(listen_state::running(&dir), Some(pid));
-    let refused = listen_state::claim(&dir)
-        .err()
-        .expect("a second listen is refused");
+    let refused = listen_state::claim(&dir).expect_err("a second listen is refused");
     assert!(refused.to_string().contains(&pid.to_string()), "{refused}");
     drop(held);
     assert!(
@@ -715,9 +713,7 @@ fn a_missing_voice_instruction_says_where_it_goes() {
     if in_scratch_config("a_missing_voice_instruction_says_where_it_goes", None) {
         return;
     }
-    let error = iter_core::voice::instruction(&scratch_db())
-        .err()
-        .expect("missing");
+    let error = iter_core::voice::instruction(&scratch_db()).expect_err("missing");
     let text = error.to_string();
     assert!(text.contains("voice.md"), "{text}");
     assert!(text.contains("instructions"), "{text}");
