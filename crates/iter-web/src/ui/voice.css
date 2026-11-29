@@ -16,9 +16,11 @@
 /* at rest the button is as tall as Search beside it (32px, search.css), centred in the bar; in
    the open chat and on /voice as tall as the input's one line (40px, R59); 48px at the Q pie's
    centre. Off the bar it stacks over the page and the toasts (40). Under a pop-up it stays with
-   the bar, below it. */
+   the bar, below it. #voice's own box lets the pointer through: at rest it lies over the bar's
+   slot, and the button there must get the click, the tap and the hover (R60); the button, the
+   pie's dots and the chat's parts take it back. */
 .voice{position:fixed;top:10px;right:20px;z-index:10;width:var(--voice-size);height:var(--voice-size);--voice-size:32px;
-  --chat-w:min(46rem,calc(100% - 24px));--chat-pad:20px}
+  --chat-w:min(46rem,calc(100% - 24px));--chat-pad:20px;pointer-events:none}
 .voice[data-open],.voice[data-page="voice"],.voice-open .voice:not([inert],[data-page]){--voice-size:40px}
 .voice[data-place="cursor"],.voice-open .voice[data-place="cursor"]{--voice-size:48px}
 .voice:is([data-open],[data-place="cursor"],[data-page="voice"]),.voice-open .voice:not([inert],[data-page]){z-index:45}
@@ -49,7 +51,7 @@
    saved state for the next page */
 .voice[inert] .voice-chat{display:none}
 
-.voice-button{position:relative;z-index:2;display:flex;align-items:center;justify-content:center;box-sizing:border-box;
+.voice-button{position:relative;z-index:2;pointer-events:auto;display:flex;align-items:center;justify-content:center;box-sizing:border-box;
   width:var(--voice-size);height:var(--voice-size);touch-action:none;user-select:none;-webkit-user-select:none;-webkit-user-drag:none;
   transition:background var(--fast) var(--ease-out),border-color var(--fast) var(--ease-out),color var(--fast) var(--ease-out)}
 /* at rest a control of the bar, like Filter and Search: .button's border and fill, Search's

@@ -403,6 +403,36 @@ fn only_the_chats_content_takes_the_pointer() {
     }
 }
 
+/// R60 (round 7, run 20's defect): at rest the button is in the bar's slot (R58), but `#voice`
+/// stays a fixed box over that slot, after the bar in the DOM, so it was what lay under the
+/// pointer: a click or tap on the resting button hit `#voice`, never the button (no pie, no
+/// hover). So `.voice` lets the pointer through (`pointer-events:none`), and what it holds takes
+/// it back: the button wherever it is (`.voice-button`, unconditionally) and the pie's dots; the
+/// chat's own parts are `only_the_chats_content_takes_the_pointer`'s. Fails before R60: `.voice`
+/// has no `pointer-events`.
+#[test]
+fn the_voice_box_lets_the_pointer_through_to_the_slotted_button() {
+    let voice = rule(".voice");
+    assert_eq!(
+        value(&voice, "pointer-events"),
+        Some("none"),
+        "{SHEET}: the fixed `.voice` box lies over the bar's slot and takes the resting button's clicks: {voice}"
+    );
+    let button = rule(".voice-button");
+    assert!(
+        rules_where(|s| s == ".voice-button")
+            .iter()
+            .any(|(_, d)| value(d, "pointer-events") == Some("auto")),
+        "{SHEET}: `.voice-button` does not take the pointer back (pointer-events:auto): {button}"
+    );
+    let dot = rule(".voice-dot");
+    assert_eq!(
+        value(&dot, "pointer-events"),
+        Some("auto"),
+        "{SHEET}: the pie's dots do not take the pointer back: {dot}"
+    );
+}
+
 /// The names of the `@keyframes` of `css`.
 fn keyframes(css: &str) -> Vec<String> {
     css.match_indices("@keyframes")
