@@ -704,4 +704,378 @@ mod tests {
         assert_eq!(task.status, TaskStatus::Wip);
         let _ = std::fs::remove_dir_all(&worktree);
     }
+
+    // ---- task 344, round 5, decisions 3 and 4: read and answer a waiting session ----
+
+    use iter_core::agent::taskdir::TaskDir;
+
+    struct Arranged {
+        app: App,
+        runner: FakeRunner,
+        session: String,
+        dir: TaskDir,
+        label: String,
+    }
+
+    /// Task `app/Fix it` (wip) in a project keeping its notes in `notes`; with `tmux_name` a
+    /// session config naming the tmux session `app/<id> Fix it`, which the fake tmux lists; the
+    /// marker `marker` written in its folder as is; every pane runs `pane`.
+    fn arrange(
+        app: App,
+        notes: &std::path::Path,
+        marker: Option<&str>,
+        pane: &str,
+        tmux_name: bool,
+    ) -> Arranged {
+        let project_id = app
+            .db
+            .insert(&Project {
+                tmux: true,
+                notes_path: notes.display().to_string(),
+                ..fixtures::project("app")
+            })
+            .unwrap();
+        let task_id = app
+            .db
+            .insert(&Task {
+                status: TaskStatus::Wip,
+                ..fixtures::task(project_id, "Fix it")
+            })
+            .unwrap();
+        let session = format!("app/{task_id} Fix it");
+        app.db
+            .insert(&SessionConfig {
+                id: None,
+                task_id,
+                tmux_session_name: tmux_name.then(|| session.clone()),
+                github_branch: None,
+                worktree_path: None,
+            })
+            .unwrap();
+        let dir = TaskDir::new(notes.join("tasks").join(task_id.to_string()));
+        if let Some(marker) = marker {
+            std::fs::create_dir_all(dir.root()).unwrap();
+            std::fs::write(dir.awaiting_path(), marker).unwrap();
+        }
+        let runner = FakeRunner::default();
+        runner.reply("tmux list-sessions", &format!("{session}\n"));
+        runner.reply("tmux display", &format!("{pane}\n"));
+        let (project, task) = app.db.task_with_project(task_id).unwrap().unwrap();
+        let label = task.label(&project).to_string();
+        Arranged {
+            app,
+            runner,
+            session,
+            dir,
+            label,
+        }
+    }
+
+    /// [`arrange`] over an in-memory database with the default config (`claude` window).
+    fn arrange_here(tag: &str, marker: Option<&str>, pane: &str, tmux_name: bool) -> Arranged {
+        let notes = fixtures::scratch(tag);
+        arrange(App::with_db(fixtures::db()), &notes, marker, pane, tmux_name)
+    }
+
+    const QUESTION: &str = "question\nShall I use Postgres or SQLite?\nSay which.";
+
+    fn typed(calls: &[String]) -> Vec<&String> {
+        calls
+            .iter()
+            .filter(|c| {
+                c.starts_with("tmux send-keys")
+                    || c.starts_with("tmux set-buffer")
+                    || c.starts_with("tmux paste-buffer")
+            })
+            .collect()
+    }
+
+    fn one_line(e: &IterError) -> String {
+        let text = e.to_string();
+        assert!(
+            !text.trim().is_empty() && !text.trim().contains('\n'),
+            "a refusal is one line: {text:?}"
+        );
+        text
+    }
+
+    /// Decision 3: a waiting task's question is printed, the text and nothing else; reading it
+    /// types nothing and leaves the marker.
+    #[test]
+    fn session_last_prints_what_was_asked() {
+        let a = arrange_here("last-question", Some(QUESTION), "claude", true);
+        let tmux = TmuxClient::new(&a.runner, false);
+        let out = session_last(&a.app, &tmux, Some("app/Fix it")).unwrap();
+        assert_eq!(out.trim_end(), "Shall I use Postgres or SQLite?\nSay which.");
+        assert!(typed(&a.runner.calls()).is_empty(), "{:?}", a.runner.calls());
+        assert!(a.dir.is_awaiting(), "reading does not answer");
+    }
+
+    /// Not waiting: no marker, or a marker whose tmux session is gone (the state needs it).
+    #[test]
+    fn session_last_says_when_the_task_is_not_waiting() {
+        let a = arrange_here("last-not", None, "claude", true);
+        let out = session_last(&a.app, &TmuxClient::new(&a.runner, false), Some("app/Fix it"));
+        assert_eq!(out.unwrap().trim_end(), format!("{} is not waiting.", a.label));
+
+        let a = arrange_here("last-gone", Some(QUESTION), "claude", true);
+        a.runner.fail("tmux list-sessions");
+        a.runner.fail("tmux has-session");
+        let out = session_last(&a.app, &TmuxClient::new(&a.runner, false), Some("app/Fix it"));
+        assert_eq!(out.unwrap().trim_end(), format!("{} is not waiting.", a.label));
+    }
+
+    /// An empty marker (today's build, a hook with no payload): one line saying nothing was
+    /// recorded, not the not-waiting line, exit 0.
+    #[test]
+    fn session_last_says_when_nothing_was_recorded() {
+        let a = arrange_here("last-empty", Some(""), "claude", true);
+        let out = session_last(&a.app, &TmuxClient::new(&a.runner, false), Some("app/Fix it"))
+            .unwrap();
+        let out = out.trim();
+        assert_eq!(out.lines().count(), 1, "one line: {out:?}");
+        assert_ne!(out, format!("{} is not waiting.", a.label));
+        assert!(out.to_lowercase().contains("nothing"), "{out:?}");
+    }
+
+    /// A notice: a line saying it is a dialog the user answers in the session, then the text.
+    #[test]
+    fn session_last_says_a_notice_is_a_dialog() {
+        let text = "Claude needs your permission to use Bash";
+        let a = arrange_here("last-notice", Some(&format!("notice\n{text}")), "claude", true);
+        let out = session_last(&a.app, &TmuxClient::new(&a.runner, false), Some("app/Fix it"))
+            .unwrap();
+        let first = out.lines().next().unwrap_or_default();
+        assert!(first.to_lowercase().contains("dialog"), "{out:?}");
+        assert_ne!(first, text);
+        assert!(out.trim_end().ends_with(text), "{out:?}");
+    }
+
+    /// Decision 4: the answer is pasted bracketed into the `claude` window of exactly that
+    /// session and submitted with Enter, in that order; a text starting with `-` and holding
+    /// two lines arrives whole; the marker is removed, so a second `say` is refused and nothing
+    /// is sent twice.
+    #[test]
+    fn session_say_pastes_the_answer_and_presses_enter_once() {
+        let a = arrange_here("say-goes", Some(QUESTION), "claude", true);
+        let tmux = TmuxClient::new(&a.runner, false);
+        let text = "-yes, use SQLite\nand keep the tests";
+        let out = session_say(&a.app, &tmux, Some("app/Fix it"), text).unwrap();
+        assert_eq!(out.trim_end(), format!("sent to {}", a.label));
+
+        let calls = a.runner.calls();
+        let target = iter_core::tmux::window_target(&a.session, "claude");
+        assert!(
+            calls.contains(&format!(
+                "tmux display-message -p -t {target} #{{pane_current_command}}"
+            )),
+            "asked what the claude pane runs: {calls:?}"
+        );
+        let at = |prefix: &str| {
+            calls
+                .iter()
+                .position(|c| c.starts_with(prefix))
+                .unwrap_or_else(|| panic!("{prefix}: {calls:?}"))
+        };
+        let (set, pasted, entered) = (
+            at("tmux set-buffer"),
+            at("tmux paste-buffer"),
+            at("tmux send-keys"),
+        );
+        assert!(set < pasted && pasted < entered, "{calls:?}");
+        assert!(
+            calls[set].ends_with(&format!(" -- {text}")),
+            "the whole text, after --: {}",
+            calls[set]
+        );
+        let buffer = calls[set]
+            .split(" -b ")
+            .nth(1)
+            .and_then(|r| r.split(' ').next())
+            .unwrap_or_else(|| panic!("a named buffer: {}", calls[set]));
+        for piece in [" -p".to_string(), format!("-b {buffer}"), format!("-t {target}")] {
+            assert!(calls[pasted].contains(&piece), "{piece} in {}", calls[pasted]);
+        }
+        assert_eq!(calls[entered], format!("tmux send-keys -t {target} Enter"));
+        assert_eq!(entered, calls.len() - 1, "Enter is the last call: {calls:?}");
+        assert!(!a.dir.awaiting_path().exists(), "the marker is removed");
+
+        let again = session_say(&a.app, &tmux, Some("app/Fix it"), text).unwrap_err();
+        assert!(one_line(&again).contains("not waiting"), "{again}");
+        let sent = a
+            .runner
+            .calls()
+            .iter()
+            .filter(|c| c.starts_with("tmux send-keys"))
+            .count();
+        assert_eq!(sent, 1, "never sent twice: {:?}", a.runner.calls());
+    }
+
+    /// The refusals of decision 4, each one line, and no key typed in any of them: no tmux
+    /// session (none named, or gone); not waiting; a notice (typed letters would pick an option);
+    /// the pane runs a shell (claude exited: the text would run as a command).
+    #[test]
+    fn session_say_refuses_and_types_nothing() {
+        let cases: [(&str, Option<&str>, &str, bool, Option<&str>); 5] = [
+            ("say-no-name", Some(QUESTION), "claude", false, None),
+            ("say-gone", Some(QUESTION), "claude", true, None),
+            ("say-not-waiting", None, "claude", true, Some("not waiting")),
+            (
+                "say-notice",
+                Some("notice\nClaude needs your permission to use Bash"),
+                "claude",
+                true,
+                Some("dialog"),
+            ),
+            ("say-shell", Some(QUESTION), "zsh", true, None),
+        ];
+        for (tag, marker, pane, tmux_name, word) in cases {
+            let a = arrange_here(tag, marker, pane, tmux_name);
+            if tag == "say-gone" {
+                a.runner.fail("tmux has-session");
+                a.runner.fail("tmux list-sessions");
+            }
+            let e = session_say(
+                &a.app,
+                &TmuxClient::new(&a.runner, false),
+                Some("app/Fix it"),
+                "Use SQLite.",
+            )
+            .expect_err(tag);
+            let text = one_line(&e).to_lowercase();
+            if let Some(word) = word {
+                assert!(text.contains(word), "{tag}: {text}");
+            }
+            assert!(
+                typed(&a.runner.calls()).is_empty(),
+                "{tag}: typed {:?}",
+                a.runner.calls()
+            );
+            if marker.is_some() {
+                assert!(a.dir.is_awaiting(), "{tag}: still waiting, nothing was sent");
+            }
+        }
+    }
+
+    /// The refusals come in decision 4's order: with no tmux session the reason is the session,
+    /// not that the task is not waiting (which would follow from it).
+    #[test]
+    fn session_say_names_the_missing_session_first() {
+        let a = arrange_here("say-order", None, "zsh", false);
+        let e = session_say(
+            &a.app,
+            &TmuxClient::new(&a.runner, false),
+            Some("app/Fix it"),
+            "Use SQLite.",
+        )
+        .unwrap_err();
+        let text = one_line(&e).to_lowercase();
+        assert!(text.contains("tmux") || text.contains("session"), "{text}");
+        assert!(!text.contains("not waiting"), "{text}");
+    }
+
+    /// The window is the first of `session.windows` whose command's first word is `claude`
+    /// (`claude --model opus` counts, `claudette` does not).
+    #[test]
+    fn session_say_types_into_the_first_window_running_claude() {
+        let yaml = "session:\n  windows:\n    - name: shell\n    - name: edit\n      command: nvim\n    - name: cl\n      command: claudette\n    - name: agent\n      command: claude --model opus\n    - name: other\n      command: claude\n";
+        if fixtures::in_scratch_config(
+            module_path!(),
+            "session_say_types_into_the_first_window_running_claude",
+            Some(yaml),
+        ) {
+            return;
+        }
+        let home = std::path::PathBuf::from(std::env::var_os("HOME").expect("a scratch home"));
+        let app = App::open().expect("the scratch config and database open");
+        let a = arrange(app, &home.join("notes"), Some(QUESTION), "claude", true);
+        session_say(
+            &a.app,
+            &TmuxClient::new(&a.runner, false),
+            Some("app/Fix it"),
+            "Use SQLite.",
+        )
+        .unwrap();
+        let target = iter_core::tmux::window_target(&a.session, "agent");
+        let calls = a.runner.calls();
+        assert!(
+            calls.contains(&format!("tmux send-keys -t {target} Enter")),
+            "{calls:?}"
+        );
+        assert!(
+            calls
+                .iter()
+                .any(|c| c.starts_with("tmux paste-buffer") && c.ends_with(&format!("-t {target}"))),
+            "{calls:?}"
+        );
+    }
+
+    /// No window runs `claude`: refused, nothing typed, still waiting.
+    #[test]
+    fn session_say_refuses_without_a_claude_window() {
+        let yaml = "session:\n  windows:\n    - name: shell\n    - name: edit\n      command: nvim\n    - name: cl\n      command: claudette\n";
+        if fixtures::in_scratch_config(
+            module_path!(),
+            "session_say_refuses_without_a_claude_window",
+            Some(yaml),
+        ) {
+            return;
+        }
+        let home = std::path::PathBuf::from(std::env::var_os("HOME").expect("a scratch home"));
+        let app = App::open().expect("the scratch config and database open");
+        let a = arrange(app, &home.join("notes"), Some(QUESTION), "claude", true);
+        let e = session_say(
+            &a.app,
+            &TmuxClient::new(&a.runner, false),
+            Some("app/Fix it"),
+            "Use SQLite.",
+        )
+        .unwrap_err();
+        assert!(one_line(&e).contains("claude"), "{e}");
+        assert!(typed(&a.runner.calls()).is_empty(), "{:?}", a.runner.calls());
+        assert!(a.dir.is_awaiting());
+    }
+
+    /// clap: `session say [task] -m <text>` and `session last [task]`.
+    #[test]
+    fn clap_parses_session_say_and_session_last() {
+        use crate::args::{Args, Command};
+        use clap::Parser;
+        let parse = |argv: &[&str]| -> SessionCommand {
+            let args = Args::try_parse_from(argv).unwrap_or_else(|e| panic!("{argv:?}: {e}"));
+            match args.command {
+                Command::Session { action } => action,
+                other => panic!("{argv:?}: {other:?}"),
+            }
+        };
+        let SessionCommand::Say { task, message } =
+            parse(&["iter", "session", "say", "app/Fix it", "-m", "Use SQLite."])
+        else {
+            panic!("say")
+        };
+        assert_eq!((task.name(), message.as_str()), (Some("app/Fix it"), "Use SQLite."));
+        let SessionCommand::Say { task, message } = parse(&[
+            "iter",
+            "session",
+            "say",
+            "--message",
+            "two\nlines",
+        ]) else {
+            panic!("say with no task")
+        };
+        assert_eq!((task.name(), message.as_str()), (None, "two\nlines"));
+        assert!(
+            Args::try_parse_from(["iter", "session", "say", "app/Fix it"]).is_err(),
+            "-m is required"
+        );
+        let SessionCommand::Last { task } = parse(&["iter", "session", "last", "app/Fix it"])
+        else {
+            panic!("last")
+        };
+        assert_eq!(task.name(), Some("app/Fix it"));
+        let SessionCommand::Last { task } = parse(&["iter", "session", "last"]) else {
+            panic!("last with no task")
+        };
+        assert_eq!(task.name(), None);
+    }
 }

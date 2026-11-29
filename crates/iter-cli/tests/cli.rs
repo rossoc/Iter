@@ -673,6 +673,54 @@ fn internal_agent_on_an_unknown_task_exits_zero() {
     );
 }
 
+/// Task 344, round 5, decision 2: the hook command does not change; the binary itself reads the
+/// hook's JSON from standard input (not a terminal here) and the marker holds the question, kind
+/// first. Exit 0 and nothing on stdout. Fails today: standard input is never read, the marker is
+/// empty.
+#[test]
+fn internal_agent_reads_the_hooks_payload_from_standard_input() {
+    let home = Home::new("agent-payload", None);
+    let marker = task_folder(&home, 1).join("awaiting");
+    let out = home.run_with_input(
+        &["internal", "agent", "1", "awaiting"],
+        r#"{"session_id":"abc","hook_event_name":"Stop","stop_hook_active":false,"last_assistant_message":"Shall I use Postgres or SQLite?"}"#,
+    );
+    let stdout = ok(&out, "iter internal agent 1 awaiting < Stop payload");
+    assert!(stdout.trim().is_empty(), "quiet: {stdout}");
+    let raw = std::fs::read_to_string(&marker).expect("the marker");
+    assert!(raw.starts_with("question\n"), "kind first: {raw:?}");
+    assert!(
+        raw.contains("Shall I use Postgres or SQLite?"),
+        "the question: {raw:?}"
+    );
+}
+
+/// A payload that is not JSON still marks the task, exit 0: a hook never breaks claude.
+#[test]
+fn internal_agent_with_garbage_on_standard_input_still_marks_the_task() {
+    let home = Home::new("agent-garbage", None);
+    let marker = task_folder(&home, 1).join("awaiting");
+    let out = home.run_with_input(&["internal", "agent", "1", "awaiting"], "{{{ not json");
+    ok(&out, "iter internal agent 1 awaiting < garbage");
+    assert!(marker.is_file(), "the marker {}", marker.display());
+}
+
+/// Decision 3: `iter session last <task>` exists and, for a task with a marker but no tmux
+/// session (so not waiting: the state needs the session), says `<label> is not waiting.`, exit
+/// 0. Fails today: there is no `session last` (clap exits 2).
+#[test]
+fn session_last_on_a_task_with_no_session_says_it_is_not_waiting() {
+    let home = Home::new("session-last", None);
+    let folder = task_folder(&home, 1);
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("awaiting"), "question\nWhich one?").unwrap();
+    let stdout = ok(
+        &home.run(&["session", "last", "app/Fix it"]),
+        "iter session last app/Fix it",
+    );
+    assert_eq!(stdout.trim(), "app/Fix it #1 is not waiting.");
+}
+
 /// R10: `iter task list` prints each task with its state, the word `--status` takes (no tmux
 /// here, so nothing is live): done tasks too. Fails today: it prints the labels only.
 #[test]

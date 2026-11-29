@@ -507,6 +507,20 @@ mod tests {
         assert!(!calls.iter().any(|c| c.contains("send-keys")), "{calls:?}");
     }
 
+    /// Task 344, round 5, decision 4: `session say` submits what it pasted with one Enter in
+    /// exactly that pane, nothing else typed. Fails today: there is no `press_enter`.
+    #[test]
+    fn enter_is_pressed_in_exactly_the_pane() {
+        let runner = FakeRunner::default();
+        client(&runner, false)
+            .press_enter(&window_target("web/1 login", "claude"))
+            .unwrap();
+        assert_eq!(runner.calls(), ["tmux send-keys -t =web/1 login:claude Enter"]);
+        let runner = FakeRunner::default();
+        runner.fail("tmux send-keys");
+        assert!(client(&runner, false).press_enter("=gone:claude").is_err());
+    }
+
     /// R4c, the edge: a prompt that starts with `-` (a list, front matter) is the buffer's data,
     /// not a flag of `set-buffer`.
     #[test]
