@@ -9,7 +9,8 @@
 //   bubbles, then a composer (Chat, posting to /voice/send) or iter listen's status (Talk, which
 //   starts the loop; Talk again or Close stops it). A wheel up or a touch drag down expands it to
 //   half the page (data-expanded) with the open conversation's older lines, and older
-//   conversations from /voice/history as it is scrolled to the top. Esc collapses, then closes.
+//   conversations from /voice/history as it is scrolled back (natively, the place kept as they
+//   come in). Esc, or a press anywhere outside the chat, collapses it; Esc then closes.
 // - /voice/now is polled every 5 s, every 1.5 s while the chat is open or listen runs: the button
 //   shows the agents waiting (a badge, while the chat is closed) and listen's activity
 //   (#voice[data-activity]).
@@ -27,7 +28,7 @@
 
   var FAST = 1500; // ms between polls while the chat is open (or the /voice page) or listen runs
   var SLOW = 5000; // ms between polls otherwise
-  var NEAR_TOP = 80; // px from the top of the scroll-back that asks for older conversations
+  var NEAR_TOP = 80; // px from the top of the /voice page that asks for older conversations
   var HOLD = 200; // ms of Q held that makes its release a pick, not a tap
   var MOVED = 8; // px the mouse moves while Q is held that makes its release a pick
   var MARGIN = 96; // px the pie at the mouse keeps from the window's edges
@@ -109,7 +110,6 @@
     var compose = chat && chat.querySelector("[data-voice-compose]");
     var field = compose && compose.querySelector("textarea, input");
     var status = chat && chat.querySelector("[data-voice-status]");
-    var collapser = chat && chat.querySelector("[data-voice-collapse]");
     var closer = chat && chat.querySelector("[data-voice-close]");
     var label = button.getAttribute("aria-label") || "AI";
 
@@ -309,9 +309,12 @@
       }
     });
 
-    // a press anywhere else folds the dots
+    // a press anywhere else folds the dots, and brings a scrolled-back history down to the latest
+    // two messages at once (the chat stays open)
     document.addEventListener("pointerdown", function (ev) {
-      if (pieOpen() && !root.contains(ev.target)) showPie(false);
+      if (root.contains(ev.target)) return;
+      if (pieOpen()) showPie(false);
+      if (expanded) expand(false);
     });
 
     function track(ev) {
@@ -467,11 +470,6 @@
     }
 
     if (closer) closer.addEventListener("click", close);
-    if (collapser)
-      collapser.addEventListener("click", function () {
-        expand(false);
-        if (field && mode === "chat") field.focus();
-      });
 
     // ---- scrolling back ---------------------------------------------------------------------------
 
@@ -479,7 +477,6 @@
       if (!chat || expanded === on) return;
       expanded = on;
       chat.toggleAttribute("data-expanded", on);
-      if (collapser) collapser.hidden = !on;
       draw();
       if (on) {
         toBottom();
@@ -502,7 +499,8 @@
       });
     }
 
-    // Loads the first history page, or the one older than the last loaded.
+    // Loads the first history page, or the one older than the last loaded, and puts it above what
+    // shows with the scroll moved by its height, so the same message stays in view.
     function loadOlder() {
       if (loading || older === null) return;
       loading = true;
@@ -526,10 +524,13 @@
         });
     }
 
+    // The expanded list scrolls natively (no wheel or touch is prevented once expanded); older
+    // conversations load while the reader is still a list's height from the top, so the scroll
+    // rarely meets the top.
     function scrolled(ev) {
       if (!expanded || loading || older === null) return;
       var s = ev.currentTarget || list;
-      if ((s.scrollTop || 0) <= NEAR_TOP) loadOlder();
+      if ((s.scrollTop || 0) <= (s.clientHeight || 0)) loadOlder();
     }
 
     if (chat) {

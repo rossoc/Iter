@@ -41,8 +41,6 @@ pub async fn voice(covered: bool, chat: bool) -> Result<impl View> {
             if chat {
                 <section id="voice-chat" class="voice-chat" aria-label="Chat with the agent" hidden="">
                     <div class="voice-tools">
-                        <button type="button" class="voice-tool voice-collapse" data-voice-collapse=""
-                            aria-label="Collapse" title="Collapse" hidden="">(icon(MINUS))</button>
                         <button type="button" class="voice-tool voice-close" data-voice-close=""
                             aria-label="Close the chat" title="Close">(icon(X))</button>
                     </div>
