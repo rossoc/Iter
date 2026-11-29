@@ -2,11 +2,11 @@
    the bar's corner (frame.css leaves it room), above the toasts (40). A click, or Q held at the
    mouse, fans out three dots round its centre: "top" below the bar, down-left of the resting
    button; "bottom" up-left of the button in the open chat; "cursor" all round the mouse.
-   The chat is a layer fixed at the bottom, centred. Its core (.voice-core: the list, the composer,
-   the status) is opaque --chat-bg (white in light, a surface lifted above --bg in dark) and takes
-   the pointer; round it the same colour fades out through a gradient mask (no border, no shadow,
-   no hard edge), and that rim lets the pointer through, so the page beside it stays usable.
-   While it is open the button sits at its bottom right. Scrolled back it takes half the page. */
+   The chat is a layer fixed at the bottom, centred, that lets the pointer through: only its
+   messages, composer and controls take it. Each of them carries a halo of --chat-bg (white in
+   light, a surface lifted above --bg in dark) fading out left and right; nothing else is painted,
+   so no white area spreads over the page. While it is open the button sits at its bottom right.
+   Scrolled back it takes half the page, its history fading out at the top. */
 :root{--chat-bg:#fff}
 @media (prefers-color-scheme:dark){:root{--chat-bg:#2f3549}}
 .voice{position:fixed;top:6px;right:12px;z-index:45;width:40px;height:40px;
@@ -58,23 +58,20 @@
 .voice-pie[data-place="cursor"] .voice-dot[data-voice-feature="talk"]{left:2px;top:-78px}
 .voice-pie[data-place="cursor"] .voice-dot[data-voice-feature="open"]{left:82px;top:2px}
 
-/* the chat: an opaque core, and round it (::before) the same colour fading out over --fade-x at
-   the sides and --fade-y above; the two ramps meet in soft, rounded corners */
+/* the chat: no area of its own (nothing between the messages hides the page); each message, the
+   composer and the chat's lines carry their own halo of --chat-bg, a few px round them and fading
+   out left and right (a horizontal gradient), so they read over any page. Expanded, the history
+   fades out at its top where the messages scroll away. */
 .voice-chat{position:fixed;left:50%;bottom:0;transform:translateX(-50%);z-index:1;display:flex;flex-direction:column;
-  width:var(--chat-w);max-height:min(45vh,24rem);padding-top:44px;color:var(--fg);
-  isolation:isolate;pointer-events:none;--fade-x:112px;--fade-y:72px}
+  width:var(--chat-w);max-height:min(45vh,24rem);padding-top:44px;color:var(--fg);pointer-events:none}
 .voice-chat[hidden]{display:none}
-.voice-chat::before{content:"";position:absolute;z-index:-1;top:calc(-1 * var(--fade-y));bottom:0;
-  left:calc(-1 * var(--fade-x));right:calc(-1 * var(--fade-x));background:var(--chat-bg);
-  -webkit-mask-image:linear-gradient(to right,transparent,#000 var(--fade-x),#000 calc(100% - var(--fade-x)),transparent),
-    linear-gradient(to bottom,transparent,#000 var(--fade-y));
-  -webkit-mask-composite:source-in;
-  mask-image:linear-gradient(to right,transparent,#000 var(--fade-x),#000 calc(100% - var(--fade-x)),transparent),
-    linear-gradient(to bottom,transparent,#000 var(--fade-y));
-  mask-composite:intersect}
 .voice-chat[data-expanded]{height:50vh;height:50dvh;max-height:none}
-.voice-core{display:flex;flex-direction:column;gap:10px;flex:1 1 auto;min-height:0;padding:0 var(--chat-pad) 14px;
-  background:var(--chat-bg);pointer-events:auto}
+.voice-core{display:flex;flex-direction:column;gap:10px;flex:1 1 auto;min-height:0;padding:0 4px 14px}
+.voice-chat[data-expanded] .voice-list{pointer-events:auto;
+  -webkit-mask-image:linear-gradient(transparent,#000 3rem);mask-image:linear-gradient(transparent,#000 3rem)}
+.voice-chat .voice-bubble::before,.voice-compose::before,.voice-status::before,
+.voice-list > :is(.voice-started,.voice-thinking,.voice-error,.voice-quiet)::before{content:"";position:absolute;z-index:-1;inset:-6px -16px;
+  border-radius:24px;background:linear-gradient(to right,transparent,var(--chat-bg) 16px,var(--chat-bg) calc(100% - 16px),transparent)}
 
 .voice-tools{position:absolute;top:8px;right:var(--chat-pad);display:flex;gap:4px}
 .voice-tool{display:flex;align-items:center;justify-content:center;width:30px;height:30px;padding:0;border:0;border-radius:50%;
@@ -83,33 +80,37 @@
 .voice-tool[hidden]{display:none}
 .voice-chat button{pointer-events:auto}
 
-.voice-list{display:grid;align-content:end;gap:6px;flex:1 1 auto;min-height:0;margin:0;padding:0 2px;list-style:none;
-  overflow:auto;overscroll-behavior:contain;scrollbar-width:thin}
-.voice-bubble{max-width:85%;padding:8px 12px;border-radius:16px;font-size:.9375rem;line-height:1.45;
+.voice-list{display:grid;align-content:end;gap:10px;flex:1 1 auto;min-height:0;margin:0;padding:8px 18px;list-style:none;
+  overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;isolation:isolate}
+.voice-bubble{position:relative;max-width:85%;padding:8px 12px;border-radius:16px;font-size:.9375rem;line-height:1.45;
   white-space:pre-line;overflow-wrap:anywhere;pointer-events:auto}
 .voice-bubble.iter{justify-self:start;border-bottom-left-radius:4px;background:var(--bg-2);border:1px solid var(--line)}
 .voice-bubble.user{justify-self:end;border-bottom-right-radius:4px;background:var(--accent);color:var(--on-accent)}
 .voice-meta{margin-left:8px;font-size:.6875rem;opacity:.7;white-space:nowrap;font-variant-numeric:tabular-nums}
+.voice-list > li{position:relative}
 .voice-started{justify-self:center;margin-top:12px;font-size:.75rem;font-weight:600;letter-spacing:.04em;color:var(--muted)}
 .voice-thinking{justify-self:start;padding:2px 12px;color:var(--muted);font-size:.875rem;font-style:italic}
 .voice-error{justify-self:center;color:var(--danger);font-size:.875rem;pointer-events:auto}
 .voice-quiet{justify-self:center;color:var(--muted);font-size:.875rem}
 
 /* the composer (chat) or listen's status (talk), left of the button */
-.voice-compose{display:flex;align-items:flex-end;gap:8px;margin-right:52px;pointer-events:auto}
+.voice-compose{position:relative;isolation:isolate;margin-left:16px;display:flex;align-items:flex-end;gap:8px;margin-right:52px;pointer-events:auto}
 .voice-compose[hidden]{display:none}
 .voice-compose textarea{flex:1;min-height:40px;max-height:8rem;padding:9px 14px;border-radius:20px;resize:none;field-sizing:content}
 .voice-send{display:flex;flex:none;align-items:center;justify-content:center;width:40px;height:40px;padding:0;border:0;border-radius:50%;
   background:var(--accent);color:var(--on-accent);font:inherit;cursor:pointer}
-.voice-status{display:flex;align-items:center;justify-content:center;min-height:40px;margin:0 52px 0 0;
+.voice-status{position:relative;isolation:isolate;display:flex;align-items:center;justify-content:center;min-height:40px;margin:0 52px 0 0;
   color:var(--muted);font-size:.875rem;text-align:center;overflow-wrap:anywhere;pointer-events:auto}
 .voice-status[hidden]{display:none}
 @media (pointer:coarse){.voice-tool{width:var(--touch);height:var(--touch)}}
 
 /* the /voice page: the full chat. It fills the window below the bar, the conversation sits on
-   the composer, which sticks to the window's bottom; the site footer stays below the first view.
+   the composer, which sticks to the window's bottom; the page has no site footer.
    voice.js scrolls the newest message into view above the composer (scroll-margin-bottom). */
 .voice-page{display:flex;flex-direction:column;min-height:calc(100vh - var(--bar-h));min-height:calc(100dvh - var(--bar-h))}
+/* the messages fade out under the bar instead of being cut by it: a veil stuck just below it */
+.voice-page::before{content:"";position:sticky;top:var(--bar-h);z-index:1;display:block;flex:none;height:2.5rem;margin-bottom:-2.5rem;
+  background:linear-gradient(var(--bg),transparent);pointer-events:none}
 .voice-page-status{margin:0 0 8px;color:var(--muted)}
 .voice-pages{display:flex;justify-content:center;margin:16px 0}
 .voice-pages[hidden],.voice-pages [hidden]{display:none}
