@@ -1359,7 +1359,7 @@ const BUTTON_ICONS: [(&str, &str); 7] = [
 /// R27, R28, R32 (round 3): `ui/icons.rs` has a constant per role: the button's seven states, the
 /// maximize and close controls, the nav's Agents and the pie's three dots, each an SVG. The
 /// button's seven are different icons. The moving parts carry their classes in the SVG (Lucide
-/// orders paths alphabetically, so `nth-child` cannot find them): `bar b1`..`b6` on the talking
+/// orders paths alphabetically, so `nth-child` cannot find them): `wave w1`..`w6` on the talking
 /// icon, `lv l1`..`l4` on the listening one. The Agents icon is no longer `BOT` (a single
 /// person). Fails today: no role constant exists.
 #[test]
@@ -1399,8 +1399,8 @@ fn every_icon_role_has_its_constant() {
     let talking = icon_const("ICON_TALKING");
     for n in 1..=6 {
         assert!(
-            talking.contains(&format!("class=\"bar b{n}\"")),
-            "ICON_TALKING has no `bar b{n}` path (its bars move one by one): {talking}"
+            talking.contains(&format!("class=\"wave w{n}\"")),
+            "ICON_TALKING has no `wave w{n}` path (its bars move one by one): {talking}"
         );
     }
     let listening = icon_const("ICON_LISTENING");

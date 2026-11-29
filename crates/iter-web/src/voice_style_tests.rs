@@ -380,7 +380,7 @@ fn keyframes(css: &str) -> Vec<String> {
 /// Round 3 (R28, sketch `icons`) adapted it: one motion per state, carried by the state's icon
 /// (the spokes of the thinking loader, the bars of the talking icon, the listening breath), so the
 /// animation may hang on the activity's rule or on its icon (`[data-voice-icon="<state>"]`, or the
-/// moving paths `.bar`/`.lv` inside `.voice`); the button's bounce (`voice-talk`) and the orbiting
+/// moving paths `.wave`/`.lv` inside `.voice`); the button's bounce (`voice-talk`) and the orbiting
 /// arc (`voice-orbit`) are retired. The keyframe names were never pinned here.
 #[test]
 fn each_activity_has_its_own_animation() {
@@ -2049,10 +2049,11 @@ fn animated_with(d: &str, defined: &[String]) -> Option<String> {
 /// R28 (round 3, sketch `icons`): the icons carry the motion, only inside
 /// `prefers-reduced-motion:no-preference` (outside it nothing animates: held by
 /// `the_voice_motion_respects_reduced_motion`): the thinking loader's spokes chase
-/// (`[data-voice-icon="thinking"] ...`), the talking bars (`.bar`) and the listening level lines
-/// (`.lv`) move, three different `@keyframes` of this sheet; the bars `.b1`..`.b6` and the lines
+/// (`[data-voice-icon="thinking"] ...`), the talking bars (`.wave`) and the listening level lines
+/// (`.lv`) move, three different `@keyframes` of this sheet; the bars `.w1`..`.w6` and the lines
 /// `.l1`..`.l4` each have their own rule and are out of step (not all the same delay and
-/// duration). Fails today: the icon does not move.
+/// duration). Fails today: the icon does not move. The bars were `.bar`/`.b1`..`.b6`; the lead
+/// renamed them `.wave`/`.w1`..`.w6` (`.bar` is the site's top bar, whose rules would reach them).
 #[test]
 fn the_icons_move_only_with_motion() {
     if let Err(why) = icon_motion(&source(SHEET)) {
@@ -2087,8 +2088,8 @@ fn icon_motion(sheet: &str) -> Result<(), String> {
     let spokes = motion("the thinking loader", &|s| {
         s.contains("[data-voice-icon=\"thinking\"]")
     })?;
-    let bars = motion("the talking bars (.bar)", &|s| {
-        in_voice(s) && simple_selectors(s).iter().any(|x| x == ".bar")
+    let bars = motion("the talking bars (.wave)", &|s| {
+        in_voice(s) && simple_selectors(s).iter().any(|x| x == ".wave")
     })?;
     let level = motion("the listening level lines (.lv)", &|s| {
         in_voice(s) && simple_selectors(s).iter().any(|x| x == ".lv")
@@ -2098,7 +2099,7 @@ fn icon_motion(sheet: &str) -> Result<(), String> {
             "the spokes, the bars and the level share an animation: {spokes}, {bars}, {level}"
         ));
     }
-    for (what, prefix, count) in [("bar", ".b", 6), ("level line", ".l", 4)] {
+    for (what, prefix, count) in [("bar", ".w", 6), ("level line", ".l", 4)] {
         let mut timings = Vec::new();
         for n in 1..=count {
             let class = format!("{prefix}{n}");
@@ -2282,13 +2283,13 @@ const ICON_SHEET: &str = r#"
 }
 @media (prefers-reduced-motion:no-preference){
 .voice [data-voice-icon="thinking"] path{animation:voice-spoke .8s linear infinite}
-.voice .bar{animation:voice-bar .9s ease-in-out infinite}
-.voice .b1{animation-delay:-.1s}
-.voice .b2{animation-delay:-.45s}
-.voice .b3{animation-delay:-.8s}
-.voice .b4{animation-delay:-.25s}
-.voice .b5{animation-delay:-.6s}
-.voice .b6{animation-delay:-.95s}
+.voice .wave{animation:voice-bar .9s ease-in-out infinite}
+.voice .w1{animation-delay:-.1s}
+.voice .w2{animation-delay:-.45s}
+.voice .w3{animation-delay:-.8s}
+.voice .w4{animation-delay:-.25s}
+.voice .w5{animation-delay:-.6s}
+.voice .w6{animation-delay:-.95s}
 .voice .lv{animation:voice-level 1.2s infinite}
 .voice .l1{animation-delay:-.2s}
 .voice .l2{animation-delay:-.6s}
