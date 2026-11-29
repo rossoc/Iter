@@ -39,6 +39,8 @@ pub struct Gate {
     seen: usize,
     /// Where the last loud window ended, in samples since the start.
     speech_end: usize,
+    /// The open (or just closed) turn's loud audio reached [`MIN_SPEECH`] and nobody was told yet.
+    began: bool,
 }
 
 impl Gate {
@@ -52,6 +54,7 @@ impl Gate {
             quiet: 0,
             seen: 0,
             speech_end: 0,
+            began: false,
         }
     }
 
@@ -68,6 +71,13 @@ impl Gate {
     /// Whether a turn is open (speech began and has not been followed by [`END_AFTER`] of quiet).
     pub fn is_open(&self) -> bool {
         self.turn.is_some()
+    }
+
+    /// True once per turn, at the first call after its loud audio reached [`MIN_SPEECH`] (what
+    /// makes it worth transcribing, so a click never says it). The report waits for the caller: a
+    /// turn begun and ended inside one push still says it.
+    pub fn began(&mut self) -> bool {
+        std::mem::take(&mut self.began)
     }
 
     /// Feeds `samples`; a turn when this ended one.
@@ -111,6 +121,9 @@ impl Gate {
                 if loud {
                     self.loud += WINDOW;
                     self.quiet = 0;
+                    if self.loud == MIN_SPEECH {
+                        self.began = true;
+                    }
                     return None;
                 }
                 self.quiet += WINDOW;

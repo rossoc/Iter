@@ -8,6 +8,7 @@ use crate::listen::Heard;
 use chrono::{Local, NaiveDateTime};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use iter_core::error::IterError;
+use std::collections::VecDeque;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -116,8 +117,16 @@ pub struct Ears<S: FnMut() -> Chunk> {
     transcribe: Transcribe,
     clock: Box<dyn FnMut() -> NaiveDateTime>,
     held: Option<Held>,
+    /// Items found but not handed out yet (a push can give a Speech and a Turn).
+    ready: VecDeque<Heard>,
+    /// The audio time (samples) of the last item handed out.
+    last_item: usize,
     ended: bool,
 }
+
+/// The ears hand out an item (a Quiet when nothing else) at least this often in audio time, so
+/// the loop stops the agent or moves to the next sentence without waiting on them.
+const ITEM_EVERY: usize = SAMPLE_RATE as usize / 10;
 
 impl<S: FnMut() -> Chunk> Ears<S> {
     /// Ears over `source`, cutting turns at `threshold`, transcribing each with `transcribe`
@@ -134,6 +143,8 @@ impl<S: FnMut() -> Chunk> Ears<S> {
             transcribe: Box::new(transcribe),
             clock: Box::new(clock),
             held: None,
+            ready: VecDeque::new(),
+            last_item: 0,
             ended: false,
         }
     }
@@ -197,33 +208,51 @@ impl<S: FnMut() -> Chunk> Iterator for Ears<S> {
     type Item = Heard;
 
     fn next(&mut self) -> Option<Heard> {
-        while !self.ended {
+        while !self.ended && self.ready.is_empty() {
             match (self.source)() {
                 Chunk::Samples(samples) => {
                     if let Some(turn) = self.gate.push(&samples) {
                         self.hold(turn);
                     }
-                    if let Some(heard) = self.ripe() {
-                        return Some(heard);
+                    if self.gate.began() {
+                        let at = (self.clock)();
+                        self.ready.push_back(Heard::Speech { at });
+                    }
+                    let ripe = self.ripe();
+                    self.ready.extend(ripe);
+                    if self.ready.is_empty() && self.gate.seen() >= self.last_item + ITEM_EVERY {
+                        let at = (self.clock)();
+                        self.ready.push_back(Heard::Quiet { at });
                     }
                 }
                 Chunk::Tick => {
-                    return Some(self.ripe().unwrap_or(Heard::Quiet { at: (self.clock)() }));
+                    let heard = self.ripe().unwrap_or(Heard::Quiet { at: (self.clock)() });
+                    self.ready.push_back(heard);
                 }
                 Chunk::End => {
                     self.ended = true;
                     if let Some(turn) = self.gate.flush() {
                         self.hold(turn);
                     }
+                    let last = self.release();
+                    self.ready.extend(last);
                 }
             }
         }
-        self.release()
+        let heard = self.ready.pop_front()?;
+        self.last_item = self.gate.seen();
+        Some(heard)
     }
 }
 
-/// The turns of a WAV file, timed as if it began now; the end of the file ends the input.
-pub fn from_wav(file: &Path, mut whisper: Whisper) -> crate::Result<impl Iterator<Item = Heard>> {
+/// The turns of a WAV file, timed as if it began now; the end of the file ends the input. When
+/// `paced` (an agent runs), it is fed no faster than it would be spoken, so the agent has the
+/// time to answer and be interrupted as by a microphone; else as fast as it can be read.
+pub fn from_wav(
+    file: &Path,
+    mut whisper: Whisper,
+    paced: bool,
+) -> crate::Result<impl Iterator<Item = Heard>> {
     let samples = crate::audio::read_wav(&std::fs::read(file)?)
         .map_err(|e| failed(format!("{}: {e}", file.display())))?;
     let start = Local::now().naive_local();
@@ -234,9 +263,14 @@ pub fn from_wav(file: &Path, mut whisper: Whisper) -> crate::Result<impl Iterato
         .collect::<Vec<_>>()
         .into_iter();
     let counter = fed.clone();
+    let began = Instant::now();
     let source = move || match chunks.next() {
         Some(chunk) => {
-            counter.fetch_add(chunk.len(), Ordering::SeqCst);
+            let fed = counter.fetch_add(chunk.len(), Ordering::SeqCst);
+            if paced {
+                let due = Duration::from_secs_f64(fed as f64 / f64::from(SAMPLE_RATE));
+                std::thread::sleep(due.saturating_sub(began.elapsed()));
+            }
             Chunk::Samples(chunk)
         }
         None => Chunk::End,
@@ -253,11 +287,11 @@ pub fn from_wav(file: &Path, mut whisper: Whisper) -> crate::Result<impl Iterato
     ))
 }
 
-/// The microphone, live until `stop` is raised (Ctrl-C). What it hears while `speaking` is up
-/// (`say` runs) is dropped. The returned stream must be kept alive while the iterator is used.
+/// The microphone, live until `stop` is raised (Ctrl-C), heard all the time, also while the
+/// agent speaks (headphones are assumed). The returned stream must be kept alive while the
+/// iterator is used.
 pub fn from_microphone(
     mut whisper: Whisper,
-    speaking: Arc<AtomicBool>,
     stop: Arc<AtomicBool>,
 ) -> crate::Result<(cpal::Stream, impl Iterator<Item = Heard>)> {
     let host = cpal::default_host();
@@ -274,9 +308,7 @@ pub fn from_microphone(
         cpal::SampleFormat::F32 => device.build_input_stream(
             config.into(),
             move |data: &[f32], _: &_| {
-                if !speaking.load(Ordering::Relaxed) {
-                    let _ = tx.send(data.to_vec());
-                }
+                let _ = tx.send(data.to_vec());
             },
             on_error,
             None,
@@ -284,9 +316,7 @@ pub fn from_microphone(
         cpal::SampleFormat::I16 => device.build_input_stream(
             config.into(),
             move |data: &[i16], _: &_| {
-                if !speaking.load(Ordering::Relaxed) {
-                    let _ = tx.send(data.iter().map(|s| f32::from(*s) / 32768.0).collect());
-                }
+                let _ = tx.send(data.iter().map(|s| f32::from(*s) / 32768.0).collect());
             },
             on_error,
             None,
@@ -311,7 +341,8 @@ pub fn from_microphone(
     Ok((stream, ears))
 }
 
-/// Chunks from the stream's channel, a tick each second, the end at `stop`; a stream that gives
+/// Chunks from the stream's channel, a tick each tenth of a second (should the stream stall),
+/// the end at `stop`; a stream that gives
 /// only zeros for its first seconds is a microphone the terminal may not use, and is said so.
 fn microphone_source(
     rx: Receiver<Vec<f32>>,
@@ -327,7 +358,7 @@ fn microphone_source(
         if stop.load(Ordering::SeqCst) {
             return Chunk::End;
         }
-        if last_tick.elapsed() >= Duration::from_secs(1) {
+        if last_tick.elapsed() >= Duration::from_millis(100) {
             last_tick = Instant::now();
             if !heard_anything && !warned && started.elapsed() >= Duration::from_secs(3) {
                 warned = true;
@@ -339,7 +370,7 @@ fn microphone_source(
             }
             return Chunk::Tick;
         }
-        match rx.recv_timeout(Duration::from_millis(250)) {
+        match rx.recv_timeout(Duration::from_millis(50)) {
             Ok(data) => {
                 heard_anything |= data.iter().any(|s| *s != 0.0);
                 Chunk::Samples(to_mono_16k(&data, channels, rate))

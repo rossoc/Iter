@@ -642,3 +642,47 @@ fn wait_blocks_until_the_reply() {
     assert_eq!(brain.wait().unwrap(), "ok, done");
     assert!(started.elapsed() >= Duration::from_millis(200));
 }
+
+/// The trial (s27) chose to keep the session after a cancel (decision 5 (a)): the turn after a
+/// cancelled one resumes the same id, with the same arguments as any later turn (no
+/// `--fork-session`), and carries only the new words, not the instruction again.
+#[cfg(unix)]
+#[test]
+fn a_turn_after_a_cancel_resumes_the_same_session_with_the_same_flags() {
+    let dir = scratch("brain-after-cancel");
+    let log = dir.join("log.txt");
+    let program = stand_in(&dir, &log, &format!("sleep 0.3\n{ANSWER}"));
+    let mut brain = Claude::new(
+        program,
+        dir.clone(),
+        "haiku".into(),
+        "VOICE-INSTRUCTION".into(),
+    );
+    brain.ask("first").unwrap();
+    brain.wait().unwrap();
+    std::fs::write(&log, "").unwrap();
+    brain.ask("second").unwrap();
+    brain.wait().unwrap();
+    brain.ask("third").unwrap();
+    std::thread::sleep(Duration::from_millis(100));
+    brain.cancel();
+    brain.ask("[iter: a note]\n\nfourth").unwrap();
+    assert_eq!(brain.wait().unwrap(), "ok, done");
+
+    let text = std::fs::read_to_string(&log).unwrap();
+    let calls: Vec<&str> = text.split("ARGS: ").skip(1).collect();
+    let argv_of = |call: &str| call.lines().next().unwrap().to_string();
+    let last = calls.last().unwrap();
+    assert_eq!(
+        argv_of(last),
+        argv_of(calls[0]),
+        "the turn after a cancel has the arguments of any later turn"
+    );
+    assert!(argv_of(last).contains("--resume abc-123"), "{last}");
+    assert!(!argv_of(last).contains("--fork-session"), "{last}");
+    assert!(
+        last.contains("fourth") && !last.contains("VOICE-INSTRUCTION"),
+        "{last}"
+    );
+    assert_eq!(brain.session().as_deref(), Some("abc-123"));
+}

@@ -6,9 +6,10 @@
 //! [`DENIED`] (deny wins).
 
 use iter_core::error::IterError;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, ExitStatus, Stdio};
+use std::thread::JoinHandle;
 
 /// What the voice agent may run (in `dontAsk` mode anything else is refused, never asked):
 /// reads, `task new` with a name (without one iter opens nvim, which has no terminal here),
@@ -69,10 +70,19 @@ pub const DENIED: &[&str] = &[
     "Bash(* --replace*)",
 ];
 
+/// The agent, asked and polled so the loop never blocks on it.
 pub trait Brain {
-    /// The reply to what the user said.
-    fn reply(&mut self, said: &str) -> crate::Result<String>;
-    /// Drops the session: the next reply starts a new one.
+    /// Starts a turn on what the user said and returns at once. The loop never asks while a
+    /// turn is in flight.
+    fn ask(&mut self, said: &str) -> crate::Result<()>;
+    /// The reply, once, when the turn in flight ended; the session id is known then.
+    fn poll(&mut self) -> Option<crate::Result<String>>;
+    /// Stops the turn in flight (nothing without one): its reply is never given and the session
+    /// stays the one before.
+    fn cancel(&mut self);
+    /// Blocks until the turn in flight ended and gives its reply.
+    fn wait(&mut self) -> crate::Result<String>;
+    /// Drops the session: the next turn starts a new one.
     fn forget(&mut self);
     /// The id of the session, once a reply gave one.
     fn session(&self) -> Option<String>;
@@ -147,6 +157,25 @@ pub struct Claude {
     model: String,
     instruction: String,
     session: Option<String>,
+    turn: Option<Turn>,
+}
+
+/// A `claude` run in flight, its two pipes read on threads of their own so a long answer
+/// never stalls it on a full pipe.
+struct Turn {
+    child: Child,
+    stdout: JoinHandle<Vec<u8>>,
+    stderr: JoinHandle<Vec<u8>>,
+}
+
+fn drain(pipe: Option<impl Read + Send + 'static>) -> JoinHandle<Vec<u8>> {
+    std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        if let Some(mut pipe) = pipe {
+            let _ = pipe.read_to_end(&mut bytes);
+        }
+        bytes
+    })
 }
 
 impl Claude {
@@ -157,39 +186,22 @@ impl Claude {
             model,
             instruction,
             session: None,
+            turn: None,
         }
     }
-}
 
-impl Brain for Claude {
-    fn reply(&mut self, said: &str) -> crate::Result<String> {
-        let prompt = match self.session {
-            Some(_) => said.to_string(),
-            None => first_message(&self.instruction, said),
-        };
-        std::fs::create_dir_all(&self.cwd)?;
-        let mut child = Command::new(&self.program)
-            .args(args(&self.model, self.session.as_deref()))
-            .current_dir(&self.cwd)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|source| IterError::Spawn {
-                tool: "claude",
-                source,
-            })?;
-        if let Some(mut stdin) = child.stdin.take() {
-            // a claude that exits early closes the pipe: its exit status says why
-            let _ = stdin.write_all(prompt.as_bytes());
-        }
-        let out = child.wait_with_output()?;
-        let stdout = String::from_utf8_lossy(&out.stdout);
-        if !out.status.success() && stdout.trim().is_empty() {
-            let stderr = String::from_utf8_lossy(&out.stderr);
+    /// The reply of a run that exited, and its session id kept.
+    fn finish(
+        &mut self,
+        status: ExitStatus,
+        stdout: Vec<u8>,
+        stderr: Vec<u8>,
+    ) -> crate::Result<String> {
+        let stdout = String::from_utf8_lossy(&stdout);
+        if !status.success() && stdout.trim().is_empty() {
+            let stderr = String::from_utf8_lossy(&stderr);
             return Err(IterError::CommandFailed(format!(
-                "claude {}: {}",
-                out.status,
+                "claude {status}: {}",
                 stderr.trim()
             )));
         }
@@ -197,12 +209,100 @@ impl Brain for Claude {
         self.session = Some(id);
         Ok(reply)
     }
+}
+
+fn no_turn() -> IterError {
+    IterError::CommandFailed("no turn of the agent is in flight".into())
+}
+
+impl Brain for Claude {
+    fn ask(&mut self, said: &str) -> crate::Result<()> {
+        self.cancel();
+        let prompt = match self.session {
+            Some(_) => said.to_string(),
+            None => first_message(&self.instruction, said),
+        };
+        std::fs::create_dir_all(&self.cwd)?;
+        let mut command = Command::new(&self.program);
+        command
+            .args(args(&self.model, self.session.as_deref()))
+            .current_dir(&self.cwd)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        // a process group of its own: the terminal's Ctrl-C must not reach claude, which would
+        // record the command it was running as rejected (the trial, s27); the first Ctrl-C waits
+        // for the reply instead
+        #[cfg(unix)]
+        std::os::unix::process::CommandExt::process_group(&mut command, 0);
+        let mut child = command.spawn().map_err(|source| IterError::Spawn {
+            tool: "claude",
+            source,
+        })?;
+        if let Some(mut stdin) = child.stdin.take() {
+            // a claude that exits early closes the pipe: its exit status says why
+            let _ = stdin.write_all(prompt.as_bytes());
+        }
+        let stdout = drain(child.stdout.take());
+        let stderr = drain(child.stderr.take());
+        self.turn = Some(Turn {
+            child,
+            stdout,
+            stderr,
+        });
+        Ok(())
+    }
+
+    fn poll(&mut self) -> Option<crate::Result<String>> {
+        let turn = self.turn.as_mut()?;
+        let status = match turn.child.try_wait() {
+            Ok(None) => return None,
+            Ok(Some(status)) => status,
+            Err(e) => {
+                self.turn = None;
+                return Some(Err(e.into()));
+            }
+        };
+        if !turn.stdout.is_finished() || !turn.stderr.is_finished() {
+            return None;
+        }
+        let turn = self.turn.take()?;
+        let stdout = turn.stdout.join().unwrap_or_default();
+        let stderr = turn.stderr.join().unwrap_or_default();
+        Some(self.finish(status, stdout, stderr))
+    }
+
+    /// SIGKILL, not SIGINT: the trial (s27) found that a killed run resumes cleanly and the agent
+    /// then knows which command it ran, while a SIGINT makes Claude Code record that command as
+    /// rejected although it ran. The command the shell was running goes on and may finish.
+    fn cancel(&mut self) {
+        if let Some(mut turn) = self.turn.take() {
+            let _ = turn.child.kill();
+            let _ = turn.child.wait();
+            // the reader threads end when the pipes close; nobody waits for them
+        }
+    }
+
+    fn wait(&mut self) -> crate::Result<String> {
+        let mut turn = self.turn.take().ok_or_else(no_turn)?;
+        let status = turn.child.wait()?;
+        let stdout = turn.stdout.join().unwrap_or_default();
+        let stderr = turn.stderr.join().unwrap_or_default();
+        self.finish(status, stdout, stderr)
+    }
 
     fn forget(&mut self) {
+        self.cancel();
         self.session = None;
     }
 
     fn session(&self) -> Option<String> {
         self.session.clone()
+    }
+}
+
+impl Drop for Claude {
+    fn drop(&mut self) {
+        self.cancel();
     }
 }

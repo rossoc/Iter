@@ -75,6 +75,15 @@ fn fake_say(dir: &Path, log: &Path, short: f32) -> PathBuf {
     )
     .unwrap();
     std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    // macOS checks a freshly written executable on its first run, which takes 0.2-0.3 s (measured
+    // in s28; later runs start in about 25 ms, like the real `say`): run it once and forget that
+    // run, so the times below measure the mouth and not that check
+    let warm = std::process::Command::new(&program)
+        .stdin(std::process::Stdio::null())
+        .status()
+        .unwrap();
+    assert!(warm.success());
+    let _ = std::fs::remove_file(log);
     program
 }
 
