@@ -134,10 +134,13 @@ fn first_value(found: &[(String, String)], property: &str) -> Option<(String, St
 }
 
 /// R3 (351; replaces 347's bottom-right test): with the chat closed `.voice` rests fixed at the
-/// top right, in the bar's corner (pinned by `top` and `right`, not by `bottom` or `left`), above
-/// the toasts (`z-index` over 40). Fails today: it sits at the bottom right.
+/// top right, in the bar's corner (pinned by `top` and `right`, not by `bottom` or `left`).
+/// Round 4 (R44) adapted it: it was `the_button_rests_fixed_at_the_top_right_above_the_toasts`
+/// and also asked a resting `z-index` over 40; at rest the button belongs to the bar now, so its
+/// stacking is asked by `at_rest_the_button_stacks_with_the_bar` (under a pop-up's 30), and only
+/// the open chat, the Q pie and the /voice button go over the toasts.
 #[test]
-fn the_button_rests_fixed_at_the_top_right_above_the_toasts() {
+fn the_button_rests_fixed_at_the_top_right() {
     let voice = rule(".voice");
     assert_eq!(value(&voice, "position"), Some("fixed"), ".voice: {voice}");
     for side in ["right", "top"] {
@@ -150,11 +153,6 @@ fn the_button_rests_fixed_at_the_top_right_above_the_toasts() {
             ".voice is pinned by {side}: {voice}"
         );
     }
-    let z: i32 = value(&voice, "z-index")
-        .unwrap_or_else(|| panic!(".voice sets no z-index: {voice}"))
-        .parse()
-        .expect("a number");
-    assert!(z > 40, ".voice z-index {z} is under the toasts (40)");
 }
 
 /// R3: the bar leaves room for the resting button: a `.bar` rule (in `ui/frame.css` or this
@@ -381,7 +379,8 @@ fn keyframes(css: &str) -> Vec<String> {
 /// (the spokes of the thinking loader, the bars of the talking icon, the listening breath), so the
 /// animation may hang on the activity's rule or on its icon (`[data-voice-icon="<state>"]`, or the
 /// moving paths `.wave`/`.lv` inside `.voice`); the button's bounce (`voice-talk`) and the orbiting
-/// arc (`voice-orbit`) are retired. The keyframe names were never pinned here.
+/// arc (`voice-orbit`) are retired. The keyframe names were never pinned here. Round 4 (R39)
+/// adapted it again: listening and talking share the one right-to-left wave.
 #[test]
 fn each_activity_has_its_own_animation() {
     let css = uncommented(&source(SHEET));
@@ -412,13 +411,11 @@ fn each_activity_has_its_own_animation() {
             });
         names.push(name.clone());
     }
-    let mut distinct = names.clone();
-    distinct.sort();
-    distinct.dedup();
-    assert_eq!(
-        distinct.len(),
-        3,
-        "{SHEET}: listening, thinking and talking share an animation: {names:?}"
+    // round 4 (R39): listening and talking move as one wave, so they may share it; thinking's
+    // chase stays its own (it asked three different animations)
+    assert!(
+        names[1] != names[0] && names[1] != names[2],
+        "{SHEET}: thinking shares its animation with listening or talking: {names:?}"
     );
     for (list, d) in rules(&css) {
         if list.contains("[data-activity=\"idle\"]") {
@@ -433,7 +430,8 @@ fn each_activity_has_its_own_animation() {
 /// R9: for those who asked for less motion each activity still shows, as a static colour or ring:
 /// outside `prefers-reduced-motion:no-preference` a rule for each of listening, thinking and
 /// talking sets a `box-shadow`, `outline`, `border-color`, `background` or `color`. Fails today:
-/// no activity rules.
+/// no activity rules. Round 4 (R37) adapted it: the rings go, each state is named by its own
+/// still icon, so a rule for the activity that shows its icon (`display`) counts too.
 #[test]
 fn each_activity_shows_without_motion() {
     let css = uncommented(&source(SHEET));
@@ -443,6 +441,7 @@ fn each_activity_shows_without_motion() {
         let shows = rules(&still).into_iter().any(|(list, d)| {
             selectors(&list).iter().any(|s| s.contains(&marker))
                 && [
+                    "display",
                     "box-shadow",
                     "outline",
                     "border-color",
@@ -694,42 +693,6 @@ fn last_value(css: &str, selector: &str, property: &str) -> Option<String> {
         .next_back()
 }
 
-/// The custom properties `sheet` gives, in light mode (`dark` false) or dark mode, the last
-/// definition of each winning; in dark mode the light ones stand where dark gives none.
-fn tokens(sheet: &str, dark: bool) -> Vec<(String, String)> {
-    let css = uncommented(&source(sheet));
-    let mut out = custom_properties(&without_media(&css, "prefers-color-scheme:dark"));
-    if dark {
-        out.extend(
-            media(&css, "prefers-color-scheme:dark")
-                .iter()
-                .flat_map(|b| custom_properties(b)),
-        );
-    }
-    out
-}
-
-/// `colour` with `var(--x)` replaced by what `--x` is, in this sheet first and then in `base.css`,
-/// until a value that is not a plain `var(...)`.
-fn resolve(colour: &str, dark: bool) -> String {
-    let mut v = colour.trim().to_string();
-    for _ in 0..6 {
-        let Some(inner) = v.strip_prefix("var(").and_then(|r| r.strip_suffix(')')) else {
-            return v;
-        };
-        let name = inner.split(',').next().unwrap_or(inner).trim().to_string();
-        let found = [SHEET, "base.css"].iter().find_map(|sheet| {
-            tokens(sheet, dark)
-                .into_iter()
-                .filter(|(n, _)| *n == name)
-                .map(|(_, v)| v)
-                .next_back()
-        });
-        v = found.unwrap_or_else(|| panic!("{name} is defined in neither {SHEET} nor base.css"));
-    }
-    v
-}
-
 /// The relative luminance of a `#rgb` / `#rrggbb` colour (`white` too).
 fn luminance(colour: &str) -> Option<f64> {
     let c = colour.trim().to_ascii_lowercase();
@@ -856,89 +819,170 @@ fn shadows(v: &str) -> Vec<(f64, f64, f64, f64, String)> {
         .collect()
 }
 
-/// A message's halo, as found: the rule's selector and the declaration that gives its colour.
-struct Halo {
-    selector: String,
-    colour: String,
-}
+// ---- round 4 (R45) replaces round 3's halos (R24) and the colour under them (R33) ---------------
+//
+// Round 3's `each_message_has_a_horizontal_halo` and `the_halo_is_white_in_light_and_lifted_in_dark`
+// asked for an opaque `--chat-bg` halo (a `::before` with a horizontal gradient) round each
+// message; R33 would have sampled the colour under it. The user dropped both for R45: each
+// message, the composer and the chat's two tools are frosted like the bar (a translucent
+// `color-mix(.. transparent)` fill under `backdrop-filter: .. blur(..)`). They are replaced by
+// `each_message_is_frosted_like_the_bar` and `no_halo_is_left_round_the_messages`;
+// `the_halos_take_the_pointer_and_the_gaps_do_not` became `the_frosted_parts_take_the_pointer_and_the_gaps_do_not`.
 
-/// The halos round the messages, and why each candidate that is not one fails. A halo is on a
-/// rule for a bubble (`.voice-bubble`, a side of it or its row `.voice-list > li`):
-/// - a `::before`/`::after` with a horizontal `linear-gradient` background (or a background under
-///   a horizontal gradient mask) that reaches 4-24px out at the left and the right, and less above
-///   and below than at the sides; or
-/// - a `box-shadow` on the bubble with shadows cast to both sides (x offsets of both signs, each
-///   larger than its y offset), none reaching more than 24px.
-fn halos() -> (Vec<Halo>, Vec<String>) {
-    let (mut found, mut not) = (Vec::new(), Vec::new());
-    let candidates = rules_where(|s| {
-        s.contains(".voice-bubble")
-            || s.contains(".voice-list > li")
-            || s.contains(".voice-list>li")
-    });
-    for (selector, d) in candidates {
-        let pseudo = selector.ends_with("::before") || selector.ends_with("::after");
-        if pseudo {
-            let background = value(&d, "background").or(value(&d, "background-image"));
-            let mask = ["mask-image", "-webkit-mask-image", "mask", "-webkit-mask"]
+/// The frosted parts of the chat (R45): the agent's and the user's bubbles, the composer, and
+/// the chat's two tools, each named by the classes its rules may use.
+const FROSTED: [(&str, &[&str]); 5] = [
+    ("the agent's bubble", &["voice-bubble"]),
+    ("the user's bubble", &["voice-bubble"]),
+    ("the composer", &["voice-compose", "voice-text"]),
+    ("the close", &["voice-tool", "voice-close"]),
+    ("the maximize", &["voice-tool", "voice-maximize"]),
+];
+
+/// The value of the first of `properties` that the rules for one of `classes` (as the last
+/// compound of a selector, no pseudo-element, the side `iter`/`user` of a bubble kept apart)
+/// give, in order, the last one winning; `side` is `Some("iter"|"user")` for a bubble.
+fn frosted_value(classes: &[&str], side: Option<&str>, properties: &[&str]) -> Option<String> {
+    let css = look_css();
+    let mut found = None;
+    for (list, d) in rules(&css) {
+        for s in selectors(&list) {
+            let last = last_compound(&s);
+            let simples = simple_selectors(last);
+            if simples
                 .iter()
-                .find_map(|p| value(&d, p));
-            let Some(background) = background else {
-                continue;
-            };
-            if !horizontal_gradient(background) && !mask.is_some_and(horizontal_gradient) {
-                not.push(format!("{selector}: not a horizontal gradient"));
+                .any(|x| x.starts_with("::") || x.starts_with(':'))
+            {
                 continue;
             }
-            let [l, r, t, b] = pseudo_reach(&d);
-            let (Some(l), Some(r)) = (l, r) else {
-                not.push(format!("{selector}: no left/right reach in px"));
-                continue;
-            };
-            let side = l.min(r);
-            let up = t.unwrap_or(0.0).max(b.unwrap_or(0.0));
-            if !(4.0..=24.0).contains(&side) || up >= side {
-                not.push(format!(
-                    "{selector}: reaches {l}px/{r}px at the sides and {up}px above or below"
-                ));
+            if !simples.iter().any(|x| {
+                classes
+                    .iter()
+                    .any(|c| *x == format!(".{c}") || *x == format!("#{c}"))
+            }) {
                 continue;
             }
-            found.push(Halo {
-                selector,
-                colour: background.to_string(),
-            });
-        } else if let Some(shadow) = value(&d, "box-shadow") {
-            let cast = shadows(shadow);
-            let coloured: Vec<_> = cast.iter().filter(|s| s.4.contains("var(--")).collect();
-            let left = coloured.iter().any(|s| s.0 < 0.0 && s.0.abs() > s.1.abs());
-            let right = coloured.iter().any(|s| s.0 > 0.0 && s.0.abs() > s.1.abs());
-            let reach = shadow_reach(shadow);
-            if left && right && reach <= 24.0 {
-                found.push(Halo {
-                    selector,
-                    colour: shadow.to_string(),
-                });
-            } else {
-                not.push(format!(
-                    "{selector}: box-shadow {shadow} is not cast to both sides within 24px"
-                ));
+            let other = match side {
+                Some("iter") => ".user",
+                Some("user") => ".iter",
+                _ => "\u{0}",
+            };
+            if simples.iter().any(|x| x == other) {
+                continue;
+            }
+            for p in properties {
+                if let Some(v) = value(&d, p) {
+                    found = Some(v.to_string());
+                }
             }
         }
     }
-    (found, not)
+    found
 }
 
-/// R24 (round 3): each message has its own opaque halo hugging it horizontally: a pseudo-element
-/// with a horizontal gradient a few px wider than the bubble at each side (and less above and
-/// below), or shadows cast to both sides, on a rule for the bubbles. Fails today: the white is one
-/// layer behind the whole chat (`.voice-chat::before`), the bubbles have none.
+/// R45 (round 4): each message (the agent's and the user's bubbles), the composer and the chat's
+/// × and maximize are frosted like the bar (`ui/frame.css` `.bar`): their own fill is translucent,
+/// a `color-mix(...)` with `transparent`, under `backdrop-filter` with `blur(` (and the same as
+/// `-webkit-backdrop-filter`, for Safari). Fails today: the bubbles are opaque, nothing is
+/// blurred.
 #[test]
-fn each_message_has_a_horizontal_halo() {
-    let (found, not) = halos();
-    assert!(
-        !found.is_empty(),
-        "{SHEET}: no bubble has a horizontal halo; candidates: {not:?}"
+fn each_message_is_frosted_like_the_bar() {
+    let mut wrong = Vec::new();
+    for (what, classes) in FROSTED {
+        let side = match what {
+            "the agent's bubble" => Some("iter"),
+            "the user's bubble" => Some("user"),
+            _ => None,
+        };
+        let fill = frosted_value(classes, side, &["background", "background-color"]);
+        if !fill
+            .as_deref()
+            .is_some_and(|f| f.contains("color-mix(") && f.contains("transparent"))
+        {
+            wrong.push(format!(
+                "{what}: its fill is {fill:?}, not a color-mix(.., transparent)"
+            ));
+        }
+        for p in ["backdrop-filter", "-webkit-backdrop-filter"] {
+            let filter = frosted_value(classes, side, &[p]);
+            if !filter.as_deref().is_some_and(|f| f.contains("blur(")) {
+                wrong.push(format!("{what}: {p} is {filter:?}, no blur("));
+            }
+        }
+    }
+    let user = frosted_value(
+        &["voice-bubble"],
+        Some("user"),
+        &["background", "background-color"],
     );
+    if !user.as_deref().is_some_and(|f| f.contains("var(--accent)")) {
+        wrong.push(format!(
+            "the user's bubble is not a frosted accent: {user:?}"
+        ));
+    }
+    assert!(wrong.is_empty(), "{SHEET}:\n{}", wrong.join("\n"));
+}
+
+/// R45 (round 4): no halo is left: no `::before`/`::after` of a bubble, its row, the composer or
+/// the status line paints a background, and `voice.css` uses neither `--halo` nor `--chat-bg`.
+/// Fails today: every message has a `--chat-bg` `::before`.
+#[test]
+fn no_halo_is_left_round_the_messages() {
+    let css = uncommented(&source(SHEET));
+    for token in ["--halo", "--chat-bg"] {
+        assert!(!css.contains(token), "{SHEET} still uses {token}");
+    }
+    for (selector, d) in rules_where(|s| {
+        (s.ends_with("::before") || s.ends_with("::after"))
+            && [
+                ".voice-bubble",
+                ".voice-list",
+                ".voice-compose",
+                ".voice-status",
+            ]
+            .iter()
+            .any(|c| s.contains(c))
+    }) {
+        for p in ["background", "background-color", "background-image"] {
+            assert!(
+                matches!(value(&d, p), None | Some("none" | "transparent")),
+                "`{selector}` still paints a halo ({p}): {d}"
+            );
+        }
+    }
+}
+
+/// R45 (round 4; replaces round 3's `the_halos_take_the_pointer_and_the_gaps_do_not`, whose
+/// halos are gone): what is frosted takes the pointer and the rest lets it through to the page:
+/// the chat keeps `pointer-events:none`, the compact core and list do not set `auto`, and the
+/// bubbles and the composer themselves take it (`pointer-events:auto`, R16's rule on the frosted
+/// parts). Passes today; it guards the pointer while the halos go.
+#[test]
+fn the_frosted_parts_take_the_pointer_and_the_gaps_do_not() {
+    assert_eq!(
+        value(&rule(".voice-chat"), "pointer-events"),
+        Some("none"),
+        ".voice-chat catches the pointer"
+    );
+    for (selector, d) in rules_where(|s| {
+        (s.ends_with(".voice-core") || s.ends_with(".voice-list")) && !s.contains("[data-expanded]")
+    }) {
+        assert_ne!(
+            value(&d, "pointer-events"),
+            Some("auto"),
+            "`{selector}` takes the pointer over the page where nothing is drawn"
+        );
+    }
+    for (what, classes) in [
+        ("the bubbles", &["voice-bubble"][..]),
+        ("the composer", &["voice-compose"][..]),
+    ] {
+        assert_eq!(
+            frosted_value(classes, None, &["pointer-events"]).as_deref(),
+            Some("auto"),
+            "{SHEET}: {what} do not take the pointer"
+        );
+    }
 }
 
 /// The first `var(--x)` of a value, as `var(--x)`.
@@ -946,48 +990,6 @@ fn first_var(v: &str) -> Option<String> {
     let at = v.find("var(--")?;
     let end = at + v[at..].find(')')?;
     Some(v[at..=end].to_string())
-}
-
-/// R24 (round 3; replaces round 2's `the_chat_core_is_white_in_light_and_lifted_in_dark`): the
-/// halo's colour (the first `var(--x)` of its gradient or shadow, resolved in this sheet and then
-/// base.css) is pure white in the light theme and, in the dark theme, a lifted surface: another
-/// colour, lighter than the dark `--bg`. Fails today: no halo.
-#[test]
-fn the_halo_is_white_in_light_and_lifted_in_dark() {
-    let (found, not) = halos();
-    let halo = found
-        .first()
-        .unwrap_or_else(|| panic!("{SHEET}: no halo; candidates: {not:?}"));
-    let colour = first_var(&halo.colour).unwrap_or_else(|| {
-        panic!(
-            "{SHEET}: `{}`'s colour names no variable: {}",
-            halo.selector, halo.colour
-        )
-    });
-    let light = resolve(&colour, false);
-    assert!(
-        matches!(
-            light.to_ascii_lowercase().as_str(),
-            "#fff" | "#ffffff" | "white"
-        ),
-        "{SHEET}: the halo is {colour} = {light} in light mode, not white"
-    );
-    let dark = resolve(&colour, true);
-    let page = resolve("var(--bg)", true);
-    let lifted = match (luminance(&dark), luminance(&page)) {
-        (Some(halo), Some(page)) => halo > page,
-        _ => {
-            dark.starts_with("color-mix(")
-                && dark.contains("var(--bg)")
-                && ["#fff", "white", "var(--fg)"]
-                    .iter()
-                    .any(|w| dark.contains(w))
-        }
-    };
-    assert!(
-        lifted,
-        "{SHEET}: in dark mode the halo is {dark}, not lighter than the page's --bg ({page})"
-    );
 }
 
 /// R24 (round 3; replaces round 2's `only_what_lies_beyond_the_core_fades`): no white area spreads
@@ -1011,49 +1013,6 @@ fn no_white_area_spreads_above_the_messages() {
             }
         }
     }
-}
-
-/// R24 (round 3; replaces round 2's `the_core_takes_the_pointer_and_the_rim_does_not`): what is
-/// white takes the pointer and the rest lets it through to the page: the compact core and list
-/// (transparent now) do not set `pointer-events:auto`, the chat keeps `pointer-events:none`, and no
-/// halo sets `pointer-events:none` (the bubble's own `auto` covers its halo). Fails today: the
-/// core takes the pointer.
-#[test]
-fn the_halos_take_the_pointer_and_the_gaps_do_not() {
-    assert_eq!(
-        value(&rule(".voice-chat"), "pointer-events"),
-        Some("none"),
-        ".voice-chat catches the pointer"
-    );
-    for (selector, d) in rules_where(|s| {
-        (s.ends_with(".voice-core") || s.ends_with(".voice-list")) && !s.contains("[data-expanded]")
-    }) {
-        assert_ne!(
-            value(&d, "pointer-events"),
-            Some("auto"),
-            "`{selector}` takes the pointer over the page where nothing is drawn"
-        );
-    }
-    let (found, not) = halos();
-    assert!(!found.is_empty(), "{SHEET}: no halo; candidates: {not:?}");
-    for halo in found {
-        let d = rule_of(&halo.selector);
-        assert_ne!(
-            value(&d, "pointer-events"),
-            Some("none"),
-            "`{}`: the halo lets the pointer through",
-            halo.selector
-        );
-    }
-}
-
-/// The declarations of the last rule of `SHEET` (comments removed) for exactly `selector`.
-fn rule_of(selector: &str) -> String {
-    rules_where(|s| s == selector)
-        .into_iter()
-        .map(|(_, d)| d)
-        .next_back()
-        .unwrap_or_default()
 }
 
 /// The bar's height on a wide screen (`--bar-h` in base.css), in px.
@@ -1127,62 +1086,6 @@ fn shadow_reach(shadow: &str) -> f64 {
             }
         })
         .fold(0.0, f64::max)
-}
-
-/// R15 (round 2): the badge sits outside the activity ring at every state. The ring reaches
-/// the button's radius plus the most any state draws round it: the `::after` ring's
-/// negative inset, or a box shadow of a `.voice-button` rule or a keyframe (the listening breath
-/// included). The badge's box (`.voice-badge` top/right/bottom/left and size, inside the resting
-/// button) has no point nearer the button's centre than that. Round 3 (R26) adapted it: the
-/// resting button's width is read from the sheet (24px now, was a fixed 40px); a scale on the
-/// button scales the badge and the ring with it, so it does not change the answer.
-#[test]
-fn the_badge_sits_outside_the_activity_ring() {
-    let size = button_size("").0;
-    let half = size / 2.0;
-    let css = desktop();
-    let mut reach: f64 = 0.0;
-    if let Some(inset) = last_value(&css, ".voice-button::after", "inset").and_then(|v| px_of(&v)) {
-        reach = reach.max(-inset);
-    }
-    for (list, d) in rules(&css) {
-        let keyframe = list
-            .split(',')
-            .all(|s| matches!(s.trim(), "from" | "to") || s.trim().ends_with('%'));
-        let button = selectors(&list)
-            .iter()
-            .any(|s| s.contains("voice-button") && !s.contains("voice-badge"));
-        if (keyframe || button)
-            && let Some(shadow) = value(&d, "box-shadow")
-        {
-            reach = reach.max(shadow_reach(shadow));
-        }
-    }
-    let ring = half + reach;
-    let get = |p: &str| last_value(&css, ".voice-badge", p).and_then(|v| px_of(&v));
-    let width = get("width")
-        .or(get("min-width"))
-        .expect(".voice-badge: a width or min-width in px");
-    let height = get("height")
-        .or(get("min-height"))
-        .expect(".voice-badge: a height in px");
-    let left = match (get("left"), get("right")) {
-        (Some(l), _) => l,
-        (None, Some(r)) => size - r - width,
-        _ => panic!(".voice-badge: placed by neither left nor right"),
-    };
-    let top = match (get("top"), get("bottom")) {
-        (Some(t), _) => t,
-        (None, Some(b)) => size - b - height,
-        _ => panic!(".voice-badge: placed by neither top nor bottom"),
-    };
-    let dx = (left - half).max(0.0).max(half - (left + width));
-    let dy = (top - half).max(0.0).max(half - (top + height));
-    let nearest = (dx * dx + dy * dy).sqrt();
-    assert!(
-        nearest >= ring,
-        "{SHEET}: the badge ({left},{top} {width}x{height}) comes within {nearest:.1}px of the button's centre, inside the ring ({ring}px)"
-    );
 }
 
 /// R14 (round 2): the `/voice` page's composer sticks to the bottom of the window
@@ -1266,13 +1169,14 @@ fn the_expanded_history_fades_at_its_top() {
     );
 }
 
-/// R18 (round 3): on the `/voice` page the messages fade under the top bar instead of being cut
-/// by it: a rule for the page (`voice-page`, `voice-log` or `.voice[data-page="voice"]`'s page)
-/// either masks the scroller with a gradient transparent at the top, or draws a `::before`/
-/// `::after` stuck under the bar (`position:sticky|fixed`, `top` from `--bar-h`) whose background
-/// is a gradient to transparent. Fails today: the bar cuts the bubbles.
+/// R36 (round 4; replaces round 3's `the_voice_page_fades_under_the_bar`, R18's /voice part): on
+/// the `/voice` page there is no veil or fade under the top bar, whose own translucent backdrop
+/// does it as on every other page: no rule for the page (`voice-page`, `voice-log`) masks the
+/// scroller with a gradient transparent at the top or draws a `::before`/`::after` stuck under the
+/// bar with a gradient. (The expanded bottom chat keeps its top fade:
+/// `the_expanded_history_fades_at_its_top`.) Fails today: `.voice-page::before` is a veil.
 #[test]
-fn the_voice_page_fades_under_the_bar() {
+fn the_voice_page_has_no_veil_under_the_bar() {
     let page = rules_where(|s| s.contains("voice-page") || s.contains("voice-log"));
     let faded = page.iter().any(|(s, d)| {
         let (mask, webkit) = masks(d);
@@ -1287,8 +1191,8 @@ fn the_voice_page_fades_under_the_bar() {
         masked || veil
     });
     assert!(
-        faded,
-        "{SHEET}: nothing fades the /voice page's messages under the bar: {page:?}"
+        !faded,
+        "{SHEET}: a veil or fade under the bar on /voice: {page:?}"
     );
 }
 
@@ -1629,14 +1533,18 @@ fn mark_size() -> f64 {
 /// button, or a `::before`/`::after` of it that reaches out (negative px inset) and does not let
 /// the pointer through, is at least 32px across; on a coarse pointer a `.voice-button` rule uses
 /// `--touch`. Fails today: it is 40px.
+///
+/// Round 4 (R42) adapted it: at rest the button is a bar control as tall as Search
+/// (`at_rest_the_button_is_as_tall_as_search`), so it is no longer exactly the mark's 24px; it
+/// keeps its relation to the mark by never being smaller than it.
 #[test]
 fn the_resting_button_is_the_size_of_the_mark() {
     let mark = mark_size();
     let (w, h, scale) = button_size("");
     for (what, side) in [("width", w), ("height", h)] {
         assert!(
-            (side * scale - mark).abs() < 0.5,
-            "{SHEET}: at rest the button's {what} is {side}px x {scale} = {}px, not the mark's {mark}px",
+            side * scale >= mark - 0.5,
+            "{SHEET}: at rest the button's {what} is {side}px x {scale} = {}px, smaller than the mark's {mark}px",
             side * scale
         );
     }
@@ -2049,11 +1957,17 @@ fn animated_with(d: &str, defined: &[String]) -> Option<String> {
 /// R28 (round 3, sketch `icons`): the icons carry the motion, only inside
 /// `prefers-reduced-motion:no-preference` (outside it nothing animates: held by
 /// `the_voice_motion_respects_reduced_motion`): the thinking loader's spokes chase
-/// (`[data-voice-icon="thinking"] ...`), the talking bars (`.wave`) and the listening level lines
-/// (`.lv`) move, three different `@keyframes` of this sheet; the bars `.w1`..`.w6` and the lines
-/// `.l1`..`.l4` each have their own rule and are out of step (not all the same delay and
-/// duration). Fails today: the icon does not move. The bars were `.bar`/`.b1`..`.b6`; the lead
-/// renamed them `.wave`/`.w1`..`.w6` (`.bar` is the site's top bar, whose rules would reach them).
+/// (`[data-voice-icon="thinking"] ...`) and the bars (`.wave`) move, two different `@keyframes` of
+/// this sheet.
+///
+/// Round 4 (R39, its correction, sketch `icons` "The wave, right to left") adapted it: it asked
+/// the talking bars and the listening level lines (`.lv`, `.l1`..`.l4`) to move out of step, each
+/// with its own timing. Now both icons' bars `.w1`..`.w6` (the mic's two stubs included) move as
+/// one wave travelling right to left: a `.wave` animation reaches both the talking and the
+/// listening icon, every bar has the same `animation-duration`, the `animation-delay`s strictly
+/// decrease from `.w1` (left) to `.w6` (right), each step under half the period, and nothing stops
+/// the `.stub`s. Fails today: the bars have their own durations and delays, and the listening icon
+/// has no `.wave`.
 #[test]
 fn the_icons_move_only_with_motion() {
     if let Err(why) = icon_motion(&source(SHEET)) {
@@ -2061,70 +1975,123 @@ fn the_icons_move_only_with_motion() {
     }
 }
 
+/// The times (`1.2s`, `-.15s`, `150ms`) of an `animation` shorthand or a time property, in s.
+fn times(v: &str) -> Vec<f64> {
+    v.split([' ', ','])
+        .filter_map(|w| {
+            if let Some(ms) = w.strip_suffix("ms") {
+                ms.parse::<f64>().ok().map(|t| t / 1000.0)
+            } else {
+                w.strip_suffix('s').and_then(|t| t.parse().ok())
+            }
+        })
+        .collect()
+}
+
 /// Why `sheet`'s icons do not move as [`the_icons_move_only_with_motion`] wants, if they do not.
 fn icon_motion(sheet: &str) -> Result<(), String> {
-    let css = uncommented(sheet);
+    let css = without_media(&uncommented(sheet), "prefers-reduced-motion:reduce");
     let defined = keyframes(&css);
-    let moving: Vec<(String, String)> = media(&css, "prefers-reduced-motion:no-preference")
-        .iter()
-        .flat_map(|b| rules(b))
-        .flat_map(|(list, d)| {
-            selectors(&list)
-                .into_iter()
-                .map(move |s| (s, d.clone()))
-                .collect::<Vec<_>>()
-        })
-        .collect();
+    let flat = |css: &str| -> Vec<(String, String)> {
+        rules(css)
+            .into_iter()
+            .flat_map(|(list, d)| {
+                selectors(&list)
+                    .into_iter()
+                    .map(move |s| (s, d.clone()))
+                    .collect::<Vec<_>>()
+            })
+            .collect()
+    };
+    let moving = flat(&media(&css, "prefers-reduced-motion:no-preference").join("\n"));
+    let all = flat(&css);
     let in_voice = |s: &str| s.contains("voice");
-    let motion = |what: &str, pick: &dyn Fn(&str) -> bool| {
-        moving
+    let has = |s: &str, class: &str| simple_selectors(s).iter().any(|x| x == class);
+    let spokes = moving
+        .iter()
+        .filter(|(s, _)| s.contains("[data-voice-icon=\"thinking\"]"))
+        .find_map(|(_, d)| animated_with(d, &defined))
+        .ok_or("the thinking loader has no animation of this sheet inside no-preference")?;
+    let mut wave = None;
+    for icon in ["talking", "listening"] {
+        let marker = format!("[data-voice-icon=\"{icon}\"]");
+        let found = moving
             .iter()
-            .filter(|(s, _)| pick(s))
+            .filter(|(s, _)| {
+                in_voice(s)
+                    && has(s, ".wave")
+                    && (s.contains(&marker) || !s.contains("data-voice-icon"))
+            })
             .find_map(|(_, d)| animated_with(d, &defined))
             .ok_or(format!(
-                "{what} has no animation of this sheet inside no-preference"
-            ))
-    };
-    let spokes = motion("the thinking loader", &|s| {
-        s.contains("[data-voice-icon=\"thinking\"]")
-    })?;
-    let bars = motion("the talking bars (.wave)", &|s| {
-        in_voice(s) && simple_selectors(s).iter().any(|x| x == ".wave")
-    })?;
-    let level = motion("the listening level lines (.lv)", &|s| {
-        in_voice(s) && simple_selectors(s).iter().any(|x| x == ".lv")
-    })?;
-    if spokes == bars || bars == level || spokes == level {
+                "the {icon} icon's bars (.wave) have no animation of this sheet inside no-preference"
+            ))?;
+        wave = Some(found);
+    }
+    let wave = wave.unwrap_or_default();
+    if spokes == wave {
         return Err(format!(
-            "the spokes, the bars and the level share an animation: {spokes}, {bars}, {level}"
+            "the spokes and the bars share an animation: {spokes}"
         ));
     }
-    for (what, prefix, count) in [("bar", ".w", 6), ("level line", ".l", 4)] {
-        let mut timings = Vec::new();
-        for n in 1..=count {
-            let class = format!("{prefix}{n}");
-            let timing = moving
-                .iter()
-                .filter(|(s, _)| in_voice(s) && simple_selectors(s).contains(&class))
-                .find_map(|(_, d)| {
-                    let parts: Vec<&str> = ["animation", "animation-delay", "animation-duration"]
-                        .iter()
-                        .filter_map(|p| value(d, p))
-                        .collect();
-                    (!parts.is_empty()).then(|| parts.join(" "))
-                })
-                .ok_or(format!(
-                    "the {what} {class} has no timing of its own inside no-preference"
-                ))?;
-            timings.push(timing);
+    // each bar's duration and delay, the later rule winning: `.wave` first, then its own `.wN`
+    let mut timing = vec![(None::<f64>, 0.0f64); 6];
+    for (s, d) in &all {
+        if !in_voice(s) {
+            continue;
         }
-        let mut distinct = timings.clone();
-        distinct.sort();
-        distinct.dedup();
-        if distinct.len() < 3 {
+        let bars: Vec<usize> = (1..=6)
+            .filter(|n| {
+                has(s, &format!(".w{n}"))
+                    || (has(s, ".wave") && !(1..=6).any(|m| has(s, &format!(".w{m}"))))
+            })
+            .map(|n| n - 1)
+            .collect();
+        for b in bars {
+            if let Some(a) = value(d, "animation") {
+                let t = times(a);
+                if let Some(first) = t.first() {
+                    timing[b].0 = Some(*first);
+                }
+                timing[b].1 = t.get(1).copied().unwrap_or(0.0);
+            }
+            if let Some(v) = value(d, "animation-duration") {
+                timing[b].0 = times(v).first().copied();
+            }
+            if let Some(v) = value(d, "animation-delay") {
+                timing[b].1 = times(v).first().copied().unwrap_or(0.0);
+            }
+        }
+    }
+    let period = timing[0].0.ok_or("the bar .w1 has no duration")?;
+    if timing.iter().any(|(t, _)| *t != Some(period)) {
+        return Err(format!("the bars do not share one duration: {timing:?}"));
+    }
+    for k in 0..5 {
+        let step = timing[k].1 - timing[k + 1].1;
+        if step <= 0.0 {
             return Err(format!(
-                "the {what}s move in step (their timings: {timings:?})"
+                "the delay of .w{} is not more negative than .w{}'s, so the crest does not run right to left: {timing:?}",
+                k + 2,
+                k + 1
             ));
+        }
+        if step >= period / 2.0 {
+            return Err(format!(
+                "the step from .w{} to .w{} is half the period or more: {timing:?}",
+                k + 1,
+                k + 2
+            ));
+        }
+    }
+    for (s, d) in &all {
+        if in_voice(s)
+            && has(s, ".stub")
+            && [value(d, "animation"), value(d, "animation-name")]
+                .iter()
+                .any(|v| *v == Some("none"))
+        {
+            return Err(format!("`{s}` stops the mic's stubs"));
         }
     }
     Ok(())
@@ -2260,12 +2227,30 @@ fn the_icon_readers_read_right() {
     );
     assert!(!icon_state_errors(&no_draft).is_empty(), "send wins");
     let in_step = ICON_SHEET
+        .replace("-.15s", "-.1s")
+        .replace("-.3s", "-.1s")
         .replace("-.45s", "-.1s")
-        .replace("-.8s", "-.1s")
-        .replace("-.25s", "-.1s")
         .replace("-.6s", "-.1s")
-        .replace("-.95s", "-.1s");
+        .replace("-.75s", "-.1s");
     assert!(icon_motion(&in_step).is_err(), "bars in step");
+    let left_to_right = ICON_SHEET
+        .replace(".w2{animation-delay:-.15s}", ".w2{animation-delay:-.75s}")
+        .replace(".w6{animation-delay:-.75s}", ".w6{animation-delay:-.15s}");
+    assert!(
+        icon_motion(&left_to_right).is_err(),
+        "the crest runs the wrong way"
+    );
+    let own_pace = ICON_SHEET.replace(
+        ".w3{animation-delay:-.3s}",
+        ".w3{animation-delay:-.3s;animation-duration:.9s}",
+    );
+    assert!(icon_motion(&own_pace).is_err(), "a bar at its own pace");
+    let talking_only = ICON_SHEET.replace(",[data-voice-icon=\"listening\"]) .wave", ") .wave");
+    assert!(
+        icon_motion(&talking_only).is_err(),
+        "the listening bars still"
+    );
+    assert_eq!(times("voice-wave 1.2s ease -150ms infinite"), [1.2, -0.15]);
 }
 
 /// A sheet that shows the button's icons as the sketch `icons` says (the readers' check).
@@ -2283,20 +2268,1156 @@ const ICON_SHEET: &str = r#"
 }
 @media (prefers-reduced-motion:no-preference){
 .voice [data-voice-icon="thinking"] path{animation:voice-spoke .8s linear infinite}
-.voice .wave{animation:voice-bar .9s ease-in-out infinite}
-.voice .w1{animation-delay:-.1s}
-.voice .w2{animation-delay:-.45s}
-.voice .w3{animation-delay:-.8s}
-.voice .w4{animation-delay:-.25s}
-.voice .w5{animation-delay:-.6s}
-.voice .w6{animation-delay:-.95s}
-.voice .lv{animation:voice-level 1.2s infinite}
-.voice .l1{animation-delay:-.2s}
-.voice .l2{animation-delay:-.6s}
-.voice .l3{animation-delay:-.9s}
-.voice .l4{animation-delay:-.4s}
+.voice :is([data-voice-icon="talking"],[data-voice-icon="listening"]) .wave{animation:voice-wave 1.2s cubic-bezier(.37,0,.63,1) infinite}
 }
+.voice .w2{animation-delay:-.15s}
+.voice .w3{animation-delay:-.3s}
+.voice .w4{animation-delay:-.45s}
+.voice .w5{animation-delay:-.6s}
+.voice .w6{animation-delay:-.75s}
 @keyframes voice-spoke{0%{opacity:1}100%{opacity:.2}}
-@keyframes voice-bar{0%{transform:scaleY(.35)}100%{transform:scaleY(1)}}
-@keyframes voice-level{0%{transform:scaleY(.5)}100%{transform:scaleY(1)}}
+@keyframes voice-wave{0%,100%{transform:scaleY(var(--lo))}50%{transform:scaleY(var(--hi))}}
 "#;
+
+// ---- task 351, round 4: the button with the bar, the composer's row, scroll-back, /voice -------
+
+/// The sheet the look is read from: `SHEET` (comments removed) on a wide light screen with a
+/// fine pointer: no narrow-screen, coarse-pointer, forced-colors, dark or reduced-motion blocks.
+fn look_css() -> String {
+    let mut css = desktop();
+    for q in [
+        "pointer:coarse",
+        "forced-colors",
+        "prefers-color-scheme:dark",
+        "prefers-reduced-motion:reduce",
+    ] {
+        css = without_media(&css, q);
+    }
+    css
+}
+
+/// The last compound of a selector (after its last combinator outside brackets).
+fn last_compound(selector: &str) -> &str {
+    let mut depth = 0usize;
+    let mut start = 0;
+    for (i, c) in selector.char_indices() {
+        match c {
+            '(' | '[' => depth += 1,
+            ')' | ']' => depth = depth.saturating_sub(1),
+            c if depth == 0 && (c.is_whitespace() || matches!(c, '>' | '+' | '~')) => {
+                start = i + c.len_utf8();
+            }
+            _ => {}
+        }
+    }
+    &selector[start..]
+}
+
+/// Where `#voice` is: at rest in the bar (all false), in the open chat, at Q's pie (`cursor`),
+/// on the `/voice` page, under a pop-up (`inert`); `hover` for a hovered or focused control.
+#[derive(Clone, Copy, Debug, Default)]
+struct Place {
+    open: bool,
+    cursor: bool,
+    page: bool,
+    inert: bool,
+    hover: bool,
+}
+
+/// One simple selector of [`place_picks`]: whether it holds in `place`, and its specificity;
+/// `None` for a pseudo-element. The activity is idle and there is no draft.
+fn place_holds(simple: &str, place: Place) -> Option<(bool, (u32, u32, u32))> {
+    let class = (0, 1, 0);
+    if simple.starts_with("::") {
+        return None;
+    }
+    if let Some(inner) = simple.strip_prefix('[') {
+        let inner = inner.trim_end_matches(']');
+        let (name, wanted) = match inner.split_once('=') {
+            Some((n, v)) => (n.trim(), Some(v.trim().trim_matches(['"', '\'']))),
+            None => (inner.trim(), None),
+        };
+        let holds = match (name, wanted) {
+            ("data-open", _) => place.open,
+            ("data-place", Some("cursor")) => place.cursor,
+            ("data-page", _) => place.page,
+            ("inert", _) => place.inert,
+            ("data-activity", None) => true,
+            ("data-activity", Some(v)) => v == "idle",
+            _ => false,
+        };
+        return Some((holds, class));
+    }
+    if let Some(rest) = simple.strip_prefix(':') {
+        let (name, args) = match rest.split_once('(') {
+            Some((n, a)) => (n, Some(a.strip_suffix(')').unwrap_or(a))),
+            None => (rest, None),
+        };
+        let any = |args: &str| {
+            arguments(args)
+                .iter()
+                .filter_map(|a| place_picks(a, place))
+                .max()
+        };
+        return Some(match (name, args) {
+            ("hover" | "focus-visible" | "focus" | "focus-within", _) => (place.hover, class),
+            ("not", Some(a)) => (any(a).is_none(), class),
+            ("is", Some(a)) => match any(a) {
+                Some(s) => (true, s),
+                None => (false, class),
+            },
+            ("where", Some(a)) => (any(a).is_some(), (0, 0, 0)),
+            ("has", _) => (false, class),
+            _ => (true, class),
+        });
+    }
+    if simple.starts_with('.') {
+        return Some((simple != ".in-preview", class));
+    }
+    if simple.starts_with('#') {
+        return Some((true, (1, 0, 0)));
+    }
+    Some((true, (0, 0, 1)))
+}
+
+/// Whether `selector` picks its element with `#voice` in `place`, and its specificity.
+fn place_picks(selector: &str, place: Place) -> Option<(u32, u32, u32)> {
+    let mut spec = (0, 0, 0);
+    for simple in simple_selectors(selector) {
+        let (holds, s) = place_holds(&simple, place)?;
+        if !holds {
+            return None;
+        }
+        spec = (spec.0 + s.0, spec.1 + s.1, spec.2 + s.2);
+    }
+    Some(spec)
+}
+
+/// The value the cascade of `css` gives the first found of `properties` on the element of class
+/// `class` (the last compound of a selector names `.class`, no pseudo-element) with `#voice` in
+/// `place`: the highest specificity wins, then the later rule.
+fn cascade(css: &str, class: &str, place: Place, properties: &[&str]) -> Option<String> {
+    let wanted = format!(".{class}");
+    let mut best: Option<((u32, u32, u32), String)> = None;
+    for (list, d) in rules(css) {
+        for s in selectors(&list) {
+            let simples = simple_selectors(last_compound(&s));
+            if !simples.contains(&wanted) || simples.iter().any(|x| x.starts_with("::")) {
+                continue;
+            }
+            let Some(spec) = place_picks(&s, place) else {
+                continue;
+            };
+            for p in properties {
+                if let Some(v) = value(&d, p)
+                    && best.as_ref().is_none_or(|(b, _)| spec >= *b)
+                {
+                    best = Some((spec, v.to_string()));
+                }
+            }
+        }
+    }
+    best.map(|(_, v)| v)
+}
+
+const REST: Place = Place {
+    open: false,
+    cursor: false,
+    page: false,
+    inert: false,
+    hover: false,
+};
+const OPEN: Place = Place { open: true, ..REST };
+const CURSOR: Place = Place {
+    cursor: true,
+    ..REST
+};
+const PAGE: Place = Place { page: true, ..REST };
+const INERT: Place = Place {
+    inert: true,
+    ..REST
+};
+const HOVER: Place = Place {
+    hover: true,
+    ..REST
+};
+
+/// What lengths are measured against: the window's width and the font size of `em`.
+#[derive(Clone, Copy)]
+struct Units {
+    width: f64,
+    em: f64,
+}
+
+const WIDE: Units = Units {
+    width: 1280.0,
+    em: 16.0,
+};
+const PHONE: Units = Units {
+    width: 390.0,
+    em: 16.0,
+};
+
+/// `v` with every `var(--x[, fallback])` replaced by `(value)`, `vars` giving the values.
+fn substitute(v: &str, vars: &dyn Fn(&str) -> Option<String>) -> Option<String> {
+    let mut v = v.to_string();
+    for _ in 0..32 {
+        let Some(at) = v.find("var(") else {
+            return Some(v);
+        };
+        let open = at + "var(".len();
+        let mut depth = 1;
+        let close = v[open..].char_indices().find_map(|(i, c)| {
+            match c {
+                '(' => depth += 1,
+                ')' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return Some(open + i);
+                    }
+                }
+                _ => {}
+            }
+            None
+        })?;
+        let inner = &v[open..close];
+        let (name, fallback) = match inner.split_once(',') {
+            Some((n, f)) => (n.trim(), Some(f.trim().to_string())),
+            None => (inner.trim(), None),
+        };
+        let found = vars(name).or(fallback)?;
+        v.replace_range(at..=close, &format!("({found})"));
+    }
+    None
+}
+
+/// A CSS length expression in px: numbers with `px`, `%` (of the width), `vw`, `vh`, `rem`, `em`
+/// or none, `+ - * /`, brackets, `calc()`, `min()`, `max()`, `clamp()`; `vars` gives the custom
+/// properties. `None` when it cannot be read.
+fn length(v: &str, units: Units, vars: &dyn Fn(&str) -> Option<String>) -> Option<f64> {
+    struct P<'a> {
+        s: &'a [u8],
+        i: usize,
+        u: Units,
+    }
+    impl P<'_> {
+        fn ws(&mut self) {
+            while self.i < self.s.len() && self.s[self.i].is_ascii_whitespace() {
+                self.i += 1;
+            }
+        }
+        fn expr(&mut self) -> Option<f64> {
+            let mut v = self.term()?;
+            loop {
+                self.ws();
+                match self.s.get(self.i) {
+                    Some(b'+') => {
+                        self.i += 1;
+                        v += self.term()?;
+                    }
+                    Some(b'-') => {
+                        self.i += 1;
+                        v -= self.term()?;
+                    }
+                    _ => return Some(v),
+                }
+            }
+        }
+        fn term(&mut self) -> Option<f64> {
+            let mut v = self.factor()?;
+            loop {
+                self.ws();
+                match self.s.get(self.i) {
+                    Some(b'*') => {
+                        self.i += 1;
+                        v *= self.factor()?;
+                    }
+                    Some(b'/') => {
+                        self.i += 1;
+                        v /= self.factor()?;
+                    }
+                    _ => return Some(v),
+                }
+            }
+        }
+        fn args(&mut self) -> Option<Vec<f64>> {
+            let mut out = vec![self.expr()?];
+            loop {
+                self.ws();
+                match self.s.get(self.i) {
+                    Some(b',') => {
+                        self.i += 1;
+                        out.push(self.expr()?);
+                    }
+                    Some(b')') => {
+                        self.i += 1;
+                        return Some(out);
+                    }
+                    _ => return None,
+                }
+            }
+        }
+        fn factor(&mut self) -> Option<f64> {
+            self.ws();
+            let c = *self.s.get(self.i)?;
+            if c == b'-' {
+                self.i += 1;
+                return Some(-self.factor()?);
+            }
+            if c == b'(' {
+                self.i += 1;
+                let v = self.expr()?;
+                self.ws();
+                (self.s.get(self.i) == Some(&b')')).then_some(())?;
+                self.i += 1;
+                return Some(v);
+            }
+            if c.is_ascii_alphabetic() {
+                let start = self.i;
+                while self.i < self.s.len() && self.s[self.i].is_ascii_alphabetic() {
+                    self.i += 1;
+                }
+                let name = std::str::from_utf8(&self.s[start..self.i])
+                    .ok()?
+                    .to_string();
+                (self.s.get(self.i) == Some(&b'(')).then_some(())?;
+                self.i += 1;
+                let a = self.args()?;
+                return match (name.as_str(), a.as_slice()) {
+                    ("calc", [x]) => Some(*x),
+                    ("min", _) => a.iter().copied().reduce(f64::min),
+                    ("max", _) => a.iter().copied().reduce(f64::max),
+                    ("clamp", [lo, x, hi]) => Some(x.max(*lo).min(*hi)),
+                    _ => None,
+                };
+            }
+            let start = self.i;
+            while self.i < self.s.len()
+                && (self.s[self.i].is_ascii_digit() || self.s[self.i] == b'.')
+            {
+                self.i += 1;
+            }
+            let n: f64 = std::str::from_utf8(&self.s[start..self.i])
+                .ok()?
+                .parse()
+                .ok()?;
+            let ustart = self.i;
+            while self.i < self.s.len()
+                && (self.s[self.i].is_ascii_alphabetic() || self.s[self.i] == b'%')
+            {
+                self.i += 1;
+            }
+            Some(match std::str::from_utf8(&self.s[ustart..self.i]).ok()? {
+                "" | "px" => n,
+                "%" | "vw" => n * self.u.width / 100.0,
+                "vh" | "dvh" | "svh" => n * 8.0,
+                "rem" => n * 16.0,
+                "em" => n * self.u.em,
+                _ => return None,
+            })
+        }
+    }
+    let text = substitute(v, vars)?;
+    let mut p = P {
+        s: text.as_bytes(),
+        i: 0,
+        u: units,
+    };
+    let out = p.expr()?;
+    p.ws();
+    (p.i == p.s.len()).then_some(out)
+}
+
+/// The custom properties of `css`'s rules for one of `scopes` (exact selectors) and of base.css's
+/// `:root`/`html` (wide, or with its narrow blocks too when `narrow`), the later winning, this
+/// sheet's after base.css's.
+fn vars_of(css: &str, scopes: &[&str], narrow: bool) -> impl Fn(&str) -> Option<String> + use<> {
+    let base = uncommented(&source("base.css"));
+    let base = without_media(&base, "prefers-color-scheme:dark");
+    let base = if narrow {
+        base
+    } else {
+        without_media(&base, "max-width")
+    };
+    let mut found: Vec<(String, String)> = Vec::new();
+    for (sheet, scopes) in [(base, &[":root", "html"][..]), (css.to_string(), scopes)] {
+        for (list, d) in rules(&sheet) {
+            if selectors(&list)
+                .iter()
+                .any(|s| scopes.contains(&s.as_str()))
+            {
+                for decl in d.split(';') {
+                    if let Some((n, v)) = decl.split_once(':')
+                        && n.trim().starts_with("--")
+                    {
+                        found.push((n.trim().to_string(), v.trim().to_string()));
+                    }
+                }
+            }
+        }
+    }
+    move |name: &str| {
+        found
+            .iter()
+            .filter(|(n, _)| n == name)
+            .map(|(_, v)| v.clone())
+            .next_back()
+    }
+}
+
+/// The scopes `#voice`'s custom properties come from in `place`.
+fn voice_scopes(place: Place) -> Vec<&'static str> {
+    let mut s = vec![":root", ".voice"];
+    if place.open {
+        s.push(".voice[data-open]");
+    }
+    if place.cursor {
+        s.push(".voice[data-place=\"cursor\"]");
+    }
+    if place.page {
+        s.push(".voice[data-page=\"voice\"]");
+    }
+    s
+}
+
+/// A side of a box property (`padding`/`margin`) from its long form or its shorthand: `side` is
+/// 0 top, 1 right, 2 bottom, 3 left. `None` when unset.
+fn box_side(d: &str, property: &str, side: usize) -> Option<String> {
+    let long = format!("{property}-{}", ["top", "right", "bottom", "left"][side]);
+    let mut found = None;
+    for decl in d.split(';') {
+        let Some((n, v)) = decl.split_once(':') else {
+            continue;
+        };
+        let (n, v) = (n.trim(), v.trim());
+        if n == long {
+            found = Some(v.to_string());
+        } else if n == property {
+            let mut parts = Vec::new();
+            let (mut depth, mut start) = (0usize, 0);
+            for (i, c) in v.char_indices() {
+                match c {
+                    '(' => depth += 1,
+                    ')' => depth = depth.saturating_sub(1),
+                    c if c.is_whitespace() && depth == 0 => {
+                        if i > start {
+                            parts.push(&v[start..i]);
+                        }
+                        start = i + 1;
+                    }
+                    _ => {}
+                }
+            }
+            if start < v.len() {
+                parts.push(&v[start..]);
+            }
+            let pick = match (parts.len(), side) {
+                (1, _) => 0,
+                (2, 0 | 2) | (3, 0) | (4, 0) => 0,
+                (2, _) | (3, 1 | 3) | (4, 1) => 1,
+                (3, 2) | (4, 2) => 2,
+                (4, 3) => 3,
+                _ => continue,
+            };
+            found = parts.get(pick).map(|p| p.to_string());
+        }
+    }
+    found
+}
+
+/// The length the last rule of `css` for exactly one of `selectors` gives the side `side` of
+/// `property` (0 when none does).
+fn side_px(
+    css: &str,
+    selectors_: &[&str],
+    property: &str,
+    side: usize,
+    units: Units,
+    vars: &dyn Fn(&str) -> Option<String>,
+) -> f64 {
+    let mut raw = None;
+    for (list, d) in rules(css) {
+        if selectors(&list)
+            .iter()
+            .any(|s| selectors_.contains(&s.as_str()))
+            && let Some(v) = box_side(&d, property, side)
+        {
+            raw = Some(v);
+        }
+    }
+    raw.map_or(0.0, |v| {
+        length(&v, units, vars)
+            .unwrap_or_else(|| panic!("{selectors_:?} {property}: `{v}` is not a length"))
+    })
+}
+
+/// The last value `css` gives `property` on exactly one of `selectors_`, as a length.
+fn px_on(
+    css: &str,
+    selectors_: &[&str],
+    property: &str,
+    units: Units,
+    vars: &dyn Fn(&str) -> Option<String>,
+) -> Option<f64> {
+    let mut raw = None;
+    for (list, d) in rules(css) {
+        if selectors(&list)
+            .iter()
+            .any(|s| selectors_.contains(&s.as_str()))
+            && let Some(v) = value(&d, property)
+        {
+            raw = Some(v.to_string());
+        }
+    }
+    raw.map(|v| {
+        length(&v, units, vars)
+            .unwrap_or_else(|| panic!("{selectors_:?} {property}: `{v}` is not a length"))
+    })
+}
+
+/// R44 (round 4): at rest the AI button belongs to the bar: `#voice`'s `z-index` at rest is no
+/// higher than the bar's (`ui/frame.css` `.bar`) and under a pop-up's `.modal` (30), so a pop-up
+/// covers and blurs it with the bar; under a pop-up (`#voice[inert]`) it stays under 30 too. In
+/// the open chat, at Q's pie and on `/voice` it stacks over the page and the toasts (over 40).
+/// Fails today: `.voice` is 45 at rest.
+#[test]
+fn at_rest_the_button_stacks_with_the_bar() {
+    let css = look_css();
+    let bar: i32 = rules(&uncommented(&source("ui/frame.css")))
+        .into_iter()
+        .filter(|(l, _)| selectors(l).iter().any(|s| s == ".bar"))
+        .filter_map(|(_, d)| value(&d, "z-index").and_then(|z| z.parse().ok()))
+        .next_back()
+        .expect("ui/frame.css: .bar has a z-index");
+    let z = |place: Place| -> i32 {
+        cascade(&css, "voice", place, &["z-index"])
+            .unwrap_or_else(|| panic!("{SHEET}: #voice has no z-index in {place:?}"))
+            .parse()
+            .expect("a z-index number")
+    };
+    let rest = z(REST);
+    assert!(
+        rest <= bar && rest < 30,
+        "{SHEET}: at rest #voice is z-index {rest}, over the bar ({bar}) or a pop-up (30)"
+    );
+    let inert = z(INERT);
+    assert!(
+        inert < 30,
+        "{SHEET}: under a pop-up #voice is z-index {inert}, drawn over it (30)"
+    );
+    for (what, place) in [
+        ("the open chat", OPEN),
+        ("Q's pie", CURSOR),
+        ("/voice", PAGE),
+    ] {
+        let above = z(place);
+        assert!(
+            above > 40,
+            "{SHEET}: in {what} #voice is z-index {above}, under the toasts (40)"
+        );
+    }
+}
+
+/// The resting look of `.button` (`ui/button.css`).
+fn button_look(property: &str) -> String {
+    rules(&uncommented(&source("ui/button.css")))
+        .into_iter()
+        .filter(|(l, _)| selectors(l).iter().any(|s| s == ".button"))
+        .filter_map(|(_, d)| value(&d, property).map(str::to_string))
+        .next_back()
+        .unwrap_or_else(|| panic!("ui/button.css: .button has no {property}"))
+}
+
+/// Search's own rule (`.search-btn` in `ui/search.css`, or this sheet or frame.css), last wins.
+fn search_value(property: &str) -> Option<String> {
+    ["ui/search.css", "ui/frame.css", SHEET]
+        .iter()
+        .flat_map(|sheet| rules(&uncommented(&source(sheet))))
+        .filter(|(l, _)| selectors(l).iter().any(|s| s == ".search-btn"))
+        .filter_map(|(_, d)| value(&d, property).map(str::to_string))
+        .next_back()
+}
+
+/// R42 (round 4): at rest in the bar the AI button looks like the bar's other controls, not a blue
+/// disc: its background and border are `.button`'s (`ui/button.css`), its colour `.button`'s or
+/// `--muted`, its corner radius Search's (`.search-btn`, not a circle next to a pill), and hovered
+/// or focused it turns accent (colour or border). In the open chat, at Q's pie and on `/voice` it
+/// keeps the accent fill. Fails today: at rest it is a round accent disc.
+#[test]
+fn at_rest_the_button_looks_like_the_bars_controls() {
+    let css = look_css();
+    let get = |place: Place, p: &[&str]| cascade(&css, "voice-button", place, p);
+    let mut wrong = Vec::new();
+    let background = get(REST, &["background", "background-color"]);
+    if background.as_deref() != Some(button_look("background").as_str()) {
+        wrong.push(format!(
+            "background {background:?}, not .button's {}",
+            button_look("background")
+        ));
+    }
+    let border = get(REST, &["border"]);
+    if border.as_deref() != Some(button_look("border").as_str()) {
+        wrong.push(format!(
+            "border {border:?}, not .button's {}",
+            button_look("border")
+        ));
+    }
+    let colour = get(REST, &["color"]);
+    if !colour
+        .as_deref()
+        .is_some_and(|c| c == button_look("color") || c == "var(--muted)")
+    {
+        wrong.push(format!("colour {colour:?}, not .button's or --muted"));
+    }
+    let radius = get(REST, &["border-radius"]);
+    let search = search_value("border-radius");
+    if radius.is_none() || radius != search || radius.as_deref() == Some("50%") {
+        wrong.push(format!("border-radius {radius:?}, not Search's {search:?}"));
+    }
+    let hovered = [
+        get(HOVER, &["color"]),
+        get(HOVER, &["border-color", "border"]),
+    ];
+    if !hovered
+        .iter()
+        .any(|v| v.as_deref().is_some_and(|v| v.contains("var(--accent)")))
+    {
+        wrong.push(format!(
+            "hovered or focused it does not turn accent: {hovered:?}"
+        ));
+    }
+    for (what, place) in [
+        ("the open chat", OPEN),
+        ("Q's pie", CURSOR),
+        ("/voice", PAGE),
+    ] {
+        let fill = get(place, &["background", "background-color"]);
+        if !fill.as_deref().is_some_and(|f| f.contains("var(--accent)")) {
+            wrong.push(format!("in {what} its fill is {fill:?}, not the accent"));
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "{SHEET}: the resting button:\n{}",
+        wrong.join("\n")
+    );
+}
+
+/// R42 (round 4): at rest the AI button is as tall as Search beside it: both heights are stated
+/// (`height` or `min-height`; Search's in `ui/search.css`) and equal. Fails today: Search states
+/// no height (it is as tall as its text and padding), and the button is 24px.
+#[test]
+fn at_rest_the_button_is_as_tall_as_search() {
+    let css = look_css();
+    let vars = vars_of(&css, &voice_scopes(REST), false);
+    let search = search_value("height")
+        .or_else(|| search_value("min-height"))
+        .unwrap_or_else(|| panic!("ui/search.css: .search-btn states no height to match"));
+    let search = length(&search, WIDE, &vars).unwrap_or_else(|| panic!("Search's height {search}"));
+    let (_, h, scale) = button_size("");
+    assert!(
+        (h * scale - search).abs() < 0.5,
+        "{SHEET}: at rest the button is {}px tall, Search {search}px",
+        h * scale
+    );
+}
+
+/// R43 (round 4; replaces round 2's `the_badge_sits_outside_the_activity_ring`, R15, whose ring
+/// is gone and whose red count beside the button is now a dot on it): the waiting badge is a small
+/// accent dot at the button's top right corner, overlapping its edge: `background:var(--accent)`,
+/// as wide as tall and at most 10px, round, `position:absolute` pinned by `top` and `right` within
+/// a few px of the corner (between -6px and 2px), not by `left`. Fails today: a red count, left of
+/// the button.
+#[test]
+fn the_waiting_badge_is_a_small_accent_dot() {
+    let css = look_css();
+    let get = |p: &[&str]| cascade(&css, "voice-badge", REST, p);
+    let mut wrong = Vec::new();
+    let fill = get(&["background", "background-color"]);
+    if fill.as_deref() != Some("var(--accent)") {
+        wrong.push(format!("background {fill:?}, not var(--accent)"));
+    }
+    let px = |p: &[&str]| get(p).and_then(|v| px_of(&v));
+    let (w, h) = (
+        px(&["width"]).or(px(&["min-width"])),
+        px(&["height"]).or(px(&["min-height"])),
+    );
+    if !(w.is_some() && w == h && w.is_some_and(|w| w <= 10.0)) {
+        wrong.push(format!("{w:?} x {h:?}, not a square of at most 10px"));
+    }
+    let radius = get(&["border-radius"]);
+    if !matches!(radius.as_deref(), Some("50%" | "var(--r-pill)")) {
+        wrong.push(format!("border-radius {radius:?}, not round"));
+    }
+    if get(&["position"]).as_deref() != Some("absolute") {
+        wrong.push("not position:absolute".into());
+    }
+    for side in ["top", "right"] {
+        let at = px(&[side]);
+        if !at.is_some_and(|v| (-6.0..=2.0).contains(&v)) {
+            wrong.push(format!("{side} {at:?}, not at the corner (-6px to 2px)"));
+        }
+    }
+    if get(&["left"]).is_some_and(|l| l != "auto") {
+        wrong.push("pinned by left".into());
+    }
+    assert!(
+        wrong.is_empty(),
+        "{SHEET}: the badge:\n{}",
+        wrong.join("\n")
+    );
+}
+
+/// R40 (round 4): the chat's × and maximize stay visible on any background: they are styled as
+/// the site's `.button` (its border), with R45's frosted fill (checked by
+/// `each_message_is_frosted_like_the_bar`), and turn accent (colour and border) on hover and
+/// focus. Fails today: no border, and only the colour changes on hover.
+#[test]
+fn the_chats_tools_look_like_buttons() {
+    let css = look_css();
+    let mut wrong = Vec::new();
+    for class in ["voice-close", "voice-maximize"] {
+        let get = |place: Place, p: &[&str]| {
+            cascade(&css, class, place, p).or_else(|| cascade(&css, "voice-tool", place, p))
+        };
+        let border = get(REST, &["border"]);
+        if border.as_deref() != Some(button_look("border").as_str()) {
+            wrong.push(format!(
+                ".{class}: border {border:?}, not .button's {}",
+                button_look("border")
+            ));
+        }
+        for p in ["color", "border-color"] {
+            let v = get(HOVER, &[p]);
+            if !v.as_deref().is_some_and(|v| v.contains("var(--accent)")) {
+                wrong.push(format!(
+                    ".{class}: hovered or focused, {p} is {v:?}, not the accent"
+                ));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{SHEET}:\n{}", wrong.join("\n"));
+}
+
+/// R35 (round 4): the expanded history scrolls up in a real browser: no scroller of the sheet
+/// (a class with `overflow`/`overflow-y` `auto` or `scroll`) pushes its content to its end with
+/// `align-content:end`/`flex-end` or, in a column, `justify-content:end`/`flex-end`, without
+/// `safe`: the overflow then goes where it cannot be scrolled (`scrollHeight == clientHeight`,
+/// run 10's defect). `safe end` or a `margin-top:auto` spacer are fine. Fails today:
+/// `.voice-list{align-content:end;overflow:auto}`.
+#[test]
+fn no_scroller_ends_its_content_where_it_cannot_scroll() {
+    let css = uncommented(&source(SHEET));
+    let class_of = |s: &str| {
+        simple_selectors(last_compound(s))
+            .into_iter()
+            .find(|x| x.starts_with('.'))
+    };
+    let mut scrollers = Vec::new();
+    for (list, d) in rules(&css) {
+        let scrolls = ["overflow", "overflow-y", "overflow-block"]
+            .iter()
+            .any(|p| value(&d, p).is_some_and(|v| v.contains("auto") || v.contains("scroll")));
+        if scrolls {
+            scrollers.extend(selectors(&list).iter().filter_map(|s| class_of(s)));
+        }
+    }
+    let mut wrong = Vec::new();
+    for (list, d) in rules(&css) {
+        for s in selectors(&list) {
+            if !class_of(&s).is_some_and(|c| scrollers.contains(&c)) {
+                continue;
+            }
+            let ends =
+                |v: &str| !v.contains("safe") && (v.ends_with("end") || v.ends_with("flex-end"));
+            if value(&d, "align-content").is_some_and(ends) {
+                wrong.push(format!(
+                    "`{s}`: align-content:{}",
+                    value(&d, "align-content").unwrap_or("")
+                ));
+            }
+            if value(&d, "justify-content").is_some_and(ends)
+                && value(&d, "flex-direction").is_some_and(|f| f.starts_with("column"))
+            {
+                wrong.push(format!(
+                    "`{s}`: justify-content:{} in a column",
+                    value(&d, "justify-content").unwrap_or("")
+                ));
+            }
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "{SHEET}: a scroller ends its content where it cannot scroll: {wrong:?}"
+    );
+}
+
+/// R36 (round 4): on `/voice` the composer is the page's last block, with no white space under
+/// it: the page's `<main>` loses its bottom padding there (a rule whose last compound is `main`,
+/// in a context naming the chat page, e.g. `main:has(.voice-page)`, sets `padding-bottom` or the
+/// shorthand's bottom to 0), and neither `.voice-page` nor `.voice-page-send` has a bottom
+/// margin. Fails today: `main`'s 96px stay under the composer.
+#[test]
+fn the_voice_page_ends_at_its_composer() {
+    let mut zeroed = false;
+    for sheet in [SHEET, "ui/frame.css", "ui/layout.css"] {
+        for (list, d) in rules(&uncommented(&source(sheet))) {
+            for s in selectors(&list) {
+                let main = simple_selectors(last_compound(&s))
+                    .first()
+                    .is_some_and(|x| x == "main");
+                if main
+                    && (s.contains("voice") || s.contains("chat"))
+                    && box_side(&d, "padding", 2).is_some_and(|v| px_of(&v) == Some(0.0))
+                {
+                    zeroed = true;
+                }
+            }
+        }
+    }
+    assert!(
+        zeroed,
+        "no rule takes main's bottom padding away on /voice (e.g. `main:has(.voice-page){{padding-bottom:0}}`)"
+    );
+    let css = uncommented(&source(SHEET));
+    for selector in [".voice-page", ".voice-page-send"] {
+        for (list, d) in rules(&css) {
+            if selectors(&list).iter().any(|s| s == selector)
+                && let Some(m) = box_side(&d, "margin", 2)
+            {
+                assert!(
+                    matches!(px_of(&m), Some(0.0)) || m == "auto",
+                    "{SHEET}: `{selector}` has a bottom margin {m} under the composer"
+                );
+            }
+        }
+    }
+}
+
+/// R37 (round 4): no ring or halo round the button in any state, since the icon itself moves: no
+/// rule for the button in an activity (`[data-activity=...]`) sets a `box-shadow`, `outline`,
+/// `border`, `border-color` or an animation (outside forced-colors, which keeps its still
+/// outline), and no `::after` of the button draws a ring (`border`, `border-color`,
+/// `box-shadow`). Fails today: listening, talking and paused draw rings, listening breathes, and
+/// `::after` is the ring.
+#[test]
+fn no_ring_round_the_button_in_any_state() {
+    let css = without_media(&uncommented(&source(SHEET)), "forced-colors");
+    let mut wrong = Vec::new();
+    for (list, d) in rules(&css) {
+        for s in selectors(&list) {
+            let last = last_compound(&s);
+            let on_button = simple_selectors(last).iter().any(|x| x == ".voice-button");
+            if !on_button {
+                continue;
+            }
+            let pseudo = last.ends_with("::after") || last.ends_with("::before");
+            let checked: &[&str] = if s.contains("data-activity") {
+                &[
+                    "box-shadow",
+                    "outline",
+                    "border",
+                    "border-color",
+                    "animation",
+                    "animation-name",
+                ]
+            } else if last.ends_with("::after") {
+                &["border", "border-color", "box-shadow"]
+            } else {
+                &[]
+            };
+            for p in checked {
+                if let Some(v) = value(&d, p)
+                    && !(pseudo && matches!(v, "0" | "none"))
+                {
+                    wrong.push(format!("`{s}`: {p}:{v}"));
+                }
+            }
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "{SHEET}: a ring round the button: {wrong:?}"
+    );
+}
+
+/// The `font-size` a rule naming the icon `role` (`[data-voice-icon="role"]` in its last
+/// compound, alone or in an `:is()`) gives it, in em of the button's icon box (1 when none).
+fn icon_box(css: &str, role: &str) -> f64 {
+    let marker = format!("[data-voice-icon=\"{role}\"]");
+    let mut size = 1.0;
+    for (list, d) in rules(css) {
+        for s in selectors(&list) {
+            if last_compound(&s).contains(&marker)
+                && let Some(v) = value(&d, "font-size")
+            {
+                size = if let Some(p) = v.strip_suffix('%') {
+                    p.parse::<f64>().expect("a %") / 100.0
+                } else {
+                    v.strip_suffix("em")
+                        .and_then(|e| e.parse().ok())
+                        .unwrap_or_else(|| {
+                            panic!("{SHEET}: the {role} icon's font-size {v} is not in em or %")
+                        })
+                };
+            }
+        }
+    }
+    size
+}
+
+/// R37 (round 4, sketch `icons` "Icon box per state"): the listening and talking icons are as big
+/// as the idle chat icon: their box (`font-size` on `[data-voice-icon="talking"|"listening"]`) is
+/// at least the idle one's and at most a quarter bigger, and their moving lines are drawn as thick
+/// on screen as the idle icon's line (`.voice-button .i`'s `stroke-width` units of a 24-unit box):
+/// with `vector-effect:non-scaling-stroke` on `.wave` the stroke must be in `em`
+/// (`calc(1em / 12)`), else the icon's own units count. Fails today: the moving lines are
+/// non-scaling with a unitless 2.25, so they are 2.25 screen px beside a 3px chat icon.
+#[test]
+fn the_moving_icons_are_as_big_as_the_idle_one() {
+    let css = look_css();
+    let idle = icon_box(&css, "idle");
+    let idle_stroke: f64 = px_on(&css, &[".voice-button .i"], "stroke-width", WIDE, &|_| None)
+        .expect(".voice-button .i has a stroke-width");
+    let idle_line = idle_stroke / 24.0 * idle;
+    let mut wave = String::new();
+    for (list, d) in rules(&css) {
+        if selectors(&list).iter().any(|s| {
+            simple_selectors(last_compound(s))
+                .iter()
+                .any(|x| x == ".wave")
+        }) {
+            wave.push_str(&d);
+            wave.push(';');
+        }
+    }
+    let non_scaling = wave
+        .split(';')
+        .filter_map(|x| x.split_once(':'))
+        .any(|(n, v)| n.trim() == "vector-effect" && v.trim() == "non-scaling-stroke");
+    let mut stroke = None;
+    for decl in wave.split(';') {
+        if let Some((n, v)) = decl.split_once(':')
+            && n.trim() == "stroke-width"
+        {
+            stroke = Some(v.trim().to_string());
+        }
+    }
+    for role in ["talking", "listening"] {
+        let size = icon_box(&css, role);
+        assert!(
+            size >= idle - 1e-9 && size <= idle * 1.25 + 1e-9,
+            "{SHEET}: the {role} icon's box is {size}em, the idle one's {idle}em"
+        );
+        let line = if non_scaling {
+            let s = stroke.as_deref().unwrap_or_else(|| {
+                panic!("{SHEET}: `.wave` is non-scaling but sets no stroke-width in em")
+            });
+            assert!(
+                s.contains("em"),
+                "{SHEET}: `.wave`'s stroke-width {s} is screen pixels (non-scaling), not em of the icon"
+            );
+            length(
+                s,
+                Units {
+                    width: 0.0,
+                    em: 1.0,
+                },
+                &|_| None,
+            )
+            .expect("a stroke in em")
+                * size
+        } else {
+            let s = stroke
+                .as_deref()
+                .and_then(|s| s.parse::<f64>().ok())
+                .unwrap_or(idle_stroke);
+            s / 24.0 * size
+        };
+        assert!(
+            (line - idle_line).abs() < 0.004,
+            "{SHEET}: the {role} lines are {line:.4}em thick, the idle icon's {idle_line:.4}em"
+        );
+    }
+}
+
+/// R34 (round 4): the AI button sits on the composer's row: its centre is level with the
+/// composer's (one line), in the open chat and on `/voice`. Measured from the window's bottom:
+/// the button's `bottom` plus half its size; the composer's container `bottom`, the core's (or the
+/// page form's) bottom padding, the composer's bottom margin and padding, plus half its row (the
+/// textarea's `min-height`, or the row's own when taller). Fails today: 4px off in the chat, 2px
+/// on /voice.
+#[test]
+fn the_button_sits_on_the_composers_row() {
+    let css = look_css();
+    // the open chat
+    let vars = vars_of(&css, &voice_scopes(OPEN), false);
+    let button = |place: Place, vars: &dyn Fn(&str) -> Option<String>| {
+        let bottom = cascade(&css, "voice", place, &["bottom"]).expect("#voice's bottom");
+        length(&bottom, WIDE, vars).unwrap_or_else(|| panic!("#voice bottom {bottom}"))
+            + length("var(--voice-size)", WIDE, vars).expect("--voice-size") / 2.0
+    };
+    let chat_bottom = cascade(&css, "voice-chat", OPEN, &["bottom"])
+        .and_then(|b| length(&b, WIDE, &vars))
+        .expect("the chat's bottom");
+    let row = |form: &[&str], field: &[&str], vars: &dyn Fn(&str) -> Option<String>| {
+        let field = px_on(&css, field, "min-height", WIDE, vars)
+            .unwrap_or_else(|| panic!("{field:?}: no min-height"));
+        let own = px_on(&css, form, "min-height", WIDE, vars)
+            .or(px_on(&css, form, "height", WIDE, vars))
+            .unwrap_or(0.0);
+        side_px(&css, form, "margin", 2, WIDE, vars)
+            + side_px(&css, form, "padding", 2, WIDE, vars)
+            + field.max(own) / 2.0
+    };
+    let composer = chat_bottom
+        + side_px(&css, &[".voice-core"], "padding", 2, WIDE, &vars)
+        + row(
+            &[".voice-compose"],
+            &[
+                ".voice-compose textarea",
+                ".voice-compose .control",
+                "#voice-text",
+            ],
+            &vars,
+        );
+    let at = button(OPEN, &vars);
+    assert!(
+        (at - composer).abs() < 0.5,
+        "{SHEET}: in the open chat the button's centre is {at}px above the window's bottom, the composer's {composer}px"
+    );
+    // the /voice page
+    let vars = vars_of(&css, &voice_scopes(PAGE), false);
+    let page_bottom = px_on(&css, &[".voice-page-send"], "bottom", WIDE, &vars).unwrap_or(0.0);
+    let composer = page_bottom
+        + row(
+            &[".voice-page-send"],
+            &[".voice-page-send textarea", ".voice-page-send .control"],
+            &vars,
+        );
+    let at = button(PAGE, &vars);
+    assert!(
+        (at - composer).abs() < 0.5,
+        "{SHEET}: on /voice the button's centre is {at}px above the window's bottom, the composer's {composer}px"
+    );
+}
+
+/// R34 (round 4): at phone width (390px) the composer ends left of the button, in the open chat
+/// and on `/voice`: measured from the window's right edge, the composer's right edge (the chat's
+/// side gap, the core's right padding and the composer's right margin; on /voice `main`'s side
+/// padding and the page's and form's right padding and margin) is no nearer than the button's left
+/// edge (its `right` plus its size). Fails today: the button covers 4px of the chat's composer and
+/// most of /voice's (run 10's phone defect).
+#[test]
+fn at_phone_width_the_composer_ends_before_the_button() {
+    let css = without_media(
+        &without_media(&uncommented(&source(SHEET)), "pointer:coarse"),
+        "forced-colors",
+    );
+    let css = without_media(&css, "prefers-color-scheme:dark");
+    let vars = vars_of(&css, &voice_scopes(OPEN), true);
+    let left_edge = |place: Place, vars: &dyn Fn(&str) -> Option<String>| {
+        let right = cascade(&css, "voice", place, &["right"]).expect("#voice's right");
+        length(&right, PHONE, vars).unwrap_or_else(|| panic!("#voice right {right}"))
+            + length("var(--voice-size)", PHONE, vars).expect("--voice-size")
+    };
+    let chat_w = cascade(&css, "voice-chat", OPEN, &["width"])
+        .and_then(|w| length(&w, PHONE, &vars))
+        .expect("the chat's width");
+    let composer = (PHONE.width - chat_w) / 2.0
+        + side_px(&css, &[".voice-core"], "padding", 1, PHONE, &vars)
+        + side_px(&css, &[".voice-compose"], "margin", 1, PHONE, &vars);
+    let button = left_edge(OPEN, &vars);
+    assert!(
+        composer >= button - 0.5,
+        "{SHEET}: at 390px the chat's composer ends {composer}px from the right, under the button (from {button}px)"
+    );
+    let vars = vars_of(&css, &voice_scopes(PAGE), true);
+    let composer = length("var(--main-pad)", PHONE, &vars).expect("--main-pad")
+        + [".voice-page", ".voice-page-send"]
+            .iter()
+            .map(|s| {
+                side_px(&css, &[s], "padding", 1, PHONE, &vars)
+                    + side_px(&css, &[s], "margin", 1, PHONE, &vars)
+            })
+            .sum::<f64>();
+    let button = left_edge(PAGE, &vars);
+    assert!(
+        composer >= button - 0.5,
+        "{SHEET}: at 390px /voice's composer ends {composer}px from the right, under the button (from {button}px)"
+    );
+}
+
+/// The round 4 readers read right (passes today).
+#[test]
+fn the_round_4_readers_read_right() {
+    let none = |_: &str| None;
+    assert_eq!(
+        length("calc((100% - 8px) / 2 + 12px)", PHONE, &none),
+        Some(203.0)
+    );
+    assert_eq!(length("clamp(20px,5vw,72px)", PHONE, &none), Some(20.0));
+    assert_eq!(
+        length("min(46rem,calc(100% - 24px))", PHONE, &none),
+        Some(366.0)
+    );
+    assert_eq!(
+        length("var(--a, 3px) * 2", WIDE, &|n| (n == "--a")
+            .then(|| "5px".into())),
+        Some(10.0)
+    );
+    assert_eq!(
+        length(
+            "calc(1em / 12)",
+            Units {
+                width: 0.0,
+                em: 1.0
+            },
+            &none
+        ),
+        Some(1.0 / 12.0)
+    );
+    assert_eq!(length("2rem foo", WIDE, &none), None);
+    assert_eq!(
+        box_side("padding:0 4px 14px", "padding", 2).as_deref(),
+        Some("14px")
+    );
+    assert_eq!(
+        box_side("padding:0 4px 14px", "padding", 3).as_deref(),
+        Some("4px")
+    );
+    assert_eq!(
+        box_side("padding:1px;padding-bottom:3px", "padding", 2).as_deref(),
+        Some("3px")
+    );
+    assert_eq!(
+        last_compound(".voice:is([a], [b]) .voice-button:hover"),
+        ".voice-button:hover"
+    );
+    let sheet = ".voice-button{background:a}.voice[data-open] .voice-button{background:b}\
+                 .voice:not([data-open]) .voice-button:hover{color:c}";
+    assert_eq!(
+        cascade(sheet, "voice-button", REST, &["background"]).as_deref(),
+        Some("a")
+    );
+    assert_eq!(
+        cascade(sheet, "voice-button", OPEN, &["background"]).as_deref(),
+        Some("b")
+    );
+    assert_eq!(
+        cascade(sheet, "voice-button", HOVER, &["color"]).as_deref(),
+        Some("c")
+    );
+    assert_eq!(
+        cascade(
+            sheet,
+            "voice-button",
+            Place {
+                hover: true,
+                ..OPEN
+            },
+            &["color"]
+        ),
+        None
+    );
+}
