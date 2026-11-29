@@ -1,8 +1,9 @@
 //! The AI button (tasks 347, 351): outside `<main>` on every page, so a live swap never replaces
 //! it. It rests at the top right; without script it is a link to `/voice`. `voice.js` makes a
 //! click (or Q held at the mouse) fan out three dots: Chat, Talk and Open chat. Chat and Talk
-//! open the chat, a layer fixed at the bottom of the page that fades out and takes the pointer
-//! only on its bubbles and controls; the button then moves to its bottom right. Open chat goes to
+//! open the chat, a layer fixed at the bottom of the page: an opaque core (`.voice-core`: the
+//! list, the composer, the status) that takes the pointer, in a rim that fades out and lets it
+//! through; the button then moves to its bottom right. Open chat goes to
 //! `/voice`, the full chat page, which carries the button but not the bottom chat (it is the
 //! chat). The badge counts the agents waiting for an answer while the chat is closed; `#voice`'s
 //! `data-activity` follows what `iter listen` does.
@@ -45,14 +46,16 @@ pub async fn voice(covered: bool, chat: bool) -> Result<impl View> {
                         <button type="button" class="voice-tool voice-close" data-voice-close=""
                             aria-label="Close the chat" title="Close">(icon(X))</button>
                     </div>
-                    <ol class="voice-list" data-voice-list="" aria-label="Conversation"></ol>
-                    <form class="voice-compose" data-voice-compose="" method="post" action="/voice/send">
-                        <label class="sr" for="voice-text">"Message"</label>
-                        <textarea class="control" id="voice-text" rows="1"
-                            placeholder="Message the agent…"></textarea>
-                        <button type="submit" class="voice-send" aria-label="Send" title="Send">(icon(SEND))</button>
-                    </form>
-                    <p class="voice-status" data-voice-status="" role="status" hidden=""></p>
+                    <div class="voice-core">
+                        <ol class="voice-list" data-voice-list="" aria-label="Conversation"></ol>
+                        <form class="voice-compose" data-voice-compose="" method="post" action="/voice/send">
+                            <label class="sr" for="voice-text">"Message"</label>
+                            <textarea class="control" id="voice-text" rows="1"
+                                placeholder="Message the agent…"></textarea>
+                            <button type="submit" class="voice-send" aria-label="Send" title="Send">(icon(SEND))</button>
+                        </form>
+                        <p class="voice-status" data-voice-status="" role="status" hidden=""></p>
+                    </div>
                 </section>
             }
         </div>

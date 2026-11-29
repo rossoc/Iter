@@ -1,11 +1,14 @@
 /* The AI button (voice.rs, voice.js; tasks 347, 351). At rest it is fixed at the top right, in
    the bar's corner (frame.css leaves it room), above the toasts (40). A click, or Q held at the
-   mouse, fans out three dots 80px from its centre: "top" down-left of the resting button, "bottom"
-   up-left of the button in the open chat, "cursor" all round the mouse.
-   The chat is a layer fixed at the bottom, centred: an opaque var(--bg) that fades out through a
-   radial mask (no border, no shadow, no rectangle). Only its bubbles and controls take the
-   pointer, so the page under and beside it stays usable. While it is open the button sits at its
-   bottom right. Scrolled back it takes half the page. Colours are the theme's tokens only. */
+   mouse, fans out three dots round its centre: "top" below the bar, down-left of the resting
+   button; "bottom" up-left of the button in the open chat; "cursor" all round the mouse.
+   The chat is a layer fixed at the bottom, centred. Its core (.voice-core: the list, the composer,
+   the status) is opaque --chat-bg (white in light, a surface lifted above --bg in dark) and takes
+   the pointer; round it the same colour fades out through a gradient mask (no border, no shadow,
+   no hard edge), and that rim lets the pointer through, so the page beside it stays usable.
+   While it is open the button sits at its bottom right. Scrolled back it takes half the page. */
+:root{--chat-bg:#fff}
+@media (prefers-color-scheme:dark){:root{--chat-bg:#2f3549}}
 .voice{position:fixed;top:6px;right:12px;z-index:45;width:40px;height:40px;
   --chat-w:min(46rem,calc(100% - 24px));--chat-pad:20px}
 .in-preview .voice{display:none}
@@ -50,20 +53,25 @@
 .voice-pie[data-place="cursor"] .voice-dot[data-voice-feature="talk"]{left:2px;top:-78px}
 .voice-pie[data-place="cursor"] .voice-dot[data-voice-feature="open"]{left:82px;top:2px}
 
-/* the chat */
-.voice-chat{position:fixed;left:50%;bottom:0;transform:translateX(-50%);z-index:1;display:flex;flex-direction:column;gap:10px;
-  width:var(--chat-w);max-height:min(45vh,24rem);padding:56px var(--chat-pad) 14px;color:var(--fg);
-  isolation:isolate;pointer-events:none}
+/* the chat: an opaque core, and round it (::before) the same colour fading out over --fade-x at
+   the sides and --fade-y above; the two ramps meet in soft, rounded corners */
+.voice-chat{position:fixed;left:50%;bottom:0;transform:translateX(-50%);z-index:1;display:flex;flex-direction:column;
+  width:var(--chat-w);max-height:min(45vh,24rem);padding-top:44px;color:var(--fg);
+  isolation:isolate;pointer-events:none;--fade-x:112px;--fade-y:72px}
 .voice-chat[hidden]{display:none}
-.voice-chat::before{content:"";position:absolute;z-index:-1;left:-14%;right:-14%;top:-20px;bottom:0;background:var(--bg);
-  -webkit-mask-image:radial-gradient(ellipse 50% 100% at 50% 100%,#000 64%,transparent 100%);
-  mask-image:radial-gradient(ellipse 50% 100% at 50% 100%,#000 64%,transparent 100%)}
+.voice-chat::before{content:"";position:absolute;z-index:-1;top:calc(-1 * var(--fade-y));bottom:0;
+  left:calc(-1 * var(--fade-x));right:calc(-1 * var(--fade-x));background:var(--chat-bg);
+  -webkit-mask-image:linear-gradient(to right,transparent,#000 var(--fade-x),#000 calc(100% - var(--fade-x)),transparent),
+    linear-gradient(to bottom,transparent,#000 var(--fade-y));
+  -webkit-mask-composite:source-in;
+  mask-image:linear-gradient(to right,transparent,#000 var(--fade-x),#000 calc(100% - var(--fade-x)),transparent),
+    linear-gradient(to bottom,transparent,#000 var(--fade-y));
+  mask-composite:intersect}
 .voice-chat[data-expanded]{height:50vh;height:50dvh;max-height:none}
-.voice-chat[data-expanded]::before{top:-48px;
-  -webkit-mask-image:radial-gradient(ellipse 50% 110% at 50% 100%,#000 78%,transparent 100%);
-  mask-image:radial-gradient(ellipse 50% 110% at 50% 100%,#000 78%,transparent 100%)}
+.voice-core{display:flex;flex-direction:column;gap:10px;flex:1 1 auto;min-height:0;padding:0 var(--chat-pad) 14px;
+  background:var(--chat-bg);pointer-events:auto}
 
-.voice-tools{position:absolute;top:20px;right:var(--chat-pad);display:flex;gap:4px}
+.voice-tools{position:absolute;top:8px;right:var(--chat-pad);display:flex;gap:4px}
 .voice-tool{display:flex;align-items:center;justify-content:center;width:30px;height:30px;padding:0;border:0;border-radius:50%;
   background:var(--bg-2);color:var(--muted);font:inherit;cursor:pointer;transition:color var(--fast) var(--ease-out)}
 .voice-tool:hover{color:var(--fg)}
@@ -72,7 +80,6 @@
 
 .voice-list{display:grid;align-content:end;gap:6px;flex:1 1 auto;min-height:0;margin:0;padding:0 2px;list-style:none;
   overflow:auto;overscroll-behavior:contain;scrollbar-width:thin}
-.voice-chat[data-expanded] .voice-list{pointer-events:auto;margin-top:24px}
 .voice-bubble{max-width:85%;padding:8px 12px;border-radius:16px;font-size:.9375rem;line-height:1.45;
   white-space:pre-line;overflow-wrap:anywhere;pointer-events:auto}
 .voice-bubble.iter{justify-self:start;border-bottom-left-radius:4px;background:var(--bg-2);border:1px solid var(--line)}
@@ -106,6 +113,7 @@
 
 @media (max-width:600px){
   .voice{--chat-w:calc(100% - 8px);--chat-pad:12px}
+  .voice-chat{--fade-x:24px;--fade-y:56px}
   .voice-bubble{max-width:92%}
 }
 
