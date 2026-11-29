@@ -3,6 +3,11 @@
 //! the conversation politely. A start while one runs starts nothing; a stop while it still loads
 //! (no pid file yet) signals the child this server started. `$ITER_LISTEN_PROGRAM` names a
 //! program to start instead of `<this iter> listen` (the tests' stand-in).
+//!
+//! `POST /voice/listen/pause` and `/voice/listen/resume` (task 351, R30) pause the whole loop by
+//! a flag, `<transcripts>/listen.paused`, which the loop reads each item; a pause with no loop
+//! running is a 409 the chat says in a toast. A stop takes the flag away, since a loop killed
+//! before its claim dropped cannot.
 
 use super::{navigation, transcripts};
 use crate::{assets::json, prelude::*};
@@ -11,6 +16,7 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
+use topcoat::router::{StatusCode, response::IntoResponse};
 
 /// The loop this server started and has not seen exit: it counts as running before it wrote
 /// its pid file.
@@ -110,5 +116,35 @@ pub(super) async fn stop(cx: &Cx) -> Result<Response> {
     if let Some(pid) = started().filter(|p| Some(*p) != running) {
         listen_state::interrupt(pid);
     }
+    listen_state::resume(&transcripts()?);
     answer(cx, false)
+}
+
+fn paused(cx: &Cx, paused: bool) -> Result<Response> {
+    if navigation(cx) {
+        return Err(see_other("/voice").into());
+    }
+    json(
+        cx,
+        serde_json::json!({ "paused": paused }).to_string(),
+        false,
+    )
+}
+
+/// Pauses the running loop: it hears nothing and says nothing until the resume.
+#[route(POST "/voice/listen/pause")]
+pub(super) async fn pause(cx: &Cx) -> Result<Response> {
+    let dir = transcripts()?;
+    if listen_state::running(&dir).is_none() {
+        return (StatusCode::CONFLICT, "iter listen is not running.").into_response(cx);
+    }
+    listen_state::pause(&dir)?;
+    paused(cx, true)
+}
+
+/// Lets the loop go on: it says what the pause held back, then listens.
+#[route(POST "/voice/listen/resume")]
+pub(super) async fn resume(cx: &Cx) -> Result<Response> {
+    listen_state::resume(&transcripts()?);
+    paused(cx, false)
 }

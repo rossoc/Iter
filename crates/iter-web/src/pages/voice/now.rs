@@ -7,9 +7,9 @@
 //! pid file, which is removed, until the next start).
 //!
 //! Task 351 adds what the AI button shows, polled every 5 s even with the chat closed:
-//! `activity` (`idle`, `listening`, `thinking` or `talking`: a typed turn in flight is thinking,
-//! else what the running loop wrote in `listen.state`, `listening` when it wrote nothing, `idle`
-//! when no loop runs) and `waiting` (how many agents wait for an answer).
+//! `activity` (`idle`, `listening`, `thinking`, `talking` or `paused`: a typed turn in flight is
+//! thinking, a running loop with the pause flag is paused, else what the running loop wrote in
+//! `listen.state`, `listening` when it wrote nothing, `idle` when no loop runs) and `waiting` (how many agents wait for an answer).
 
 use super::{conversation_json, send, talk, transcripts};
 use crate::{assets::json, prelude::*};
@@ -40,6 +40,10 @@ fn last_log_line(dir: &Path) -> Option<String> {
 fn activity(dir: &Path, listening: bool) -> &'static str {
     if send::in_flight() {
         return "thinking";
+    }
+    if listening && listen_state::is_paused(dir) {
+        // asked to pause: paused at once, before the loop's next item writes it
+        return listen_state::Activity::Paused.word();
     }
     match listen_state::activity(dir) {
         Some(a) => a.word(),
