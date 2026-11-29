@@ -58,12 +58,8 @@ body:has(.voice:is([data-open],[data-page="voice"])) .bar{padding-right:20px}
 .voice-badge[hidden]{display:none}
 .voice[data-place="cursor"] .voice-badge{top:3px;right:3px}
 
-/* what iter listen does: a still ring (the icon below carries the motion) */
-.voice-button::after{content:"";position:absolute;inset:-5px;border:2px solid transparent;border-radius:50%;pointer-events:none}
-.voice[data-activity="listening"] .voice-button{box-shadow:0 0 0 4px var(--accent-tint),var(--shadow-lift)}
-.voice[data-activity="thinking"] .voice-button::after{border-color:var(--accent-tint)}
-.voice[data-activity="talking"] .voice-button{box-shadow:0 0 0 3px var(--bg),0 0 0 5px var(--accent),var(--shadow-lift)}
-.voice[data-activity="paused"] .voice-button{box-shadow:0 0 0 3px var(--line-2),var(--shadow-lift)}
+/* what iter listen does is named by the icon alone (below): no ring, shadow or halo round the
+   button in any state or place (R37, R47) */
 
 /* one icon per state, stacked in the button; the first that applies shows (R28): a draft → send;
    paused → play; talking or listening in the open chat, hovered or focused → pause (what a click
@@ -81,8 +77,23 @@ body:has(.voice:is([data-open],[data-page="voice"])) .bar{padding-right:20px}
   .voice[data-open]:not([data-draft]):is([data-activity="talking"],[data-activity="listening"]) .voice-button:hover [data-voice-icon="pause"]{display:flex}
   .voice[data-open]:not([data-draft]):is([data-activity="talking"],[data-activity="listening"]) .voice-button:hover :is([data-voice-icon="talking"],[data-voice-icon="listening"]){display:none}
 }
-/* the moving lines scale round their own centre, their caps kept round */
-.voice :is(.wave,.lv){transform-box:fill-box;transform-origin:center;vector-effect:non-scaling-stroke}
+/* listening and talking are mostly air: their box is an eighth bigger, with Lucide's own stroke
+   of 2, so their line weighs as the others' (sketch `icons`, round 4) */
+.voice-icon:is([data-voice-icon="talking"],[data-voice-icon="listening"]){font-size:1.125em}
+.voice-button :is([data-voice-icon="talking"],[data-voice-icon="listening"]) .i{stroke-width:2}
+/* the moving lines scale round their own centre, their caps kept round; a non-scaling stroke is
+   in screen px, so it is given in em of the icon box (2 of 24 units); the mic's stubs grow up
+   from their base, never onto the capsule */
+.voice .wave{transform-box:fill-box;transform-origin:center;vector-effect:non-scaling-stroke;stroke-width:calc(1em / 12)}
+.voice .wave.stub{transform-origin:center bottom}
+/* each line swings round its drawn length (--lo, --hi); the wave's delays are after the motion
+   below */
+.voice :is(.w1,.w6){--lo:.6;--hi:1.8}
+.voice :is(.w2,.w5){--lo:.45;--hi:1.1}
+.voice [data-voice-icon="talking"] .w3{--lo:.5;--hi:1.05}
+.voice [data-voice-icon="talking"] .w4{--lo:.5;--hi:1.5}
+.voice [data-voice-icon="listening"] .w3{--lo:.35;--hi:1.3}
+.voice [data-voice-icon="listening"] .w4{--lo:1;--hi:7}
 
 /* the pie: dots are 36px, round the button's centre (16,16 at rest; 24,24 at the cursor) */
 .voice-pie{position:absolute;left:0;top:0;z-index:3;width:100%;height:100%;pointer-events:none}
@@ -207,13 +218,8 @@ main:has(.voice-page){padding-bottom:0}
   .voice-maximize:is(:hover,:focus-visible) .i{scale:1.12}
   /* the incoming icon fades and grows in */
   .voice-icon{animation:voice-swap var(--fast) var(--ease-out)}
-  /* listening: the background breathes and the level lines jump, out of step */
-  .voice[data-activity="listening"] .voice-button{animation:voice-breathe 2.4s ease-in-out infinite}
-  .voice [data-voice-icon="listening"] .lv{animation:voice-level 1.2s ease-in-out infinite}
-  .voice [data-voice-icon="listening"] .l1{animation:voice-level-s 1.4s ease-in-out -.2s infinite}
-  .voice [data-voice-icon="listening"] .l2{animation-duration:1.1s;animation-delay:-.6s}
-  .voice [data-voice-icon="listening"] .l3{animation-duration:1.3s;animation-delay:-.9s}
-  .voice [data-voice-icon="listening"] .l4{animation:voice-level-s 1.5s ease-in-out -.4s infinite}
+  /* listening and talking: the lines move as one wave, right to left (delays above) */
+  .voice :is([data-voice-icon="talking"],[data-voice-icon="listening"]) .wave{animation:voice-wave 1.2s cubic-bezier(.37,0,.63,1) infinite}
   /* thinking: the spokes fade one after the other, clockwise */
   .voice [data-voice-icon="thinking"] path{animation:voice-spoke .8s linear infinite}
   .voice [data-voice-icon="thinking"] path:nth-child(1){animation-delay:-.8s}
@@ -224,25 +230,18 @@ main:has(.voice-page){padding-bottom:0}
   .voice [data-voice-icon="thinking"] path:nth-child(6){animation-delay:-.3s}
   .voice [data-voice-icon="thinking"] path:nth-child(7){animation-delay:-.2s}
   .voice [data-voice-icon="thinking"] path:nth-child(8){animation-delay:-.1s}
-  /* talking: six bars rise and fall, each at its own pace */
-  .voice [data-voice-icon="talking"] .wave{animation:voice-wave .9s ease-in-out infinite}
-  .voice [data-voice-icon="talking"] .w1{animation:voice-wave-s .9s ease-in-out -.1s infinite}
-  .voice [data-voice-icon="talking"] .w2{animation-duration:.7s;animation-delay:-.45s}
-  .voice [data-voice-icon="talking"] .w3{animation-duration:1s;animation-delay:-.8s}
-  .voice [data-voice-icon="talking"] .w4{animation-duration:.8s;animation-delay:-.25s}
-  .voice [data-voice-icon="talking"] .w5{animation-duration:1.1s;animation-delay:-.6s}
-  .voice [data-voice-icon="talking"] .w6{animation:voice-wave-s .9s ease-in-out -.95s infinite}
 }
+/* one wave runs right to left: the same period for all lines, each a step (.15s, an eighth of
+   it) behind the one on its right; after the motion's shorthand, and as specific, so it wins */
+.voice .wave.w2{animation-delay:-.15s}
+.voice .wave.w3{animation-delay:-.3s}
+.voice .wave.w4{animation-delay:-.45s}
+.voice .wave.w5{animation-delay:-.6s}
+.voice .wave.w6{animation-delay:-.75s}
 @keyframes voice-fan{from{opacity:0;transform:scale(.6)}}
-@keyframes voice-breathe{
-  0%,100%{box-shadow:0 0 0 2px var(--accent-tint),var(--shadow-lift)}
-  50%{box-shadow:0 0 0 6px var(--accent-tint),var(--shadow-lift)}}
 @keyframes voice-swap{from{opacity:0;scale:.8}}
 @keyframes voice-spoke{0%{opacity:1}100%{opacity:.2}}
-@keyframes voice-wave{0%,100%{transform:scaleY(.35)}30%{transform:scaleY(1)}55%{transform:scaleY(.6)}80%{transform:scaleY(.9)}}
-@keyframes voice-wave-s{0%,100%{transform:scaleY(.7)}30%{transform:scaleY(1.6)}55%{transform:scaleY(1)}80%{transform:scaleY(1.4)}}
-@keyframes voice-level{0%,100%{transform:scaleY(.5)}20%{transform:scaleY(1)}35%{transform:scaleY(.65)}55%{transform:scaleY(.9)}75%{transform:scaleY(.4)}}
-@keyframes voice-level-s{0%,100%{transform:scaleY(1.1)}20%{transform:scaleY(1.8)}35%{transform:scaleY(1.2)}55%{transform:scaleY(1.6)}75%{transform:scaleY(.8)}}
+@keyframes voice-wave{0%,100%{transform:scaleY(var(--lo))}50%{transform:scaleY(var(--hi))}}
 
 @media (forced-colors:active){
   .voice-button,.voice-dot,.voice-tool{border:1px solid ButtonText}

@@ -58,16 +58,17 @@ pub const SEND: &str = r#"<svg class="i" viewBox="0 0 24 24" aria-hidden="true" 
 // ---- task 351: the AI button's icons by role (sketch `icons`, lucide-static 1.84.0) ------------
 //
 // The button's icons carry `draggable="false"` as [`MIC`]; their moving parts carry a class (Lucide
-// orders paths alphabetically, so `nth-child` cannot find them): `wave w1`..`w6` left to right on
-// `audio-lines`, `lv l1`..`l4` on the four outer lines of `mic-audio-lines` (not `bar`: that is
-// the site's top bar). A role is an alias, so the icon review swaps an icon in one line.
+// orders paths alphabetically, so `nth-child` cannot find them): `wave w1`..`w6` by x position,
+// left to right, on both `audio-lines` and `mic-audio-lines` (not `bar`: that is the site's top
+// bar), and `stub` on the mic's two short lines. `PAUSE` is round 4's smaller pair of bars (sketch
+// `icons`). A role is an alias, so the icon review swaps an icon in one line.
 
 pub const MESSAGE_CIRCLE: &str = r#"<svg class="i" viewBox="0 0 24 24" aria-hidden="true" draggable="false"><path d="M2.992 16.342a2 2 0 0 1 .094 1.167l-1.065 3.29a1 1 0 0 0 1.236 1.168l3.413-.998a2 2 0 0 1 1.099.092 10 10 0 1 0-4.777-4.719"/></svg>"#;
 pub const MESSAGE_CIRCLE_MORE: &str = r#"<svg class="i" viewBox="0 0 24 24" aria-hidden="true" draggable="false"><path d="M2.992 16.342a2 2 0 0 1 .094 1.167l-1.065 3.29a1 1 0 0 0 1.236 1.168l3.413-.998a2 2 0 0 1 1.099.092 10 10 0 1 0-4.777-4.719"/><path d="M8 12h.01"/><path d="M12 12h.01"/><path d="M16 12h.01"/></svg>"#;
 pub const LOADER: &str = r#"<svg class="i" viewBox="0 0 24 24" aria-hidden="true" draggable="false"><path d="M12 2v4"/><path d="m16.2 7.8 2.9-2.9"/><path d="M18 12h4"/><path d="m16.2 16.2 2.9 2.9"/><path d="M12 18v4"/><path d="m4.9 19.1 2.9-2.9"/><path d="M2 12h4"/><path d="m4.9 4.9 2.9 2.9"/></svg>"#;
 pub const AUDIO_LINES: &str = r#"<svg class="i" viewBox="0 0 24 24" aria-hidden="true" draggable="false"><path class="wave w1" d="M2 10v3"/><path class="wave w2" d="M6 6v11"/><path class="wave w3" d="M10 3v18"/><path class="wave w4" d="M14 8v7"/><path class="wave w5" d="M18 5v13"/><path class="wave w6" d="M22 10v3"/></svg>"#;
-pub const MIC_AUDIO_LINES: &str = r#"<svg class="i" viewBox="0 0 24 24" aria-hidden="true" draggable="false"><path d="M10 3v2.341"/><path d="M14 5v.341"/><path d="M12 17v4"/><path d="M9 21h6"/><rect width="4" height="8" x="10" y="9" rx="2"/><path class="lv l1" d="M2 10v3"/><path class="lv l2" d="M6 6v11"/><path class="lv l3" d="M18 5v13"/><path class="lv l4" d="M22 10v3"/></svg>"#;
-pub const PAUSE: &str = r#"<svg class="i" viewBox="0 0 24 24" aria-hidden="true" draggable="false"><rect x="14" y="3" width="5" height="18" rx="1" fill="currentColor"/><rect x="5" y="3" width="5" height="18" rx="1" fill="currentColor"/></svg>"#;
+pub const MIC_AUDIO_LINES: &str = r#"<svg class="i" viewBox="0 0 24 24" aria-hidden="true" draggable="false"><path class="wave w1" d="M2 10v3"/><path class="wave w2" d="M6 6v11"/><path class="wave w3 stub" d="M10 3v2.341"/><path class="wave w4 stub" d="M14 5v.341"/><path class="wave w5" d="M18 5v13"/><path class="wave w6" d="M22 10v3"/><path d="M12 17v4"/><path d="M9 21h6"/><rect width="4" height="8" x="10" y="9" rx="2"/></svg>"#;
+pub const PAUSE: &str = r#"<svg class="i" viewBox="0 0 24 24" aria-hidden="true" draggable="false"><rect x="7" y="6.5" width="2.5" height="11" rx="1" fill="currentColor"/><rect x="14.5" y="6.5" width="2.5" height="11" rx="1" fill="currentColor"/></svg>"#;
 pub const MAXIMIZE_2: &str = r#"<svg class="i" viewBox="0 0 24 24" aria-hidden="true" draggable="false"><path d="M15 3h6v6"/><path d="m21 3-7 7"/><path d="m3 21 7-7"/><path d="M9 21H3v-6"/></svg>"#;
 pub const USERS: &str = r#"<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><path d="M16 3.128a4 4 0 0 1 0 7.744"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><circle cx="9" cy="7" r="4"/></svg>"#;
 
