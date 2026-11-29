@@ -4,6 +4,10 @@
 //! window with no new turn open; a turn that opens meanwhile is joined to it. Measured in audio
 //! time (samples), so these tests, the WAV and the microphone behave alike. No whisper: a fake
 //! transcriber names each turn by how loud it is.
+//!
+//! Round 4 (barge-in): the ears also say when speech began (`Heard::Speech`, once per turn of the
+//! gate, after 0.15 s of loud audio) and give an item at least every 0.1 s of audio, so the loop
+//! can stop the agent at once and never waits on the ears.
 
 use crate::audio::SAMPLE_RATE;
 use crate::ears::{Chunk, Ears, JOIN_WITHIN, Transcribe};
@@ -194,4 +198,156 @@ fn speech_at_the_end_is_flushed_and_joined_to_a_held_turn() {
         "{:?}",
         out.turns
     );
+}
+
+// ---- Round 4 (barge-in), decisions 1 and 2: the ears never keep the loop waiting ----
+
+/// What an item was, for the round 4 tests.
+#[derive(Debug, PartialEq)]
+enum Kind {
+    Turn(String),
+    Speech,
+    Quiet,
+}
+
+/// Every item the ears gave over `audio` fed in chunks of `chunk` seconds, then the end: its kind,
+/// its time, and the audio fed (in seconds) when it was handed out.
+fn items(audio: Vec<f32>, chunk: f32) -> Vec<(Kind, NaiveDateTime, f64)> {
+    let fed = Rc::new(Cell::new(0usize));
+    let size = (chunk * SAMPLE_RATE as f32) as usize;
+    let mut chunks = audio
+        .chunks(size)
+        .map(<[f32]>::to_vec)
+        .collect::<Vec<_>>()
+        .into_iter();
+    let counter = fed.clone();
+    let source = move || match chunks.next() {
+        Some(chunk) => {
+            counter.set(counter.get() + chunk.len());
+            Chunk::Samples(chunk)
+        }
+        None => Chunk::End,
+    };
+    let clock_fed = fed.clone();
+    let clock: Box<dyn FnMut() -> NaiveDateTime> =
+        Box::new(move || at(clock_fed.get() as f64 / f64::from(SAMPLE_RATE)));
+    let ears = Ears::new(
+        source,
+        THRESHOLD,
+        fake_transcriber(Rc::new(Cell::new(0))),
+        clock,
+    );
+    ears.map(|heard| {
+        let when = fed.get() as f64 / f64::from(SAMPLE_RATE);
+        match heard {
+            Heard::Turn { at, text } => (Kind::Turn(text), at, when),
+            Heard::Speech { at } => (Kind::Speech, at, when),
+            Heard::Quiet { at } => (Kind::Quiet, at, when),
+        }
+    })
+    .collect()
+}
+
+/// Decision 2: as soon as the turn's loud audio reaches 0.15 s the ears say that speech began,
+/// stamped then (0.5 s + 0.15 s, give or take a chunk), long before its text (about 3 s in, when
+/// the 1.5 s join window has passed). This is what stops the agent within about 0.3 s.
+#[test]
+fn the_ears_say_speech_began_before_the_turns_text() {
+    let out = items([hush(0.5), tone(1.0, 0.3), hush(3.0)].concat(), 0.1);
+    let speech: Vec<_> = out.iter().filter(|i| i.0 == Kind::Speech).collect();
+    assert_eq!(speech.len(), 1, "{out:?}");
+    let (_, when, handed) = speech[0];
+    assert!(
+        *when >= at(0.6) && *when <= at(0.8),
+        "speech began is stamped {when}"
+    );
+    assert!(*handed <= 0.85, "speech began handed out {handed} s in");
+    let speech_index = out.iter().position(|i| i.0 == Kind::Speech).unwrap();
+    let turn_index = out
+        .iter()
+        .position(|i| matches!(i.0, Kind::Turn(_)))
+        .expect("the turn's text");
+    assert!(speech_index < turn_index, "{out:?}");
+    assert_eq!(out[turn_index].0, Kind::Turn("Make a task".into()));
+}
+
+/// A click (0.05 s loud) is not speech: no `Speech`, no turn. Typing must not stop the agent for
+/// nothing more than the gate already lets through.
+#[test]
+fn a_click_is_no_speech() {
+    let out = items([hush(0.5), tone(0.05, 0.3), hush(3.0)].concat(), 0.1);
+    assert!(
+        out.iter().all(|i| i.0 == Kind::Quiet),
+        "a click gave more than Quiet: {:?}",
+        out.iter()
+            .filter(|i| i.0 != Kind::Quiet)
+            .collect::<Vec<_>>()
+    );
+}
+
+/// Speech began is said once per turn of the gate: two bursts 1.2 s apart (two gate turns joined
+/// into one text) say it twice, each at its own beginning, and the joined text comes after both.
+#[test]
+fn speech_began_is_said_once_per_turn_of_the_gate() {
+    let out = items(
+        [
+            hush(0.5),
+            tone(1.0, 0.3),
+            hush(1.2),
+            tone(1.0, 0.1),
+            hush(3.0),
+        ]
+        .concat(),
+        0.1,
+    );
+    let speech: Vec<_> = out.iter().filter(|i| i.0 == Kind::Speech).collect();
+    assert_eq!(speech.len(), 2, "{out:?}");
+    assert!(speech[0].1 <= at(0.8) && speech[1].1 >= at(2.7) && speech[1].1 <= at(3.0));
+    let turns: Vec<_> = out
+        .iter()
+        .enumerate()
+        .filter(|(_, i)| matches!(i.0, Kind::Turn(_)))
+        .collect();
+    assert_eq!(turns.len(), 1, "{out:?}");
+    assert_eq!(turns[0].1.0, Kind::Turn("Make a task for the web.".into()));
+    let last_speech = out.iter().rposition(|i| i.0 == Kind::Speech).unwrap();
+    assert!(last_speech < turns[0].0);
+}
+
+/// Decision 1: the loop never waits on the ears for long. Whatever the source's chunk size (the
+/// WAV gives 0.1 s, a microphone often 10 ms), an item comes out at least every 0.1 s of audio
+/// (one chunk of slack), also during speech and while a turn is held for the join; and their
+/// times never go back.
+#[test]
+fn an_item_comes_at_least_every_tenth_of_a_second_of_audio() {
+    for chunk in [0.1, 0.05, 0.01] {
+        let out = items(
+            [
+                hush(0.5),
+                tone(1.0, 0.3),
+                hush(1.2),
+                tone(1.0, 0.1),
+                hush(3.0),
+            ]
+            .concat(),
+            chunk,
+        );
+        let mut last = 0.0;
+        for (kind, _, handed) in &out {
+            assert!(
+                handed - last <= 0.1 + f64::from(chunk) + 1e-6,
+                "chunks of {chunk} s: nothing from {last} s to {handed} s (then {kind:?})"
+            );
+            last = *handed;
+        }
+        assert!(
+            last >= 6.6,
+            "chunks of {chunk} s: the items stop at {last} s"
+        );
+        let quiets: Vec<_> = out.iter().filter(|i| i.0 == Kind::Quiet).collect();
+        assert!(
+            quiets.windows(2).all(|w| w[0].1 <= w[1].1),
+            "chunks of {chunk} s: a Quiet went back in time"
+        );
+    }
 }

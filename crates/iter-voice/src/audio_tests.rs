@@ -183,3 +183,52 @@ fn speech_at_the_end_of_the_input_is_flushed() {
     assert!(seconds(&last) >= 0.9);
     assert!(gate.flush().is_none(), "flushed once");
 }
+
+// ---- Round 4 of task 344 (barge-in), decision 2: the interruption is the gate's ----
+
+/// The gate says once per turn that speech began, when the turn's loud audio reaches 0.15 s (the
+/// measure that already decides a turn is worth transcribing): not at the first loud window, not
+/// again while the same turn goes on, and again for the next turn.
+#[test]
+fn the_gate_says_once_per_turn_that_speech_began() {
+    let mut gate = Gate::new(THRESHOLD);
+    gate.push(&hush(0.3));
+    assert!(!gate.began(), "no speech yet");
+    gate.push(&tone(0.1, 0.3));
+    assert!(!gate.began(), "0.1 s of loud audio is not yet speech");
+    gate.push(&tone(0.1, 0.3));
+    assert!(gate.began(), "0.2 s of loud audio is speech");
+    assert!(!gate.began(), "said once, not at every call");
+    gate.push(&tone(0.5, 0.3));
+    assert!(!gate.began(), "the same turn goes on: not said again");
+    assert!(gate.push(&hush(1.0)).is_some(), "the turn ended");
+    assert!(!gate.began());
+    gate.push(&tone(0.3, 0.3));
+    assert!(gate.began(), "a new turn says it again");
+}
+
+/// A click or a short knock (less than 0.15 s of loud audio) never says that speech began, and
+/// is no turn.
+#[test]
+fn a_click_never_says_speech_began() {
+    for knock in [0.03, 0.1] {
+        let mut gate = Gate::new(THRESHOLD);
+        let mut turns = Vec::new();
+        for piece in [hush(0.3), tone(knock, 0.3), hush(1.5)] {
+            turns.extend(gate.push(&piece));
+            assert!(!gate.began(), "a {knock} s knock said speech began");
+        }
+        assert!(turns.is_empty());
+    }
+}
+
+/// A turn that begins and ends inside one push (a caller with big pushes) still says, once, that
+/// speech began: the report waits for the caller, it is not lost with the turn.
+#[test]
+fn speech_begun_and_ended_in_one_push_is_still_said() {
+    let mut gate = Gate::new(THRESHOLD);
+    let turn = gate.push(&[hush(0.3), tone(0.4, 0.3), hush(1.0)].concat());
+    assert!(turn.is_some(), "the push ended a turn");
+    assert!(gate.began(), "its beginning is still said");
+    assert!(!gate.began(), "once");
+}
