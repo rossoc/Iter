@@ -66,7 +66,7 @@ fn every_scenario_of_the_voice_harness_has_a_test() {
     assert_eq!(listed, tested);
 }
 
-const SCENARIOS: [&str; 14] = [
+const SCENARIOS: [&str; 17] = [
     "a_click_shows_the_dots_and_does_not_leave_the_page",
     "a_click_on_a_dot_opens_its_feature",
     "a_release_picks_the_nearest_dot",
@@ -81,6 +81,9 @@ const SCENARIOS: [&str; 14] = [
     "talk_starts_and_stops_the_loop",
     "talk_shows_why_the_loop_did_not_start",
     "send_posts_the_text_and_stays",
+    "a_drag_from_the_button_is_not_a_native_link_drag",
+    "a_cancelled_press_picks_nothing",
+    "history_fills_a_panel_that_does_not_overflow",
 ];
 
 /// R2: a click on the button shows the three dots and does not follow its `/voice` link.
@@ -165,4 +168,24 @@ fn talk_shows_why_the_loop_did_not_start() {
 #[test]
 fn send_posts_the_text_and_stays() {
     scenario("send_posts_the_text_and_stays");
+}
+
+/// R12 (round 2): the `dragstart` a browser fires on the button's link or icon is prevented, so a
+/// press dragged towards a dot reaches its release and picks the nearest dot.
+#[test]
+fn a_drag_from_the_button_is_not_a_native_link_drag() {
+    scenario("a_drag_from_the_button_is_not_a_native_link_drag");
+}
+
+/// R12 (round 2): a press the browser cancels picks no dot, and a later click still works.
+#[test]
+fn a_cancelled_press_picks_nothing() {
+    scenario("a_cancelled_press_picks_nothing");
+}
+
+/// R16 (round 2): a first page that does not fill the panel loads the older pages without a
+/// scroll, and stops at the last.
+#[test]
+fn history_fills_a_panel_that_does_not_overflow() {
+    scenario("history_fills_a_panel_that_does_not_overflow");
 }

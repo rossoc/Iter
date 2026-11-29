@@ -12,7 +12,7 @@
 //
 //   <div id="voice" class="voice">
 //     <a id="voice-button" class="voice-button" href="/voice" aria-haspopup="menu"
-//        aria-expanded="false" aria-controls="voice-pie">Voice</a>
+//        aria-expanded="false" aria-controls="voice-pie"><svg class="i">Voice</a>
 //     <div id="voice-pie" class="voice-pie" role="menu" hidden>
 //       <button class="voice-dot" role="menuitem" type="button" data-voice-feature="history">
 //       ... "send", "talk"
@@ -29,7 +29,12 @@
 // The button sits at the bottom right of a 1280x800 window and the dots are fanned round it at
 // 80 px: History to the left, Send up-left, Talk above. The DOM has no HTML parser: the script
 // builds what it shows with createElement/textContent from the routes' JSON. It hears pointer,
-// click, keydown and scroll events (no IntersectionObserver).
+// click, keydown and scroll events (no IntersectionObserver). The stub does no layout: a scenario
+// that cares whether the history overflows sets `scrollHeight`/`clientHeight` itself.
+//
+// A browser drags a link (and an image or icon in it) natively: after pointerdown and a move it
+// fires `dragstart`, and unless that is prevented it takes the pointer over: `pointercancel`, then
+// no pointerup and no click (R12, round 2). `nativeDrag` plays that.
 "use strict";
 const fs = require("fs");
 const vm = require("vm");
@@ -67,6 +72,7 @@ function page(doc) {
   const button = e(
     "a#voice-button.voice-button",
     { href: "/voice", "aria-haspopup": "menu", "aria-expanded": "false", "aria-controls": "voice-pie" },
+    e("svg.i", { "aria-hidden": "true" }),
     "Voice"
   );
   button._rect = BUTTON;
@@ -307,6 +313,28 @@ async function drag(from, ...path) {
   return click;
 }
 
+// The browser's native drag of `el` (the link or its icon), started during a press: `dragstart`,
+// and when nothing prevented it the pointer is cancelled. Returns whether the drag was prevented.
+function nativeDrag(el) {
+  const ev = new EventStub("dragstart", { bubbles: true, cancelable: true });
+  el.dispatchEvent(ev);
+  if (ev.defaultPrevented) return true;
+  const to = world.captured || button();
+  to.dispatchEvent(new PointerEventStub("pointercancel", { bubbles: true, cancelable: false }));
+  world.captured = null;
+  return false;
+}
+
+// The history's scrollers (its view and its list) laid out as `scrollHeight` of content in a
+// `clientHeight` box, scrolled to the top.
+function layout(scrollHeight, clientHeight) {
+  for (const el of [view("history"), $("[data-voice-list]")]) {
+    el.scrollHeight = scrollHeight;
+    el.clientHeight = clientHeight;
+    el.scrollTop = 0;
+  }
+}
+
 // A click on `el`: through the geometry for the button and the dots (placed), straight on it for
 // the panel's own controls (the stub does no layout).
 async function clickOn(el) {
@@ -480,6 +508,8 @@ const scenarios = {
   // each, and asks for the older page (?before=<cursor>) when the list is scrolled to its end, once,
   // adding it below; with no cursor left it asks for nothing more.
   async history_is_newest_first_and_loads_older_pages_on_scroll() {
+    // the first page overflows the panel: the older one waits for a scroll (see R16 below)
+    layout(1000, 400);
     await openFeature("history");
     await advance(100);
     check(fetchesOf("/voice/history").length === 1, "the first page is asked for once: " + JSON.stringify(world.fetches));
@@ -608,6 +638,65 @@ const scenarios = {
     check(/text=Remember(\+|%20| )the(\+|%20| )milk\./.test(body), "the text is sent as `text`: " + body);
     check(field.value === "", "the field is emptied: " + JSON.stringify(field.value));
     openOn("send", "Send stays open");
+  },
+
+  // R12 (round 2): a press on the button dragged towards a dot is not a native drag of the /voice
+  // link: the `dragstart` a browser fires on the link's icon is prevented, so the press goes on and
+  // its release picks the nearest dot. Fails today: nothing prevents dragstart, and in Safari and
+  // Firefox the pointer is cancelled before the release.
+  async a_drag_from_the_button_is_not_a_native_link_drag() {
+    const from = centre(button());
+    pointer("pointerdown", from.x, from.y);
+    world.document.dispatchEvent(new PointerEventStub("mousedown", { clientX: from.x, clientY: from.y }));
+    pointer("pointermove", 1205, 768);
+    await advance(16);
+    const prevented = nativeDrag(button().querySelector("svg"));
+    check(prevented, "the dragstart on the button's icon was not prevented: the browser drags the /voice link and the press never reaches its release");
+    const link = new EventStub("dragstart", { bubbles: true, cancelable: true });
+    button().dispatchEvent(link);
+    check(link.defaultPrevented, "the dragstart on the button itself was not prevented");
+    pointer("pointermove", 1160, 772);
+    await advance(16);
+    const up = pointer("pointerup", 1120, 775);
+    world.captured = null;
+    commonAncestor(button(), up.to).dispatchEvent(new PointerEventStub("click", { bubbles: true, cancelable: true, clientX: 1120, clientY: 775, detail: 1 }));
+    await advance(50);
+    openOn("history", "pressed on the button, dragged left and released nearest History");
+  },
+
+  // R12 (round 2): a press the browser cancels (pointercancel: a native drag or a scroll took the
+  // pointer) picks no dot, even when a stray pointerup comes later; the dots stay as the press
+  // left them and the next click still works. Passes today (pointercancel forgets the press); it
+  // guards the round-2 rework of the press.
+  async a_cancelled_press_picks_nothing() {
+    const from = centre(button());
+    pointer("pointerdown", from.x, from.y);
+    pointer("pointermove", 1180, 770);
+    await advance(16);
+    button().dispatchEvent(new PointerEventStub("pointercancel", { bubbles: true }));
+    world.captured = null;
+    await advance(50);
+    button().dispatchEvent(new PointerEventStub("pointerup", { bubbles: true, cancelable: true, clientX: 1120, clientY: 775 }));
+    await advance(50);
+    check(!shown(panel()), "a cancelled press opened a feature");
+    await clickOn(dot("talk"));
+    openOn("talk", "a click on a dot after a cancelled press");
+  },
+
+  // R16 (round 2): when the first page of the history does not fill the panel (the list does not
+  // overflow, so it cannot be scrolled), the older page is loaded without a scroll, and so on
+  // while an older page exists; past the last page nothing more is asked. Fails today: only a
+  // scroll asks for the older page, and a list that cannot scroll never does.
+  async history_fills_a_panel_that_does_not_overflow() {
+    layout(250, 400);
+    await openFeature("history");
+    await advance(500);
+    const asked = fetchesOf("/voice/history");
+    check(asked.filter((f) => /before=c1/.test(f.query)).length === 1, "the older page (?before=c1) is asked for once without a scroll: " + JSON.stringify(world.fetches));
+    check(asked.length === 2, "nothing asked past the last page: " + JSON.stringify(world.fetches));
+    const text = textOf($("[data-voice-list]"));
+    const all = ["words e", "words d", "words c", "words b"].map((w) => text.indexOf(w));
+    check(all.every((i, k) => i >= 0 && (k === 0 || i > all[k - 1])), "both pages, newest first: " + text);
   },
 };
 
