@@ -135,17 +135,38 @@ impl Run for InternalCommand {
                 instruction,
             } => crate::session::paste(app, &TmuxClient::system(), session, window, instruction),
             Self::Agent { task, state } => {
-                agent_cmd(app, *task, *state);
+                agent_cmd(app, *task, *state, &hook_payload());
                 Ok(())
             }
         }
     }
 }
 
-/// Makes (`awaiting`) or removes (`working`) task `task_id`'s `awaiting` marker. A hook must
-/// never break claude: an unknown task, or a folder that cannot be written, is said on stderr
-/// and is not an error.
-fn agent_cmd(app: &App, task_id: i64, state: AgentState) {
+/// How long a hook waits for its payload: Claude Code writes it and closes the pipe at once,
+/// so this is only reached when standard input is a pipe nobody closes (a hook must not hang).
+const PAYLOAD_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// What Claude Code hands a hook on standard input; empty when standard input is a terminal,
+/// cannot be read, or stays open past [`PAYLOAD_WAIT`].
+fn hook_payload() -> String {
+    use std::io::{IsTerminal, Read};
+    if std::io::stdin().is_terminal() {
+        return String::new();
+    }
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        let _ = std::io::stdin().read_to_end(&mut bytes);
+        let _ = tx.send(String::from_utf8_lossy(&bytes).into_owned());
+    });
+    rx.recv_timeout(PAYLOAD_WAIT).unwrap_or_default()
+}
+
+/// Makes (`awaiting`, holding what the hook's `payload` says was asked) or removes (`working`)
+/// task `task_id`'s `awaiting` marker. A hook must never break claude: an unknown task, or a
+/// folder that cannot be written, is said on stderr and is not an error; any payload (none,
+/// garbage) still marks the task.
+fn agent_cmd(app: &App, task_id: i64, state: AgentState, payload: &str) {
     let set = || -> Result<bool> {
         let Some(task) = app.db.get::<Task>(task_id)? else {
             return Ok(false);
@@ -154,7 +175,14 @@ fn agent_cmd(app: &App, task_id: i64, state: AgentState) {
             return Ok(false);
         };
         let dir = iter_core::agent::taskdir::of(&app.db, &project, &task)?;
-        dir.set_awaiting(state == AgentState::Awaiting)?;
+        match state {
+            AgentState::Working => dir.set_awaiting(None)?,
+            AgentState::Awaiting => {
+                if let Some(asked) = crate::claude_hooks::asked(payload, dir.asked().as_ref()) {
+                    dir.set_awaiting(Some(&asked))?;
+                }
+            }
+        }
         Ok(true)
     };
     if let Err(e) = set() {

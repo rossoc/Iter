@@ -13,6 +13,50 @@ use std::time::SystemTime;
 /// The name of the awaiting marker in a task folder.
 pub const AWAITING: &str = "awaiting";
 
+/// The most of what was asked the marker keeps: a longer text keeps its end, where the
+/// question is.
+pub const ASKED_MAX: usize = 16 * 1024;
+
+/// What a waiting claude is waiting for (task 344, round 5).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AskedKind {
+    /// claude stopped: text answers it
+    Question,
+    /// a dialog is open (a permission prompt, a menu): only the user answers it, in the session
+    Notice,
+}
+
+impl AskedKind {
+    /// The first line of the marker.
+    fn word(self) -> &'static str {
+        match self {
+            AskedKind::Question => "question",
+            AskedKind::Notice => "notice",
+        }
+    }
+}
+
+/// What the marker holds: the kind and the text (empty when nothing was recorded).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Asked {
+    pub kind: AskedKind,
+    pub text: String,
+}
+
+impl Asked {
+    /// `text` cut to its last [`ASKED_MAX`] bytes (at a character boundary).
+    pub fn new(kind: AskedKind, text: &str) -> Asked {
+        let mut start = text.len().saturating_sub(ASKED_MAX);
+        while !text.is_char_boundary(start) {
+            start += 1;
+        }
+        Asked {
+            kind,
+            text: text[start..].to_string(),
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct TaskDir {
     root: PathBuf,
@@ -60,20 +104,37 @@ impl TaskDir {
         self.awaiting_path().is_file()
     }
 
-    /// Makes (`true`) or removes (`false`) the marker; idempotent, and the file is only
-    /// touched when it changes, so the live version moves only on a real change.
-    pub fn set_awaiting(&self, awaiting: bool) -> std::io::Result<()> {
+    /// What the waiting claude asked, read off the marker; none when it is not waiting. An
+    /// empty marker (an older build, a hook with no payload) is a question with nothing recorded.
+    pub fn asked(&self) -> Option<Asked> {
+        let raw = std::fs::read_to_string(self.awaiting_path()).ok()?;
+        let (first, rest) = raw.split_once('\n').unwrap_or((raw.as_str(), ""));
+        Some(match first {
+            "question" => Asked::new(AskedKind::Question, rest),
+            "notice" => Asked::new(AskedKind::Notice, rest),
+            _ => Asked::new(AskedKind::Question, &raw),
+        })
+    }
+
+    /// Makes (`Some`, holding what was asked) or removes (`None`) the marker; idempotent, and
+    /// the file is only written when what it holds changes, so the live version moves only on
+    /// a real change.
+    pub fn set_awaiting(&self, asked: Option<&Asked>) -> std::io::Result<()> {
         let path = self.awaiting_path();
-        match (awaiting, path.is_file()) {
-            (true, false) => {
+        match asked {
+            Some(asked) => {
+                let asked = Asked::new(asked.kind, &asked.text);
+                if self.asked().as_ref() == Some(&asked) {
+                    return Ok(());
+                }
                 std::fs::create_dir_all(&self.root)?;
-                std::fs::write(path, "")
+                let text = format!("{}\n{}", asked.kind.word(), asked.text);
+                write_whole(&self.root, &path, &text)
             }
-            (false, true) => match std::fs::remove_file(path) {
+            None => match std::fs::remove_file(path) {
                 Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
                 _ => Ok(()),
             },
-            _ => Ok(()),
         }
     }
 
