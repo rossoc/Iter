@@ -699,6 +699,20 @@ a web page you happen to have open can't edit your data. topcoat is a
 server-side framework (it does not use wasm) and needs Rust 1.98 or newer to
 build; `cargo build --no-default-features` leaves it out.
 
+## Letting an agent manage the tasks: `iter mcp`
+
+`iter mcp` is a Model Context Protocol server on standard input and output. An
+agent that connects can read projects, tasks (with their state), plans, runs,
+logs and the wiki, create and tag tasks, write plans, queue, start and cancel
+runs, mark a task done, and watch a scope (everything, an organization, a
+board, a project or a task) for what changes, with no polling.
+
+```
+claude mcp add iter -- iter mcp
+```
+
+It is the `mcp` feature of `iter-cli`, on by default. See `doc/mcp_server.md`.
+
 ## Talking to iter: `iter listen`
 
 ```sh
@@ -913,7 +927,7 @@ cargo install --path crates/iter-cli
 ```
 
 The code is a Cargo workspace: `iter-core` (the library every front end sits
-on), `iter-cli` (the `iter` binary), `iter-web` (`iter serve`), `iter-voice`
+on), `iter-cli` (the `iter` binary), `iter-web` (`iter serve`), `iter-mcp` (`iter mcp`), `iter-voice`
 (`iter listen`, behind the `voice` feature, off by default) and `iter-macros`. `cargo build` builds the binary. The `iter serve` web UI is the
 default `web` feature of `iter-cli` and needs Rust 1.98+;
 `cargo build --release --no-default-features` builds the CLI alone. The tests
