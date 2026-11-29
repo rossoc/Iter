@@ -1360,8 +1360,9 @@ const BUTTON_ICONS: [(&str, &str); 7] = [
 /// maximize and close controls, the nav's Agents and the pie's three dots, each an SVG. The
 /// button's seven are different icons. The moving parts carry their classes in the SVG (Lucide
 /// orders paths alphabetically, so `nth-child` cannot find them): `wave w1`..`w6` on the talking
-/// icon, `lv l1`..`l4` on the listening one. The Agents icon is no longer `BOT` (a single
-/// person). Fails today: no role constant exists.
+/// icon and, since round 4 (R39), on the listening one too (`stub` on its two short lines; it
+/// had `lv l1`..`l4`). The Agents icon is no longer `BOT` (a single person). Fails since round 4:
+/// the listening icon still has `lv l1`..`l4` and still stubs.
 #[test]
 fn every_icon_role_has_its_constant() {
     let roles = [
@@ -1403,18 +1404,111 @@ fn every_icon_role_has_its_constant() {
             "ICON_TALKING has no `wave w{n}` path (its bars move one by one): {talking}"
         );
     }
+    // round 4 (R39, sketch `icons`): the listening icon's lines are `wave w1`..`w6` too, its two
+    // short stubs above the mic (`w3`, `w4`) marked `stub`; 347-round-3's `lv l1`..`l4` (only the
+    // four outer lines) are retired
     let listening = icon_const("ICON_LISTENING");
-    for n in 1..=4 {
+    for n in 1..=6 {
+        let class = if matches!(n, 3 | 4) {
+            format!("class=\"wave w{n} stub\"")
+        } else {
+            format!("class=\"wave w{n}\"")
+        };
         assert!(
-            listening.contains(&format!("class=\"lv l{n}\"")),
-            "ICON_LISTENING has no `lv l{n}` line (its level meter): {listening}"
+            listening.contains(&class),
+            "ICON_LISTENING has no `{class}` line (all its bars move as one wave, R39): {listening}"
         );
     }
+    assert!(
+        !listening.contains("class=\"lv"),
+        "ICON_LISTENING still has the retired `lv` level lines: {listening}"
+    );
     assert_ne!(
         icon_const("ICON_AGENTS"),
         icon_const("BOT"),
         "the Agents icon is still the single person of BOT"
     );
+}
+
+/// The numeric attribute `name` of an SVG tag, e.g. `width="2.5"`.
+fn svg_number(tag: &str, name: &str) -> Option<f64> {
+    let head = format!(" {name}=\"");
+    let at = tag.find(&head)? + head.len();
+    tag[at..at + tag[at..].find('"')?].parse().ok()
+}
+
+/// R38 (round 4, sketch `icons` "Pause"): the pause icon is smaller, in balance with the others:
+/// two filled bars (`<rect ... fill="currentColor">`), each at most 3 units wide and 12 tall in
+/// the 24-unit box, centred in it (the pair symmetric round x=12, each bar's middle at y=12).
+/// Fails today: the bars are 5 x 18 (85% of the box).
+#[test]
+fn the_pause_icon_is_two_small_bars() {
+    let pause = icon_const("ICON_PAUSE");
+    let rects: Vec<&str> = pause
+        .match_indices("<rect")
+        .map(|(i, _)| &pause[i..=i + pause[i..].find('>').expect("a closed tag")])
+        .collect();
+    assert_eq!(rects.len(), 2, "ICON_PAUSE is not two bars: {pause}");
+    let mut spans = Vec::new();
+    for r in &rects {
+        assert!(
+            r.contains(r#"fill="currentColor""#),
+            "a pause bar is not filled: {r}"
+        );
+        let get = |n: &str| svg_number(r, n).unwrap_or_else(|| panic!("no {n} in {r}"));
+        let (x, y, w, h) = (get("x"), get("y"), get("width"), get("height"));
+        assert!(
+            w <= 3.0 && h <= 12.0,
+            "a pause bar is {w} x {h} units, bigger than 3 x 12: {r}"
+        );
+        assert!(
+            (y + h / 2.0 - 12.0).abs() < 0.01,
+            "a pause bar is not centred on y=12: {r}"
+        );
+        spans.push((x, x + w));
+    }
+    spans.sort_by(|a, b| a.0.total_cmp(&b.0));
+    assert!(
+        (spans[0].0 + spans[1].1 - 24.0).abs() < 0.01,
+        "the pause bars are not symmetric round x=12: {spans:?}"
+    );
+}
+
+/// R36 (round 4): `/voice` has no Send button: the AI button (bottom right, on the composer's row)
+/// sends. Inside the page's composer form there is no `<button>` (or `<input type="submit">`)
+/// labelled Send, except one inside `<noscript>`, which may keep the page usable without script
+/// (R7). Fails today: the composer has a visible Send button.
+#[test]
+fn the_voice_page_has_no_send_button() {
+    if isolated_in(module_path!(), "the_voice_page_has_no_send_button", None) {
+        return;
+    }
+    let page = get("/voice");
+    assert_eq!(page.status, StatusCode::OK, "{}", page.body);
+    let mut form = element_with(&page.body, "data-voice-page-send").to_string();
+    while let Some(start) = form.find("<noscript") {
+        let end = form[start..]
+            .find("</noscript>")
+            .map_or(form.len(), |i| start + i + "</noscript>".len());
+        form.replace_range(start..end, "");
+    }
+    for (i, _) in form.match_indices('<') {
+        let rest = &form[i..];
+        let submit = rest.starts_with("<button")
+            || (rest.starts_with("<input")
+                && rest[..rest.find('>').unwrap_or(rest.len())].contains(r#"type="submit""#));
+        if !submit {
+            continue;
+        }
+        let end = rest
+            .find("</button>")
+            .unwrap_or_else(|| rest.find('>').unwrap_or(rest.len()));
+        assert!(
+            !rest[..end].contains("Send"),
+            "/voice still has a Send button (the AI button sends): {}",
+            &rest[..end]
+        );
+    }
 }
 
 /// R28 (round 3): the AI button holds one icon per state, each in a `data-voice-icon="<state>"`
