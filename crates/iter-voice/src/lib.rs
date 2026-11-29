@@ -1,17 +1,16 @@
 //! `iter listen`: the microphone cut into turns and transcribed (ears), a Claude session that
-//! drives iter (brain), and `say` (mouth), in a loop that writes only the user's words to the
-//! transcript. Started by `iter-cli`'s `main.rs` under the cargo feature `voice`.
+//! drives iter (brain, in `iter_core::voice`), and `say` (mouth), in a loop that writes both sides
+//! and the session to the transcript. While it runs it holds `<transcripts>/listen.pid`, and a turn
+//! typed on the web reaches it through `<transcripts>/inbox/`. Started by `iter-cli`'s `main.rs` under the cargo feature `voice`.
 
 mod audio;
 mod awaiting;
-mod brain;
 mod ears;
 mod gate;
 mod ingest;
 mod listen;
 mod models;
 mod mouth;
-mod transcript;
 
 #[cfg(test)]
 mod audio_tests;
@@ -29,13 +28,12 @@ mod models_tests;
 mod mouth_tests;
 
 use iter_core::agent::ingest_job::ingest_transcript_in_background;
-use iter_core::agent::instruction::{self, Source};
 use iter_core::agent::state::task_states;
 use iter_core::app::App;
 use iter_core::db::{Db, Table};
-use iter_core::error::{AgentError, IterError};
 use iter_core::models::{Project, Task, TaskState, TaskStatus};
 use iter_core::tmux::TmuxClient;
+use iter_core::voice::{brain, listen_state};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -58,10 +56,12 @@ pub struct Options {
 pub fn listen(app: &App, options: Options) -> Result<()> {
     let config = iter_core::config::config();
     let transcripts = config.transcripts_dir()?;
-    // the instruction first: a missing one is said before the models are downloaded
+    // the pid file first: a second listen is refused before anything is loaded
+    let _claim = listen_state::claim(&transcripts)?;
+    // the instruction next: a missing one is said before the models are downloaded
     let instruction = match options.no_agent {
         true => String::new(),
-        false => voice_instruction(&app.db)?,
+        false => iter_core::voice::instruction(&app.db)?,
     };
     let models = iter_core::config::config_dir()?.join("models");
     models::fetch(&models)?;
@@ -99,7 +99,13 @@ pub fn listen(app: &App, options: Options) -> Result<()> {
     println!("transcripts go to {}", transcripts.display());
     match &options.wav {
         // paced when an agent answers, so it has the time to answer and be interrupted
-        Some(file) => listen::run(ears::from_wav(file, whisper, !options.no_agent)?, parts),
+        Some(file) => listen::run(
+            listen::with_inbox(
+                ears::from_wav(file, whisper, !options.no_agent)?,
+                &transcripts,
+            ),
+            parts,
+        ),
         None => {
             let stop = Arc::new(AtomicBool::new(false));
             let flag = stop.clone();
@@ -115,53 +121,9 @@ pub fn listen(app: &App, options: Options) -> Result<()> {
             });
             let (_stream, heard) = ears::from_microphone(whisper, stop)?;
             println!("listening (Ctrl-C to stop)");
-            listen::run(heard, parts)
+            listen::run(listen::with_inbox(heard, &transcripts), parts)
         }
     }
-}
-
-/// The `voice` instruction's prompt: the current project's layers if there is one, else iter's
-/// config folder (`<config>/instructions/voice.md`). Like the other instructions it is not
-/// compiled in: when it is not installed, the error says where it is expected and where iter's
-/// copy is.
-fn voice_instruction(db: &Db) -> Result<String> {
-    let layers = match iter_core::locate::current_project(db) {
-        Ok(project) => instruction::layers_of(db, &project)?,
-        Err(_) => instruction::global()
-            .map(|d| vec![(Source::Global, d)])
-            .unwrap_or_default(),
-    };
-    let found = match instruction::resolve("voice", &layers) {
-        Ok(found) => found,
-        Err(AgentError::InstructionNotFound { path, .. }) => {
-            return Err(IterError::CommandFailed(missing_instruction(&path)));
-        }
-        Err(e) => return Err(e.into()),
-    };
-    Ok(instruction::split(&found.raw).1.to_string())
-}
-
-/// What to do when `voice.md` is not installed: the file expected, and iter's copy (the repo this
-/// binary was built from, if it is still there).
-fn missing_instruction(expected: &Path) -> String {
-    let dir = expected.parent().unwrap_or(expected);
-    let shipped = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../instructions/voice.md");
-    let install = match shipped.canonicalize() {
-        Ok(shipped) => format!(
-            "iter ships it as {}: `mkdir -p {dir} && cp {from} {dir}/`",
-            shipped.display(),
-            dir = iter_core::process::shell_word(&dir.display().to_string()),
-            from = iter_core::process::shell_word(&shipped.display().to_string()),
-        ),
-        Err(_) => format!(
-            "iter ships it in its repository as instructions/voice.md: copy it into {}",
-            dir.display()
-        ),
-    };
-    format!(
-        "`iter listen` needs the instruction `voice`, and {} is missing. {install} (or run with --no-agent)",
-        expected.display()
-    )
 }
 
 /// The real watch: the open tasks whose agent waits for the user, by label.

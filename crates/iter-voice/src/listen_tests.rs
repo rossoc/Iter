@@ -56,7 +56,10 @@ fn quiet(at: i64) -> Heard {
 
 fn at_of(heard: &Heard) -> NaiveDateTime {
     match heard {
-        Heard::Turn { at, .. } | Heard::Speech { at } | Heard::Quiet { at } => *at,
+        Heard::Turn { at, .. }
+        | Heard::Typed { at, .. }
+        | Heard::Speech { at }
+        | Heard::Quiet { at } => *at,
     }
 }
 
@@ -1125,7 +1128,10 @@ fn an_interrupted_conversation_writes_each_speech_once_and_nothing_else() {
             !text.contains("[iter"),
             "{tag}: a note reached the file: {text}"
         );
-        for l in text.lines().filter(|l| l.contains("R1") || l.contains("R2")) {
+        for l in text
+            .lines()
+            .filter(|l| l.contains("R1") || l.contains("R2"))
+        {
             assert!(l.contains("**iter:**"), "{tag}: a reply not marked: {text}");
         }
         let replies = reply_texts(&out.closed[0]);
@@ -1367,7 +1373,10 @@ fn a_typed_turn_in_the_inbox_is_a_turn_of_the_loop() {
         out.mouth.spoken
     );
     assert!(out.printed.contains("you: Typed words."), "{}", out.printed);
-    assert!(inbox::take(&dir).is_empty(), "the typed turn was taken once");
+    assert!(
+        inbox::take(&dir).is_empty(),
+        "the typed turn was taken once"
+    );
 }
 
 /// R8: the merge only adds the typed turns: with an empty inbox the stream is the ears' own,
