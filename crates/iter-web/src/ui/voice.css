@@ -1,83 +1,130 @@
-/* The voice button (voice.rs, voice.js): a round button fixed at the bottom right, above the
-   toasts (40). A click fans out three dots round it at 80px (History left, Send up-left, Talk
-   above); a dot opens the panel, anchored above the button, never taller than the window and
-   not modal: the page stays usable around it. Colours are the theme's tokens only. */
-.voice{position:fixed;right:20px;bottom:20px;z-index:45;width:48px;height:48px}
+/* The AI button (voice.rs, voice.js; tasks 347, 351). At rest it is fixed at the top right, in
+   the bar's corner (frame.css leaves it room), above the toasts (40). A click, or Q held at the
+   mouse, fans out three dots 80px from its centre: "top" down-left of the resting button, "bottom"
+   up-left of the button in the open chat, "cursor" all round the mouse.
+   The chat is a layer fixed at the bottom, centred: an opaque var(--bg) that fades out through a
+   radial mask (no border, no shadow, no rectangle). Only its bubbles and controls take the
+   pointer, so the page under and beside it stays usable. While it is open the button sits at its
+   bottom right. Scrolled back it takes half the page. Colours are the theme's tokens only. */
+.voice{position:fixed;top:6px;right:12px;z-index:45;width:40px;height:40px;
+  --chat-w:min(46rem,calc(100% - 24px));--chat-pad:20px}
 .in-preview .voice{display:none}
-.voice-button{display:flex;align-items:center;justify-content:center;width:48px;height:48px;border-radius:50%;
-  background:var(--accent);color:var(--on-accent);box-shadow:var(--shadow-lift);font-size:1.25rem;
+.voice[data-open]{top:auto;bottom:14px;right:calc((100% - var(--chat-w)) / 2 + 12px)}
+
+.voice-button{position:relative;z-index:2;display:flex;align-items:center;justify-content:center;width:40px;height:40px;
+  border-radius:50%;background:var(--accent);color:var(--on-accent);box-shadow:var(--shadow-lift);font-size:1.125rem;
   touch-action:none;user-select:none;-webkit-user-select:none;-webkit-user-drag:none}
 .voice-button .i{stroke-width:2.25;-webkit-user-drag:none}
 .voice-button[aria-expanded="true"]{box-shadow:0 0 0 4px var(--accent-tint),var(--shadow-lift)}
 .voice-button:focus-visible{outline-offset:3px;border-radius:50%}
 
-.voice-pie{position:absolute;left:0;top:0;width:48px;height:48px;z-index:1;pointer-events:none}
+/* the agents waiting for an answer (hidden at 0 and while the chat is open) */
+.voice-badge{position:absolute;top:-5px;right:-5px;min-width:18px;height:18px;padding:0 5px;border-radius:var(--r-pill);
+  background:var(--danger);color:var(--bg);box-shadow:0 0 0 2px var(--bg);
+  font-size:.6875rem;font-weight:700;line-height:18px;text-align:center;font-variant-numeric:tabular-nums}
+.voice-badge[hidden]{display:none}
+
+/* what iter listen does: a still ring or arc, animated below for those who did not ask for less */
+.voice-button::after{content:"";position:absolute;inset:-5px;border:2px solid transparent;border-radius:50%;pointer-events:none}
+.voice[data-activity="listening"] .voice-button{box-shadow:0 0 0 4px var(--accent-tint),var(--shadow-lift)}
+.voice[data-activity="thinking"] .voice-button::after{border-color:var(--accent) transparent transparent transparent}
+.voice[data-activity="talking"] .voice-button{box-shadow:0 0 0 3px var(--bg),0 0 0 5px var(--accent),var(--shadow-lift)}
+
+/* the pie: centres 80px from the button's centre (20,20); dots are 36px */
+.voice-pie{position:absolute;left:0;top:0;z-index:3;width:40px;height:40px;pointer-events:none}
 .voice-pie[hidden]{display:none}
-.voice-dot{position:absolute;display:flex;align-items:center;justify-content:center;width:40px;height:40px;padding:0;
+.voice-pie[data-place="cursor"]{position:fixed;left:calc(var(--voice-x) - 20px);top:calc(var(--voice-y) - 20px)}
+.voice-dot{position:absolute;display:flex;align-items:center;justify-content:center;width:36px;height:36px;padding:0;
   border:1px solid var(--line-2);border-radius:50%;background:var(--bg);color:var(--fg);box-shadow:var(--shadow-lift);
-  font:inherit;font-size:1.0625rem;cursor:pointer;pointer-events:auto;transition:background var(--fast) var(--ease-out)}
+  font:inherit;font-size:1rem;cursor:pointer;pointer-events:auto;transition:background var(--fast) var(--ease-out)}
 .voice-dot:hover,.voice-dot:focus-visible{background:var(--accent-tint);color:var(--accent)}
 .voice-dot:focus-visible{border-radius:50%}
-/* centres 80px from the button's centre (24,24): at 180, 135 and 90 degrees */
-.voice-dot[data-voice-feature="history"]{left:-76px;top:4px}
-.voice-dot[data-voice-feature="send"]{left:-52.5px;top:-52.5px}
-.voice-dot[data-voice-feature="talk"]{left:4px;top:-76px}
+/* "top" (the default): Chat left, Talk down-left, Open below */
+.voice-dot[data-voice-feature="chat"]{left:-78px;top:2px}
+.voice-dot[data-voice-feature="talk"]{left:-54.6px;top:58.6px}
+.voice-dot[data-voice-feature="open"]{left:2px;top:82px}
+/* "bottom": Chat left, Talk up-left, Open above */
+.voice-pie[data-place="bottom"] .voice-dot[data-voice-feature="talk"]{top:-54.6px}
+.voice-pie[data-place="bottom"] .voice-dot[data-voice-feature="open"]{top:-78px}
+/* "cursor": Chat left, Talk above, Open right */
+.voice-pie[data-place="cursor"] .voice-dot[data-voice-feature="talk"]{left:2px;top:-78px}
+.voice-pie[data-place="cursor"] .voice-dot[data-voice-feature="open"]{left:82px;top:2px}
 
-.voice-panel{position:absolute;right:0;bottom:calc(100% + 12px);display:flex;flex-direction:column;
-  width:min(26rem,calc(100vw - 40px));max-height:min(36rem,calc(100vh - 120px));
-  border:1px solid var(--line);border-radius:var(--r-lg);background:var(--bg);color:var(--fg);box-shadow:var(--shadow-lift);overflow:hidden}
-.voice-panel[hidden]{display:none}
-.voice-tabs{display:flex;align-items:center;gap:2px;padding:6px;border-bottom:1px solid var(--line);background:var(--bg-2)}
-.voice-tab,.voice-close{display:inline-flex;align-items:center;gap:6px;padding:5px 10px;border:0;border-radius:var(--r-pill);
-  background:transparent;color:var(--muted);font:inherit;font-size:.875rem;font-weight:500;cursor:pointer;
-  transition:color var(--fast) var(--ease-out),background var(--fast) var(--ease-out)}
-.voice-tab:hover,.voice-close:hover{color:var(--fg)}
-.voice-tab[aria-pressed="true"]{background:var(--accent-tint);color:var(--accent)}
-.voice-close{margin-left:auto;padding:5px 7px}
-@media (pointer:coarse){.voice-tab,.voice-close{min-height:var(--touch)}}
+/* the chat */
+.voice-chat{position:fixed;left:50%;bottom:0;transform:translateX(-50%);z-index:1;display:flex;flex-direction:column;gap:10px;
+  width:var(--chat-w);max-height:min(45vh,24rem);padding:56px var(--chat-pad) 14px;color:var(--fg);
+  isolation:isolate;pointer-events:none}
+.voice-chat[hidden]{display:none}
+.voice-chat::before{content:"";position:absolute;z-index:-1;left:-14%;right:-14%;top:-20px;bottom:0;background:var(--bg);
+  -webkit-mask-image:radial-gradient(ellipse 50% 100% at 50% 100%,#000 64%,transparent 100%);
+  mask-image:radial-gradient(ellipse 50% 100% at 50% 100%,#000 64%,transparent 100%)}
+.voice-chat[data-expanded]{height:50vh;height:50dvh;max-height:none}
+.voice-chat[data-expanded]::before{top:-48px;
+  -webkit-mask-image:radial-gradient(ellipse 50% 110% at 50% 100%,#000 78%,transparent 100%);
+  mask-image:radial-gradient(ellipse 50% 110% at 50% 100%,#000 78%,transparent 100%)}
 
-.voice-view{display:flex;flex-direction:column;gap:10px;flex:1;min-height:0;padding:12px 14px}
-.voice-view[hidden]{display:none}
-.voice-scroll{overflow:auto;overscroll-behavior:contain}
-.voice-send .voice-now{flex:1;min-height:3rem}
-.voice-send textarea{resize:vertical;min-height:4.5rem}
-.voice-send .button{align-self:flex-end}
-.voice-talk .button{align-self:flex-start}
-.voice-talk .voice-now{flex:1}
+.voice-tools{position:absolute;top:20px;right:var(--chat-pad);display:flex;gap:4px}
+.voice-tool{display:flex;align-items:center;justify-content:center;width:30px;height:30px;padding:0;border:0;border-radius:50%;
+  background:var(--bg-2);color:var(--muted);font:inherit;cursor:pointer;transition:color var(--fast) var(--ease-out)}
+.voice-tool:hover{color:var(--fg)}
+.voice-tool[hidden]{display:none}
+.voice-chat button{pointer-events:auto}
 
-.voice-history{display:flex;flex-direction:column;gap:16px;margin:0;padding:0;list-style:none}
-.voice-started{margin:0 0 6px;font-size:.75rem;font-weight:600;letter-spacing:.04em;color:var(--muted)}
-.voice-lines{display:flex;flex-direction:column;gap:6px;margin:0;padding:0;list-style:none}
-.voice-line{font-size:.9rem;line-height:1.45;overflow-wrap:anywhere}
-.voice-line.iter{padding-left:10px;border-left:2px solid var(--accent)}
-.voice-who{font-weight:600}
-.voice-line.user .voice-who{color:var(--muted)}
-.voice-line.iter .voice-who{color:var(--accent)}
-.voice-at{margin-left:4px;font-size:.75rem;color:var(--muted);font-variant-numeric:tabular-nums}
-.voice-status,.voice-quiet,.voice-thinking,.voice-error,.voice-log{margin:0;font-size:.875rem}
-.voice-status,.voice-quiet{color:var(--muted)}
-.voice-thinking{color:var(--muted);font-style:italic}
-.voice-error{color:var(--danger)}
-.voice-log{font-family:var(--mono);font-size:.8125rem;color:var(--muted);overflow-wrap:anywhere}
+.voice-list{display:grid;align-content:end;gap:6px;flex:1 1 auto;min-height:0;margin:0;padding:0 2px;list-style:none;
+  overflow:auto;overscroll-behavior:contain;scrollbar-width:thin}
+.voice-chat[data-expanded] .voice-list{pointer-events:auto;margin-top:24px}
+.voice-bubble{max-width:85%;padding:8px 12px;border-radius:16px;font-size:.9375rem;line-height:1.45;
+  white-space:pre-line;overflow-wrap:anywhere;pointer-events:auto}
+.voice-bubble.iter{justify-self:start;border-bottom-left-radius:4px;background:var(--bg-2);border:1px solid var(--line)}
+.voice-bubble.user{justify-self:end;border-bottom-right-radius:4px;background:var(--accent);color:var(--on-accent)}
+.voice-meta{margin-left:8px;font-size:.6875rem;opacity:.7;white-space:nowrap;font-variant-numeric:tabular-nums}
+.voice-started{justify-self:center;margin-top:12px;font-size:.75rem;font-weight:600;letter-spacing:.04em;color:var(--muted)}
+.voice-thinking{justify-self:start;padding:2px 12px;color:var(--muted);font-size:.875rem;font-style:italic}
+.voice-error{justify-self:center;color:var(--danger);font-size:.875rem;pointer-events:auto}
+.voice-quiet{justify-self:center;color:var(--muted);font-size:.875rem}
 
-/* the /voice page without script */
-.voice-page-send{max-width:var(--measure);margin-bottom:32px}
-.voice-pages{display:flex;gap:16px;margin-top:20px}
+/* the composer (chat) or listen's status (talk), left of the button */
+.voice-compose{display:flex;align-items:flex-end;gap:8px;margin-right:52px;pointer-events:auto}
+.voice-compose[hidden]{display:none}
+.voice-compose textarea{flex:1;min-height:40px;max-height:8rem;padding:9px 14px;border-radius:20px;resize:none;field-sizing:content}
+.voice-send{display:flex;flex:none;align-items:center;justify-content:center;width:40px;height:40px;padding:0;border:0;border-radius:50%;
+  background:var(--accent);color:var(--on-accent);font:inherit;cursor:pointer}
+.voice-status{display:flex;align-items:center;justify-content:center;min-height:40px;margin:0 52px 0 0;
+  color:var(--muted);font-size:.875rem;text-align:center;overflow-wrap:anywhere;pointer-events:auto}
+.voice-status[hidden]{display:none}
+@media (pointer:coarse){.voice-tool{width:var(--touch);height:var(--touch)}}
+
+/* the /voice page: the full chat */
+.voice-page-status{margin:0 0 8px;color:var(--muted)}
+.voice-pages{display:flex;justify-content:center;margin:16px 0}
+.voice-pages[hidden],.voice-pages [hidden]{display:none}
+.voice-log{margin:16px 0 24px;overflow:visible}
+.voice-page .voice-bubble{max-width:min(85%,40rem)}
+.voice-page-send{position:sticky;bottom:0;display:flex;align-items:flex-end;gap:8px;padding:12px 0 16px;background:var(--bg)}
+.voice-page-send > :first-child{flex:1;margin:0}
+.voice-page-send textarea{min-height:44px;max-height:12rem;resize:none;field-sizing:content}
 
 @media (max-width:600px){
-  .voice{right:16px;bottom:16px}
-  .voice-panel{width:calc(100vw - 32px)}
+  .voice{--chat-w:calc(100% - 8px);--chat-pad:12px}
+  .voice-bubble{max-width:92%}
 }
 
 @media (prefers-reduced-motion:no-preference){
   .voice-dot{animation:voice-fan var(--fast) var(--ease-out)}
-  .voice-panel{animation:voice-rise var(--med) var(--ease-out)}
+  .voice[data-activity="listening"] .voice-button{animation:voice-breathe 2.4s ease-in-out infinite}
+  .voice[data-activity="thinking"] .voice-button::after{animation:voice-orbit 1s linear infinite}
+  .voice[data-activity="talking"] .voice-button{animation:voice-talk .9s ease-in-out infinite}
 }
 @keyframes voice-fan{from{opacity:0;transform:scale(.6)}}
-@keyframes voice-rise{from{opacity:0;transform:translateY(8px)}}
+@keyframes voice-breathe{
+  0%,100%{box-shadow:0 0 0 2px var(--accent-tint),var(--shadow-lift)}
+  50%{box-shadow:0 0 0 9px var(--accent-tint),var(--shadow-lift)}}
+@keyframes voice-orbit{to{transform:rotate(1turn)}}
+@keyframes voice-talk{0%,100%{transform:scale(1)}25%{transform:scale(1.1)}50%{transform:scale(.95)}75%{transform:scale(1.06)}}
 
 @media (forced-colors:active){
-  .voice-button,.voice-dot{border:1px solid ButtonText}
-  .voice-panel{border:1px solid CanvasText}
-  .voice-tab[aria-pressed="true"]{outline:2px solid Highlight;outline-offset:-2px}
+  .voice-button,.voice-dot,.voice-tool,.voice-send{border:1px solid ButtonText}
+  .voice-bubble{border:1px solid CanvasText}
+  .voice-badge{outline:1px solid CanvasText}
+  .voice[data-activity="listening"] .voice-button,.voice[data-activity="talking"] .voice-button{outline:2px solid Highlight;outline-offset:2px}
 }

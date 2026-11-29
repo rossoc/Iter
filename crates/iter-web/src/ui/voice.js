@@ -24,7 +24,7 @@
   if (window.iterVoice) return;
   window.iterVoice = true;
 
-  var FAST = 1500; // ms between polls while the chat is open or listen runs
+  var FAST = 1500; // ms between polls while the chat is open (or the /voice page) or listen runs
   var SLOW = 5000; // ms between polls otherwise
   var NEAR_TOP = 80; // px from the top of the scroll-back that asks for older conversations
   var HOLD = 200; // ms of Q held that makes its release a pick, not a tap
@@ -655,7 +655,7 @@
             if (r === round) wait(r);
           });
         },
-        open || listening ? FAST : SLOW
+        open || listening || page ? FAST : SLOW
       );
     }
 
@@ -731,6 +731,7 @@
       var cursor = more ? more.getAttribute("data-voice-older") : null;
       var newest = !main.hasAttribute("data-voice-before");
       var busy = false;
+      var drawn = null; // what the open conversation showed last
       if (form) {
         form.addEventListener(
           "submit",
@@ -787,6 +788,9 @@
           }
           var c = n.conversation;
           if (!newest || !log || !c || !c.lines) return;
+          var key = JSON.stringify([c, !!n.thinking]);
+          if (key === drawn) return;
+          drawn = key;
           var head = log.querySelector('[data-voice-conversation="' + (window.CSS && CSS.escape ? CSS.escape(c.id) : c.id) + '"]');
           var atEnd = window.innerHeight + (window.scrollY || 0) >= (document.documentElement.scrollHeight || 0) - 40;
           if (head) {
