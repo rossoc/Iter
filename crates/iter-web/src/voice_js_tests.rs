@@ -67,7 +67,7 @@ fn every_scenario_of_the_voice_harness_has_a_test() {
     assert_eq!(listed, tested);
 }
 
-const SCENARIOS: [&str; 29] = [
+const SCENARIOS: [&str; 32] = [
     "a_click_shows_the_dots_and_does_not_leave_the_page",
     "a_click_on_chat_opens_the_chat",
     "a_release_picks_the_nearest_dot",
@@ -97,6 +97,9 @@ const SCENARIOS: [&str; 29] = [
     "the_chat_comes_back_after_a_navigation",
     "talk_comes_back_after_a_navigation_without_a_new_listen",
     "close_clears_the_saved_chat",
+    "a_wheel_on_the_chats_core_expands_it",
+    "the_voice_page_lands_on_the_newest_message",
+    "a_new_reply_on_the_voice_page_comes_into_view",
 ];
 
 /// R1 (347 R2, kept): a click on the resting button shows the three dots (chat, talk, open) round
@@ -299,4 +302,28 @@ fn talk_comes_back_after_a_navigation_without_a_new_listen() {
 #[test]
 fn close_clears_the_saved_chat() {
     scenario("close_clears_the_saved_chat");
+}
+
+/// R16 (round 2): a wheel up on the chat's opaque core itself (`.voice-core`, between the
+/// bubbles) expands it, and so does a touch drag down on it. Passes today (the chat listens and the
+/// events bubble); it guards the script while R16's CSS makes the core take the pointer.
+#[test]
+fn a_wheel_on_the_chats_core_expands_it() {
+    scenario("a_wheel_on_the_chats_core_expands_it");
+}
+
+/// R14 (round 2): the `/voice` page lands on the newest message: its last bubble is scrolled into
+/// view, not the window to the end of the document (the site footer). Fails today: the script
+/// calls `window.scrollTo(0, scrollHeight)`.
+#[test]
+fn the_voice_page_lands_on_the_newest_message() {
+    scenario("the_voice_page_lands_on_the_newest_message");
+}
+
+/// R14 (round 2): on `/voice` a reply that arrives while the newest message shows is scrolled into
+/// view itself. Fails today: the script only scrolls when the window is at the document's end, and
+/// then to that end.
+#[test]
+fn a_new_reply_on_the_voice_page_comes_into_view() {
+    scenario("a_new_reply_on_the_voice_page_comes_into_view");
 }

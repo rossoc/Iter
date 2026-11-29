@@ -21,12 +21,16 @@
 //       ... "talk", "open"
 //     </div>
 //     <section id="voice-chat" class="voice-chat" aria-label="Chat" hidden>   data-expanded
-//       <ol class="voice-list" data-voice-list></ol>      .voice-bubble.iter / .voice-bubble.user
-//       <form class="voice-compose" data-voice-compose method="post" action="/voice/send">
-//         <textarea id="voice-text" rows="1"></textarea> <button type="submit">Send</button></form>
-//       <p class="voice-status" data-voice-status hidden></p>
 //       <button type="button" data-voice-collapse>  <button type="button" data-voice-close>
+//       <div class="voice-core">                          round 2: the opaque core (R13, R16)
+//         <ol class="voice-list" data-voice-list></ol>    .voice-bubble.iter / .voice-bubble.user
+//         <form class="voice-compose" data-voice-compose method="post" action="/voice/send">
+//           <textarea id="voice-text" rows="1"></textarea> <button type="submit">Send</button></form>
+//         <p class="voice-status" data-voice-status hidden></p>
+//       </div>
 //     </section>
+//
+// With `world.pageKind = "voice"` the page is /voice instead (voicePageDom, R14).
 //   </div>
 //
 // What the script is held to:
@@ -178,19 +182,26 @@ function page(doc) {
     return d;
   };
   pie.append(dot("chat", "Chat"), dot("talk", "Talk"), dot("open", "Open chat"));
+  if (world.pageKind === "voice") return voicePageDom(doc, e, button, pie);
+  // Round 2 (R13, R16): the list, the composer and the status sit in the chat's opaque core
+  // (`.voice-core`), which takes the wheel and the touch as a whole.
   const chat = e(
     "section#voice-chat.voice-chat",
     { "aria-label": "Chat", hidden: "" },
-    e("ol.voice-list", { "data-voice-list": "" }),
-    e(
-      "form.voice-compose",
-      { "data-voice-compose": "", method: "post", action: "/voice/send" },
-      e("textarea#voice-text", { rows: "1" }),
-      e("button", { type: "submit" }, "Send")
-    ),
-    e("p.voice-status", { "data-voice-status": "", hidden: "" }),
     e("button", { type: "button", "data-voice-collapse": "" }, "Collapse"),
-    e("button", { type: "button", "data-voice-close": "" }, "Close")
+    e("button", { type: "button", "data-voice-close": "" }, "Close"),
+    e(
+      "div.voice-core",
+      null,
+      e("ol.voice-list", { "data-voice-list": "" }),
+      e(
+        "form.voice-compose",
+        { "data-voice-compose": "", method: "post", action: "/voice/send" },
+        e("textarea#voice-text", { rows: "1" }),
+        e("button", { type: "submit" }, "Send")
+      ),
+      e("p.voice-status", { "data-voice-status": "", hidden: "" })
+    )
   );
   const html = e(
     "html",
@@ -211,6 +222,57 @@ function page(doc) {
       e("div#toasts.toasts", { "aria-live": "polite" })
     )
   );
+  doc.appendChild(html);
+  return doc;
+}
+
+// The /voice page (pages/voice/page.rs; R7, R14): the full chat in <main>, an Older link, the log
+// (the conversation of 11:30 and the open one, oldest first), the composer, then the site footer;
+// the AI button without the bottom chat. The document is 3000 px tall in an 800 px window: the
+// footer is the last of it, the newest bubble well above it.
+function voicePageDom(doc, e, button, pie) {
+  const said = (l) => e("li.voice-bubble." + (l.who === "iter" ? "iter" : "user"), null, l.text);
+  const older = conversation("2026-11-29/1130", "d");
+  const log = e(
+    "ol.voice-list.voice-log",
+    { "data-voice-log": "" },
+    e("li.voice-started", { "data-voice-conversation": older.id }, older.started),
+    ...older.lines.map(said),
+    e("li.voice-started", { "data-voice-conversation": OPEN.id }, OPEN.started),
+    ...OPEN.lines.map(said)
+  );
+  const html = e(
+    "html",
+    null,
+    e("head", null, e("title", null, "Chat")),
+    e(
+      "body",
+      null,
+      e("header.bar", null, e("a#home", { href: "/" }, "Home"), e("input#search", { type: "search" })),
+      e(
+        "main#main",
+        { "data-live": "", tabindex: "-1" },
+        e(
+          "section.voice-page",
+          { "data-voice-page": "" },
+          e("p.voice-page-status", { "data-voice-page-status": "", role: "status" }, "iter listen is not running."),
+          e("nav.voice-pages", null, e("a.u", { href: "/voice?before=c1", rel: "prev", "data-voice-older": "c1" }, "Older")),
+          log,
+          e(
+            "form.voice-page-send",
+            { "data-voice-page-send": "", method: "post", action: "/voice/send" },
+            e("textarea#text", { name: "text" }),
+            e("button", { type: "submit" }, "Send")
+          )
+        )
+      ),
+      e("footer.site-foot", null, e("a", { href: "/settings" }, "Settings")),
+      e("div#voice.voice", { "data-activity": "idle" }, button, pie),
+      e("div#toasts.toasts", { "aria-live": "polite" })
+    )
+  );
+  html.scrollHeight = 3000;
+  html.clientHeight = 800;
   doc.appendChild(html);
   return doc;
 }
@@ -286,8 +348,9 @@ function build() {
   world.window = window;
   world.document = document;
   world.navigated = world.navigated || [];
-  const loc = { origin: "http://127.0.0.1:3000", pathname: "/task/1", search: "", hash: "" };
-  let href = "http://127.0.0.1:3000/task/1";
+  const path = world.pageKind === "voice" ? "/voice" : "/task/1";
+  const loc = { origin: "http://127.0.0.1:3000", pathname: path, search: "", hash: "" };
+  let href = "http://127.0.0.1:3000" + path;
   Object.defineProperty(loc, "href", {
     get: () => href,
     set: (v) => world.navigated.push(new URL(String(v), href).pathname),
@@ -313,6 +376,12 @@ function build() {
   };
   live.ElementStub.prototype.hasPointerCapture = function () {
     return world.captured === this;
+  };
+  // Scrolls (R14): what was scrolled into view, and where the window was scrolled to.
+  world.intoView = [];
+  world.windowScrolls = [];
+  live.ElementStub.prototype.scrollIntoView = function () {
+    world.intoView.push(this);
   };
   live.ElementStub.prototype.animate = function () {
     world.animated.push(this);
@@ -398,6 +467,12 @@ function build() {
     FocusEvent: EventStub,
     innerWidth: 1280,
     innerHeight: 800,
+    scrollX: 0,
+    scrollY: 0,
+    pageYOffset: 0,
+    scrollTo: (x, y) => world.windowScrolls.push({ to: x && typeof x === "object" ? x.top : y }),
+    scroll: (x, y) => world.windowScrolls.push({ to: x && typeof x === "object" ? x.top : y }),
+    scrollBy: (x, y) => world.windowScrolls.push({ by: x && typeof x === "object" ? x.top : y }),
     sessionStorage: new StorageStub(world.session),
     localStorage: new StorageStub(new Map()),
     matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} }),
@@ -1152,6 +1227,62 @@ const scenarios = {
     check(fetchesOf("/voice/listen/start").length === 0, "the next page started listen again: " + JSON.stringify(world.fetches));
     check(fetchesOf("/voice/listen/stop").length === 0, "the next page stopped listen: " + JSON.stringify(world.fetches));
     check(/listening/i.test(textOf(status())), "the status says it listens: " + textOf(status()));
+  },
+
+  // R16 (round 2): a wheel up on the chat's opaque core itself (between the bubbles, not on one)
+  // expands it, as on a bubble; a touch drag down on the core too.
+  async a_wheel_on_the_chats_core_expands_it() {
+    world.now = { ...quiet(), conversation: OPEN };
+    await openChat();
+    const core = $(".voice-core");
+    check(core && chat().contains(core), "the chat has its core (.voice-core)");
+    layout(1000, 400);
+    core.dispatchEvent(new PointerEventStub("wheel", { bubbles: true, cancelable: true, deltaY: -120, clientX: 640, clientY: 720 }));
+    await advance(300);
+    check(expanded(), "a wheel up on the chat's core (between the bubbles) did not expand it");
+    await clickOn($("[data-voice-collapse]"));
+    check(!expanded(), "collapsed again");
+    const t = (y) => [{ clientX: 640, clientY: y, identifier: 1 }];
+    core.dispatchEvent(new PointerEventStub("touchstart", { bubbles: true, cancelable: true, touches: t(700) }));
+    await advance(16);
+    core.dispatchEvent(new PointerEventStub("touchmove", { bubbles: true, cancelable: true, touches: t(790) }));
+    await advance(16);
+    core.dispatchEvent(new PointerEventStub("touchend", { bubbles: true, cancelable: true, touches: [] }));
+    await advance(300);
+    check(expanded(), "a touch drag down on the chat's core did not expand it");
+  },
+
+  // R14 (round 2): the /voice page lands on the newest message: its last bubble is scrolled into
+  // view (scrollIntoView), and the window is not scrolled to the end of the document, where the
+  // site footer is.
+  async the_voice_page_lands_on_the_newest_message() {
+    world.pageKind = "voice";
+    world.now = { ...quiet(), conversation: OPEN };
+    await navigate();
+    await advance(100);
+    const newest = world.intoView.filter((x) => /voice-bubble/.test(x.className || "") && textOf(x).includes("You have three tasks."));
+    check(newest.length > 0, "the newest bubble was not scrolled into view; scrolled into view: " + JSON.stringify(world.intoView.map((x) => describe(x))));
+    const toEnd = world.windowScrolls.filter((s) => s.to != null && s.to >= 3000 - 800);
+    check(toEnd.length === 0, "the window was scrolled to the end of the document (the footer): " + JSON.stringify(world.windowScrolls));
+  },
+
+  // R14 (round 2): on the /voice page, a reply that comes while the newest message shows is
+  // scrolled into view itself, not the end of the document.
+  async a_new_reply_on_the_voice_page_comes_into_view() {
+    world.pageKind = "voice";
+    world.now = { ...quiet(), conversation: OPEN };
+    await navigate();
+    await advance(2000);
+    world.intoView = [];
+    world.windowScrolls = [];
+    world.now = { ...quiet(), conversation: { ...OPEN, lines: OPEN.lines.concat([{ at: "14:07:00", who: "iter", text: "Done, all three." }]) } };
+    await advance(2000);
+    const log = $("[data-voice-log]");
+    check(textOf(log).includes("Done, all three."), "the reply joined the page: " + textOf(log));
+    const reply = world.intoView.filter((x) => textOf(x).includes("Done, all three."));
+    check(reply.length > 0, "the new reply was not scrolled into view; scrolled into view: " + JSON.stringify(world.intoView.map((x) => describe(x))));
+    const toEnd = world.windowScrolls.filter((s) => s.to != null && s.to >= 3000 - 800);
+    check(toEnd.length === 0, "the window was scrolled to the end of the document (the footer): " + JSON.stringify(world.windowScrolls));
   },
 
   // R12 (new): Close clears the saved state: the next page shows the chat closed.
