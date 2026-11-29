@@ -1,7 +1,7 @@
 //! The `iter` binary: the command line (`args`), one module per group of subcommands, shell
 //! completion, and the pieces they are built from (`entity`, `output`, `editor`). The only
-//! crate that names `clap`, and, through the `web` and `voice` features, the one that starts
-//! `iter-web` and `iter-voice`.
+//! crate that names `clap`, and, through the `web`, `mcp` and `voice` features, the one that starts
+//! `iter-web`, `iter-mcp` and `iter-voice`.
 
 mod agent;
 mod args;
@@ -38,6 +38,17 @@ use iter_core::error::IterError;
 use run::{Run, parse};
 use std::process::ExitCode;
 
+/// `iter mcp`: the server over this process's standard input and output. Each tool call opens its
+/// own app; nothing else is written to standard output.
+#[cfg(feature = "mcp")]
+fn serve_mcp() -> iter_core::error::Result<()> {
+    let ctx = iter_mcp::Ctx::new(App::open, || {
+        Box::new(iter_core::tmux::TmuxClient::system()) as Box<dyn iter_core::tmux::Multiplexer>
+    });
+    iter_mcp::serve(std::io::BufReader::new(std::io::stdin()), std::io::stdout(), ctx)?;
+    Ok(())
+}
+
 fn main() -> ExitCode {
     // before anything can spawn a process (or a thread): no child is handed the platform key
     iter_core::secret::take_env_key();
@@ -56,6 +67,8 @@ fn main() -> ExitCode {
     let result = match &args.command {
         #[cfg(feature = "web")]
         args::Command::Serve { port, no_open } => iter_web::serve(*port, !*no_open),
+        #[cfg(feature = "mcp")]
+        args::Command::Mcp => serve_mcp(),
         #[cfg(feature = "voice")]
         args::Command::Listen {
             no_agent,

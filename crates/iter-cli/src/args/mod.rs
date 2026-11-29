@@ -233,6 +233,11 @@ pub enum Command {
         no_open: bool,
     },
 
+    /// Serve iter to an agent over the Model Context Protocol, on standard input and output:
+    /// tools to read and write projects, tasks, plans and runs, and to watch what changes
+    #[cfg(feature = "mcp")]
+    Mcp,
+
     /// Talk to iter: the microphone is transcribed with whisper (locally)
     /// into the transcripts folder, and a Claude session answers aloud: it
     /// lists tasks, creates them, starts sessions, hands tasks to the planner

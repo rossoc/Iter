@@ -6,7 +6,7 @@ use iter_core::app::App;
 use iter_core::tmux::Multiplexer;
 use serde_json::{Value, json};
 use std::io::{BufRead, Write};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 
 const PARSE_ERROR: i64 = -32700;
 const INVALID_REQUEST: i64 = -32600;
@@ -77,6 +77,48 @@ pub(crate) fn invalid(message: impl Into<String>) -> RpcError {
     RpcError(INVALID_PARAMS, message.into())
 }
 
+/// The order tool calls run in. A client that sends several calls without waiting for the
+/// answers (a script, a relay) means them one after the other, so a call that follows the
+/// creation of a task finds it: the tool calls take turns, in the order they were read. A `watch`
+/// takes no turn (it waits for others), and neither does any other method: `ping` is answered at
+/// once.
+#[derive(Default)]
+struct Turns {
+    next: Mutex<u64>,
+    changed: Condvar,
+}
+
+/// A turn that is given back, whatever happens while it is held.
+struct Turn<'a>(&'a Turns);
+
+impl Turns {
+    fn wait(&self, ticket: u64) -> Turn<'_> {
+        let mut next = self.next.lock().unwrap_or_else(|e| e.into_inner());
+        while *next != ticket {
+            next = self.changed.wait(next).unwrap_or_else(|e| e.into_inner());
+        }
+        Turn(self)
+    }
+}
+
+impl Drop for Turn<'_> {
+    fn drop(&mut self) {
+        *self.0.next.lock().unwrap_or_else(|e| e.into_inner()) += 1;
+        self.0.changed.notify_all();
+    }
+}
+
+/// Whether a line is a tool call that takes a turn: a request to `tools/call` of any tool but
+/// `watch`.
+fn takes_turn(line: &str) -> bool {
+    let Ok(message) = serde_json::from_str::<Value>(line) else {
+        return false;
+    };
+    message.get("id").is_some()
+        && message.get("method").and_then(Value::as_str) == Some("tools/call")
+        && message.pointer("/params/name").and_then(Value::as_str) != Some("watch")
+}
+
 /// What a request handler works with.
 pub(crate) struct Cx {
     pub(crate) ctx: Ctx,
@@ -95,14 +137,23 @@ pub fn serve(
         observer: Observer::new(ctx.clone(), out.clone()),
         ctx,
     });
+    let turns = Arc::new(Turns::default());
+    let mut issued = 0u64;
     let mut working = Vec::new();
     for line in input.lines() {
         let line = line?;
         if line.trim().is_empty() {
             continue;
         }
-        let (cx, out) = (cx.clone(), out.clone());
-        working.push(std::thread::spawn(move || handle(&cx, &out, &line)));
+        let ticket = takes_turn(&line).then(|| {
+            issued += 1;
+            issued - 1
+        });
+        let (cx, out, turns) = (cx.clone(), out.clone(), turns.clone());
+        working.push(std::thread::spawn(move || {
+            let _turn = ticket.map(|ticket| turns.wait(ticket));
+            handle(&cx, &out, &line)
+        }));
         working.retain(|t: &std::thread::JoinHandle<()>| !t.is_finished());
     }
     // the client is gone: a watch that waits has nobody to answer

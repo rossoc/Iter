@@ -9,9 +9,11 @@ name = "iter"
 path = "src/main.rs"
 
 [features]
-default = ["web"]
+default = ["web", "mcp"]
 # `iter serve`: the local browser UI. Off for a CLI-only build.
 web = ["dep:iter-web"]
+# `iter mcp`: a Model Context Protocol server over stdio, for an agent that manages the tasks.
+mcp = ["dep:iter-mcp"]
 # `iter listen`: talk to iter (microphone, whisper, a Claude session, `say`). Off by default:
 # whisper.cpp is a C++ build of some minutes. `cargo install --path crates/iter-cli --features voice`.
 voice = ["dep:iter-voice"]
@@ -20,6 +22,7 @@ voice = ["dep:iter-voice"]
 iter-core = { workspace = true, features = ["clap"] }
 iter-web = { workspace = true, optional = true }
 iter-voice = { workspace = true, optional = true }
+iter-mcp = { workspace = true, optional = true }
 clap.workspace = true
 clap_complete.workspace = true
 chrono.workspace = true
