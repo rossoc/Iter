@@ -1310,3 +1310,366 @@ fn now_counts_no_agent_waiting_without_a_tmux_session() {
     let now = json(&get("/voice/now"));
     assert_eq!(now["waiting"], 0, "{now}");
 }
+
+// ---- round 3, second part: icons by role, one composer, maximize, pause (R27-R30, R32) ---------
+
+/// The icons' source: the role constants (`ICON_IDLE`, ...) are read from it as text, so a test
+/// names a role, never an SVG path, and the crate's tests compile before the constants exist. The
+/// icon review (sketch `icons`) may change which Lucide icon a role is; it changes a constant.
+const ICONS: &str = include_str!("ui/icons.rs");
+
+/// The SVG of the constant `name` of `ui/icons.rs`: a raw string, or an alias of another constant
+/// (`pub const ICON_TALKING: &str = AUDIO_LINES;`), followed.
+fn icon_const(name: &str) -> String {
+    fn find(name: &str, depth: usize) -> Option<String> {
+        if depth > 8 {
+            return None;
+        }
+        let head = format!("pub const {name}: &str =");
+        let at = ICONS.find(&head)? + head.len();
+        let rest = ICONS[at..].trim_start();
+        if let Some(raw) = rest.strip_prefix("r#\"") {
+            return Some(raw[..raw.find("\"#")?].to_string());
+        }
+        let alias: String = rest
+            .chars()
+            .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+            .collect();
+        (!alias.is_empty())
+            .then(|| find(&alias, depth + 1))
+            .flatten()
+    }
+    find(name, 0).unwrap_or_else(|| {
+        panic!("ui/icons.rs has no constant {name} (a raw SVG string or an alias of one)")
+    })
+}
+
+/// The AI button's states and their role constants (R28, sketch `icons`), as
+/// `data-voice-icon` names them.
+const BUTTON_ICONS: [(&str, &str); 7] = [
+    ("idle", "ICON_IDLE"),
+    ("thinking", "ICON_THINKING"),
+    ("talking", "ICON_TALKING"),
+    ("pause", "ICON_PAUSE"),
+    ("play", "ICON_PLAY"),
+    ("listening", "ICON_LISTENING"),
+    ("send", "ICON_SEND"),
+];
+
+/// R27, R28, R32 (round 3): `ui/icons.rs` has a constant per role: the button's seven states, the
+/// maximize and close controls, the nav's Agents and the pie's three dots, each an SVG. The
+/// button's seven are different icons. The moving parts carry their classes in the SVG (Lucide
+/// orders paths alphabetically, so `nth-child` cannot find them): `bar b1`..`b6` on the talking
+/// icon, `lv l1`..`l4` on the listening one. The Agents icon is no longer `BOT` (a single
+/// person). Fails today: no role constant exists.
+#[test]
+fn every_icon_role_has_its_constant() {
+    let roles = [
+        "ICON_IDLE",
+        "ICON_THINKING",
+        "ICON_TALKING",
+        "ICON_PAUSE",
+        "ICON_PLAY",
+        "ICON_LISTENING",
+        "ICON_SEND",
+        "ICON_MAXIMIZE",
+        "ICON_CLOSE",
+        "ICON_AGENTS",
+        "ICON_DOT_CHAT",
+        "ICON_DOT_TALK",
+        "ICON_DOT_OPEN",
+    ];
+    for role in roles {
+        let svg = icon_const(role);
+        assert!(
+            svg.starts_with("<svg") && svg.ends_with("</svg>"),
+            "{role} is not an SVG: {svg}"
+        );
+    }
+    let button: Vec<String> = BUTTON_ICONS.iter().map(|(_, c)| icon_const(c)).collect();
+    for (i, a) in button.iter().enumerate() {
+        for (j, b) in button.iter().enumerate().skip(i + 1) {
+            assert_ne!(
+                a, b,
+                "{} and {} are the same icon: the button would not show the change",
+                BUTTON_ICONS[i].1, BUTTON_ICONS[j].1
+            );
+        }
+    }
+    let talking = icon_const("ICON_TALKING");
+    for n in 1..=6 {
+        assert!(
+            talking.contains(&format!("class=\"bar b{n}\"")),
+            "ICON_TALKING has no `bar b{n}` path (its bars move one by one): {talking}"
+        );
+    }
+    let listening = icon_const("ICON_LISTENING");
+    for n in 1..=4 {
+        assert!(
+            listening.contains(&format!("class=\"lv l{n}\"")),
+            "ICON_LISTENING has no `lv l{n}` line (its level meter): {listening}"
+        );
+    }
+    assert_ne!(
+        icon_const("ICON_AGENTS"),
+        icon_const("BOT"),
+        "the Agents icon is still the single person of BOT"
+    );
+}
+
+/// R28 (round 3): the AI button holds one icon per state, each in a `data-voice-icon="<state>"`
+/// wrapper holding its role constant verbatim (the sheet shows the one the state names); 347's
+/// `SPARKLES` is gone; every icon in the button keeps `draggable="false"` (a native drag of it would
+/// take the press that picks a dot). The pie's dots show their role icons. Fails today: one
+/// sparkles icon.
+#[test]
+fn the_ai_button_holds_an_icon_for_each_state() {
+    if isolated_in(
+        module_path!(),
+        "the_ai_button_holds_an_icon_for_each_state",
+        None,
+    ) {
+        return;
+    }
+    let page = get("/settings");
+    assert_eq!(page.status, StatusCode::OK, "{}", page.body);
+    let button = element_with(&page.body, r#"id="voice-button""#);
+    for (state, role) in BUTTON_ICONS {
+        let marker = format!(r#"data-voice-icon="{state}""#);
+        assert!(
+            button.contains(&marker),
+            "the button has no {marker}: {button}"
+        );
+        let wrapper = element_with(button, &marker);
+        assert!(
+            wrapper.contains(&icon_const(role)),
+            "{marker} does not hold {role}: {wrapper}"
+        );
+    }
+    assert!(
+        !button.contains(&icon_const("SPARKLES")),
+        "the button still shows sparkles"
+    );
+    for (i, _) in button.match_indices("<svg") {
+        let tag = &button[i..=i + button[i..].find('>').expect("a closed tag")];
+        assert!(
+            tag.contains(r#"draggable="false""#),
+            "an icon of the button drags: {tag}"
+        );
+    }
+    for (feature, role) in [
+        ("chat", "ICON_DOT_CHAT"),
+        ("talk", "ICON_DOT_TALK"),
+        ("open", "ICON_DOT_OPEN"),
+    ] {
+        let dot = element_with(&page.body, &format!(r#"data-voice-feature="{feature}""#));
+        assert!(
+            dot.contains(&icon_const(role)),
+            "the {feature} dot does not show {role}: {dot}"
+        );
+    }
+}
+
+/// R27 (round 3): the nav's Agents link shows several people (`ICON_AGENTS`, Lucide `users`).
+/// Fails today: it shows `BOT`, one person, and there is no `ICON_AGENTS`.
+#[test]
+fn the_agents_link_shows_several_people() {
+    if isolated_in(module_path!(), "the_agents_link_shows_several_people", None) {
+        return;
+    }
+    let page = get("/settings");
+    assert_eq!(page.status, StatusCode::OK, "{}", page.body);
+    let frame = page.outside_main();
+    let link = element_with(&frame, r#"href="/agents""#);
+    assert!(
+        link.contains(&icon_const("ICON_AGENTS")),
+        "the nav's Agents link does not show ICON_AGENTS: {link}"
+    );
+}
+
+/// The opening tags of the controls (`<button`, `<a `) in `html`, in order.
+fn controls(html: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    for (i, _) in html.match_indices('<') {
+        let rest = &html[i..];
+        if rest.starts_with("<button") || rest.starts_with("<a ") {
+            out.push(&rest[..=rest.find('>').expect("a closed tag")]);
+        }
+    }
+    out
+}
+
+/// R29, R32 (round 3): the chat's first control is the close (×, `ICON_CLOSE`), placed top left by
+/// the sheet; beside it (the next control) the maximize link to the full chat page,
+/// `a[href="/voice"][data-voice-maximize]` with `ICON_MAXIMIZE` and a label, a plain link without
+/// script. The chat has no other button: the composer has no send button of its own (the AI
+/// button sends), so close and the button are its only click actions, with maximize. Fails today:
+/// no maximize link, and the composer has a send button.
+#[test]
+fn the_chat_opens_with_close_then_maximize() {
+    if isolated_in(
+        module_path!(),
+        "the_chat_opens_with_close_then_maximize",
+        None,
+    ) {
+        return;
+    }
+    let page = get("/settings");
+    assert_eq!(page.status, StatusCode::OK, "{}", page.body);
+    let chat = element_with(&page.body, r#"id="voice-chat""#);
+    let found = controls(chat);
+    assert!(
+        found
+            .first()
+            .is_some_and(|t| t.contains("data-voice-close")),
+        "the close (×) is not the chat's first control: {found:?}"
+    );
+    let close = element_with(chat, "data-voice-close");
+    assert!(
+        close.contains(&icon_const("ICON_CLOSE")),
+        "the close does not show ICON_CLOSE: {close}"
+    );
+    let maximize = found.get(1).copied().unwrap_or_default();
+    assert!(
+        maximize.starts_with("<a ")
+            && maximize.contains(r#"href="/voice""#)
+            && maximize.contains("data-voice-maximize"),
+        "the control beside the close is not the maximize link a[href=\"/voice\"][data-voice-maximize]: {found:?}"
+    );
+    assert!(
+        maximize.contains("aria-label=") || maximize.contains("title="),
+        "the maximize link has no label: {maximize}"
+    );
+    let link = element_with(chat, "data-voice-maximize");
+    assert!(
+        link.contains(&icon_const("ICON_MAXIMIZE")),
+        "the maximize link does not show ICON_MAXIMIZE: {link}"
+    );
+    let buttons: Vec<&&str> = found.iter().filter(|t| t.starts_with("<button")).collect();
+    assert_eq!(
+        buttons.len(),
+        1,
+        "the chat has buttons besides the close (the composer's send is the AI button now): {buttons:?}"
+    );
+}
+
+/// The pause flag the server writes for the loop (R30).
+fn paused_flag() -> PathBuf {
+    transcripts().join("listen.paused")
+}
+
+/// R30 (round 3): while the loop runs (its pid file names a live process: this one),
+/// `POST /voice/listen/pause` creates `<transcripts>/listen.paused` and `/voice/now` says
+/// `activity: "paused"` at once (before the loop wrote it in `listen.state`); `POST
+/// /voice/listen/resume` removes the flag and the activity is `listening` again. A `listen.state`
+/// that says `paused` is `paused` too. Fails today: no such routes.
+#[cfg(unix)]
+#[test]
+fn pause_and_resume_hold_the_loop_by_a_flag() {
+    if isolated_in(
+        module_path!(),
+        "pause_and_resume_hold_the_loop_by_a_flag",
+        None,
+    ) {
+        return;
+    }
+    let dir = transcripts();
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("listen.pid"), std::process::id().to_string()).unwrap();
+    let pause = fetch_post("/voice/listen/pause", "");
+    assert!(pause.status.is_success(), "{} {}", pause.status, pause.body);
+    assert!(paused_flag().exists(), "the pause wrote no listen.paused");
+    let now = json(&get("/voice/now"));
+    assert_eq!(now["activity"], "paused", "paused: {now}");
+    let resume = fetch_post("/voice/listen/resume", "");
+    assert!(
+        resume.status.is_success(),
+        "{} {}",
+        resume.status,
+        resume.body
+    );
+    assert!(!paused_flag().exists(), "the resume left listen.paused");
+    let now = json(&get("/voice/now"));
+    assert_eq!(now["activity"], "listening", "resumed: {now}");
+    std::fs::write(dir.join("listen.state"), "paused\n").unwrap();
+    let now = json(&get("/voice/now"));
+    assert_eq!(now["activity"], "paused", "listen.state says paused: {now}");
+}
+
+/// R30 (round 3): a pause with the loop off is refused with 409 (the chat says it in a toast) and
+/// writes no flag. Fails today: no route (404/405, not 409).
+#[test]
+fn a_pause_with_the_loop_off_is_a_conflict() {
+    if isolated_in(
+        module_path!(),
+        "a_pause_with_the_loop_off_is_a_conflict",
+        None,
+    ) {
+        return;
+    }
+    let pause = fetch_post("/voice/listen/pause", "");
+    assert_eq!(pause.status, StatusCode::CONFLICT, "{}", pause.body);
+    assert!(!pause.body.trim().is_empty(), "the 409 says nothing");
+    assert!(
+        !paused_flag().exists(),
+        "a refused pause wrote listen.paused"
+    );
+}
+
+/// R30 (round 3): a pause comes from this site only, as start and stop: a cross-site POST is
+/// refused and writes no flag. Fails today: no route (404/405, not 403).
+#[test]
+fn a_cross_site_pause_is_refused() {
+    if isolated_in(module_path!(), "a_cross_site_pause_is_refused", None) {
+        return;
+    }
+    let dir = transcripts();
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("listen.pid"), std::process::id().to_string()).unwrap();
+    let answer = send(
+        Method::POST,
+        "/voice/listen/pause",
+        &[
+            ("host", "127.0.0.1:3000"),
+            ("origin", "http://evil.example"),
+            ("sec-fetch-site", "cross-site"),
+            ("sec-fetch-mode", "cors"),
+            ("content-type", "application/x-www-form-urlencoded"),
+        ],
+        "",
+    );
+    assert_eq!(answer.status, StatusCode::FORBIDDEN, "{}", answer.body);
+    assert!(
+        !paused_flag().exists(),
+        "a cross-site pause wrote listen.paused"
+    );
+}
+
+/// R30 (round 3): stopping the loop takes the pause away: after a pause, `POST /voice/listen/stop`
+/// leaves no `listen.paused` behind, so the next loop does not start paused (the stand-in loop
+/// does not remove it: the server must). Fails today: no pause route.
+#[cfg(unix)]
+#[test]
+fn a_stop_takes_the_pause_away() {
+    if isolated_in(module_path!(), "a_stop_takes_the_pause_away", None) {
+        return;
+    }
+    let dir = transcripts();
+    let (marker, pid) = fake_loop(&dir);
+    let start = fetch_post("/voice/listen/start", "");
+    assert!(start.status.is_success(), "{} {}", start.status, start.body);
+    wait_for("the loop's pid file", Duration::from_secs(10), || {
+        pid.exists()
+    });
+    let pause = fetch_post("/voice/listen/pause", "");
+    assert!(pause.status.is_success(), "{} {}", pause.status, pause.body);
+    assert!(paused_flag().exists(), "the pause wrote no listen.paused");
+    let stop = fetch_post("/voice/listen/stop", "");
+    assert!(stop.status.is_success(), "{} {}", stop.status, stop.body);
+    wait_for("SIGINT reaching the loop", Duration::from_secs(10), || {
+        read(&marker).contains("INT")
+    });
+    wait_for("the pause flag gone", Duration::from_secs(10), || {
+        !paused_flag().exists()
+    });
+}
