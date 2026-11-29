@@ -44,3 +44,9 @@ ureq = "3.5.0"
 # the whole crate again (75s -> 2-27s). The binary is a little less inlined.
 [profile.release]
 incremental = true
+
+# whisper.cpp built by cmake in Release from a dev build too (cmake follows the package's
+# opt-level and debug): unoptimized, the speech model loads and transcribes many times slower
+[profile.dev.package.whisper-rs-sys]
+opt-level = 3
+debug = false
