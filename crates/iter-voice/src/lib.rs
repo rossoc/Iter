@@ -88,7 +88,7 @@ pub fn listen(app: &App, options: Options) -> Result<()> {
     };
     let mut watch = Tasks { db: &app.db };
     let mut out = std::io::stdout();
-    let mut on_close = |path: &Path| ingest_conversation(&app.db, path);
+    let mut on_close = |path: &Path, names: &[String]| ingest_conversation(&app.db, path, names);
     let parts = listen::Parts {
         transcripts: &transcripts,
         brain,
@@ -108,6 +108,7 @@ pub fn listen(app: &App, options: Options) -> Result<()> {
                 if flag.swap(true, Ordering::SeqCst) {
                     std::process::exit(130);
                 }
+                eprintln!("\nclosing the conversation (Ctrl-C again to leave at once)");
             });
             let (_stream, heard) = ears::from_microphone(whisper, speaking, stop)?;
             println!("listening (Ctrl-C to stop)");
@@ -191,18 +192,18 @@ impl listen::Watch for Tasks<'_> {
     }
 }
 
-/// Starts an ingest of a closed conversation into each wiki it names (else the current
-/// project's); a refusal is a warning, never a failure of `listen`.
-fn ingest_conversation(db: &Db, path: &Path) {
+/// Starts an ingest of a closed conversation into the wiki of each project the agent named
+/// (`said`, its answer's lines), else the current project's; a refusal is a warning, never a
+/// failure of `listen`.
+fn ingest_conversation(db: &Db, path: &Path, said: &[String]) {
     println!("conversation closed: {}", path.display());
-    let text = std::fs::read_to_string(path).unwrap_or_default();
     let projects: Vec<Project> = db.list::<Project>().unwrap_or_default();
     let names: Vec<String> = projects.iter().map(|p| p.name.clone()).collect();
     let current = iter_core::locate::current_project(db).ok().map(|p| p.name);
-    let targets = ingest::targets(&text, &names, current.as_deref());
+    let targets = ingest::chosen(said, &names, current.as_deref());
     if targets.is_empty() {
         println!(
-            "no project named in it; to ingest it: iter wiki ingest --project <project> --transcript {} --detach",
+            "no project chosen for it; to ingest it: iter wiki ingest --project <project> --transcript {} --detach",
             iter_core::process::shell_word(&path.display().to_string())
         );
     }

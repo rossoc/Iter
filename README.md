@@ -709,25 +709,35 @@ iter listen --quiet             # print the replies, don't speak them
 iter listen --agent-model sonnet
 ```
 
-A voice assistant over iter, for the Mac. The microphone is cut into turns (a
-turn ends after about 0.8 s of silence) and transcribed locally by whisper
-**small.en** (5-bit, on Metal), with whisper.cpp's Silero voice detector
-dropping what isn't speech. Each turn is appended, timestamped, to
+A voice assistant over iter, for the Mac. The microphone is cut into turns and
+transcribed locally by whisper **small.en** (5-bit, on Metal), with
+whisper.cpp's Silero voice detector dropping what isn't speech. A turn ends
+after about 1.5 s of silence: a shorter pause to think joins what came before
+and after it into one request (and if you stop longer in the middle of a
+sentence, the agent asks you to go on). Each turn is appended, timestamped, to
 `<config dir>/transcripts/YYYY-MM-DD/HHMM.md` (`transcripts_dir` in iter.yaml
-moves it). Only your words go there, never the replies.
+moves it), one file per conversation: a second one that starts in the same
+minute is `HHMM-2.md`. Only your words go there, never the replies.
 
 Each turn then goes to one `claude -p` session per conversation (resumed turn
 after turn, `haiku` unless `--agent-model` says otherwise), told the `voice`
 instruction first: install it with the others (`instructions/voice.md` into
-`<config dir>/instructions/`). Its answer is printed and spoken with `say`;
-the microphone is ignored while `say` speaks. The agent knows iter only
+`<config dir>/instructions/`; `iter listen` says so if it is missing). Its
+answer is printed and spoken with `say`; the microphone is ignored while `say`
+speaks. The agent knows iter only
 through its commands, and may run only these: list tasks and their state, read
 a task, its plan, notes and the wiki, create a task (it names it, reads the
 name back and asks first), start a session (`iter session new`, after asking),
 hand a task to the planner (`iter task solve --instruction plan`), and write a
-task note when you ask for one. It cannot mark anything done, delete, stop a
-session or push: those commands are not on its allow list, so they are
-refused. When a task's agent starts waiting for you, `iter listen` says so.
+task note when you ask for one. It cannot mark anything done, delete, edit,
+stop a session, push or overwrite a note. That does not depend on your own
+Claude Code settings: the agent runs with `--permission-mode dontAsk` (what no
+rule allows is refused, never asked), only the Bash, Read, Grep and Glob tools,
+`--setting-sources ""` (none of your settings, hooks or allow rules apply; your
+login still does), an allow list of the commands above and a deny list of every
+`iter` command that closes, deletes, stops, edits or pushes, which wins over
+any allow rule. When a task's agent starts waiting for you, `iter listen` says
+so.
 
 The first reply prints the line that opens the same session by hand, to see
 every command it ran:
@@ -737,10 +747,13 @@ cd ~/.config/iter/transcripts && claude --resume <session id>
 ```
 
 A conversation closes on Ctrl-C or after 10 minutes of silence; the next turn
-starts a new file and a new session. A closed conversation is ingested into
-the wiki of each project it names (else the current project's) with
+starts a new file and a new session. At close the agent is asked, in the same
+session, which projects the conversation was about (one more turn, a few
+seconds; on Ctrl-C a line says it is closing, and a second Ctrl-C leaves at
+once). The conversation is ingested into the wiki of each project it names
+(else the current project's, else the command is printed) with
 `iter wiki ingest --project <p> --transcript <file>`, where the notes win over
-what was said.
+what was said. That question and its answer never reach the transcript.
 
 The first run downloads the two models into `<config dir>/models/` with `curl`
 (about 190 MB). whisper small q5_1 is expected to keep `iter listen` under

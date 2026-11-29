@@ -518,25 +518,33 @@ Task 344 built a smaller cut of item 7, inside the workspace: `iter listen`, the
 Built:
 
 - **Ears.** cpal capture, mono 16 kHz, an energy gate that ends a turn after 0.8 s of
-  silence (no push-to-talk), then whisper **small.en q5_1** on Metal through whisper-rs,
+  silence (no push-to-talk); the turn is transcribed at once but handed on only after 1.5 s
+  of audio with no new speech, so a pause to think joins two bursts into one turn at no
+  extra wait; then whisper **small.en q5_1** on Metal through whisper-rs,
   with whisper.cpp's Silero VAD dropping what is not speech. Smaller than the
   large-v3-turbo of section 3: the user's values were the smaller model and less memory.
   Both models are fetched with `curl` into `<config dir>/models/` on the first run.
 - **Transcripts.** Each turn is appended to `<config dir>/transcripts/YYYY-MM-DD/HHMM.md`
-  (`transcripts_dir` in iter.yaml), with only the user's words.
+  (`transcripts_dir` in iter.yaml), with only the user's words; one file per conversation
+  (`HHMM-2.md` for a second one in the same minute).
 - **Brain.** Option (b) of section 5 without MCP: one `claude -p` session per conversation
   (`haiku` by default), resumed turn after turn, running iter's own commands through
-  its Bash tool under an allow list (reads, `iter task new`, `iter session new`,
-  `iter task solve --instruction plan`, task notes). No done, delete, stop or push. The
-  confirmations are rules of `instructions/voice.md`, and the allow list is what makes it
-  safe. The user opens the same session with `claude --resume <id>` from the transcripts
+  its Bash tool under an allow list (reads, `iter task new --name`, `iter session new`,
+  `iter task solve --instruction plan --yes`, task notes). No done, delete, edit, stop or
+  push. The confirmations are rules of `instructions/voice.md`; what makes it safe is the
+  run's permissions, whatever the user's own Claude settings: `dontAsk`, only the Bash,
+  Read, Grep and Glob tools, `--setting-sources ""` (no user settings or hooks; the OAuth
+  login still works) and a deny list of every destructive `iter` subcommand, which wins
+  over any allow rule. The user opens the same session with `claude --resume <id>` from the transcripts
   folder.
 - **Mouth.** macOS `say` rather than KittenTTS. The microphone is ignored while it speaks.
 - **Awaiting.** A poll every 10 s of `agent::state::task_states`; a task newly awaiting
   is said once.
 - **Closing.** Ctrl-C or 10 minutes of silence closes a conversation, and its transcript
-  is ingested (`iter wiki ingest --transcript`) into the wiki of each project it names,
-  where the notes win.
+  is ingested (`iter wiki ingest --transcript`) into the wiki of each project the agent
+  names when asked at close (one more turn in the same session, kept out of the
+  transcript; else the current project), where the notes win. A word match over the
+  transcript was dropped: a project named after a common word got every conversation.
 
 Still follow-ups: items 1 (measure the larger stack; the check of task 344 measures
 small.en only), 2 (`iter mcp`), 3 (`iter session say/last`: answering an awaiting session by

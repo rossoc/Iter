@@ -18,6 +18,12 @@ pub const CLOSE_AFTER: Duration = Duration::from_secs(600);
 /// How often the awaiting tasks are asked for (a poll reaches tmux and the database).
 pub const POLL_EVERY: Duration = Duration::from_secs(10);
 
+/// The last turn of a conversation, the program's and not the user's: which projects it was
+/// about, so that its transcript goes to their wikis. Never written to the transcript.
+pub const PROJECTS_QUESTION: &str = "The conversation is closing. Which of iter's projects was \
+     it about? Answer with only their names exactly as `iter project list` writes them, one per \
+     line, and nothing else; if none, answer with nothing.";
+
 /// What the ears give: a turn of speech, or word that time passed with none.
 pub enum Heard {
     Turn { at: NaiveDateTime, text: String },
@@ -44,8 +50,10 @@ pub struct Parts<'a> {
     pub mouth: &'a mut dyn Mouth,
     pub watch: &'a mut dyn Watch,
     pub out: &'a mut dyn Write,
-    /// Called with the transcript of each conversation that closes with turns in it.
-    pub on_close: &'a mut dyn FnMut(&Path),
+    /// Called with the transcript of each conversation that closes with turns in it, and the
+    /// lines of the agent's answer to [`PROJECTS_QUESTION`] (none without an agent or when it
+    /// failed).
+    pub on_close: &'a mut dyn FnMut(&Path, &[String]),
 }
 
 struct Conversation {
@@ -128,10 +136,28 @@ pub fn run(heard: impl IntoIterator<Item = Heard>, mut parts: Parts) -> crate::R
     Ok(())
 }
 
+/// Closes a conversation with turns in it: asks the agent, in the same session, which projects it
+/// was about, then hands the transcript and the answer's lines to `on_close`. The answer is
+/// neither written, printed nor spoken.
 fn close(conversation: Option<Conversation>, parts: &mut Parts) {
-    if let Some(c) = conversation
-        && c.transcript.turns() > 0
+    let Some(c) = conversation.filter(|c| c.transcript.turns() > 0) else {
+        return;
+    };
+    let mut names = Vec::new();
+    if let Some(brain) = parts.brain.as_deref_mut()
+        && brain.session().is_some()
     {
-        (parts.on_close)(c.transcript.path());
+        match brain.reply(PROJECTS_QUESTION) {
+            Ok(answer) => {
+                names = answer
+                    .lines()
+                    .map(str::trim)
+                    .filter(|l| !l.is_empty())
+                    .map(String::from)
+                    .collect()
+            }
+            Err(e) => eprintln!("warning: could not ask the agent which projects: {e}"),
+        }
     }
+    (parts.on_close)(c.transcript.path(), &names);
 }
