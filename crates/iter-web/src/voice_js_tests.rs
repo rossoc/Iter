@@ -67,7 +67,7 @@ fn every_scenario_of_the_voice_harness_has_a_test() {
     assert_eq!(listed, tested);
 }
 
-const SCENARIOS: [&str; 43] = [
+const SCENARIOS: [&str; 47] = [
     "a_click_shows_the_dots_and_does_not_leave_the_page",
     "a_click_on_chat_opens_the_chat",
     "a_release_picks_the_nearest_dot",
@@ -111,6 +111,10 @@ const SCENARIOS: [&str; 43] = [
     "typing_while_listening_pauses_once_and_sending_resumes",
     "clearing_the_draft_resumes_the_loop",
     "maximize_opens_the_chat_page_with_the_draft",
+    "a_list_that_does_not_grow_stops_the_fill",
+    "on_the_voice_page_the_button_acts_and_never_opens_the_pie",
+    "the_tools_sit_on_the_row_of_the_latest_user_message",
+    "the_script_paints_no_halo",
 ];
 
 /// R1 (347 R2, kept): a click on the resting button shows the three dots (chat, talk, open) round
@@ -260,6 +264,8 @@ fn a_touch_drag_down_expands_the_chat() {
 
 /// R6 (new; replaces 347's history_fills_a_panel_that_does_not_overflow): expanded, a list that
 /// does not fill the half page loads the older pages without a scroll, and stops at the last.
+/// Round 4 (R35) adapted it: the list's height grows with what is put in it, as a browser
+/// measures it (it was a fixed 250px).
 #[test]
 fn an_expanded_chat_fills_itself_when_it_does_not_overflow() {
     scenario("an_expanded_chat_fills_itself_when_it_does_not_overflow");
@@ -274,7 +280,9 @@ fn escape_collapses_then_closes_the_chat() {
 }
 
 /// R10 (new): while the chat is closed the button shows /voice/now's `waiting` in its badge, with
-/// an aria-label that says it; at 0 the badge hides; while the chat is open it hides.
+/// an aria-label that says it; at 0 the badge hides; while the chat is open it hides. Round 4
+/// (R43) adapted it: the badge is a dot with no number, the count is in the button's aria-label.
+/// Fails today: the badge shows the number.
 #[test]
 fn the_badge_counts_the_agents_waiting() {
     scenario("the_badge_counts_the_agents_waiting");
@@ -433,4 +441,35 @@ fn clearing_the_draft_resumes_the_loop() {
 #[test]
 fn maximize_opens_the_chat_page_with_the_draft() {
     scenario("maximize_opens_the_chat_page_with_the_draft");
+}
+
+/// R35 (round 4): a list whose height does not grow when a page is put in it (run 10's
+/// `align-content:end` defect) does not make the script fetch every page, and a scroll on a list
+/// that does not overflow asks for nothing. Fails today: both pages are fetched at once.
+#[test]
+fn a_list_that_does_not_grow_stops_the_fill() {
+    scenario("a_list_that_does_not_grow_stops_the_fill");
+}
+
+/// R36 (round 4): on /voice a click on the AI button never opens the pie: idle it focuses the
+/// page's composer, with a draft it sends it, while listening it pauses; Q still opens the pie at
+/// the mouse. Fails today: the click opens the pie (off-screen, round the top place).
+#[test]
+fn on_the_voice_page_the_button_acts_and_never_opens_the_pie() {
+    scenario("on_the_voice_page_the_button_acts_and_never_opens_the_pie");
+}
+
+/// R41 (round 4): the chat's × and maximize sit on the row of the latest user message (in it, or
+/// placed level with its top), on the first row when there is none. Fails today: they sit at the
+/// chat's top.
+#[test]
+fn the_tools_sit_on_the_row_of_the_latest_user_message() {
+    scenario("the_tools_sit_on_the_row_of_the_latest_user_message");
+}
+
+/// R45 (round 4): voice.js sets no `--halo` (R33's sampling is dropped for the sheet's frost).
+/// Passes today; a guard.
+#[test]
+fn the_script_paints_no_halo() {
+    scenario("the_script_paints_no_halo");
 }

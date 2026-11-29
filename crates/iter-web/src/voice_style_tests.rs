@@ -2087,9 +2087,7 @@ fn icon_motion(sheet: &str) -> Result<(), String> {
     for (s, d) in &all {
         if in_voice(s)
             && has(s, ".stub")
-            && [value(d, "animation"), value(d, "animation-name")]
-                .iter()
-                .any(|v| *v == Some("none"))
+            && [value(d, "animation"), value(d, "animation-name")].contains(&Some("none"))
         {
             return Err(format!("`{s}` stops the mic's stubs"));
         }

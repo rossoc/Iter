@@ -63,6 +63,10 @@
 //   draft posts resume. `world.pauseRefused` makes /voice/listen/pause answer 409 (listen off).
 // - A click on a link that the script does not prevent follows its href (world.navigated), as a
 //   browser does (R32: the maximize link).
+// - Round 4: close and maximize sit in `.voice-tools` (R41: on the row of the latest user
+//   message); /voice's composer has no Send button (R36: the AI button sends there and never opens
+//   the pie); the badge is a dot with no number, the count in the button's aria-label (R43);
+//   the script sets no `--halo` (R45: the sheet frosts the messages).
 //
 // The stub does no layout, so the harness plays the CSS: the button is at the top right of a
 // 1280x800 window while the chat is closed (24px, the mark's size: R26), at the bottom right inside
@@ -221,8 +225,14 @@ function page(doc) {
   const chat = e(
     "section#voice-chat.voice-chat",
     { "aria-label": "Chat", hidden: "" },
-    e("button", { type: "button", "data-voice-close": "" }, "Close"),
-    e("a.voice-maximize", { href: "/voice", "data-voice-maximize": "" }, "Open the full chat"),
+    // round 4 (R41): the two tools sit in their own .voice-tools, as voice.rs renders them, so
+    // the script can put them on the row of the latest user message
+    e(
+      "div.voice-tools",
+      null,
+      e("button.voice-tool.voice-close", { type: "button", "data-voice-close": "" }, "Close"),
+      e("a.voice-tool.voice-maximize", { href: "/voice", "data-voice-maximize": "" }, "Open the full chat")
+    ),
     e(
       "div.voice-core",
       null,
@@ -296,8 +306,8 @@ function voicePageDom(doc, e, button, pie) {
           e(
             "form.voice-page-send",
             { "data-voice-page-send": "", method: "post", action: "/voice/send" },
-            e("textarea#text", { name: "text" }),
-            e("button", { type: "submit" }, "Send")
+            // round 4 (R36): no Send button, the AI button sends
+            e("textarea#text", { name: "text" })
           )
         )
       ),
@@ -1176,10 +1186,15 @@ const scenarios = {
 
   // R6 (new; replaces 347's history_fills_a_panel_that_does_not_overflow): expanded, a list that
   // does not fill the half page loads the older pages without a scroll, and stops at the last.
+  // Round 4 (R35) adapted it: the list grows with what is put in it (20 px an item, staying
+  // under its 400 px), as a browser measures it; it had a fixed 250 px, which a list that measures
+  // right never keeps after a page is put in (see a_list_that_does_not_grow_stops_the_fill).
   async an_expanded_chat_fills_itself_when_it_does_not_overflow() {
     world.now = { ...quiet(), conversation: OPEN };
     await openChat();
     layout(250, 400, 0);
+    const l = list();
+    Object.defineProperty(l, "scrollHeight", { get: () => l.children.length * 20, set() {}, configurable: true });
     await scrollBack();
     await advance(500);
     check(expanded(), "the chat expanded");
@@ -1215,19 +1230,23 @@ const scenarios = {
   },
 
   // R10 (new): while the chat is closed the button shows /voice/now's `waiting` in its badge, with
-  // an aria-label that says it; at 0 the badge hides; while the chat is open it hides.
+  // an aria-label that says it; at 0 the badge hides; while the chat is open it hides. Round 4
+  // (R43) adapted it: the badge is a dot with no number, and the count is in the button's
+  // aria-label (it showed "3" in the badge). Fails today: the badge holds the number.
   async the_badge_counts_the_agents_waiting() {
     world.now = { ...quiet(), waiting: 3 };
     await advance(6000);
     check(shown(badge()), "3 agents waiting: the badge is hidden");
-    check(textOf(badge()).trim() === "3", "the badge says 3: " + JSON.stringify(textOf(badge())));
-    check(/3 agents waiting/i.test(badgeLabel()), "the badge's label says 3 agents waiting: " + badgeLabel());
+    check(textOf(badge()).trim() === "", "R43: the badge is a dot, it shows no number: " + JSON.stringify(textOf(badge())));
+    check(/3 agents waiting/i.test(button().getAttribute("aria-label") || ""), "the button's aria-label does not say 3 agents waiting: " + button().getAttribute("aria-label"));
     world.now = { ...quiet(), waiting: 0 };
     await advance(6000);
     check(!shown(badge()), "0 waiting: the badge shows " + textOf(badge()));
+    check(!/agents? waiting/i.test(button().getAttribute("aria-label") || ""), "0 waiting: the button still says agents wait: " + button().getAttribute("aria-label"));
     world.now = { ...quiet(), waiting: 2 };
     await advance(6000);
-    check(shown(badge()) && textOf(badge()).trim() === "2", "2 waiting: " + textOf(badge()));
+    check(shown(badge()) && textOf(badge()).trim() === "", "2 waiting: the dot shows, no number: " + JSON.stringify(textOf(badge())));
+    check(/2 agents waiting/i.test(button().getAttribute("aria-label") || ""), "2 waiting: " + button().getAttribute("aria-label"));
     await openChat();
     check(!shown(badge()), "the badge shows while the chat is open");
   },
@@ -1652,6 +1671,138 @@ const scenarios = {
     const state = saved();
     check(state && state.open === true, "maximize closed the saved chat: " + JSON.stringify(state));
     check(state && state.draft === "half a thou", "maximize did not keep the draft: " + JSON.stringify(state));
+  },
+
+  // ---- round 4 -------------------------------------------------------------------------------
+
+  // R35 (round 4): a list whose height does not grow when a page of older conversations is put
+  // in it (as run 10 measured in a real browser: `align-content:end` kept scrollHeight equal to
+  // clientHeight) does not make the script fetch every page: the fill stops after a page that
+  // did not make the list taller, and a scroll on a list that does not overflow asks for nothing.
+  // Fails today: the fill asks for both pages at once.
+  async a_list_that_does_not_grow_stops_the_fill() {
+    world.now = { ...quiet(), conversation: OPEN };
+    await openChat();
+    layout(400, 400, 0);
+    await scrollBack();
+    await advance(500);
+    check(expanded(), "the chat expanded");
+    const asked = () => fetchesOf("/voice/history").length;
+    check(asked() <= 1, "a list that did not grow with the first page made the script fetch more pages: " + JSON.stringify(world.fetches));
+    await scrollTo(0);
+    await advance(500);
+    check(asked() <= 1, "a scroll on a list that does not overflow asked for older pages: " + JSON.stringify(world.fetches));
+  },
+
+  // R36 (round 4): on /voice a click on the AI button never opens the pie (it opened it
+  // off-screen, round the top place while the button sits bottom right): it does what it does in
+  // the open chat. Idle with no draft it focuses the page's composer; with a draft it sends it
+  // (POST /voice/send, the composer emptied); while listen listens it pauses. Q still opens the
+  // pie at the mouse. Fails today: the click opens the pie.
+  async on_the_voice_page_the_button_acts_and_never_opens_the_pie() {
+    world.pageKind = "voice";
+    world.now = { ...quiet(), conversation: OPEN };
+    await navigate();
+    await advance(100);
+    const text = $("#text");
+    await clickOn(button());
+    pieClosed("a click on the /voice button, idle");
+    check(world.document.activeElement === text, "idle, the click did not focus the page's composer: " + describe(world.document.activeElement));
+    text.focus();
+    text.value = "Hello.";
+    text.dispatchEvent(new EventStub("input", { bubbles: true }));
+    await advance(100);
+    check(voice().hasAttribute("data-draft"), "the page's composer holds text: #voice does not say data-draft (the button does not show send)");
+    await clickOn(button());
+    await advance(200);
+    pieClosed("a click on the /voice button with a draft");
+    const sent = posts("/voice/send");
+    check(sent.length === 1 && /Hello\./.test(bodyText(sent[0].body)), "the button did not send the page's draft: " + JSON.stringify(world.fetches));
+    check(text.value === "", "the page's composer is not emptied: " + JSON.stringify(text.value));
+    world.now = { ...quiet(), conversation: OPEN, listening: true, activity: "listening" };
+    await advance(2000);
+    world.document.body.focus();
+    await clickOn(button());
+    await advance(200);
+    pieClosed("a click on the /voice button while listening");
+    check(posts("/voice/listen/pause").length === 1, "listening: the /voice button did not pause: " + JSON.stringify(world.fetches));
+    check(world.navigated.length === 0, "a click on the /voice button navigated: " + JSON.stringify(world.navigated));
+    world.document.body.focus();
+    hover(600, 400);
+    await holdQ(80);
+    pieOpen("Q on /voice");
+    check(voice().getAttribute("data-place") === "cursor", "Q on /voice: the pie is not at the mouse: " + voice().getAttribute("data-place"));
+  },
+
+  // R41 (round 4): the chat's × and maximize sit on the row of the user's latest message, their
+  // top level with that bubble's top: either .voice-tools is inside that row (an element holding
+  // the latest user bubble and not the agent's), or the script places it there (style top, or
+  // --voice-tools-top, equal to the bubble's offsetTop, or its top from the list's or the chat's
+  // top). With no user message they sit on the first row. Fails today: they sit at the chat's top.
+  async the_tools_sit_on_the_row_of_the_latest_user_message() {
+    // the stub has no layout: the list from 600 px, each item 50 px under the one before it
+    const CHAT_TOP = 560;
+    const LIST_TOP = 600;
+    const rowTop = (el) => {
+      const items = list() ? list().children : [];
+      for (let i = 0; i < items.length; i++) if (items[i] === el || items[i].contains(el)) return LIST_TOP + i * 50;
+      return null;
+    };
+    const proto = live.ElementStub.prototype;
+    const plain = proto.getBoundingClientRect;
+    proto.getBoundingClientRect = function () {
+      if (this === chat()) return { left: 300, top: CHAT_TOP, width: 680, height: 240, right: 980, bottom: 800, x: 300, y: CHAT_TOP };
+      if (this === list()) return { left: 300, top: LIST_TOP, width: 680, height: 160, right: 980, bottom: 760, x: 300, y: LIST_TOP };
+      const top = rowTop(this);
+      if (top !== null) return { left: 320, top, width: 300, height: 36, right: 620, bottom: top + 36, x: 320, y: top };
+      return plain.call(this);
+    };
+    Object.defineProperty(proto, "offsetTop", {
+      configurable: true,
+      get() {
+        const top = rowTop(this);
+        return top === null ? 0 : top - LIST_TOP;
+      },
+    });
+    const onRow = (bubble, other, why) => {
+      const tools = $(".voice-tools") || $("[data-voice-close]").parentNode;
+      check(tools && bubble, why + ": no tools or no bubble");
+      const holder = commonAncestor(tools, bubble);
+      const sharesRow = holder !== chat() && !holder.contains(chat()) && holder !== list() && holder !== $(".voice-core") && !(other && holder.contains(other));
+      const s = tools.style || {};
+      const placed = [s.top, s["--voice-tools-top"], s.getPropertyValue ? s.getPropertyValue("--voice-tools-top") : ""].map((v) => parseFloat(v)).filter((v) => !isNaN(v));
+      const r = bubble.getBoundingClientRect();
+      const wanted = [bubble.offsetTop, r.top - LIST_TOP, r.top - CHAT_TOP, r.top];
+      const level = placed.some((v) => wanted.some((w) => Math.abs(v - w) < 1));
+      check(sharesRow || level, why + ": the tools are neither in the row of " + JSON.stringify(textOf(bubble)) + " nor placed level with it (style " + JSON.stringify(placed) + ", the bubble at " + JSON.stringify(wanted) + ")");
+    };
+    world.now = { ...quiet(), conversation: OPEN };
+    await openChat();
+    await advance(2000);
+    onRow(bubbles("user")[bubbles("user").length - 1], bubbles("iter")[bubbles("iter").length - 1], "the latest user message");
+    await clickOn($("[data-voice-close]"));
+    world.now = { ...quiet(), conversation: { ...OPEN, lines: [{ at: "14:05:03", who: "iter", text: "Hello, what can I do?" }] } };
+    await advance(6000);
+    await openChat();
+    await advance(2000);
+    onRow(list().querySelector(".voice-bubble") || list().children[0], null, "no user message: the first row");
+  },
+
+  // R45 (round 4): the messages are frosted by the sheet, not haloed by the script: voice.js sets
+  // no `--halo` on any bubble, the composer or the tools (R33's sampling is dropped). Passes today;
+  // it guards against the sampling coming back.
+  async the_script_paints_no_halo() {
+    world.now = { ...quiet(), conversation: OPEN };
+    await openChat();
+    world.window.dispatchEvent(new EventStub("scroll"));
+    world.window.dispatchEvent(new EventStub("resize"));
+    await advance(500);
+    const painted = [...list().querySelectorAll(".voice-bubble"), compose(), field(), $(".voice-tools")].filter((el) => {
+      const s = el && el.style;
+      return s && ((s.getPropertyValue && s.getPropertyValue("--halo")) || s["--halo"]);
+    });
+    check(painted.length === 0, "voice.js set --halo on " + painted.map((x) => describe(x)).join(", "));
+    check(!/--halo/.test(fs.readFileSync(SCRIPT, "utf8")), "voice.js still names --halo");
   },
 };
 
