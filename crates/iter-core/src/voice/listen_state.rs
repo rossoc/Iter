@@ -15,6 +15,63 @@ pub fn log_file(transcripts: &Path) -> PathBuf {
     transcripts.join("listen.log")
 }
 
+/// What a running listen is doing, in `<transcripts>/listen.state` (task 351): the web's button
+/// shows it.
+pub fn state_file(transcripts: &Path) -> PathBuf {
+    transcripts.join("listen.state")
+}
+
+/// What a running listen is doing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Activity {
+    /// Waiting for the user to speak.
+    Listening,
+    /// A turn is with the brain.
+    Thinking,
+    /// The mouth speaks (a reply or an announcement).
+    Talking,
+}
+
+impl Activity {
+    /// The word in the state file (and in `/voice/now`).
+    pub fn word(self) -> &'static str {
+        match self {
+            Activity::Listening => "listening",
+            Activity::Thinking => "thinking",
+            Activity::Talking => "talking",
+        }
+    }
+
+    fn parse(word: &str) -> Option<Activity> {
+        [Activity::Listening, Activity::Thinking, Activity::Talking]
+            .into_iter()
+            .find(|a| a.word() == word)
+    }
+}
+
+/// Writes what the listen is doing (written whole, then renamed, so a reader never sees half a
+/// word).
+pub fn write_activity(transcripts: &Path, activity: Activity) -> Result<()> {
+    std::fs::create_dir_all(transcripts)?;
+    let tmp = transcripts.join(".listen.state");
+    std::fs::write(&tmp, format!("{}\n", activity.word()))?;
+    std::fs::rename(&tmp, state_file(transcripts))?;
+    Ok(())
+}
+
+/// What the running listen is doing; `None` when none runs, or its state file is missing or
+/// holds no known word.
+pub fn activity(transcripts: &Path) -> Option<Activity> {
+    running(transcripts)?;
+    let text = std::fs::read_to_string(state_file(transcripts)).ok()?;
+    Activity::parse(text.trim())
+}
+
+/// Removes the state file (a listen ending).
+pub fn clear_activity(transcripts: &Path) {
+    let _ = std::fs::remove_file(state_file(transcripts));
+}
+
 /// Whether process `pid` is alive (`kill(pid, 0)`: it exists, ours to signal or not).
 fn alive(pid: u32) -> bool {
     let Ok(pid) = libc::pid_t::try_from(pid) else {
@@ -58,6 +115,9 @@ fn release_file(path: &Path) {
         std::fs::read_to_string(path).is_ok_and(|t| t.trim() == std::process::id().to_string());
     if ours {
         let _ = std::fs::remove_file(path);
+        if let Some(dir) = path.parent() {
+            clear_activity(dir);
+        }
     }
 }
 

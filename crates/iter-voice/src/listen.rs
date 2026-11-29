@@ -10,6 +10,7 @@ use crate::mouth::{Mouth, sentences};
 use chrono::NaiveDateTime;
 use iter_core::voice::brain::{Brain, inspect_line};
 use iter_core::voice::inbox;
+use iter_core::voice::listen_state::{self, Activity};
 use iter_core::voice::transcript::Transcript;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -165,6 +166,29 @@ struct State {
     speaking: bool,
     /// Typed turns written and not sent yet: they wait for the agent to be idle.
     typed: Vec<String>,
+}
+
+impl Flight {
+    /// What the web's button shows for this flight (task 351): an interrupted reply listens to
+    /// the user who spoke over it.
+    fn activity(&self) -> Activity {
+        match self {
+            Flight::Idle | Flight::Interrupted(_) => Activity::Listening,
+            Flight::Thinking { .. } => Activity::Thinking,
+            Flight::Speaking { .. } | Flight::Announcing { .. } => Activity::Talking,
+        }
+    }
+}
+
+/// Writes the flight's activity to `<transcripts>/listen.state` when it changed since `shown`.
+/// Done once per item, after the item moved the flight on, so no change of flight is missed. A
+/// failed write only leaves the button behind; it never stops the loop.
+fn show(shown: &mut Option<Activity>, flight: &Flight, transcripts: &Path) {
+    let activity = flight.activity();
+    if *shown != Some(activity) {
+        *shown = Some(activity);
+        let _ = listen_state::write_activity(transcripts, activity);
+    }
 }
 
 /// The message to the agent: the note, if one is owed, then the words.
@@ -397,6 +421,8 @@ pub fn run(heard: impl IntoIterator<Item = Heard>, mut parts: Parts) -> crate::R
         typed: Vec::new(),
     };
     let mut now: Option<NaiveDateTime> = None;
+    let mut shown: Option<Activity> = None;
+    show(&mut shown, &state.flight, parts.transcripts);
     for item in heard {
         let at = item.at();
         // a turn is stamped when its words were said, before the items around it
@@ -453,6 +479,7 @@ pub fn run(heard: impl IntoIterator<Item = Heard>, mut parts: Parts) -> crate::R
             state.turn(current, &typed, &mut parts)?;
             state.advance(current, &mut conversation, &mut parts)?;
         }
+        show(&mut shown, &state.flight, parts.transcripts);
     }
     // the end of the input: a reply being thought is waited for and printed, nothing more spoken
     match state.flight {
@@ -474,6 +501,7 @@ pub fn run(heard: impl IntoIterator<Item = Heard>, mut parts: Parts) -> crate::R
         }
         Flight::Idle | Flight::Interrupted(_) => {}
     }
+    listen_state::clear_activity(parts.transcripts);
     close(conversation, &mut parts);
     Ok(())
 }
