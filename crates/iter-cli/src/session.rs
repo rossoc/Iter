@@ -534,11 +534,22 @@ fn session_open(
     }
 }
 
-/// Opens a new Terminal window running `command` and brings it to the front (macOS).
+/// Opens a Terminal window running `command` and brings it to the front (macOS). A Terminal
+/// that is not running opens a window of its own when launched (tried by hand: two windows
+/// came up), so then the command runs in that one.
 fn open_terminal(command: &str) -> Result<()> {
     let quoted = command.replace('\\', "\\\\").replace('"', "\\\"");
-    let script =
-        format!("tell application \"Terminal\"\n  do script \"{quoted}\"\n  activate\nend tell");
+    let script = format!(
+        "tell application \"Terminal\"
+  if it is running then
+    do script \"{quoted}\"
+  else
+    activate
+    do script \"{quoted}\" in window 1
+  end if
+  activate
+end tell"
+    );
     iter_core::process::SYSTEM.run("osascript", None, &["-e", &script])
 }
 
