@@ -101,11 +101,15 @@
 .voice-status[hidden]{display:none}
 @media (pointer:coarse){.voice-tool{width:var(--touch);height:var(--touch)}}
 
-/* the /voice page: the full chat */
+/* the /voice page: the full chat. It fills the window below the bar, the conversation sits on
+   the composer, which sticks to the window's bottom; the site footer stays below the first view.
+   voice.js scrolls the newest message into view above the composer (scroll-margin-bottom). */
+.voice-page{display:flex;flex-direction:column;min-height:calc(100vh - var(--bar-h));min-height:calc(100dvh - var(--bar-h))}
 .voice-page-status{margin:0 0 8px;color:var(--muted)}
 .voice-pages{display:flex;justify-content:center;margin:16px 0}
 .voice-pages[hidden],.voice-pages [hidden]{display:none}
-.voice-log{margin:16px 0 24px;overflow:visible}
+.voice-log{flex:1 0 auto;margin:16px 0 24px;overflow:visible}
+.voice-log > li{scroll-margin-bottom:112px}
 .voice-page .voice-bubble{max-width:min(85%,40rem)}
 .voice-page-send{position:sticky;bottom:0;display:flex;align-items:flex-end;gap:8px;padding:12px 0 16px;background:var(--bg)}
 .voice-page-send > :first-child{flex:1;margin:0}

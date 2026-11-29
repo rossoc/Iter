@@ -773,12 +773,28 @@
             busy = false;
           });
       }
+      // The log's newest item (a bubble, or the "thinking…" line under it).
+      function last() {
+        if (!log) return null;
+        var items = log.querySelectorAll(".voice-bubble, .voice-thinking");
+        return items.length ? items[items.length - 1] : null;
+      }
+      // Brings the newest item into view above the sticky composer (its scroll-margin-bottom),
+      // never the end of the document, where the site footer is.
+      function showNewest() {
+        var x = last();
+        if (x && x.scrollIntoView) x.scrollIntoView({ block: "end" });
+      }
+      // Whether the newest item shows (the reader follows the end of the conversation).
+      function newestShows() {
+        var x = last();
+        if (!x || !x.getBoundingClientRect) return true;
+        return x.getBoundingClientRect().bottom <= (window.innerHeight || 0) + 8;
+      }
       window.addEventListener("scroll", function () {
         if (nearTop()) loadPage();
       });
-      if (newest && window.scrollTo && document.documentElement) {
-        window.scrollTo(0, document.documentElement.scrollHeight || 0);
-      }
+      if (newest) showNewest();
       return {
         // the open conversation as it goes on: its bubbles replace the page's copy of it, or join
         // the page when it is new (only on the newest page)
@@ -792,7 +808,7 @@
           if (key === drawn) return;
           drawn = key;
           var head = log.querySelector('[data-voice-conversation="' + (window.CSS && CSS.escape ? CSS.escape(c.id) : c.id) + '"]');
-          var atEnd = window.innerHeight + (window.scrollY || 0) >= (document.documentElement.scrollHeight || 0) - 40;
+          var atEnd = newestShows();
           if (head) {
             var x = head.nextSibling;
             while (x) {
@@ -807,7 +823,7 @@
             log.appendChild(bubble(l));
           });
           if (n.thinking) log.appendChild(el("li", "voice-thinking", "thinking…"));
-          if (atEnd && window.scrollTo) window.scrollTo(0, document.documentElement.scrollHeight || 0);
+          if (atEnd) showNewest();
         },
       };
     }
