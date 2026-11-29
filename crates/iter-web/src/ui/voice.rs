@@ -23,7 +23,7 @@ pub const FEATURES: [(&str, &str, &str); 3] = [
 pub async fn voice(covered: bool) -> Result<impl View> {
     Ok(view! {
         <div id="voice" class="voice" if covered { inert="" }>
-            <a id="voice-button" class="voice-button" href="/voice" aria-label="Voice"
+            <a id="voice-button" class="voice-button" href="/voice" aria-label="Voice" draggable="false"
                 aria-haspopup="menu" aria-expanded="false" aria-controls="voice-pie">(icon(MIC))</a>
             <div id="voice-pie" class="voice-pie" role="menu" aria-label="Voice" hidden="">
                 for (feature, label, svg) in FEATURES.iter() {

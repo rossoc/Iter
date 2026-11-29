@@ -46,6 +46,8 @@ pub fn icon(svg: &'static str) -> Unescaped<&'static str> {
     Unescaped::new_unchecked(svg)
 }
 
-pub const MIC: &str = r#"<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19v3"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><rect x="9" y="2" width="6" height="13" rx="3"/></svg>"#;
+/// `draggable="false"`: it is the voice button's icon, and a native drag of it would take the
+/// press that picks a dot of the pie.
+pub const MIC: &str = r#"<svg class="i" viewBox="0 0 24 24" aria-hidden="true" draggable="false"><path d="M12 19v3"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><rect x="9" y="2" width="6" height="13" rx="3"/></svg>"#;
 pub const HISTORY: &str = r#"<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></svg>"#;
 pub const SEND: &str = r#"<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M14.536 21.686a.5.5 0 0 0 .937-.024l6.5-19a.496.496 0 0 0-.635-.635l-19 6.5a.5.5 0 0 0-.024.937l7.93 3.18a2 2 0 0 1 1.112 1.11z"/><path d="m21.854 2.147-10.94 10.939"/></svg>"#;

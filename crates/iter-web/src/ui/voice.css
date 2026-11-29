@@ -6,8 +6,8 @@
 .in-preview .voice{display:none}
 .voice-button{display:flex;align-items:center;justify-content:center;width:48px;height:48px;border-radius:50%;
   background:var(--accent);color:var(--on-accent);box-shadow:var(--shadow-lift);font-size:1.25rem;
-  touch-action:none;user-select:none;-webkit-user-select:none}
-.voice-button .i{stroke-width:2.25}
+  touch-action:none;user-select:none;-webkit-user-select:none;-webkit-user-drag:none}
+.voice-button .i{stroke-width:2.25;-webkit-user-drag:none}
 .voice-button[aria-expanded="true"]{box-shadow:0 0 0 4px var(--accent-tint),var(--shadow-lift)}
 .voice-button:focus-visible{outline-offset:3px;border-radius:50%}
 
