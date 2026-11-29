@@ -280,7 +280,10 @@ mod tests {
         agent_cmd(&app, task, AgentState::Awaiting, payload);
         assert_eq!(
             dir.asked(),
-            asked(AskedKind::Notice, "Claude needs your permission to use Bash")
+            asked(
+                AskedKind::Notice,
+                "Claude needs your permission to use Bash"
+            )
         );
     }
 
@@ -314,11 +317,17 @@ mod tests {
         agent_cmd(&app, task, AgentState::Awaiting, second);
         assert_eq!(
             dir.asked(),
-            asked(AskedKind::Notice, "Claude needs your permission to use Read")
+            asked(
+                AskedKind::Notice,
+                "Claude needs your permission to use Read"
+            )
         );
         let stop = r#"{"hook_event_name":"Stop","last_assistant_message":"Done. Shall I push?"}"#;
         agent_cmd(&app, task, AgentState::Awaiting, stop);
-        assert_eq!(dir.asked(), asked(AskedKind::Question, "Done. Shall I push?"));
+        assert_eq!(
+            dir.asked(),
+            asked(AskedKind::Question, "Done. Shall I push?")
+        );
     }
 
     /// Garbage, an empty payload or an unknown event: the task is still marked, nothing

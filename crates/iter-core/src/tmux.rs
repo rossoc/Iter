@@ -522,7 +522,10 @@ mod tests {
         client(&runner, false)
             .press_enter(&window_target("web/1 login", "claude"))
             .unwrap();
-        assert_eq!(runner.calls(), ["tmux send-keys -t =web/1 login:claude Enter"]);
+        assert_eq!(
+            runner.calls(),
+            ["tmux send-keys -t =web/1 login:claude Enter"]
+        );
         let runner = FakeRunner::default();
         runner.fail("tmux send-keys");
         assert!(client(&runner, false).press_enter("=gone:claude").is_err());

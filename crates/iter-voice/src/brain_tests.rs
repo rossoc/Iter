@@ -414,7 +414,9 @@ fn the_agent_may_read_and_answer_a_waiting_session() {
         assert!(permitted(command), "refused: {command}");
     }
     assert!(
-        DENIED.iter().any(|d| d.starts_with("Bash(iter session stop")),
+        DENIED
+            .iter()
+            .any(|d| d.starts_with("Bash(iter session stop")),
         "DENIED lost iter session stop: {DENIED:?}"
     );
     for command in [

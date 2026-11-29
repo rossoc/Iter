@@ -287,11 +287,18 @@ fn describe_call(call: &Value) -> String {
         }
         return out.join("\n");
     }
-    let what = ["command", "file_path", "notebook_path", "url", "path", "pattern"]
-        .iter()
-        .find_map(|key| input[*key].as_str())
-        .map(str::to_string)
-        .unwrap_or_else(|| short(&input.to_string(), 500));
+    let what = [
+        "command",
+        "file_path",
+        "notebook_path",
+        "url",
+        "path",
+        "pattern",
+    ]
+    .iter()
+    .find_map(|key| input[*key].as_str())
+    .map(str::to_string)
+    .unwrap_or_else(|| short(&input.to_string(), 500));
     let mut out = format!("Claude asks permission to use {name}:\n{what}");
     if let Some(description) = input["description"].as_str().filter(|d| !d.is_empty()) {
         out.push_str(&format!("\n({})", short(description, DESCRIPTION_MAX)));

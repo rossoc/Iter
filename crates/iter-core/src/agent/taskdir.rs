@@ -349,7 +349,10 @@ mod tests {
         assert_eq!(dir.asked(), Some(q));
         let raw = std::fs::read_to_string(dir.awaiting_path()).unwrap();
         assert!(raw.starts_with("question\n"), "kind first: {raw:?}");
-        assert!(raw.contains("Shall I use Postgres or SQLite?\nSay which."), "{raw:?}");
+        assert!(
+            raw.contains("Shall I use Postgres or SQLite?\nSay which."),
+            "{raw:?}"
+        );
         let n = notice("Claude needs your permission to use Bash");
         dir.set_awaiting(Some(&n)).unwrap();
         assert_eq!(dir.asked(), Some(n));
@@ -433,7 +436,11 @@ mod tests {
         dir.set_awaiting(Some(&question(&text))).unwrap();
         let kept = dir.asked().expect("waiting").text;
         assert!(kept.len() <= ASKED_MAX, "{} bytes kept", kept.len());
-        assert!(kept.len() > ASKED_MAX - 64, "only {} bytes kept", kept.len());
+        assert!(
+            kept.len() > ASKED_MAX - 64,
+            "only {} bytes kept",
+            kept.len()
+        );
         assert!(
             kept.ends_with("Shall I go on with the second half?"),
             "the end: {}",
