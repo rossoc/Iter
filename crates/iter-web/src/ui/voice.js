@@ -1019,6 +1019,9 @@
         root.toggleAttribute("data-draft", drafting);
       }
       if (typeof state.fromBottom === "number") fromBottom = state.fromBottom;
+      // Back after a navigation: the button is already in the chat, so it lands there without
+      // replaying the slide from the bar (R48).
+      jump();
       openChat(state.mode === "talk" ? "talk" : "chat", { restore: true, focus: !!state.focus });
       if (state.expanded) expand(true);
     } else if (chat) {
