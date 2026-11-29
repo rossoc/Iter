@@ -2,13 +2,24 @@
 //! brain, a fake mouth and a fake watch of the awaiting tasks. Only the user's words reach the
 //! transcript; a conversation closes after 10 minutes of silence or at the end of the input,
 //! and the next turn starts a new file and a new session; a task newly awaiting is said once.
+//!
+//! Round 4 (barge-in): the brain and the mouth are started, polled and stopped, never waited on,
+//! and the user may speak over them. Time is the items' `at`, never the wall clock: the fakes
+//! share a clock that the item stream moves forward (to the latest `at` seen), so a fake brain
+//! "thinks" [`THINK`] and a fake mouth speaks a sentence in [`SENTENCE`] of item time. The ears
+//! give an item every 0.1 s (decision 1), and so do the scripts here.
 
 use crate::awaiting::Announcer;
 use crate::brain::Brain;
-use crate::listen::{CLOSE_AFTER, Heard, POLL_EVERY, PROJECTS_QUESTION, Parts, Watch, run};
-use crate::mouth::Mouth;
+use crate::listen::{
+    CLOSE_AFTER, HEARD_AFTER, Heard, POLL_EVERY, PROJECTS_QUESTION, Parts, THROWN_AWAY, Watch,
+    heard_in_part, run,
+};
+use crate::mouth::{Mouth, Silent, sentences};
 use chrono::{Duration as Span, NaiveDate, NaiveDateTime};
+use std::cell::Cell;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::time::Duration;
 
 fn t0() -> NaiveDateTime {
@@ -18,19 +29,48 @@ fn t0() -> NaiveDateTime {
         .unwrap()
 }
 
-fn at(seconds: i64) -> NaiveDateTime {
-    t0() + Span::seconds(seconds)
+/// `ms` milliseconds after the start.
+fn ms(ms: i64) -> NaiveDateTime {
+    t0() + Span::milliseconds(ms)
 }
 
-fn turn(seconds: i64, text: &str) -> Heard {
+/// A turn whose words began at `begun` ms (the ears hand it out later, see [`script`]).
+fn turn(begun: i64, text: &str) -> Heard {
     Heard::Turn {
-        at: at(seconds),
+        at: ms(begun),
         text: text.into(),
     }
 }
 
-fn quiet(seconds: i64) -> Heard {
-    Heard::Quiet { at: at(seconds) }
+fn speech(at: i64) -> Heard {
+    Heard::Speech { at: ms(at) }
+}
+
+fn quiet(at: i64) -> Heard {
+    Heard::Quiet { at: ms(at) }
+}
+
+fn at_of(heard: &Heard) -> NaiveDateTime {
+    match heard {
+        Heard::Turn { at, .. } | Heard::Speech { at } | Heard::Quiet { at } => *at,
+    }
+}
+
+/// What the ears would give: a Quiet every 100 ms from 0 to `until` ms, and each event handed out
+/// (in the order given) just before the Quiet of the first 100 ms step at or after its `deliver`
+/// ms. A turn is delivered after its words began (the ears hold it for the 1.5 s join), so its
+/// `at` is earlier than the items around it, as with the real ears.
+fn script(events: Vec<(i64, Heard)>, until: i64) -> Vec<Heard> {
+    let mut events = events.into_iter().peekable();
+    let mut out = Vec::new();
+    for t in (0..=until).step_by(100) {
+        while events.peek().is_some_and(|(deliver, _)| *deliver <= t) {
+            out.push(events.next().unwrap().1);
+        }
+        out.push(quiet(t));
+    }
+    out.extend(events.map(|(_, h)| h));
+    out
 }
 
 fn scratch(tag: &str) -> PathBuf {
@@ -39,12 +79,48 @@ fn scratch(tag: &str) -> PathBuf {
     dir
 }
 
-/// Replies `REPLY <n>: <words>`; a session id `fake-<k>` per conversation. The closing
-/// question (which projects) is kept apart: it is answered with `close_answer` (or fails with
-/// `fail_close`), counted in `asked_in` with the session it was asked in, and not in `heard`.
+/// The time the item stream has reached, shared by the fakes.
+type Clock = Rc<Cell<NaiveDateTime>>;
+
+fn clock() -> Clock {
+    Rc::new(Cell::new(t0()))
+}
+
+/// How long the fake brain thinks.
+const THINK: i64 = 2000;
+/// How long the fake mouth takes per sentence.
+const SENTENCE: i64 = 2000;
+
+/// The fake brain's `n`-th reply (from 1): four sentences, each naming the reply.
+fn reply(n: usize) -> String {
+    format!("R{n} one. R{n} two. R{n} three. R{n} four.")
+}
+
+fn reply_sentences(n: usize) -> Vec<String> {
+    sentences(&reply(n))
+}
+
+/// What a turn of the fake brain will give.
+enum Flight {
+    Reply(usize),
+    Fail,
+    Closing,
+}
+
+/// A brain that replies [`reply`]`(n)` to its `n`-th message, [`THINK`] ms of item time after it
+/// was asked; a session id `fake-<k>` per conversation, known once a reply came. The closing
+/// question (which projects) is kept apart: answered at once with `close_answer` (or failing
+/// with `fail_close`), counted in `asked_in` with the session it was asked in, and not in
+/// `asked`.
 #[derive(Default)]
 struct FakeBrain {
-    heard: Vec<String>,
+    now: Clock,
+    /// Each message and the time it was asked.
+    asked: Vec<(NaiveDateTime, String)>,
+    /// The times `cancel` stopped a turn in flight.
+    cancels: Vec<NaiveDateTime>,
+    waits: usize,
+    in_flight: Option<(NaiveDateTime, Flight)>,
     forgets: usize,
     session: Option<String>,
     fail_on: Option<String>,
@@ -53,96 +129,210 @@ struct FakeBrain {
     asked_in: Vec<Option<String>>,
 }
 
-impl Brain for FakeBrain {
-    fn reply(&mut self, said: &str) -> crate::Result<String> {
-        if said == PROJECTS_QUESTION {
-            self.asked_in.push(self.session.clone());
-            if self.fail_close {
-                return Err(std::io::Error::other("claude failed at close").into());
-            }
-            return Ok(self.close_answer.clone().unwrap_or_default());
-        }
-        if self.fail_on.as_deref() == Some(said) {
-            // a stand-in for `claude` failing; the error type is the crate's
-            return Err(std::io::Error::other("claude failed").into());
-        }
-        self.heard.push(said.to_string());
-        if self.session.is_none() {
-            self.session = Some(format!("fake-{}", self.forgets + 1));
-        }
-        Ok(format!("REPLY {}: {said}", self.heard.len()))
+impl FakeBrain {
+    fn messages(&self) -> Vec<&str> {
+        self.asked.iter().map(|(_, m)| m.as_str()).collect()
     }
+
+    fn give(&mut self, flight: Flight) -> crate::Result<String> {
+        match flight {
+            Flight::Reply(n) => {
+                if self.session.is_none() {
+                    self.session = Some(format!("fake-{}", self.forgets + 1));
+                }
+                Ok(reply(n))
+            }
+            // a stand-in for `claude` failing; the error type is the crate's
+            Flight::Fail => Err(std::io::Error::other("claude failed").into()),
+            Flight::Closing if self.fail_close => {
+                Err(std::io::Error::other("claude failed at close").into())
+            }
+            Flight::Closing => Ok(self.close_answer.clone().unwrap_or_default()),
+        }
+    }
+}
+
+impl Brain for FakeBrain {
+    fn ask(&mut self, said: &str) -> crate::Result<()> {
+        assert!(
+            self.in_flight.is_none(),
+            "asked {said:?} while a turn was in flight"
+        );
+        let now = self.now.get();
+        let flight = if said == PROJECTS_QUESTION {
+            self.asked_in.push(self.session.clone());
+            Flight::Closing
+        } else {
+            self.asked.push((now, said.to_string()));
+            if self.fail_on.as_deref() == Some(said) {
+                Flight::Fail
+            } else {
+                Flight::Reply(self.asked.len())
+            }
+        };
+        self.in_flight = Some((now, flight));
+        Ok(())
+    }
+
+    fn poll(&mut self) -> Option<crate::Result<String>> {
+        let (since, _) = self.in_flight.as_ref()?;
+        let closing = matches!(self.in_flight, Some((_, Flight::Closing)));
+        if !closing && self.now.get() < *since + Span::milliseconds(THINK) {
+            return None;
+        }
+        let (_, flight) = self.in_flight.take().unwrap();
+        Some(self.give(flight))
+    }
+
+    fn cancel(&mut self) {
+        if self.in_flight.take().is_some() {
+            self.cancels.push(self.now.get());
+        }
+    }
+
+    fn wait(&mut self) -> crate::Result<String> {
+        self.waits += 1;
+        let (_, flight) = self.in_flight.take().expect("wait with nothing in flight");
+        self.give(flight)
+    }
+
     fn forget(&mut self) {
         self.forgets += 1;
         self.session = None;
     }
+
     fn session(&self) -> Option<String> {
         self.session.clone()
     }
 }
 
+/// A mouth that speaks a sentence in [`SENTENCE`] ms of item time. It records each `speak` (when,
+/// what) and each `stop` (when, how many were done).
 #[derive(Default)]
 struct FakeMouth {
-    said: Vec<String>,
+    now: Clock,
+    spoken: Vec<(NaiveDateTime, Vec<String>)>,
+    stops: Vec<(NaiveDateTime, usize)>,
+    /// What is being spoken: since when, how many sentences, and the count frozen by a stop.
+    current: Option<(NaiveDateTime, usize, Option<usize>)>,
 }
 
-impl Mouth for FakeMouth {
-    fn say(&mut self, text: &str) {
-        self.said.push(text.to_string());
+impl FakeMouth {
+    fn done(&self) -> usize {
+        match self.current {
+            None => 0,
+            Some((_, _, Some(frozen))) => frozen,
+            Some((since, len, None)) => {
+                let spent = (self.now.get() - since).num_milliseconds();
+                ((spent / SENTENCE) as usize).min(len)
+            }
+        }
+    }
+
+    /// Every sentence given to `speak`, in order.
+    fn all(&self) -> Vec<String> {
+        self.spoken.iter().flat_map(|(_, s)| s.clone()).collect()
     }
 }
 
-/// Answers each poll with the next list of awaiting task labels (the last one forever after).
+impl Mouth for FakeMouth {
+    fn speak(&mut self, sentences: &[String]) {
+        let now = self.now.get();
+        self.spoken.push((now, sentences.to_vec()));
+        self.current = Some((now, sentences.len(), None));
+    }
+
+    fn poll(&mut self) -> usize {
+        self.done()
+    }
+
+    fn stop(&mut self) -> usize {
+        let done = self.done();
+        if let Some((_, _, frozen)) = &mut self.current {
+            *frozen = Some(done);
+        }
+        self.stops.push((self.now.get(), done));
+        done
+    }
+}
+
+/// Answers each poll with the next list of awaiting task labels (the last one forever after),
+/// and records when it was asked.
 struct FakeWatch {
+    now: Clock,
     answers: Vec<Vec<String>>,
-    polls: usize,
+    polls: Vec<NaiveDateTime>,
 }
 
 impl FakeWatch {
     fn new(answers: &[&[&str]]) -> Self {
         FakeWatch {
+            now: clock(),
             answers: answers
                 .iter()
                 .map(|a| a.iter().map(|s| s.to_string()).collect())
                 .collect(),
-            polls: 0,
+            polls: Vec::new(),
         }
     }
 }
 
 impl Watch for FakeWatch {
     fn awaiting(&mut self) -> Vec<String> {
-        let i = self.polls.min(self.answers.len().saturating_sub(1));
-        self.polls += 1;
+        let i = self.polls.len().min(self.answers.len().saturating_sub(1));
+        self.polls.push(self.now.get());
         self.answers.get(i).cloned().unwrap_or_default()
     }
 }
 
 /// What a run left: the transcripts closed (in order) and the project names each close was
-/// given, what was printed, said and heard.
+/// given, what was printed, and the fakes.
 struct Outcome {
     closed: Vec<PathBuf>,
     named: Vec<Vec<String>>,
     printed: String,
     mouth: FakeMouth,
     brain: FakeBrain,
-    polls: usize,
+    watch: FakeWatch,
 }
 
-fn go(dir: &Path, heard: Vec<Heard>, brain: Option<FakeBrain>, watch: FakeWatch) -> Outcome {
+/// Runs the loop over `heard` with the fakes on one clock; `silent` uses the real `Silent` mouth
+/// (`--quiet`) instead of the fake one.
+fn run_with(
+    dir: &Path,
+    heard: Vec<Heard>,
+    brain: Option<FakeBrain>,
+    watch: FakeWatch,
+    silent: bool,
+) -> Outcome {
+    let now = clock();
     let mut closed = Vec::new();
     let mut named = Vec::new();
     let mut printed: Vec<u8> = Vec::new();
-    let mut mouth = FakeMouth::default();
-    let mut watch = watch;
+    let mut mouth = FakeMouth {
+        now: now.clone(),
+        ..FakeMouth::default()
+    };
+    let mut silence = Silent;
+    let mut watch = FakeWatch {
+        now: now.clone(),
+        ..watch
+    };
     let mut on_close = |p: &Path, names: &[String]| {
         closed.push(p.to_path_buf());
         named.push(names.to_vec());
     };
     let has_brain = brain.is_some();
-    let mut brain = brain.unwrap_or_default();
+    let mut brain = FakeBrain {
+        now: now.clone(),
+        ..brain.unwrap_or_default()
+    };
+    let ticking = now.clone();
+    let items = heard.into_iter().inspect(move |h| {
+        ticking.set(ticking.get().max(at_of(h)));
+    });
     run(
-        heard,
+        items,
         Parts {
             transcripts: dir,
             brain: if has_brain {
@@ -150,7 +340,7 @@ fn go(dir: &Path, heard: Vec<Heard>, brain: Option<FakeBrain>, watch: FakeWatch)
             } else {
                 None
             },
-            mouth: &mut mouth,
+            mouth: if silent { &mut silence } else { &mut mouth },
             watch: &mut watch,
             out: &mut printed,
             on_close: &mut on_close,
@@ -163,12 +353,37 @@ fn go(dir: &Path, heard: Vec<Heard>, brain: Option<FakeBrain>, watch: FakeWatch)
         printed: String::from_utf8(printed).unwrap(),
         mouth,
         brain,
-        polls: watch.polls,
+        watch,
     }
+}
+
+fn go(dir: &Path, heard: Vec<Heard>, brain: Option<FakeBrain>, watch: FakeWatch) -> Outcome {
+    run_with(dir, heard, brain, watch, false)
 }
 
 fn read(path: &Path) -> String {
     std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+}
+
+/// The turn lines of a transcript.
+fn turn_lines(path: &Path) -> Vec<String> {
+    read(path)
+        .lines()
+        .filter(|l| l.starts_with("- "))
+        .map(String::from)
+        .collect()
+}
+
+/// `text` holds each of `parts` in this order.
+fn in_order(text: &str, parts: &[&str]) -> bool {
+    let mut from = 0;
+    for part in parts {
+        match text[from..].find(part) {
+            Some(i) => from += i + part.len(),
+            None => return false,
+        }
+    }
+    true
 }
 
 #[test]
@@ -177,49 +392,47 @@ fn the_clocks_are_ten_minutes_and_ten_seconds() {
     assert_eq!(POLL_EVERY, Duration::from_secs(10));
 }
 
-/// V2: each turn goes to the brain and its reply is printed and spoken, but the file holds
-/// only what the user said.
+/// V2: each turn goes to the brain as it was said (no note, nothing pending: the message is the
+/// words), its reply is printed and spoken a sentence at a time, but the file holds only what
+/// the user said.
 #[test]
 fn only_the_users_words_reach_the_transcript() {
     let dir = scratch("listen-words");
     let out = go(
         &dir,
-        vec![
-            turn(0, "What are my tasks?"),
-            turn(20, "Start the first one."),
-        ],
+        script(
+            vec![
+                (1500, turn(0, "What are my tasks?")),
+                (21500, turn(20000, "Start the first one.")),
+            ],
+            40000,
+        ),
         Some(FakeBrain::default()),
         FakeWatch::new(&[&[]]),
     );
     assert_eq!(
-        out.brain.heard,
+        out.brain.messages(),
         ["What are my tasks?", "Start the first one."]
     );
     assert_eq!(out.closed, [dir.join("2026-11-29/1405.md")]);
-    let text = read(&out.closed[0]);
-    assert!(text.contains("- 14:05:00 What are my tasks?\n"), "{text}");
-    assert!(text.contains("- 14:05:20 Start the first one.\n"), "{text}");
-    assert!(
-        !text.contains("REPLY"),
-        "a reply reached the transcript: {text}"
-    );
     assert_eq!(
-        out.mouth.said,
+        turn_lines(&out.closed[0]),
         [
-            "REPLY 1: What are my tasks?",
-            "REPLY 2: Start the first one."
+            "- 14:05:00 What are my tasks?",
+            "- 14:05:20 Start the first one."
         ]
     );
-    assert!(
-        out.printed.contains("REPLY 1: What are my tasks?"),
-        "{}",
-        out.printed
+    assert_eq!(
+        out.mouth
+            .spoken
+            .iter()
+            .map(|s| s.1.clone())
+            .collect::<Vec<_>>(),
+        [reply_sentences(1), reply_sentences(2)],
+        "each reply spoken as its sentences"
     );
-    assert!(
-        out.printed.contains("REPLY 2: Start the first one."),
-        "{}",
-        out.printed
-    );
+    assert!(out.printed.contains(&reply(1)), "{}", out.printed);
+    assert!(out.printed.contains(&reply(2)), "{}", out.printed);
 }
 
 /// V3: the line to open the session by hand is printed once per conversation, after the
@@ -229,10 +442,18 @@ fn the_inspect_line_is_printed_once_per_conversation() {
     let dir = scratch("listen-inspect");
     let out = go(
         &dir,
-        vec![turn(0, "one"), turn(5, "two"), turn(10, "three")],
+        script(
+            vec![
+                (1500, turn(0, "one")),
+                (15000, turn(14000, "two")),
+                (30000, turn(29000, "three")),
+            ],
+            45000,
+        ),
         Some(FakeBrain::default()),
         FakeWatch::new(&[&[]]),
     );
+    assert_eq!(out.brain.messages(), ["one", "two", "three"]);
     assert_eq!(
         out.printed.matches("claude --resume fake-1").count(),
         1,
@@ -252,7 +473,13 @@ fn without_a_brain_the_turns_are_only_written() {
     let dir = scratch("listen-no-agent");
     let out = go(
         &dir,
-        vec![turn(0, "Just taking notes."), turn(3, "Second line.")],
+        script(
+            vec![
+                (1500, turn(0, "Just taking notes.")),
+                (4500, turn(3000, "Second line.")),
+            ],
+            6000,
+        ),
         None,
         FakeWatch::new(&[&[]]),
     );
@@ -262,7 +489,7 @@ fn without_a_brain_the_turns_are_only_written() {
         text.contains("Just taking notes.") && text.contains("Second line."),
         "{text}"
     );
-    assert!(out.mouth.said.is_empty(), "{:?}", out.mouth.said);
+    assert!(out.mouth.spoken.is_empty(), "{:?}", out.mouth.spoken);
     assert!(!out.printed.contains("claude --resume"), "{}", out.printed);
     assert_eq!(
         out.named,
@@ -276,13 +503,15 @@ fn without_a_brain_the_turns_are_only_written() {
 #[test]
 fn ten_minutes_of_silence_close_the_conversation() {
     let dir = scratch("listen-split");
-    let mut heard = vec![turn(0, "Morning words.")];
-    // a Quiet every 30 s for a quarter of an hour
-    heard.extend((1..=30).map(|k| quiet(k * 30)));
-    heard.push(turn(15 * 60 + 5, "Afternoon words."));
     let out = go(
         &dir,
-        heard,
+        script(
+            vec![
+                (1500, turn(0, "Morning words.")),
+                (906_500, turn(905_000, "Afternoon words.")),
+            ],
+            930_000,
+        ),
         Some(FakeBrain::default()),
         FakeWatch::new(&[&[]]),
     );
@@ -290,7 +519,7 @@ fn ten_minutes_of_silence_close_the_conversation() {
         out.brain.forgets, 1,
         "one new session for the second conversation"
     );
-    assert_eq!(out.brain.heard, ["Morning words.", "Afternoon words."]);
+    assert_eq!(out.brain.messages(), ["Morning words.", "Afternoon words."]);
     assert!(
         out.printed.contains("claude --resume fake-1"),
         "{}",
@@ -318,14 +547,17 @@ fn ten_minutes_of_silence_close_the_conversation() {
     );
 }
 
-/// Two turns more than ten minutes apart with no Quiet between them (the ears gave none) are
-/// two conversations all the same.
+/// Two turns more than ten minutes apart with no item between them (the reply of the first one
+/// was spoken long before) are two conversations all the same.
 #[test]
 fn a_turn_after_ten_minutes_starts_a_new_conversation_even_without_a_quiet() {
     let dir = scratch("listen-gap");
+    let mut heard = script(vec![(1500, turn(0, "First."))], 30_000);
+    heard.push(turn(11 * 60_000, "Second."));
+    heard.extend((6601..=7000).map(|k| quiet(k * 100)));
     let out = go(
         &dir,
-        vec![turn(0, "First."), turn(11 * 60, "Second.")],
+        heard,
         Some(FakeBrain::default()),
         FakeWatch::new(&[&[]]),
     );
@@ -333,12 +565,17 @@ fn a_turn_after_ten_minutes_starts_a_new_conversation_even_without_a_quiet() {
     assert_eq!(out.brain.forgets, 1);
 }
 
-/// The first close happens at the first Quiet ten minutes after the last turn, not later: the
+/// The first close happens at the first item ten minutes after the last turn, not later: the
 /// on-close callback has run before the loop takes the next item.
 #[test]
 fn the_close_happens_at_the_quiet_that_crosses_ten_minutes() {
     let dir = scratch("listen-close-time");
-    let heard = vec![turn(0, "Hello."), quiet(599), quiet(600), quiet(601)];
+    let heard = vec![
+        turn(0, "Hello."),
+        quiet(599_000),
+        quiet(600_000),
+        quiet(601_000),
+    ];
     let mut log: Vec<String> = Vec::new();
     {
         let log = std::cell::RefCell::new(&mut log);
@@ -375,7 +612,7 @@ fn the_end_of_the_input_closes_and_an_empty_conversation_leaves_nothing() {
     let dir = scratch("listen-end");
     let out = go(
         &dir,
-        vec![turn(0, "Only this.")],
+        script(vec![(1500, turn(0, "Only this."))], 15_000),
         Some(FakeBrain::default()),
         FakeWatch::new(&[&[]]),
     );
@@ -384,7 +621,7 @@ fn the_end_of_the_input_closes_and_an_empty_conversation_leaves_nothing() {
     let empty = scratch("listen-empty");
     let out = go(
         &empty,
-        vec![quiet(0), quiet(30), quiet(900)],
+        vec![quiet(0), quiet(30_000), quiet(900_000)],
         Some(FakeBrain::default()),
         FakeWatch::new(&[&[]]),
     );
@@ -394,7 +631,7 @@ fn the_end_of_the_input_closes_and_an_empty_conversation_leaves_nothing() {
 }
 
 /// A brain that fails on one turn does not end the loop: the words are kept, the user hears
-/// that it failed, the next turn is answered.
+/// that it failed (not a reply), the next turn is answered.
 #[test]
 fn a_failing_turn_is_reported_and_the_loop_goes_on() {
     let dir = scratch("listen-fail");
@@ -404,7 +641,10 @@ fn a_failing_turn_is_reported_and_the_loop_goes_on() {
     };
     let out = go(
         &dir,
-        vec![turn(0, "break"), turn(5, "and now?")],
+        script(
+            vec![(1500, turn(0, "break")), (21500, turn(20000, "and now?"))],
+            40000,
+        ),
         Some(brain),
         FakeWatch::new(&[&[]]),
     );
@@ -413,10 +653,14 @@ fn a_failing_turn_is_reported_and_the_loop_goes_on() {
         text.contains("break") && text.contains("and now?"),
         "{text}"
     );
-    assert_eq!(out.brain.heard, ["and now?"]);
-    assert_eq!(out.mouth.said.len(), 2, "{:?}", out.mouth.said);
-    assert!(!out.mouth.said[0].contains("REPLY"), "{:?}", out.mouth.said);
-    assert_eq!(out.mouth.said[1], "REPLY 1: and now?");
+    assert_eq!(out.brain.messages(), ["break", "and now?"]);
+    assert_eq!(out.mouth.spoken.len(), 2, "{:?}", out.mouth.spoken);
+    assert!(
+        !out.mouth.spoken[0].1.join(" ").contains("R1"),
+        "{:?}",
+        out.mouth.spoken
+    );
+    assert_eq!(out.mouth.spoken[1].1, reply_sentences(2));
 }
 
 // ---- V6: awaiting ----
@@ -443,17 +687,21 @@ fn the_announcer_says_each_new_wait_once() {
 #[test]
 fn a_waiting_task_is_spoken_once_and_polled_every_ten_seconds() {
     let dir = scratch("listen-awaiting");
-    let mut heard = vec![turn(0, "Hello.")];
-    heard.extend((1..=40).map(quiet)); // a Quiet every second for 40 s
-    let out = go(&dir, heard, None, FakeWatch::new(&[&[], &["app/fix-it"]]));
-    assert!((4..=5).contains(&out.polls), "{} polls in 40 s", out.polls);
+    let out = go(
+        &dir,
+        script(vec![(1500, turn(0, "Hello."))], 40_000),
+        None,
+        FakeWatch::new(&[&[], &["app/fix-it"]]),
+    );
+    let polls = out.watch.polls.len();
+    assert!((4..=5).contains(&polls), "{polls} polls in 40 s");
     let spoken: Vec<_> = out
         .mouth
-        .said
+        .spoken
         .iter()
-        .filter(|s| s.contains("app/fix-it"))
+        .filter(|s| s.1.join(" ").contains("app/fix-it"))
         .collect();
-    assert_eq!(spoken.len(), 1, "{:?}", out.mouth.said);
+    assert_eq!(spoken.len(), 1, "{:?}", out.mouth.spoken);
     assert!(out.printed.contains("app/fix-it"), "{}", out.printed);
     assert!(
         !read(&out.closed[0]).contains("fix-it"),
@@ -483,7 +731,13 @@ fn at_close_the_agent_is_asked_for_the_projects_in_the_same_session() {
     };
     let out = go(
         &dir,
-        vec![turn(0, "Make a task in iter."), turn(10, "Yes.")],
+        script(
+            vec![
+                (1500, turn(0, "Make a task in iter.")),
+                (15000, turn(14000, "Yes.")),
+            ],
+            30000,
+        ),
         Some(brain),
         FakeWatch::new(&[&[]]),
     );
@@ -504,15 +758,11 @@ fn at_close_the_agent_is_asked_for_the_projects_in_the_same_session() {
         !text.contains("garden"),
         "the answer reached the transcript: {text}"
     );
-    assert_eq!(
-        text.lines().filter(|l| l.starts_with("- ")).count(),
-        2,
-        "{text}"
-    );
+    assert_eq!(turn_lines(&out.closed[0]).len(), 2, "{text}");
     assert!(
-        !out.mouth.said.iter().any(|s| s.contains("garden")),
+        !out.mouth.all().iter().any(|s| s.contains("garden")),
         "the answer was spoken: {:?}",
-        out.mouth.said
+        out.mouth.spoken
     );
 }
 
@@ -526,7 +776,7 @@ fn a_failing_closing_turn_gives_no_names() {
     };
     let out = go(
         &dir,
-        vec![turn(0, "Hello.")],
+        script(vec![(1500, turn(0, "Hello."))], 15000),
         Some(brain),
         FakeWatch::new(&[&[]]),
     );
@@ -541,10 +791,456 @@ fn an_empty_conversation_asks_nothing() {
     let dir = scratch("listen-close-empty");
     let out = go(
         &dir,
-        vec![quiet(0), quiet(700)],
+        vec![quiet(0), quiet(700_000)],
         Some(FakeBrain::default()),
         FakeWatch::new(&[&[]]),
     );
     assert!(out.brain.asked_in.is_empty(), "{:?}", out.brain.asked_in);
     assert!(out.named.is_empty());
+}
+
+// ---- Round 4 (barge-in), decision 4: the notes are the program's ----
+
+#[test]
+fn the_line_between_thrown_away_and_heard_is_five_seconds() {
+    assert_eq!(HEARD_AFTER, Duration::from_secs(5));
+}
+
+/// The note for a reply thrown away (or a run stopped while thinking), word for word as decided.
+#[test]
+fn the_thrown_away_note_says_what_ran_is_done() {
+    assert_eq!(
+        THROWN_AWAY,
+        "[iter: the user went on speaking before hearing your reply. Below is everything they \
+         said. What you already ran is done: do not run it again.]"
+    );
+}
+
+/// The note for a reply heard in part names the sentences heard and those not heard, each list
+/// joined by a space, word for word as decided.
+#[test]
+fn the_heard_in_part_note_names_the_heard_and_the_unheard_sentences() {
+    let heard = ["You have two tasks.".to_string(), "One waits.".to_string()];
+    let unheard = ["Shall I start it?".to_string()];
+    assert_eq!(
+        heard_in_part(&heard, &unheard),
+        "[iter: the user interrupted your reply. They heard: \"You have two tasks. One waits.\". \
+         They did not hear: \"Shall I start it?\". Answer what they say now, then repeat what \
+         they did not hear if it still matters.]"
+    );
+}
+
+// ---- Round 4 (barge-in), decision 3: what an interruption does ----
+//
+// The common start: "List my tasks." begins at 0 and is handed out at 1.5 s, so the brain is
+// asked at 1.5 s, thinks until 3.5 s, and the mouth speaks the four sentences of R1 from about
+// 3.5 s, one every 2 s (heard: 1 by 5.5 s, 2 by 7.5 s, 3 by 9.5 s, all by 11.5 s).
+
+const FIRST: &str = "List my tasks.";
+
+/// Speech while the brain thinks stops the run at once (at the `Speech` item, not at the turn's
+/// text); its reply is never spoken; the next message is the thrown-away note, then the first
+/// words and the new ones, as one message.
+#[test]
+fn speech_while_thinking_cancels_the_run_and_sends_both_speeches_as_one() {
+    let dir = scratch("barge-thinking");
+    let out = go(
+        &dir,
+        script(
+            vec![
+                (1500, turn(0, FIRST)),
+                (2500, speech(2500)),
+                (4500, turn(2350, "And the web ones.")),
+            ],
+            20_000,
+        ),
+        Some(FakeBrain::default()),
+        FakeWatch::new(&[&[]]),
+    );
+    assert_eq!(out.brain.cancels, [ms(2500)], "cancelled at the speech");
+    let messages = out.brain.messages();
+    assert_eq!(messages.len(), 2, "{messages:?}");
+    assert_eq!(messages[0], FIRST);
+    assert!(
+        messages[1].starts_with(THROWN_AWAY),
+        "the note first: {:?}",
+        messages[1]
+    );
+    assert!(
+        in_order(messages[1], &[THROWN_AWAY, FIRST, "And the web ones."]),
+        "{:?}",
+        messages[1]
+    );
+    assert!(
+        !out.mouth.all().iter().any(|s| s.starts_with("R1")),
+        "the cancelled reply was spoken: {:?}",
+        out.mouth.spoken
+    );
+    assert_eq!(out.mouth.spoken[0].1, reply_sentences(2));
+}
+
+/// A turn that arrives while a reply is in flight is an interruption too, even with no `Speech`
+/// item before it (one rule, no hole).
+#[test]
+fn a_turn_while_thinking_interrupts_even_without_its_speech_item() {
+    let dir = scratch("barge-turn-only");
+    let out = go(
+        &dir,
+        script(
+            vec![
+                (1500, turn(0, FIRST)),
+                (2500, turn(2000, "Only the open ones.")),
+            ],
+            20_000,
+        ),
+        Some(FakeBrain::default()),
+        FakeWatch::new(&[&[]]),
+    );
+    assert_eq!(out.brain.cancels.len(), 1, "{:?}", out.brain.cancels);
+    let messages = out.brain.messages();
+    assert_eq!(messages.len(), 2, "{messages:?}");
+    assert!(
+        in_order(messages[1], &[THROWN_AWAY, FIRST, "Only the open ones."]),
+        "{:?}",
+        messages[1]
+    );
+}
+
+/// Speech 3 s into the spoken reply (under [`HEARD_AFTER`]) stops the mouth at once, throws the
+/// reply away and does the same as while thinking.
+#[test]
+fn speech_three_seconds_into_the_reply_stops_it_and_throws_it_away() {
+    let dir = scratch("barge-early");
+    let out = go(
+        &dir,
+        script(
+            vec![
+                (1500, turn(0, FIRST)),
+                (6600, speech(6600)),
+                (8500, turn(6450, "Only the open ones.")),
+            ],
+            25_000,
+        ),
+        Some(FakeBrain::default()),
+        FakeWatch::new(&[&[]]),
+    );
+    assert_eq!(out.mouth.spoken[0].1, reply_sentences(1));
+    assert_eq!(
+        out.mouth.stops.first().map(|s| s.0),
+        Some(ms(6600)),
+        "the mouth is stopped at the speech: {:?}",
+        out.mouth.stops
+    );
+    assert!(out.brain.cancels.is_empty(), "{:?}", out.brain.cancels);
+    let messages = out.brain.messages();
+    assert_eq!(messages.len(), 2, "{messages:?}");
+    assert!(
+        in_order(messages[1], &[THROWN_AWAY, FIRST, "Only the open ones."]),
+        "{:?}",
+        messages[1]
+    );
+    assert_eq!(
+        out.mouth.spoken.len(),
+        2,
+        "R1 once, then R2: {:?}",
+        out.mouth.spoken
+    );
+    assert_eq!(out.mouth.spoken[1].1, reply_sentences(2));
+}
+
+/// Speech 6.5 s into the spoken reply (over [`HEARD_AFTER`]) stops the mouth but the reply
+/// stands: the next message is the heard/unheard note (three sentences heard, the cut fourth not)
+/// and only the new words; the first words are not sent again.
+#[test]
+fn speech_six_seconds_into_the_reply_keeps_it_and_says_what_was_heard() {
+    let dir = scratch("barge-late");
+    let out = go(
+        &dir,
+        script(
+            vec![
+                (1500, turn(0, FIRST)),
+                (10_100, speech(10_100)),
+                (12_000, turn(9_950, "Yes, the second.")),
+            ],
+            30_000,
+        ),
+        Some(FakeBrain::default()),
+        FakeWatch::new(&[&[]]),
+    );
+    assert_eq!(out.mouth.stops.first().map(|s| s.0), Some(ms(10_100)));
+    let r1 = reply_sentences(1);
+    let note = heard_in_part(&r1[..3], &r1[3..]);
+    let messages = out.brain.messages();
+    assert_eq!(messages.len(), 2, "{messages:?}");
+    assert!(
+        messages[1].starts_with(&note),
+        "expected the note {note:?} first: {:?}",
+        messages[1]
+    );
+    assert!(
+        messages[1].contains("Yes, the second."),
+        "{:?}",
+        messages[1]
+    );
+    assert!(
+        !messages[1].contains(FIRST),
+        "the words already answered were sent again: {:?}",
+        messages[1]
+    );
+    assert!(!messages[1].contains(THROWN_AWAY), "{:?}", messages[1]);
+}
+
+/// Speech after the reply was fully spoken sends the new words with no note at all.
+#[test]
+fn speech_after_the_reply_ended_sends_no_note() {
+    let dir = scratch("barge-after");
+    let out = go(
+        &dir,
+        script(
+            vec![
+                (1500, turn(0, FIRST)),
+                (13_000, speech(13_000)),
+                (15_000, turn(12_850, "Thanks.")),
+            ],
+            30_000,
+        ),
+        Some(FakeBrain::default()),
+        FakeWatch::new(&[&[]]),
+    );
+    assert_eq!(out.brain.messages(), [FIRST, "Thanks."]);
+}
+
+/// The transcript has each speech once, as it was heard, with its own time; no note, no reply.
+#[test]
+fn an_interrupted_conversation_writes_each_speech_once_and_nothing_else() {
+    for (tag, interrupt) in [("think", 2500), ("early", 6600), ("late", 10_100)] {
+        let dir = scratch(&format!("barge-transcript-{tag}"));
+        let out = go(
+            &dir,
+            script(
+                vec![
+                    (1500, turn(0, FIRST)),
+                    (interrupt, speech(interrupt)),
+                    (interrupt + 2000, turn(interrupt - 150, "And the web ones.")),
+                ],
+                30_000,
+            ),
+            Some(FakeBrain::default()),
+            FakeWatch::new(&[&[]]),
+        );
+        let lines = turn_lines(&out.closed[0]);
+        let second = format!(
+            "- {} And the web ones.",
+            ms(interrupt - 150).format("%H:%M:%S")
+        );
+        assert_eq!(
+            lines,
+            ["- 14:05:00 List my tasks.".to_string(), second],
+            "{tag}"
+        );
+        let text = read(&out.closed[0]);
+        assert!(
+            !text.contains("[iter"),
+            "{tag}: a note reached the file: {text}"
+        );
+        assert!(
+            !text.contains("R1") && !text.contains("R2"),
+            "{tag}: {text}"
+        );
+    }
+}
+
+/// A sound with no words (a cough, the keyboard) after the reply was thrown away loses nothing:
+/// nothing is sent and the reply is spoken again from its start.
+#[test]
+fn a_wordless_turn_after_a_thrown_away_reply_speaks_it_again_from_the_start() {
+    let dir = scratch("barge-cough-early");
+    let out = go(
+        &dir,
+        script(
+            vec![
+                (1500, turn(0, FIRST)),
+                (6600, speech(6600)),
+                (8500, turn(6450, "")),
+            ],
+            30_000,
+        ),
+        Some(FakeBrain::default()),
+        FakeWatch::new(&[&[]]),
+    );
+    assert_eq!(out.brain.messages(), [FIRST], "nothing more is sent");
+    assert_eq!(
+        out.mouth
+            .spoken
+            .iter()
+            .map(|s| s.1.clone())
+            .collect::<Vec<_>>(),
+        [reply_sentences(1), reply_sentences(1)]
+    );
+    assert_eq!(
+        turn_lines(&out.closed[0]).len(),
+        1,
+        "the cough is not written"
+    );
+}
+
+/// After a reply heard in part, a wordless turn speaks it again from the first sentence not heard.
+#[test]
+fn a_wordless_turn_after_a_reply_heard_in_part_speaks_the_unheard_rest() {
+    let dir = scratch("barge-cough-late");
+    let out = go(
+        &dir,
+        script(
+            vec![
+                (1500, turn(0, FIRST)),
+                (10_100, speech(10_100)),
+                (12_000, turn(9_950, "")),
+            ],
+            30_000,
+        ),
+        Some(FakeBrain::default()),
+        FakeWatch::new(&[&[]]),
+    );
+    assert_eq!(out.brain.messages(), [FIRST]);
+    let r1 = reply_sentences(1);
+    assert_eq!(
+        out.mouth
+            .spoken
+            .iter()
+            .map(|s| s.1.clone())
+            .collect::<Vec<_>>(),
+        [r1.clone(), r1[3..].to_vec()]
+    );
+}
+
+/// After the brain was stopped while thinking, a wordless turn sends the same message again.
+#[test]
+fn a_wordless_turn_after_a_cancelled_run_sends_the_same_message_again() {
+    let dir = scratch("barge-cough-thinking");
+    let out = go(
+        &dir,
+        script(
+            vec![
+                (1500, turn(0, FIRST)),
+                (2500, speech(2500)),
+                (4500, turn(2350, "")),
+            ],
+            20_000,
+        ),
+        Some(FakeBrain::default()),
+        FakeWatch::new(&[&[]]),
+    );
+    assert_eq!(out.brain.cancels.len(), 1);
+    assert_eq!(out.brain.messages(), [FIRST, FIRST]);
+    assert_eq!(out.mouth.spoken[0].1, reply_sentences(2));
+}
+
+/// `--quiet`: a printed reply is accepted at once, so speech 1 s after it is a new turn with no
+/// note, and the first words are not sent again.
+#[test]
+fn with_quiet_a_printed_reply_is_accepted_at_once() {
+    let dir = scratch("barge-quiet");
+    let out = run_with(
+        &dir,
+        script(
+            vec![
+                (1500, turn(0, FIRST)),
+                (4600, speech(4600)),
+                (6500, turn(4450, "More.")),
+            ],
+            15_000,
+        ),
+        Some(FakeBrain::default()),
+        FakeWatch::new(&[&[]]),
+        true,
+    );
+    assert!(out.printed.contains(&reply(1)), "{}", out.printed);
+    assert_eq!(out.brain.messages(), [FIRST, "More."]);
+}
+
+/// Decision 10: the awaiting poll runs only when nothing is in flight. Here a task starts waiting
+/// while the reply is thought and spoken (1.5 s to 11.5 s): the watch is not asked meanwhile, and
+/// the announcement comes after the reply, never over it (the reply is not stopped).
+#[test]
+fn no_awaiting_announcement_while_a_reply_is_in_flight() {
+    let dir = scratch("barge-awaiting");
+    let out = go(
+        &dir,
+        script(vec![(1500, turn(0, FIRST))], 30_000),
+        Some(FakeBrain::default()),
+        FakeWatch::new(&[&[], &["app/fix-it"]]),
+    );
+    let busy = (ms(1500), ms(11_500));
+    let during: Vec<_> = out
+        .watch
+        .polls
+        .iter()
+        .filter(|p| **p > busy.0 && **p < busy.1)
+        .collect();
+    assert!(during.is_empty(), "polled while in flight at {during:?}");
+    let spoken = &out.mouth.spoken;
+    assert_eq!(spoken.len(), 2, "{spoken:?}");
+    assert!(
+        out.mouth.stops.iter().all(|s| s.0 > spoken[1].0),
+        "the reply was stopped: {:?}",
+        out.mouth.stops
+    );
+    assert_eq!(spoken[0].1, reply_sentences(1));
+    assert!(spoken[1].1.join(" ").contains("app/fix-it"), "{spoken:?}");
+    assert!(spoken[1].0 >= busy.1, "announced at {}", spoken[1].0);
+}
+
+/// Nor while the user is speaking (between the `Speech` and its turn): an announcement never
+/// talks over the user.
+#[test]
+fn no_awaiting_announcement_while_the_user_speaks() {
+    let dir = scratch("barge-awaiting-speaking");
+    let out = go(
+        &dir,
+        script(
+            vec![
+                (9_950, speech(9_950)),
+                (14_000, turn(9_800, "Hm, let me think.")),
+            ],
+            14_000,
+        ),
+        None,
+        FakeWatch::new(&[&[], &["app/fix-it"]]),
+    );
+    let during: Vec<_> = out
+        .watch
+        .polls
+        .iter()
+        .filter(|p| **p > ms(9_950) && **p < ms(14_000))
+        .collect();
+    assert!(
+        during.is_empty(),
+        "polled while the user spoke at {during:?}"
+    );
+}
+
+/// Decision 9: at the end of the input a reply still being thought is waited for and printed,
+/// nothing more is spoken, and the conversation closes as before (the closing question asked).
+#[test]
+fn at_the_end_of_the_input_the_running_reply_is_waited_for_and_printed() {
+    let dir = scratch("barge-end");
+    let brain = FakeBrain {
+        close_answer: Some("iter\n".into()),
+        ..FakeBrain::default()
+    };
+    let out = go(
+        &dir,
+        script(vec![(1500, turn(0, FIRST))], 2000),
+        Some(brain),
+        FakeWatch::new(&[&[]]),
+    );
+    assert!(out.brain.waits >= 1);
+    assert!(out.printed.contains(&reply(1)), "{}", out.printed);
+    assert!(
+        !out.mouth.all().iter().any(|s| s.starts_with("R1")),
+        "spoken after the end: {:?}",
+        out.mouth.spoken
+    );
+    assert_eq!(out.brain.asked_in, [Some("fake-1".to_string())]);
+    assert_eq!(out.named, [vec!["iter".to_string()]]);
 }
