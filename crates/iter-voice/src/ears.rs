@@ -93,20 +93,53 @@ pub enum Chunk {
     End,
 }
 
+/// A pause shorter than this between two turns of the gate joins them into one: the text of a
+/// turn is handed to the loop only when this much audio has passed since its last loud window
+/// with no new turn open. Measured in audio (samples), not on the wall clock.
+pub const JOIN_WITHIN: Duration = Duration::from_millis(1500);
+
+/// A transcribed turn waiting for [`JOIN_WITHIN`] to pass.
+struct Held {
+    at: NaiveDateTime,
+    text: String,
+    /// Where its speech ended, in samples since the start.
+    end: usize,
+}
+
 /// The iterator of [`Heard`] the loop takes.
 pub struct Ears<S: FnMut() -> Chunk> {
     source: S,
     gate: Gate,
-    whisper: Whisper,
+    transcribe: Box<dyn FnMut(&[f32]) -> crate::Result<String>>,
     clock: Box<dyn FnMut() -> NaiveDateTime>,
+    held: Option<Held>,
     ended: bool,
 }
 
 impl<S: FnMut() -> Chunk> Ears<S> {
-    fn heard(&mut self, turn: Vec<f32>) -> Heard {
-        let at = (self.clock)();
+    /// Ears over `source`, cutting turns at `threshold`, transcribing each with `transcribe`
+    /// and stamping them with `clock`.
+    pub fn new(
+        source: S,
+        threshold: f32,
+        transcribe: impl FnMut(&[f32]) -> crate::Result<String> + 'static,
+        clock: impl FnMut() -> NaiveDateTime + 'static,
+    ) -> Self {
+        Ears {
+            source,
+            gate: Gate::new(threshold),
+            transcribe: Box::new(transcribe),
+            clock: Box::new(clock),
+            held: None,
+            ended: false,
+        }
+    }
+
+    /// Transcribes a turn of the gate at once and holds it, joined to the one already held (which
+    /// keeps its time).
+    fn hold(&mut self, turn: Vec<f32>) {
         let started = Instant::now();
-        let text = match self.whisper.transcribe(&turn) {
+        let text = match (self.transcribe)(&turn) {
             Ok(text) => text,
             Err(e) => {
                 eprintln!("warning: {e}");
@@ -120,7 +153,40 @@ impl<S: FnMut() -> Chunk> Ears<S> {
                 started.elapsed().as_secs_f32()
             );
         }
-        Heard::Turn { at, text }
+        let end = self.gate.speech_end();
+        match &mut self.held {
+            Some(held) => {
+                if !text.is_empty() {
+                    if !held.text.is_empty() {
+                        held.text.push(' ');
+                    }
+                    held.text.push_str(&text);
+                }
+                held.end = end;
+            }
+            None => {
+                let at = (self.clock)();
+                self.held = Some(Held { at, text, end });
+            }
+        }
+    }
+
+    /// The held turn, once [`JOIN_WITHIN`] of audio passed since its speech ended and no turn is
+    /// open.
+    fn ripe(&mut self) -> Option<Heard> {
+        let window = JOIN_WITHIN.as_millis() as usize * SAMPLE_RATE as usize / 1000;
+        let held = self.held.as_ref()?;
+        if self.gate.is_open() || self.gate.seen() < held.end + window {
+            return None;
+        }
+        self.release()
+    }
+
+    fn release(&mut self) -> Option<Heard> {
+        self.held.take().map(|h| Heard::Turn {
+            at: h.at,
+            text: h.text,
+        })
     }
 }
 
@@ -132,24 +198,29 @@ impl<S: FnMut() -> Chunk> Iterator for Ears<S> {
             match (self.source)() {
                 Chunk::Samples(samples) => {
                     if let Some(turn) = self.gate.push(&samples) {
-                        return Some(self.heard(turn));
+                        self.hold(turn);
+                    }
+                    if let Some(heard) = self.ripe() {
+                        return Some(heard);
                     }
                 }
-                Chunk::Tick => return Some(Heard::Quiet { at: (self.clock)() }),
+                Chunk::Tick => {
+                    return Some(self.ripe().unwrap_or(Heard::Quiet { at: (self.clock)() }));
+                }
                 Chunk::End => {
                     self.ended = true;
                     if let Some(turn) = self.gate.flush() {
-                        return Some(self.heard(turn));
+                        self.hold(turn);
                     }
                 }
             }
         }
-        None
+        self.release()
     }
 }
 
 /// The turns of a WAV file, timed as if it began now; the end of the file ends the input.
-pub fn from_wav(file: &Path, whisper: Whisper) -> crate::Result<impl Iterator<Item = Heard>> {
+pub fn from_wav(file: &Path, mut whisper: Whisper) -> crate::Result<impl Iterator<Item = Heard>> {
     let samples = crate::audio::read_wav(&std::fs::read(file)?)
         .map_err(|e| failed(format!("{}: {e}", file.display())))?;
     let start = Local::now().naive_local();
@@ -171,19 +242,18 @@ pub fn from_wav(file: &Path, whisper: Whisper) -> crate::Result<impl Iterator<It
         let seconds = fed.load(Ordering::SeqCst) as f64 / f64::from(SAMPLE_RATE);
         start + chrono::Duration::milliseconds((seconds * 1000.0) as i64)
     };
-    Ok(Ears {
+    Ok(Ears::new(
         source,
-        gate: Gate::new(THRESHOLD),
-        whisper,
-        clock: Box::new(clock),
-        ended: false,
-    })
+        THRESHOLD,
+        move |turn: &[f32]| whisper.transcribe(turn),
+        clock,
+    ))
 }
 
 /// The microphone, live until `stop` is raised (Ctrl-C). What it hears while `speaking` is up
 /// (`say` runs) is dropped. The returned stream must be kept alive while the iterator is used.
 pub fn from_microphone(
-    whisper: Whisper,
+    mut whisper: Whisper,
     speaking: Arc<AtomicBool>,
     stop: Arc<AtomicBool>,
 ) -> crate::Result<(cpal::Stream, impl Iterator<Item = Heard>)> {
@@ -229,13 +299,12 @@ pub fn from_microphone(
         .play()
         .map_err(|e| failed(format!("the microphone: {e}")))?;
     let source = microphone_source(rx, channels, rate, stop);
-    let ears = Ears {
+    let ears = Ears::new(
         source,
-        gate: Gate::new(THRESHOLD),
-        whisper,
-        clock: Box::new(|| Local::now().naive_local()),
-        ended: false,
-    };
+        THRESHOLD,
+        move |turn: &[f32]| whisper.transcribe(turn),
+        || Local::now().naive_local(),
+    );
     Ok((stream, ears))
 }
 

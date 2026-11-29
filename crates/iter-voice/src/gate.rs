@@ -35,6 +35,10 @@ pub struct Gate {
     turn: Option<Vec<f32>>,
     loud: usize,
     quiet: usize,
+    /// The samples measured so far (whole windows).
+    seen: usize,
+    /// Where the last loud window ended, in samples since the start.
+    speech_end: usize,
 }
 
 impl Gate {
@@ -46,7 +50,24 @@ impl Gate {
             turn: None,
             loud: 0,
             quiet: 0,
+            seen: 0,
+            speech_end: 0,
         }
+    }
+
+    /// The samples measured so far: the audio time of the gate.
+    pub fn seen(&self) -> usize {
+        self.seen
+    }
+
+    /// Where the speech last ended (the end of the last loud window), in samples since the start.
+    pub fn speech_end(&self) -> usize {
+        self.speech_end
+    }
+
+    /// Whether a turn is open (speech began and has not been followed by [`END_AFTER`] of quiet).
+    pub fn is_open(&self) -> bool {
+        self.turn.is_some()
     }
 
     /// Feeds `samples`; a turn when this ended one.
@@ -66,6 +87,10 @@ impl Gate {
 
     fn window(&mut self, window: &[f32]) -> Option<Vec<f32>> {
         let loud = rms(window) > self.threshold;
+        self.seen += window.len();
+        if loud {
+            self.speech_end = self.seen;
+        }
         match &mut self.turn {
             None if loud => {
                 let mut turn = std::mem::take(&mut self.before);

@@ -24,10 +24,19 @@ pub struct Transcript {
 }
 
 impl Transcript {
-    /// The transcript of a conversation that began at `start`; nothing is written yet.
+    /// The transcript of a conversation that began at `start`; nothing is written yet. Its file
+    /// is the first free one of `HHMM.md`, `HHMM-2.md`, `HHMM-3.md`...: each conversation has a
+    /// file of its own, also when two begin in the same minute.
     pub fn new(dir: &Path, start: NaiveDateTime) -> Self {
+        let plain = path_for(dir, start);
+        let mut path = plain.clone();
+        let mut n = 2;
+        while path.exists() {
+            path = plain.with_file_name(format!("{}-{n}.md", start.format("%H%M")));
+            n += 1;
+        }
         Transcript {
-            path: path_for(dir, start),
+            path,
             start,
             turns: 0,
         }
@@ -42,8 +51,8 @@ impl Transcript {
         self.turns
     }
 
-    /// Appends a turn; an empty one is not written. The first makes the folder and, if the file
-    /// is new, its heading.
+    /// Appends a turn; an empty one is not written. The first makes the folder and the file,
+    /// under its heading.
     pub fn append(&mut self, at: NaiveDateTime, text: &str) -> std::io::Result<()> {
         if text.trim().is_empty() {
             return Ok(());
