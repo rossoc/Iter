@@ -1687,6 +1687,9 @@ struct IconState {
     activity: &'static str,
     draft: bool,
     hover: bool,
+    /// Round 8 (R64): the button in the open chat (`#voice[data-open]`, the button inside
+    /// `.voice`), or at rest in the bar's slot (`.voice-slot`, not inside `.voice`).
+    open: bool,
 }
 
 /// `text` split at its top-level (outside brackets) commas.
@@ -1751,7 +1754,9 @@ fn simple_selectors(selector: &str) -> Vec<String> {
 /// `:hover`/`:focus-visible`/`:focus-within`, `[data-voice-icon]`/`[data-voice-icon="role"]`,
 /// `:not()`, `:is()`, `:where()`; classes, ids and types are taken as the structure; any other
 /// attribute (`[data-place]`, `[inert]`, ...) is another context, and a pseudo-element is not the
-/// icon. `None` when it does not pick it.
+/// icon. `None` when it does not pick it. Round 8 (R64): `[data-open]` holds only in the open
+/// chat; `.voice` (the button inside `#voice`) only there too, `.voice-slot` (the button in the
+/// bar) only at rest; `.voice-open`, `.palette-open` and `.in-preview` (on `<html>`) never.
 fn picks(selector: &str, state: IconState, role: &str) -> Option<(u32, u32, u32)> {
     let mut spec = (0, 0, 0);
     for simple in simple_selectors(selector) {
@@ -1781,7 +1786,7 @@ fn simple_holds(simple: &str, state: IconState, role: &str) -> Option<(bool, (u3
             ("data-activity", Some(v)) => v == state.activity,
             ("data-activity", None) => true,
             ("data-draft", _) => state.draft,
-            ("data-open", _) => true,
+            ("data-open", _) => state.open,
             ("data-voice-icon", Some(v)) => v == role,
             ("data-voice-icon", None) => true,
             _ => false,
@@ -1824,10 +1829,16 @@ fn simple_holds(simple: &str, state: IconState, role: &str) -> Option<(bool, (u3
         });
     }
     if simple.starts_with('.') {
-        return Some((true, class));
+        let holds = match simple {
+            ".voice" => state.open,
+            ".voice-slot" => !state.open,
+            ".voice-open" | ".palette-open" | ".in-preview" => false,
+            _ => true,
+        };
+        return Some((holds, class));
     }
     if simple.starts_with('#') {
-        return Some((true, (1, 0, 0)));
+        return Some((simple != "#voice" || state.open, (1, 0, 0)));
     }
     Some((true, (0, 0, 1)))
 }
@@ -1915,6 +1926,7 @@ fn icon_state_errors(sheet: &str) -> Vec<String> {
                     activity,
                     draft,
                     hover,
+                    open: true,
                 };
                 let wanted = if draft {
                     "send"
@@ -2160,6 +2172,7 @@ fn the_icon_readers_read_right() {
         activity: "talking",
         draft: false,
         hover: true,
+        open: true,
     };
     let s = ".voice[data-activity=\"talking\"] .voice-button:hover [data-voice-icon=\"pause\"]";
     assert_eq!(picks(s, talking_hover, "pause"), Some((0, 5, 0)));
@@ -3950,6 +3963,11 @@ fn blur_px(v: &str) -> Option<f64> {
 /// the sheet (a `color-mix(.., transparent)` background: the small lines, the band of R56) is
 /// translucent too (at most 90%), and every blur of the sheet is at least 20px. The user's bubbles
 /// stay accent (R45's test). Fails today: 94% fills and 12px blurs.
+///
+/// Round 8 (R62) revised it: text behind a bubble could still be read through 86% and 20px, so
+/// each frosted part has a fill of 85% to 90% (88% asked) and a blur of at least 32px, and every
+/// blur of the sheet (the small lines, the band) is at least 32px too. Fails today: 86%/80% fills
+/// and 20px blurs.
 #[test]
 fn the_frost_hides_the_text_behind() {
     let mut wrong = Vec::new();
@@ -3961,17 +3979,17 @@ fn the_frost_hides_the_text_behind() {
         };
         let fill = frosted_value(classes, side, &["background", "background-color"]);
         match fill.as_deref().and_then(frost_share) {
-            Some(p) if (80.0..=90.0).contains(&p) => {}
+            Some(p) if (85.0..=90.0).contains(&p) => {}
             got => wrong.push(format!(
-                "{what}: its fill {fill:?} is {got:?}% colour, not 80% to 90%"
+                "{what}: its fill {fill:?} is {got:?}% colour, not 85% to 90%"
             )),
         }
         for p in ["backdrop-filter", "-webkit-backdrop-filter"] {
             let filter = frosted_value(classes, side, &[p]);
             match filter.as_deref().and_then(blur_px) {
-                Some(b) if b >= 20.0 => {}
+                Some(b) if b >= 32.0 => {}
                 got => wrong.push(format!(
-                    "{what}: {p} {filter:?} blurs {got:?}px, under 20px"
+                    "{what}: {p} {filter:?} blurs {got:?}px, under 32px"
                 )),
             }
         }
@@ -3993,8 +4011,8 @@ fn the_frost_hides_the_text_behind() {
                 && v.contains("blur(")
             {
                 match blur_px(v) {
-                    Some(b) if b >= 20.0 => {}
-                    got => wrong.push(format!("`{selector}` {p}:{v} blurs {got:?}px, under 20px")),
+                    Some(b) if b >= 32.0 => {}
+                    got => wrong.push(format!("`{selector}` {p}:{v} blurs {got:?}px, under 32px")),
                 }
             }
         }
@@ -4323,41 +4341,24 @@ fn nothing_in_the_bar_moves_on_a_restore() {
     assert!(wrong.is_empty(), "{BAR_SHEETS:?}:\n{}", wrong.join("\n"));
 }
 
-/// R54 (round 6): the status line sits above the input, between the messages and the bar, never
-/// under it (it would push the input up while the button stays fixed): in the bottom chat
-/// (`ui/voice.rs`) the status comes before what holds the composer (its `.voice-dock`, or the
-/// form), or the sheet orders it first (`order`), and `.voice-core` is not `column-reverse`.
-/// Fails today: the status follows the form.
+/// R61 (round 8; replaces R54's `the_status_line_sits_above_the_input`, which placed the status
+/// line above the input): there is no status line, so the sheet has no rule for one: no selector
+/// names `.voice-status` or `[data-voice-status]`, which takes with it the room the core and the
+/// list's last item kept for it (R56's 96px, back to the band's height). The /voice page's own
+/// `.voice-page-status` is not the chat's line and is not asked here. Fails today: `.voice-status`
+/// has its place, its frost, and the 96px rules.
 #[test]
-fn the_status_line_sits_above_the_input() {
-    let rs = source("ui/voice.rs");
-    let chat = &rs[rs
-        .find("id=\"voice-chat\"")
-        .expect("the bottom chat in voice.rs")..];
-    let status_at = chat
-        .find("data-voice-status")
-        .expect("the status in the chat");
-    let compose_at = chat
-        .find("data-voice-compose")
-        .expect("the composer in the chat");
-    let dock_at = chat.find("voice-dock").filter(|d| *d < compose_at);
-    let (holder, holder_at) = match dock_at {
-        Some(d) => ("voice-dock", d),
-        None => ("voice-compose", compose_at),
-    };
-    let css = look_css();
-    let order = |class: &str| -> i32 {
-        cascade(&css, class, OPEN, &["order"]).map_or(0, |o| o.parse().unwrap_or(0))
-    };
-    let (s, h) = (order("voice-status"), order(holder));
+fn the_sheet_has_no_status_line() {
+    let css = uncommented(&source(SHEET));
+    let left: Vec<String> = rules(&css)
+        .into_iter()
+        .flat_map(|(list, _)| selectors(&list))
+        .filter(|s| s.contains(".voice-status") || s.contains("data-voice-status"))
+        .collect();
     assert!(
-        s < h || (s == h && status_at < holder_at),
-        "the status line comes after the input (order {s} vs {h}; in voice.rs at {status_at} vs {holder_at})"
-    );
-    assert_ne!(
-        cascade(&css, "voice-core", OPEN, &["flex-direction"]).as_deref(),
-        Some("column-reverse"),
-        ".voice-core reverses its column"
+        left.is_empty(),
+        "{SHEET} still styles a status line:\n{}",
+        left.join("\n")
     );
 }
 
@@ -4554,5 +4555,175 @@ fn the_round_6_readers_read_right() {
     assert_eq!(
         cascade(sheet, "voice", Place { jump: true, ..REST }, &["top"]).as_deref(),
         Some("2px")
+    );
+}
+
+// ---- task 351, round 8: no status line, a stronger frost, the band full above the input, play on
+// hover in the bar ---------------------------------------------------------------------------------
+
+/// How far from its top a mask turns fully opaque: in its first layer that is a top-to-bottom
+/// `linear-gradient` (no direction, `to bottom` or `180deg`), the position in px of the first stop
+/// that is not `transparent` (0 when the first stop already is). `None` when no such layer, or
+/// when that stop has no px position (a % or an implied 100%).
+fn opaque_from_top(mask: &str) -> Option<f64> {
+    for layer in top_level_parts(mask) {
+        let Some(parts) = linear_gradient(layer) else {
+            continue;
+        };
+        let mut stops = parts.as_slice();
+        let first = stops.first()?.trim();
+        if first.starts_with("to ") || first.ends_with("deg") || first.ends_with("turn") {
+            if !matches!(first, "to bottom" | "180deg") {
+                continue;
+            }
+            stops = &stops[1..];
+        }
+        let at = stops
+            .iter()
+            .position(|s| !s.trim().starts_with("transparent"))?;
+        return if at == 0 {
+            Some(0.0)
+        } else {
+            lengths_in(&stops[at]).first().copied()
+        };
+    }
+    None
+}
+
+/// R63 (round 8): the band (R56's `.voice-dock`) has its full blur and fill behind the input and
+/// round it: the top fade of its mask (`mask-image` and `-webkit-mask-image`, the top-to-bottom
+/// layer) turns opaque at least 8px above the input's top, measured from the band's top: the
+/// band's top padding plus the composer's top margin and padding in the bottom chat; the page's
+/// band's (the `.voice-page-send` form) top padding on `/voice`. At 1280px and 390px. Only the
+/// room above the input fades. Fails today: the bottom chat's input starts 10px under the band's
+/// top and /voice's 12px, while both masks are opaque only at 16px.
+#[test]
+fn the_band_is_fully_blurred_above_the_input() {
+    let mut wrong = Vec::new();
+    for (what, units) in [("1280px", WIDE), ("390px", PHONE)] {
+        let css = sheet_at(units, false);
+        let narrow = units.width < 700.0;
+        let mut check = |place: &str, sels: &[&str], input_top: f64| {
+            for p in ["mask-image", "-webkit-mask-image"] {
+                let mask = raw_on(&css, sels, p);
+                match mask.as_deref().map(|m| (m, opaque_from_top(m))) {
+                    Some((_, Some(o))) if o <= input_top - 8.0 + 0.5 => {}
+                    got => wrong.push(format!(
+                        "{what}, {place}: the band's {p} {got:?} is not opaque by {}px from its top (the input starts {input_top}px down, less 8px)",
+                        input_top - 8.0
+                    )),
+                }
+            }
+        };
+        let vars = vars_of(&css, &voice_scopes(OPEN), narrow);
+        let chat_input = side_px(&css, &DOCK, "padding", 0, units, &vars)
+            + insets(&css, &[&[".voice-compose"]], 0, units, &vars);
+        check("the bottom chat", &DOCK, chat_input);
+        let vars = vars_of(&css, &voice_scopes(PAGE), narrow);
+        let page_input = side_raw(&css, &PAGE_DOCK, "padding", 0)
+            .or_else(|| side_raw(&css, &[".voice-page-send"], "padding", 0))
+            .and_then(|v| length(&v, units, &vars))
+            .unwrap_or(0.0);
+        check("/voice", &PAGE_DOCK, page_input);
+    }
+    assert!(wrong.is_empty(), "{SHEET}:\n{}", wrong.join("\n"));
+}
+
+/// The states in which `sheet` shows other icons than R64 wants on the resting button (in the
+/// bar's slot, the chat closed): hovered or focused, exactly play, whatever the activity or the
+/// draft; else what R28 says (a draft → send, paused → play, else the activity's own).
+fn rest_icon_errors(sheet: &str) -> Vec<String> {
+    let mut wrong = Vec::new();
+    for activity in ["idle", "thinking", "talking", "listening", "paused"] {
+        for draft in [false, true] {
+            for hover in [false, true] {
+                let state = IconState {
+                    activity,
+                    draft,
+                    hover,
+                    open: false,
+                };
+                let wanted = if hover {
+                    "play"
+                } else if draft {
+                    "send"
+                } else if activity == "paused" {
+                    "play"
+                } else {
+                    activity
+                };
+                let shown = icons_shown(sheet, state);
+                if shown != [wanted] {
+                    wrong.push(format!("{state:?}: shows {shown:?}, not [{wanted:?}]"));
+                }
+            }
+        }
+    }
+    wrong
+}
+
+/// R64 (round 8): hovering (or focusing with the keyboard) the resting button in the bar swaps its
+/// icon for exactly `play`, a hint of what it does; without hover it shows its state's icon (R28,
+/// the slot's rules). The open chat's hover rules are unchanged: there hover still shows pause
+/// while listening or talking (`the_button_shows_the_icon_of_its_state`, which this test leaves
+/// to hold). A device that hovers is assumed (`(hover:hover)` blocks count). Fails today: at rest
+/// hover changes nothing.
+#[test]
+fn the_resting_button_shows_play_on_hover() {
+    let wrong = rest_icon_errors(&source(SHEET));
+    assert!(
+        wrong.is_empty(),
+        "{SHEET}: the resting button's icon is not play on hover:\n{}",
+        wrong.join("\n")
+    );
+}
+
+/// The round 8 readers read right (passes today).
+#[test]
+fn the_round_8_readers_read_right() {
+    assert_eq!(
+        opaque_from_top(
+            "linear-gradient(transparent,#000 16px),linear-gradient(90deg,transparent,#000 16px,#000 calc(100% - 16px),transparent)"
+        ),
+        Some(16.0)
+    );
+    assert_eq!(
+        opaque_from_top(
+            "linear-gradient(90deg,transparent,#000 4px),linear-gradient(to bottom,transparent 0,#000 1rem)"
+        ),
+        Some(16.0)
+    );
+    assert_eq!(opaque_from_top("linear-gradient(#000,#000)"), Some(0.0));
+    assert_eq!(opaque_from_top("linear-gradient(transparent,#000)"), None);
+    assert_eq!(
+        opaque_from_top("linear-gradient(to top,transparent,#000 4px)"),
+        None
+    );
+    // the icons at rest: R28's slot rules, then play on hover, wins at rest and leaves the open chat
+    let rest = format!(
+        "{ICON_SHEET}{}",
+        r#"
+.voice-slot:not([data-open]):not([data-draft])[data-activity="idle"] [data-voice-icon="idle"],
+.voice-slot:not([data-open]):not([data-draft])[data-activity="thinking"] [data-voice-icon="thinking"],
+.voice-slot:not([data-open]):not([data-draft])[data-activity="talking"] [data-voice-icon="talking"],
+.voice-slot:not([data-open]):not([data-draft])[data-activity="listening"] [data-voice-icon="listening"],
+.voice-slot:not([data-open]):not([data-draft])[data-activity="paused"] [data-voice-icon="play"],
+.voice-slot:not([data-open])[data-draft] [data-voice-icon="send"]{display:flex}
+@media (hover:hover){
+.voice-slot .voice-button:hover [data-voice-icon="play"]{display:flex}
+.voice-slot .voice-button:hover .voice-icon:not([data-voice-icon="play"]){display:none}
+}
+"#
+    );
+    assert_eq!(rest_icon_errors(&rest), Vec::<String>::new());
+    assert_eq!(icon_state_errors(&rest), Vec::<String>::new());
+    assert!(!rest_icon_errors(ICON_SHEET).is_empty(), "no slot rules");
+    let no_hover = rest.replace(
+        ".voice-slot .voice-button:hover [data-voice-icon=\"play\"]{display:flex}",
+        "",
+    );
+    assert!(
+        !rest_icon_errors(&no_hover).is_empty(),
+        "play does not show on hover"
     );
 }

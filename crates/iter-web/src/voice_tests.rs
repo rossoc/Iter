@@ -136,7 +136,9 @@ fn executable(path: &Path, text: &str) {
 /// `/voice/send`, its field with no `name`), talk status and close control; 347's
 /// History/Send dots, panel and tabs are gone. Round 3 (R23) adapted it: the collapse (−) control
 /// is gone too (a click outside the chat collapses it), the close (×) stays. Fails today: the
-/// collapse control is still rendered.
+/// collapse control is still rendered. Round 8 (R61) adapted it: the talk status is gone too (no
+/// `data-voice-status`: the button's icon tells the state, errors are toasts). Fails today: the
+/// status line is still rendered.
 #[test]
 fn every_page_has_the_voice_button_outside_main() {
     if isolated_in(
@@ -169,7 +171,6 @@ fn every_page_has_the_voice_button_outside_main() {
             "voice-badge",
             "data-voice-list",
             "data-voice-compose",
-            "data-voice-status",
             "data-voice-close",
         ] {
             assert!(frame.contains(marker), "{path}: {marker} outside <main>");
@@ -180,10 +181,11 @@ fn every_page_has_the_voice_button_outside_main() {
             r#"id="voice-panel""#,
             "data-voice-show",
             "data-voice-collapse",
+            "data-voice-status",
         ] {
             assert!(
                 !frame.contains(gone),
-                "{path}: {gone} is still there (347's markup, or the collapse control R23 removed)"
+                "{path}: {gone} is still there (347's markup, the collapse control R23 removed, or the status line R61 removed)"
             );
         }
         assert!(
@@ -539,7 +541,8 @@ fn the_chat_core_holds_the_list_the_composer_and_the_status() {
         "#voice-chat has no .voice-core: {chat}"
     );
     let core = element_with(chat, "voice-core");
-    for marker in ["data-voice-list", "data-voice-compose", "data-voice-status"] {
+    // round 8 (R61): no status line any more (`every_page_has_the_voice_button_outside_main`)
+    for marker in ["data-voice-list", "data-voice-compose"] {
         assert!(
             core.contains(marker),
             "{marker} is outside the core: {core}"
