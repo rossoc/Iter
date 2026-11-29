@@ -2,9 +2,10 @@
 //! button's Open chat opens. A page of conversations as one chat, oldest at the top and the
 //! newest at the bottom, each read oldest to newest, the agent's lines on the left and the user's
 //! on the right; then the composer. Without script: an Older link above, a Newer one below, and
-//! the composer posts and comes back here. With `voice.js` (`data-voice-page`): the composer sends
-//! without leaving, the open conversation goes on live, and older conversations load when the page
-//! is scrolled to the top. The page carries the AI button but not the bottom chat: it is the chat.
+//! the composer's Send (inside `<noscript>`) posts and comes back here. With `voice.js`
+//! (`data-voice-page`): the AI button, on the composer's row, sends without leaving (R36), the
+//! open conversation goes on live, and older conversations load when the page is scrolled to the
+//! top. The page carries the AI button but not the bottom chat: it is the chat.
 
 use super::{PAGE, history::HistoryQuery, now::open_conversation, transcripts};
 use crate::prelude::*;
@@ -58,7 +59,7 @@ pub(super) async fn voice_page(cx: &Cx) -> Result<impl View> {
                 }
                 <form class="voice-page-send" data-voice-page-send="" method="post" action="/voice/send">
                     textarea(name: "text", label: "Message", value: "", required: true, hide_label: true)
-                    <button type="submit" class="button primary">(icon(SEND)) "Send"</button>
+                    <noscript><button type="submit" class="button primary">(icon(SEND)) "Send"</button></noscript>
                 </form>
             </section>
         )

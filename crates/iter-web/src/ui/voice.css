@@ -1,5 +1,6 @@
 /* The AI button (voice.rs, voice.js; tasks 347, 351). At rest it is fixed at the top right, in
-   the bar's corner (frame.css leaves it room), above the toasts (40). A click, or Q held at the
+   the bar's corner (frame.css leaves it room), one of the bar's controls: it stacks with the bar
+   (10), so a pop-up (30) covers it as it covers the bar. A click, or Q held at the
    mouse, fans out three dots round its centre: "top" below the bar, down-left of the resting
    button; "cursor" all round the mouse, the button in their middle. In the open chat a click on
    the button does what its icon says (voice.js); it never opens the pie there.
@@ -8,44 +9,54 @@
    translucent fill over the page, blurred, so it fits the page and the footer alike; nothing else
    is painted. While it is open the button sits at its bottom right. Scrolled back it takes half
    the page, its history fading out at the top. */
-/* the button is 24px at rest, the size of the site's mark (.brand .mark), centred in the bar;
-   48px off the bar: in the open chat, at the Q pie's centre and on /voice */
-.voice{position:fixed;top:14px;right:20px;z-index:45;width:var(--voice-size);height:var(--voice-size);--voice-size:24px;
+/* at rest the button is as tall as Search beside it (32px, search.css), centred in the bar;
+   48px off the bar, over the page and the toasts (40): in the open chat, at the Q pie's centre and
+   on /voice. Under a pop-up it stays with the bar, below it. */
+.voice{position:fixed;top:10px;right:20px;z-index:10;width:var(--voice-size);height:var(--voice-size);--voice-size:32px;
   --chat-w:min(46rem,calc(100% - 24px));--chat-pad:20px}
 .voice[data-open],.voice[data-place="cursor"],.voice[data-page="voice"]{--voice-size:48px}
+.voice:is([data-open],[data-place="cursor"],[data-page="voice"]){z-index:45}
+.voice[inert]{z-index:10}
 .in-preview .voice{display:none}
-/* the open chat takes the button to its bottom right; from the top (not top:auto) so the move
-   from the bar slides (below); the bar then gives Search the room the button left */
-.voice[data-open]{top:calc(100% - var(--voice-size) - 14px);bottom:14px;right:calc((100% - var(--chat-w)) / 2 + 12px)}
+/* the open chat takes the button to its bottom right, on the composer's row, its centre level
+   with the one-line composer's (the core's 14px under a 40px field: 34px up); from the top (not
+   top:auto) so the move from the bar slides (below); the bar then gives Search the room the
+   button left */
+.voice[data-open]{top:calc(100% - var(--voice-size) - 10px);bottom:10px;right:calc((100% - var(--chat-w)) / 2 + 12px)}
 .voice[data-open] .voice-button{position:relative}
 body:has(.voice:is([data-open],[data-page="voice"])) .bar{padding-right:20px}
 /* Q's pie has the button itself in its middle, at the mouse (voice.js sets --voice-x/--voice-y);
    it jumps there and back (data-jump), it does not slide */
 .voice[data-place="cursor"]{top:calc(var(--voice-y) - 24px);left:calc(var(--voice-x) - 24px);right:auto}
-/* /voice is the chat: the button stays at the bottom right, beside the page's composer */
-.voice[data-page="voice"]{top:auto;bottom:16px;right:16px}
+/* /voice is the chat: the button stays at the bottom right, on the page's composer's row (its
+   16px under a 44px field: 38px up) */
+.voice[data-page="voice"]{top:auto;bottom:14px;right:16px}
 /* under a pop-up (frame.rs makes #voice inert) the chat is not shown at all; voice.js keeps its
    saved state for the next page */
 .voice[inert] .voice-chat{display:none}
 
-.voice-button{position:relative;z-index:2;display:flex;align-items:center;justify-content:center;
-  width:var(--voice-size);height:var(--voice-size);border-radius:50%;background:var(--accent);color:var(--on-accent);
-  box-shadow:var(--shadow-lift);font-size:calc(var(--voice-size) * 2 / 3);
-  touch-action:none;user-select:none;-webkit-user-select:none;-webkit-user-drag:none}
-/* the hit area: 32px round the 24px button, a finger's --touch on a coarse pointer */
+.voice-button{position:relative;z-index:2;display:flex;align-items:center;justify-content:center;box-sizing:border-box;
+  width:var(--voice-size);height:var(--voice-size);touch-action:none;user-select:none;-webkit-user-select:none;-webkit-user-drag:none;
+  transition:background var(--fast) var(--ease-out),border-color var(--fast) var(--ease-out),color var(--fast) var(--ease-out)}
+/* at rest a control of the bar, like Filter and Search: .button's border and fill, Search's
+   corner, a muted icon turning accent on hover and focus */
+.voice-button{border:1px solid var(--control-line);border-radius:var(--r-md);background:var(--bg-2);color:var(--muted);
+  font-size:calc(var(--voice-size) / 2)}
+.voice:not([data-open],[data-place="cursor"],[data-page="voice"]) .voice-button:is(:hover,:focus-visible,[aria-expanded="true"]){color:var(--accent);border-color:var(--accent)}
+/* off the bar a round accent button */
+.voice:is([data-open],[data-place="cursor"],[data-page="voice"]) .voice-button{border-color:var(--accent);border-radius:50%;
+  background:var(--accent);color:var(--on-accent);font-size:calc(var(--voice-size) * 2 / 3)}
+/* the hit area: a finger's --touch on a coarse pointer (below) */
 .voice-button::before{content:"";position:absolute;inset:-4px;border-radius:50%}
 .voice-button .i{stroke-width:2.25;-webkit-user-drag:none}
-.voice-button[aria-expanded="true"]{box-shadow:0 0 0 4px var(--accent-tint),var(--shadow-lift)}
-.voice-button:focus-visible{outline-offset:3px;border-radius:50%}
+.voice-button:focus-visible{outline-offset:3px}
 
-/* the agents waiting for an answer (hidden at 0 and while the chat is open): left of the button,
-   clear of the activity ring (18px from the resting button's centre at most: the 6px breath),
-   never on it; a wider count grows leftwards, away from the ring */
-.voice-badge{position:absolute;top:3px;right:32px;min-width:18px;height:18px;padding:0 5px;border-radius:var(--r-pill);
-  background:var(--danger);color:var(--bg);box-shadow:0 0 0 2px var(--bg);
-  font-size:.6875rem;font-weight:700;line-height:18px;text-align:center;font-variant-numeric:tabular-nums}
+/* the agents waiting for an answer (hidden at 0 and while the chat is open): a small accent dot
+   on the button's top right corner, over its border; the count is in the button's label */
+.voice-badge{position:absolute;top:-3px;right:-3px;width:9px;height:9px;padding:0;border-radius:50%;
+  background:var(--accent);box-shadow:0 0 0 2px var(--bg);pointer-events:none}
 .voice-badge[hidden]{display:none}
-.voice:is([data-place="cursor"],[data-page="voice"]) .voice-badge{top:15px;right:56px}
+.voice[data-place="cursor"] .voice-badge{top:3px;right:3px}
 
 /* what iter listen does: a still ring (the icon below carries the motion) */
 .voice-button::after{content:"";position:absolute;inset:-5px;border:2px solid transparent;border-radius:50%;pointer-events:none}
@@ -73,7 +84,7 @@ body:has(.voice:is([data-open],[data-page="voice"])) .bar{padding-right:20px}
 /* the moving lines scale round their own centre, their caps kept round */
 .voice :is(.wave,.lv){transform-box:fill-box;transform-origin:center;vector-effect:non-scaling-stroke}
 
-/* the pie: dots are 36px, round the button's centre (12,12 at rest; 24,24 at the cursor) */
+/* the pie: dots are 36px, round the button's centre (16,16 at rest; 24,24 at the cursor) */
 .voice-pie{position:absolute;left:0;top:0;z-index:3;width:100%;height:100%;pointer-events:none}
 .voice-pie[hidden]{display:none}
 .voice-dot{position:absolute;display:flex;align-items:center;justify-content:center;width:36px;height:36px;padding:0;
@@ -83,9 +94,9 @@ body:has(.voice:is([data-open],[data-page="voice"])) .bar{padding-right:20px}
 .voice-dot:focus-visible{border-radius:50%}
 /* "top" (the default, round the resting button): an arc of 96px below the bar, so no dot covers
    Search; Chat 62 degrees left of straight down, Talk 31, Open straight down */
-.voice-dot[data-voice-feature="chat"]{left:-90.8px;top:39.1px}
-.voice-dot[data-voice-feature="talk"]{left:-55.4px;top:76.3px}
-.voice-dot[data-voice-feature="open"]{left:-6px;top:90px}
+.voice-dot[data-voice-feature="chat"]{left:-86.8px;top:43.1px}
+.voice-dot[data-voice-feature="talk"]{left:-51.4px;top:80.3px}
+.voice-dot[data-voice-feature="open"]{left:-2px;top:94px}
 /* "cursor" (Q at the mouse), 80px: Chat left, Talk above, Open right */
 .voice-pie[data-place="cursor"] .voice-dot[data-voice-feature="chat"]{left:-74px;top:6px}
 .voice-pie[data-place="cursor"] .voice-dot[data-voice-feature="talk"]{left:6px;top:-74px}
@@ -142,12 +153,12 @@ body:has(.voice:is([data-open],[data-page="voice"])) .bar{padding-right:20px}
 
 /* the one composer, left of the button (which sends it), and in talk mode listen's status, a
    small line under it */
-.voice-compose{position:relative;isolation:isolate;margin-left:16px;display:flex;align-items:flex-end;gap:8px;margin-right:52px;pointer-events:auto}
+.voice-compose{position:relative;isolation:isolate;margin-left:16px;display:flex;align-items:flex-end;gap:8px;margin-right:64px;pointer-events:auto}
 .voice-compose[hidden]{display:none}
 .voice-compose textarea{flex:1;min-height:40px;max-height:8rem;padding:9px 14px;border-radius:20px;resize:none;field-sizing:content}
 #voice-text{background:color-mix(in srgb,var(--bg-2) 78%,transparent);
   backdrop-filter:saturate(1.4) blur(12px);-webkit-backdrop-filter:saturate(1.4) blur(12px)}
-.voice-status{position:relative;isolation:isolate;align-self:flex-start;margin:-4px 52px 0 30px;
+.voice-status{position:relative;isolation:isolate;align-self:flex-start;margin:-4px 64px 0 30px;
   color:var(--muted);font-size:.75rem;overflow-wrap:anywhere;pointer-events:auto}
 .voice-status[hidden]{display:none}
 @media (pointer:coarse){
@@ -159,16 +170,17 @@ body:has(.voice:is([data-open],[data-page="voice"])) .bar{padding-right:20px}
    the composer, which sticks to the window's bottom; the page has no site footer.
    voice.js scrolls the newest message into view above the composer (scroll-margin-bottom). */
 .voice-page{display:flex;flex-direction:column;min-height:calc(100vh - var(--bar-h));min-height:calc(100dvh - var(--bar-h))}
-/* the messages fade out under the bar instead of being cut by it: a veil stuck just below it */
-.voice-page::before{content:"";position:sticky;top:var(--bar-h);z-index:1;display:block;flex:none;height:2.5rem;margin-bottom:-2.5rem;
-  background:linear-gradient(var(--bg),transparent);pointer-events:none}
+/* the page ends at its composer: no padding of <main> under it */
+main:has(.voice-page){padding-bottom:0}
 .voice-page-status{margin:0 0 8px;color:var(--muted)}
 .voice-pages{display:flex;justify-content:center;margin:16px 0}
 .voice-pages[hidden],.voice-pages [hidden]{display:none}
 .voice-log{flex:1 0 auto;margin:16px 0 24px;overflow:visible}
 .voice-log > li{scroll-margin-bottom:112px}
 .voice-page .voice-bubble{max-width:min(85%,40rem)}
-.voice-page-send{position:sticky;bottom:0;display:flex;align-items:flex-end;gap:8px;padding:12px 0 16px;background:var(--bg)}
+.voice-page-send{position:sticky;bottom:0;display:flex;align-items:flex-end;gap:8px;background:var(--bg);
+  /* right of it the AI button (16px from the window's edge, 48px): kept clear at any width */
+  padding:12px max(0px,calc(72px - var(--main-pad))) 16px 0}
 .voice-page-send > :first-child{flex:1;margin:0}
 .voice-page-send textarea{min-height:44px;max-height:12rem;resize:none;field-sizing:content}
 

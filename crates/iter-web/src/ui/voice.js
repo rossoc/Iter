@@ -16,13 +16,13 @@
 //   conversations from /voice/history as it is scrolled back (natively, the place kept as they
 //   come in). Esc, or a press anywhere outside the chat, collapses it; Esc then closes.
 // - /voice/now is polled every 5 s, every 1.5 s while the chat is open or listen runs: the button
-//   shows the agents waiting (a badge, while the chat is closed) and listen's activity
+//   shows the agents waiting (a dot, while the chat is closed; the count in its label) and listen's activity
 //   (#voice[data-activity]).
 // - The chat's state is kept in sessionStorage `iter.voice` as it changes, so the next page shows
 //   it as it was, before the first paint. Close forgets it. Under a pop-up (#voice inert) the chat
 //   is not shown and its state is kept for the next page.
-// - On the /voice page (no bottom chat; [data-voice-page]) the script sends the page's composer
-//   without leaving it, shows the open conversation as it goes on and loads older conversations
+// - On the /voice page (no bottom chat; [data-voice-page]) the button acts as in the open chat on
+//   the page's composer (send, pause, resume, focus; never the pie), which sends without leaving, shows the open conversation as it goes on and loads older conversations
 //   when scrolled to the top.
 // The button lives outside <main>, so a live swap (iter:live) never touches it.
 (function () {
@@ -119,6 +119,13 @@
     var title = button.getAttribute("title") || label;
     var maximizer = chat && chat.querySelector("[data-voice-maximize]");
     var tools = chat && chat.querySelector(".voice-tools");
+    // the /voice page has no bottom chat: its own composer is the one the button sends (R36)
+    var pageForm = chat ? null : document.querySelector("form[data-voice-page-send]");
+    var onPage = !!pageForm;
+    if (onPage) {
+      compose = pageForm;
+      field = pageForm.querySelector("textarea");
+    }
 
     var open = false; // the chat is open
     var drafting = false; // the composer holds a draft (#voice[data-draft])
@@ -249,8 +256,8 @@
     }
 
     button.addEventListener("pointerdown", function (ev) {
-      // in the open chat a press is only the click that acts (below), never the pie
-      if (ev.button !== 0 || open) return;
+      // in the open chat and on /voice a press is only the click that acts (below), never the pie
+      if (ev.button !== 0 || open || onPage) return;
       press = { x: ev.clientX, y: ev.clientY, wasOpen: pieOpen() && pie.getAttribute("data-place") !== "cursor" };
       pressHandled = false;
       showPie(true);
@@ -290,7 +297,7 @@
       ev.preventDefault();
       var afterPress = pressHandled && ev.detail !== 0;
       pressHandled = false;
-      if (open) {
+      if (open || onPage) {
         act();
         return;
       }
@@ -520,9 +527,10 @@
       drawButton();
     }
 
-    // What the button says it does (its label), in the open chat.
+    // What the button says it does (its label), in the open chat and on /voice.
     function drawButton() {
-      if (!open) return drawBadge();
+      drawBadge();
+      if (!open && !onPage) return;
       var a = activity();
       var words = drafting
         ? "Send the message"
@@ -533,6 +541,18 @@
             : "Write to the agent";
       button.setAttribute("aria-label", words);
       button.setAttribute("title", words);
+    }
+
+    // The saved chat's draft, sent from /voice, is not given back to the bottom chat.
+    function forgetDraft() {
+      var k = saved();
+      if (!k || !k.draft) return;
+      k.draft = "";
+      try {
+        window.sessionStorage.setItem(KEY, JSON.stringify(k));
+      } catch (e) {
+        // no storage: nothing was kept
+      }
     }
 
     function close() {
@@ -747,13 +767,9 @@
     function drawBadge() {
       var waiting = (now && now.waiting) | 0;
       var words = waiting === 1 ? "1 agent waiting" : waiting + " agents waiting";
-      if (badge) {
-        badge.textContent = waiting ? String(waiting) : "";
-        badge.hidden = !waiting || open;
-        if (waiting) badge.setAttribute("aria-label", words);
-        else badge.removeAttribute("aria-label");
-      }
-      button.setAttribute("aria-label", waiting ? label + ", " + words : label);
+      // a dot, no number (R43): the count is in the button's label
+      if (badge) badge.hidden = !waiting || open || onPage;
+      if (!open && !onPage) button.setAttribute("aria-label", waiting ? label + ", " + words : label);
     }
 
     function render(answer) {
@@ -863,6 +879,7 @@
             resumeAfter = pausedByTyping;
             pausedByTyping = false;
             drafted();
+            if (onPage) forgetDraft();
           },
           function () {
             if (resumeAfter) {
@@ -899,31 +916,12 @@
       var newest = !main.hasAttribute("data-voice-before");
       var busy = false;
       var drawn = null; // what the open conversation showed last
-      if (form) {
-        var t = form.querySelector("textarea");
-        // the bottom chat's unsent draft comes along (its maximize, R32), and goes once sent here
+      // the form is the composer (sent by the button and Enter, above); the bottom chat's unsent
+      // draft comes along (its maximize, R32), and goes once sent here (forgetDraft)
+      if (form && field) {
         var kept = saved();
-        if (t && !t.value && kept && kept.draft) t.value = kept.draft;
-        form.addEventListener(
-          "submit",
-          sender(
-            form,
-            function () {
-              return t;
-            },
-            function () {
-              var k = saved();
-              if (!k || !k.draft) return;
-              k.draft = "";
-              try {
-                window.sessionStorage.setItem(KEY, JSON.stringify(k));
-              } catch (e) {
-                // no storage: nothing was kept
-              }
-            }
-          )
-        );
-        if (t) enterSends(form, t);
+        if (!field.value && kept && kept.draft) field.value = kept.draft;
+        drafted();
       }
       function nearTop() {
         return (window.scrollY || 0) <= NEAR_TOP;
@@ -1026,7 +1024,7 @@
     } else if (chat) {
       setMode("chat");
     }
-    drawBadge();
+    drawButton();
     kick();
   }
 

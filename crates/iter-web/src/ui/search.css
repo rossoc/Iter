@@ -1,5 +1,6 @@
 /* fixed over the page; the preview is a frame, so interactive */
-.search-btn{display:inline-flex;align-items:center;gap:7px;margin-left:auto;padding:5px 10px 5px 12px;border:1px solid var(--line-2);border-radius:var(--r-pill);
+/* 32px tall with the corner of .button, as the AI button beside it at rest (voice.css) */
+.search-btn{display:inline-flex;align-items:center;gap:7px;margin-left:auto;height:32px;padding:0 10px 0 12px;border:1px solid var(--line-2);border-radius:var(--r-md);
   background:transparent;color:var(--muted);font:inherit;font-size:.875rem;font-weight:500;cursor:pointer;
   transition:background var(--fast) var(--ease-out),color var(--fast) var(--ease-out)}
 .search-btn:hover,.search-btn:focus-visible{background:var(--bg-2);color:var(--fg)}
