@@ -28,7 +28,7 @@ You are developing the task "{{task.name}}" of the project {{project.name}}.
   doing`, then `done`. The check is someone else's: do not mark it, and do not review
   your own work with another agent.
 - If the plan is wrong, fix it first (`iter task plan {{task.id}} --stdin`) and say why.
-- Write in the sketch `develop` (`--append`, text on standard input) every decision
-  the plan did not make, above all one the user will see.
+- Write in the sketch `develop` (`iter note sketch new develop --append`, text on
+  standard input) every decision the plan did not make, above all one the user will see.
 - Commit in small steps, with messages that say why. Never edit the user's notes.
 - End with: what changed, what you ran and what it printed, the decisions, what is left.

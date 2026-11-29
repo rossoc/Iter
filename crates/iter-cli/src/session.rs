@@ -5,12 +5,14 @@ use crate::Run;
 use crate::args::SessionCommand;
 use crate::ingest;
 use iter_core::agent::ingest_job::Trigger;
+use iter_core::agent::taskdir::{Asked, AskedKind};
 use iter_core::app::App;
 use iter_core::config::WindowConfig;
 use iter_core::db::Table;
 use iter_core::error::{IterError, Result};
 use iter_core::locate::{self, current_task, require_git_repo, task_or_current};
-use iter_core::models::{Duration, SessionConfig, TaskStatus};
+use iter_core::models::{Duration, Project, SessionConfig, Task, TaskState, TaskStatus};
+use iter_core::process::Runner;
 use iter_core::tmux::{Multiplexer, TmuxClient};
 use iter_core::workspace;
 use iter_core::workspace::clock::{Closed, close_open_session, start_session};
@@ -32,6 +34,31 @@ impl Run for SessionCommand {
             Self::Start { task } => session_start(app, task.name()),
             Self::Stop { task, message } => session_stop(app, task.name(), message.as_deref()),
             Self::Elapse => session_elapse(app),
+            Self::Last { task } => {
+                println!("{}", session_last(app, &TmuxClient::system(), task.name())?);
+                Ok(())
+            }
+            Self::Say { task, message } => {
+                println!(
+                    "{}",
+                    session_say(app, &TmuxClient::system(), task.name(), message)?
+                );
+                Ok(())
+            }
+            Self::Open { task } => {
+                let inside = std::env::var_os("TMUX").is_some();
+                let alacritty =
+                    |command: &str| open_alacritty(&iter_core::process::SYSTEM, command);
+                let opener: Option<Opener> = match on_path("alacritty") {
+                    true => Some(&alacritty),
+                    false => None,
+                };
+                println!(
+                    "{}",
+                    session_open(app, &TmuxClient::system(), inside, opener, task.name())?
+                );
+                Ok(())
+            }
         }
     }
 }
@@ -145,7 +172,7 @@ fn session_new(
     // a marker the last session left (claude stopped, then the session closed) would make the
     // new one Awaiting before claude has said anything
     if let Ok(dir) = iter_core::agent::taskdir::of(db, &project, &task) {
-        let _ = dir.set_awaiting(false);
+        let _ = dir.set_awaiting(None);
     }
     // before claude starts in its window: its hooks tell iter when it waits for the user
     if std::path::Path::new(&cwd).is_dir()
@@ -336,6 +363,200 @@ fn session_elapse(app: &App) -> Result<()> {
     let now = app.now;
     println!("{}", Duration(session.duration_minutes(now)));
     Ok(())
+}
+
+// ---- task 344, round 5: read and answer a waiting session, or bring it in front of the user ----
+
+/// A refusal: one line, nothing was done.
+fn refused(text: String) -> IterError {
+    IterError::CommandFailed(text)
+}
+
+/// The tmux session of the task, when it has one that exists; else the refusal saying so.
+fn live_session(app: &App, tmux: &dyn Multiplexer, task: &Task, label: &str) -> Result<String> {
+    let name = app
+        .db
+        .find_session_config_by_task(task.id())?
+        .and_then(|c| c.tmux_session_name);
+    match name {
+        Some(name) if tmux.session_exists(&name) => Ok(name),
+        Some(name) => Err(refused(format!(
+            "{label} has no running tmux session ('{name}' is gone)"
+        ))),
+        None => Err(refused(format!("{label} has no tmux session"))),
+    }
+}
+
+/// What the claude of the task waits for: the marker's content when the task is Awaiting
+/// (its tmux session exists), else none.
+fn waiting_on(
+    app: &App,
+    tmux: &dyn Multiplexer,
+    project: &Project,
+    task: &Task,
+) -> Result<Option<Asked>> {
+    if iter_core::agent::state::task_state(&app.db, tmux, task)? != TaskState::Awaiting {
+        return Ok(None);
+    }
+    Ok(iter_core::agent::taskdir::of(&app.db, project, task)?.asked())
+}
+
+/// The first line `session last` prints for a dialog.
+const DIALOG: &str = "a dialog is open in the session (a permission or a menu): the user answers it there (`iter session open`)";
+
+/// `iter session last`: what the task's claude waits for, as printed. Every answer is exit 0:
+/// the voice agent reads the words.
+fn session_last(app: &App, tmux: &dyn Multiplexer, task_ref: Option<&str>) -> Result<String> {
+    let (project, task) = task_or_current(&app.db, task_ref)?;
+    let label = task.label(&project).to_string();
+    Ok(match waiting_on(app, tmux, &project, &task)? {
+        None => format!("{label} is not waiting."),
+        Some(Asked {
+            kind: AskedKind::Notice,
+            text,
+        }) => match text.trim() {
+            "" => DIALOG.to_string(),
+            text => format!("{DIALOG}:\n{text}"),
+        },
+        Some(Asked { text, .. }) if text.trim().is_empty() => {
+            format!(
+                "{label} is waiting, but nothing was recorded of what it asked: open its session to see."
+            )
+        }
+        Some(Asked { text, .. }) => text.trim_end().to_string(),
+    })
+}
+
+/// The window of `session.windows` claude runs in: the first whose command's first word is
+/// `claude`.
+fn claude_window() -> Option<String> {
+    iter_core::config::config()
+        .session
+        .windows
+        .iter()
+        .find(|w| {
+            w.command
+                .as_deref()
+                .and_then(|c| c.split_whitespace().next())
+                == Some("claude")
+        })
+        .map(|w| w.name.clone())
+}
+
+/// `iter session say`: pastes `text` into the claude window of the task's session and presses
+/// Enter, once; then removes the marker, so the same answer is never sent twice. Refused,
+/// with nothing typed, unless the session exists, the task waits on a question (a dialog
+/// would take typed letters as a choice), a window runs claude, and claude still runs in it
+/// (else the text would run in its shell).
+fn session_say(
+    app: &App,
+    tmux: &dyn Multiplexer,
+    task_ref: Option<&str>,
+    text: &str,
+) -> Result<String> {
+    let (project, task) = task_or_current(&app.db, task_ref)?;
+    let label = task.label(&project).to_string();
+    let session = live_session(app, tmux, &task, &label)?;
+    match waiting_on(app, tmux, &project, &task)? {
+        None => {
+            return Err(refused(format!("{label} is not waiting: nothing was sent")));
+        }
+        Some(Asked {
+            kind: AskedKind::Notice,
+            ..
+        }) => {
+            return Err(refused(format!(
+                "{label} has a dialog open (a permission or a menu), which typed text could answer by mistake: the user answers it in the session (`iter session open`)"
+            )));
+        }
+        Some(_) => {}
+    }
+    let window = claude_window().ok_or_else(|| {
+        refused("no window of session.windows runs claude: nothing was sent".to_string())
+    })?;
+    let target = iter_core::tmux::window_target(&session, &window);
+    if !program_runs(tmux.pane_command(&target).as_deref()) {
+        return Err(refused(format!(
+            "claude no longer runs in '{target}': the text would run in its shell, so nothing was sent"
+        )));
+    }
+    let buffer = format!("iter-say-{}", task.id());
+    tmux.set_buffer(&buffer, text)?;
+    tmux.paste_buffer(&buffer, &target)?;
+    tmux.press_enter(&target)?;
+    iter_core::agent::taskdir::of(&app.db, &project, &task)?.set_awaiting(None)?;
+    Ok(format!("sent to {label}"))
+}
+
+/// The shell command that attaches to exactly `session`, on the tmux server this process
+/// talks to (a `TMUX_TMPDIR` of its own is passed on).
+fn attach_command(session: &str) -> String {
+    // single quotes keep the name readable as it is (a space, a slash), for the user who reads it
+    let attach = format!("tmux attach -t '={}'", session.replace('\'', r"'\''"));
+    match std::env::var("TMUX_TMPDIR") {
+        Ok(dir) if !dir.is_empty() => format!(
+            "TMUX_TMPDIR={} {attach}",
+            iter_core::process::shell_word(&dir)
+        ),
+        _ => attach,
+    }
+}
+
+/// Opens a new terminal window running the shell command it is given.
+type Opener<'a> = &'a dyn Fn(&str) -> Result<()>;
+
+/// `iter session open`: brings the task's tmux session in front of the user. Inside tmux the
+/// client switches to it; outside, `opener` opens a terminal window running the attach
+/// command; with none, or when it cannot open one, the command is printed. Nothing is typed
+/// into the session.
+fn session_open(
+    app: &App,
+    tmux: &dyn Multiplexer,
+    inside: bool,
+    opener: Option<Opener>,
+    task_ref: Option<&str>,
+) -> Result<String> {
+    let (project, task) = task_or_current(&app.db, task_ref)?;
+    let label = task.label(&project).to_string();
+    let session = live_session(app, tmux, &task, &label)?;
+    if inside {
+        tmux.attach_session(&session)?;
+        return Ok(format!("switched to the session of {label}"));
+    }
+    let command = attach_command(&session);
+    match opener.map(|open| open(&command)) {
+        Some(Ok(())) => Ok(format!(
+            "opened a terminal window on the session of {label}"
+        )),
+        _ => Ok(format!(
+            "to see the session of {label}, run in a terminal: {command}"
+        )),
+    }
+}
+
+/// Whether `program` is an executable file in a `PATH` directory.
+fn on_path(program: &str) -> bool {
+    std::env::var_os("PATH")
+        .is_some_and(|path| std::env::split_paths(&path).any(|dir| dir.join(program).is_file()))
+}
+
+/// Opens an Alacritty window running the shell `command`: a new window of the running Alacritty,
+/// else a new Alacritty started on its own (`open` returns at once). The command gets this
+/// process's `PATH`, since an Alacritty started from the Dock has only the system one (no tmux).
+fn open_alacritty(runner: &dyn Runner, command: &str) -> Result<()> {
+    let path = format!("PATH={}", std::env::var("PATH").unwrap_or_default());
+    let run = ["-e", "env", &path, "sh", "-c", command];
+    let window = [&["msg", "create-window"][..], &run].concat();
+    if runner.succeeds("alacritty", None, &window) {
+        return Ok(());
+    }
+    let new = [&["-na", "Alacritty", "--args"][..], &run].concat();
+    match runner.succeeds("open", None, &new) {
+        true => Ok(()),
+        false => Err(IterError::CommandFailed(
+            "no Alacritty window opened".into(),
+        )),
+    }
 }
 
 #[cfg(test)]
@@ -703,5 +924,601 @@ mod tests {
         let task: Task = app.db.get(task_id).unwrap().unwrap();
         assert_eq!(task.status, TaskStatus::Wip);
         let _ = std::fs::remove_dir_all(&worktree);
+    }
+
+    // ---- task 344, round 5, decisions 3 and 4: read and answer a waiting session ----
+
+    use iter_core::agent::taskdir::TaskDir;
+
+    struct Arranged {
+        app: App,
+        runner: FakeRunner,
+        session: String,
+        dir: TaskDir,
+        label: String,
+    }
+
+    /// Task `app/Fix it` (wip) in a project keeping its notes in `notes`; with `tmux_name` a
+    /// session config naming the tmux session `app/<id> Fix it`, which the fake tmux lists; the
+    /// marker `marker` written in its folder as is; every pane runs `pane`.
+    fn arrange(
+        app: App,
+        notes: &std::path::Path,
+        marker: Option<&str>,
+        pane: &str,
+        tmux_name: bool,
+    ) -> Arranged {
+        let project_id = app
+            .db
+            .insert(&Project {
+                tmux: true,
+                notes_path: notes.display().to_string(),
+                ..fixtures::project("app")
+            })
+            .unwrap();
+        let task_id = app
+            .db
+            .insert(&Task {
+                status: TaskStatus::Wip,
+                ..fixtures::task(project_id, "Fix it")
+            })
+            .unwrap();
+        let session = format!("app/{task_id} Fix it");
+        app.db
+            .insert(&SessionConfig {
+                id: None,
+                task_id,
+                tmux_session_name: tmux_name.then(|| session.clone()),
+                github_branch: None,
+                worktree_path: None,
+            })
+            .unwrap();
+        let dir = TaskDir::new(notes.join("tasks").join(task_id.to_string()));
+        if let Some(marker) = marker {
+            std::fs::create_dir_all(dir.root()).unwrap();
+            std::fs::write(dir.awaiting_path(), marker).unwrap();
+        }
+        let runner = FakeRunner::default();
+        runner.reply("tmux list-sessions", &format!("{session}\n"));
+        runner.reply("tmux display", &format!("{pane}\n"));
+        let (project, task) = app.db.task_with_project(task_id).unwrap().unwrap();
+        let label = task.label(&project).to_string();
+        Arranged {
+            app,
+            runner,
+            session,
+            dir,
+            label,
+        }
+    }
+
+    /// [`arrange`] over an in-memory database with the default config (`claude` window).
+    fn arrange_here(tag: &str, marker: Option<&str>, pane: &str, tmux_name: bool) -> Arranged {
+        let notes = fixtures::scratch(tag);
+        arrange(
+            App::with_db(fixtures::db()),
+            &notes,
+            marker,
+            pane,
+            tmux_name,
+        )
+    }
+
+    const QUESTION: &str = "question\nShall I use Postgres or SQLite?\nSay which.";
+
+    fn typed(calls: &[String]) -> Vec<&String> {
+        calls
+            .iter()
+            .filter(|c| {
+                c.starts_with("tmux send-keys")
+                    || c.starts_with("tmux set-buffer")
+                    || c.starts_with("tmux paste-buffer")
+            })
+            .collect()
+    }
+
+    fn one_line(e: &IterError) -> String {
+        let text = e.to_string();
+        assert!(
+            !text.trim().is_empty() && !text.trim().contains('\n'),
+            "a refusal is one line: {text:?}"
+        );
+        text
+    }
+
+    /// Decision 3: a waiting task's question is printed, the text and nothing else; reading it
+    /// types nothing and leaves the marker.
+    #[test]
+    fn session_last_prints_what_was_asked() {
+        let a = arrange_here("last-question", Some(QUESTION), "claude", true);
+        let tmux = TmuxClient::new(&a.runner, false);
+        let out = session_last(&a.app, &tmux, Some("app/Fix it")).unwrap();
+        assert_eq!(
+            out.trim_end(),
+            "Shall I use Postgres or SQLite?\nSay which."
+        );
+        assert!(
+            typed(&a.runner.calls()).is_empty(),
+            "{:?}",
+            a.runner.calls()
+        );
+        assert!(a.dir.is_awaiting(), "reading does not answer");
+    }
+
+    /// Not waiting: no marker, or a marker whose tmux session is gone (the state needs it).
+    #[test]
+    fn session_last_says_when_the_task_is_not_waiting() {
+        let a = arrange_here("last-not", None, "claude", true);
+        let out = session_last(
+            &a.app,
+            &TmuxClient::new(&a.runner, false),
+            Some("app/Fix it"),
+        );
+        assert_eq!(
+            out.unwrap().trim_end(),
+            format!("{} is not waiting.", a.label)
+        );
+
+        let a = arrange_here("last-gone", Some(QUESTION), "claude", true);
+        a.runner.fail("tmux list-sessions");
+        a.runner.fail("tmux has-session");
+        let out = session_last(
+            &a.app,
+            &TmuxClient::new(&a.runner, false),
+            Some("app/Fix it"),
+        );
+        assert_eq!(
+            out.unwrap().trim_end(),
+            format!("{} is not waiting.", a.label)
+        );
+    }
+
+    /// An empty marker (today's build, a hook with no payload): one line saying nothing was
+    /// recorded, not the not-waiting line, exit 0.
+    #[test]
+    fn session_last_says_when_nothing_was_recorded() {
+        let a = arrange_here("last-empty", Some(""), "claude", true);
+        let out = session_last(
+            &a.app,
+            &TmuxClient::new(&a.runner, false),
+            Some("app/Fix it"),
+        )
+        .unwrap();
+        let out = out.trim();
+        assert_eq!(out.lines().count(), 1, "one line: {out:?}");
+        assert_ne!(out, format!("{} is not waiting.", a.label));
+        assert!(out.to_lowercase().contains("nothing"), "{out:?}");
+    }
+
+    /// A notice: a line saying it is a dialog the user answers in the session, then the text.
+    #[test]
+    fn session_last_says_a_notice_is_a_dialog() {
+        let text = "Claude needs your permission to use Bash";
+        let a = arrange_here(
+            "last-notice",
+            Some(&format!("notice\n{text}")),
+            "claude",
+            true,
+        );
+        let out = session_last(
+            &a.app,
+            &TmuxClient::new(&a.runner, false),
+            Some("app/Fix it"),
+        )
+        .unwrap();
+        let first = out.lines().next().unwrap_or_default();
+        assert!(first.to_lowercase().contains("dialog"), "{out:?}");
+        assert_ne!(first, text);
+        assert!(out.trim_end().ends_with(text), "{out:?}");
+    }
+
+    /// Decision 4: the answer is pasted bracketed into the `claude` window of exactly that
+    /// session and submitted with Enter, in that order; a text starting with `-` and holding
+    /// two lines arrives whole; the marker is removed, so a second `say` is refused and nothing
+    /// is sent twice.
+    #[test]
+    fn session_say_pastes_the_answer_and_presses_enter_once() {
+        let a = arrange_here("say-goes", Some(QUESTION), "claude", true);
+        let tmux = TmuxClient::new(&a.runner, false);
+        let text = "-yes, use SQLite\nand keep the tests";
+        let out = session_say(&a.app, &tmux, Some("app/Fix it"), text).unwrap();
+        assert_eq!(out.trim_end(), format!("sent to {}", a.label));
+
+        let calls = a.runner.calls();
+        let target = iter_core::tmux::window_target(&a.session, "claude");
+        assert!(
+            calls.contains(&format!(
+                "tmux display-message -p -t {target} #{{pane_current_command}}"
+            )),
+            "asked what the claude pane runs: {calls:?}"
+        );
+        let at = |prefix: &str| {
+            calls
+                .iter()
+                .position(|c| c.starts_with(prefix))
+                .unwrap_or_else(|| panic!("{prefix}: {calls:?}"))
+        };
+        let (set, pasted, entered) = (
+            at("tmux set-buffer"),
+            at("tmux paste-buffer"),
+            at("tmux send-keys"),
+        );
+        assert!(set < pasted && pasted < entered, "{calls:?}");
+        assert!(
+            calls[set].ends_with(&format!(" -- {text}")),
+            "the whole text, after --: {}",
+            calls[set]
+        );
+        let buffer = calls[set]
+            .split(" -b ")
+            .nth(1)
+            .and_then(|r| r.split(' ').next())
+            .unwrap_or_else(|| panic!("a named buffer: {}", calls[set]));
+        for piece in [
+            " -p".to_string(),
+            format!("-b {buffer}"),
+            format!("-t {target}"),
+        ] {
+            assert!(
+                calls[pasted].contains(&piece),
+                "{piece} in {}",
+                calls[pasted]
+            );
+        }
+        assert_eq!(calls[entered], format!("tmux send-keys -t {target} Enter"));
+        assert_eq!(
+            entered,
+            calls.len() - 1,
+            "Enter is the last call: {calls:?}"
+        );
+        assert!(!a.dir.awaiting_path().exists(), "the marker is removed");
+
+        let again = session_say(&a.app, &tmux, Some("app/Fix it"), text).unwrap_err();
+        assert!(one_line(&again).contains("not waiting"), "{again}");
+        let sent = a
+            .runner
+            .calls()
+            .iter()
+            .filter(|c| c.starts_with("tmux send-keys"))
+            .count();
+        assert_eq!(sent, 1, "never sent twice: {:?}", a.runner.calls());
+    }
+
+    /// The refusals of decision 4, each one line, and no key typed in any of them: no tmux
+    /// session (none named, or gone); not waiting; a notice (typed letters would pick an option);
+    /// the pane runs a shell (claude exited: the text would run as a command).
+    #[test]
+    #[allow(clippy::type_complexity)]
+    fn session_say_refuses_and_types_nothing() {
+        let cases: [(&str, Option<&str>, &str, bool, Option<&str>); 5] = [
+            ("say-no-name", Some(QUESTION), "claude", false, None),
+            ("say-gone", Some(QUESTION), "claude", true, None),
+            ("say-not-waiting", None, "claude", true, Some("not waiting")),
+            (
+                "say-notice",
+                Some("notice\nClaude needs your permission to use Bash"),
+                "claude",
+                true,
+                Some("dialog"),
+            ),
+            ("say-shell", Some(QUESTION), "zsh", true, None),
+        ];
+        for (tag, marker, pane, tmux_name, word) in cases {
+            let a = arrange_here(tag, marker, pane, tmux_name);
+            if tag == "say-gone" {
+                a.runner.fail("tmux has-session");
+                a.runner.fail("tmux list-sessions");
+            }
+            let e = session_say(
+                &a.app,
+                &TmuxClient::new(&a.runner, false),
+                Some("app/Fix it"),
+                "Use SQLite.",
+            )
+            .expect_err(tag);
+            let text = one_line(&e).to_lowercase();
+            if let Some(word) = word {
+                assert!(text.contains(word), "{tag}: {text}");
+            }
+            assert!(
+                typed(&a.runner.calls()).is_empty(),
+                "{tag}: typed {:?}",
+                a.runner.calls()
+            );
+            if marker.is_some() {
+                assert!(
+                    a.dir.is_awaiting(),
+                    "{tag}: still waiting, nothing was sent"
+                );
+            }
+        }
+    }
+
+    /// The refusals come in decision 4's order: with no tmux session the reason is the session,
+    /// not that the task is not waiting (which would follow from it).
+    #[test]
+    fn session_say_names_the_missing_session_first() {
+        let a = arrange_here("say-order", None, "zsh", false);
+        let e = session_say(
+            &a.app,
+            &TmuxClient::new(&a.runner, false),
+            Some("app/Fix it"),
+            "Use SQLite.",
+        )
+        .unwrap_err();
+        let text = one_line(&e).to_lowercase();
+        assert!(text.contains("tmux") || text.contains("session"), "{text}");
+        assert!(!text.contains("not waiting"), "{text}");
+    }
+
+    /// The window is the first of `session.windows` whose command's first word is `claude`
+    /// (`claude --model opus` counts, `claudette` does not).
+    #[test]
+    fn session_say_types_into_the_first_window_running_claude() {
+        let yaml = "session:\n  windows:\n    - name: shell\n    - name: edit\n      command: nvim\n    - name: cl\n      command: claudette\n    - name: agent\n      command: claude --model opus\n    - name: other\n      command: claude\n";
+        if fixtures::in_scratch_config(
+            module_path!(),
+            "session_say_types_into_the_first_window_running_claude",
+            Some(yaml),
+        ) {
+            return;
+        }
+        let home = std::path::PathBuf::from(std::env::var_os("HOME").expect("a scratch home"));
+        let app = App::open().expect("the scratch config and database open");
+        let a = arrange(app, &home.join("notes"), Some(QUESTION), "claude", true);
+        session_say(
+            &a.app,
+            &TmuxClient::new(&a.runner, false),
+            Some("app/Fix it"),
+            "Use SQLite.",
+        )
+        .unwrap();
+        let target = iter_core::tmux::window_target(&a.session, "agent");
+        let calls = a.runner.calls();
+        assert!(
+            calls.contains(&format!("tmux send-keys -t {target} Enter")),
+            "{calls:?}"
+        );
+        assert!(
+            calls
+                .iter()
+                .any(|c| c.starts_with("tmux paste-buffer") && c.ends_with(&format!("-t {target}"))),
+            "{calls:?}"
+        );
+    }
+
+    /// No window runs `claude`: refused, nothing typed, still waiting.
+    #[test]
+    fn session_say_refuses_without_a_claude_window() {
+        let yaml = "session:\n  windows:\n    - name: shell\n    - name: edit\n      command: nvim\n    - name: cl\n      command: claudette\n";
+        if fixtures::in_scratch_config(
+            module_path!(),
+            "session_say_refuses_without_a_claude_window",
+            Some(yaml),
+        ) {
+            return;
+        }
+        let home = std::path::PathBuf::from(std::env::var_os("HOME").expect("a scratch home"));
+        let app = App::open().expect("the scratch config and database open");
+        let a = arrange(app, &home.join("notes"), Some(QUESTION), "claude", true);
+        let e = session_say(
+            &a.app,
+            &TmuxClient::new(&a.runner, false),
+            Some("app/Fix it"),
+            "Use SQLite.",
+        )
+        .unwrap_err();
+        assert!(one_line(&e).contains("claude"), "{e}");
+        assert!(
+            typed(&a.runner.calls()).is_empty(),
+            "{:?}",
+            a.runner.calls()
+        );
+        assert!(a.dir.is_awaiting());
+    }
+
+    // ---- round 5 addition, decision 8: `iter session open` puts the session in front of the user ----
+
+    /// An opener that must not be called.
+    fn no_opener(command: &str) -> Result<()> {
+        panic!("a terminal was opened with {command:?}")
+    }
+
+    /// Inside tmux (the voice agent inherits `TMUX` from `iter listen`): the client switches to
+    /// exactly that session; no terminal is opened.
+    #[test]
+    fn session_open_inside_tmux_switches_the_client() {
+        let a = arrange_here("open-inside", Some("notice\nAllow Bash?"), "claude", true);
+        let tmux = TmuxClient::new(&a.runner, true);
+        session_open(&a.app, &tmux, true, Some(&no_opener), Some("app/Fix it")).unwrap();
+        let calls = a.runner.calls();
+        assert!(
+            calls.contains(&format!("tmux switch-client -t ={}", a.session)),
+            "{calls:?}"
+        );
+        assert!(typed(&calls).is_empty(), "nothing typed: {calls:?}");
+        assert!(a.dir.is_awaiting(), "opening answers nothing");
+    }
+
+    /// Outside tmux with no terminal opener: the attach command is printed, nothing attaches
+    /// (an attach would take over the voice agent's own output).
+    #[test]
+    fn session_open_outside_tmux_without_an_opener_prints_the_attach_command() {
+        let a = arrange_here("open-print", Some(QUESTION), "claude", true);
+        let tmux = TmuxClient::new(&a.runner, false);
+        let out = session_open(&a.app, &tmux, false, None, Some("app/Fix it")).unwrap();
+        assert!(out.contains("tmux attach"), "{out:?}");
+        assert!(out.contains(&a.session), "names the session: {out:?}");
+        let calls = a.runner.calls();
+        assert!(
+            !calls.iter().any(
+                |c| c.starts_with("tmux attach-session") || c.starts_with("tmux switch-client")
+            ),
+            "{calls:?}"
+        );
+    }
+
+    /// Outside tmux with an opener (Alacritty): one new window, running a command that
+    /// attaches to exactly that session.
+    #[test]
+    fn session_open_outside_tmux_opens_a_terminal_attached_to_the_session() {
+        let a = arrange_here("open-terminal", Some(QUESTION), "claude", true);
+        let tmux = TmuxClient::new(&a.runner, false);
+        let opened = std::cell::RefCell::new(Vec::<String>::new());
+        let opener = |command: &str| -> Result<()> {
+            opened.borrow_mut().push(command.to_string());
+            Ok(())
+        };
+        session_open(&a.app, &tmux, false, Some(&opener), Some("app/Fix it")).unwrap();
+        let opened = opened.into_inner();
+        assert_eq!(opened.len(), 1, "{opened:?}");
+        assert!(opened[0].contains("tmux attach"), "{opened:?}");
+        assert!(opened[0].contains("Fix"), "names the session: {opened:?}");
+        assert!(
+            !a.runner.calls().iter().any(
+                |c| c.starts_with("tmux attach-session") || c.starts_with("tmux switch-client")
+            ),
+            "{:?}",
+            a.runner.calls()
+        );
+    }
+
+    /// Outside tmux with an opener that cannot open a window (no Alacritty running or
+    /// installed): the attach command is printed instead of an error.
+    #[test]
+    fn session_open_prints_the_attach_command_when_no_window_opens() {
+        let a = arrange_here("open-fails", Some(QUESTION), "claude", true);
+        let tmux = TmuxClient::new(&a.runner, false);
+        let opener = |_: &str| -> Result<()> { Err(IterError::CommandFailed("no window".into())) };
+        let out = session_open(&a.app, &tmux, false, Some(&opener), Some("app/Fix it")).unwrap();
+        assert!(out.contains("run in a terminal: "), "{out:?}");
+        assert!(out.contains(&a.session), "names the session: {out:?}");
+    }
+
+    /// A running Alacritty opens the window itself: one `alacritty msg create-window` whose `-e`
+    /// runs the attach command in `sh`, with this process's `PATH`; nothing else is started.
+    #[test]
+    fn alacritty_opens_a_window_in_the_running_instance() {
+        let runner = FakeRunner::default();
+        open_alacritty(&runner, "tmux attach -t '=app/1 Fix it'").unwrap();
+        let path = std::env::var("PATH").unwrap_or_default();
+        assert_eq!(
+            runner.calls(),
+            [format!(
+                "alacritty msg create-window -e env PATH={path} sh -c tmux attach -t '=app/1 Fix it'"
+            )]
+        );
+    }
+
+    /// No Alacritty running (`msg` fails): a new one is started through `open`, with the same
+    /// `-e`.
+    #[test]
+    fn alacritty_is_started_when_none_runs() {
+        let runner = FakeRunner::default();
+        runner.fail("alacritty msg");
+        open_alacritty(&runner, "tmux attach -t '=x'").unwrap();
+        let path = std::env::var("PATH").unwrap_or_default();
+        assert_eq!(
+            runner.calls()[1],
+            format!("open -na Alacritty --args -e env PATH={path} sh -c tmux attach -t '=x'")
+        );
+        assert_eq!(runner.calls().len(), 2);
+    }
+
+    /// Neither works: an error, so `session open` prints the attach command instead.
+    #[test]
+    fn alacritty_that_cannot_open_is_an_error() {
+        let runner = FakeRunner::default();
+        runner.fail("alacritty msg");
+        runner.fail("open -na");
+        assert!(open_alacritty(&runner, "tmux attach -t '=x'").is_err());
+        assert_eq!(runner.calls().len(), 2);
+    }
+
+    /// No tmux session (none named, or gone): refused, nothing switched or opened.
+    #[test]
+    fn session_open_refuses_a_missing_session() {
+        for (tag, named) in [("open-no-name", false), ("open-gone", true)] {
+            let a = arrange_here(tag, Some(QUESTION), "claude", named);
+            a.runner.fail("tmux has-session");
+            a.runner.fail("tmux list-sessions");
+            let tmux = TmuxClient::new(&a.runner, true);
+            let e = session_open(&a.app, &tmux, true, Some(&no_opener), Some("app/Fix it"))
+                .expect_err(tag);
+            one_line(&e);
+            assert!(
+                !a.runner
+                    .calls()
+                    .iter()
+                    .any(|c| c.starts_with("tmux switch-client")),
+                "{tag}: {:?}",
+                a.runner.calls()
+            );
+        }
+    }
+
+    /// clap: `session open [task]`.
+    #[test]
+    fn clap_parses_session_open() {
+        use crate::args::{Args, Command};
+        use clap::Parser;
+        for (argv, wanted) in [
+            (
+                &["iter", "session", "open", "app/Fix it"][..],
+                Some("app/Fix it"),
+            ),
+            (&["iter", "session", "open"], None),
+        ] {
+            let args = Args::try_parse_from(argv).unwrap_or_else(|e| panic!("{argv:?}: {e}"));
+            let Command::Session {
+                action: SessionCommand::Open { task },
+            } = args.command
+            else {
+                panic!("{argv:?}")
+            };
+            assert_eq!(task.name(), wanted);
+        }
+    }
+
+    /// clap: `session say [task] -m <text>` and `session last [task]`.
+    #[test]
+    fn clap_parses_session_say_and_session_last() {
+        use crate::args::{Args, Command};
+        use clap::Parser;
+        let parse = |argv: &[&str]| -> SessionCommand {
+            let args = Args::try_parse_from(argv).unwrap_or_else(|e| panic!("{argv:?}: {e}"));
+            match args.command {
+                Command::Session { action } => action,
+                other => panic!("{argv:?}: {other:?}"),
+            }
+        };
+        let SessionCommand::Say { task, message } =
+            parse(&["iter", "session", "say", "app/Fix it", "-m", "Use SQLite."])
+        else {
+            panic!("say")
+        };
+        assert_eq!(
+            (task.name(), message.as_str()),
+            (Some("app/Fix it"), "Use SQLite.")
+        );
+        let SessionCommand::Say { task, message } =
+            parse(&["iter", "session", "say", "--message", "two\nlines"])
+        else {
+            panic!("say with no task")
+        };
+        assert_eq!((task.name(), message.as_str()), (None, "two\nlines"));
+        assert!(
+            Args::try_parse_from(["iter", "session", "say", "app/Fix it"]).is_err(),
+            "-m is required"
+        );
+        let SessionCommand::Last { task } = parse(&["iter", "session", "last", "app/Fix it"])
+        else {
+            panic!("last")
+        };
+        assert_eq!(task.name(), Some("app/Fix it"));
+        let SessionCommand::Last { task } = parse(&["iter", "session", "last"]) else {
+            panic!("last with no task")
+        };
+        assert_eq!(task.name(), None);
     }
 }

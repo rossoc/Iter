@@ -42,10 +42,10 @@ subagents write `test`, `develop`, `check`. The code is in {{worktree}}.
    `iter task plan {{task.id}} --stdin`: `## Goal`, `## How` in a few lines, and
    `## Checklist` with `### test`, `### develop`, `### check` steps.
 3. **Round** (at most 3): runs `test`, `develop`, `check`. Then read their sketches and
-   the diff, append the round to `rounds` (runs, verdict per requirement, decision),
+   the diff, append the round to `rounds` (`iter note sketch new rounds --append`: runs, verdict per requirement, decision),
    and tell the user in a few lines what each subagent decided beyond the plan.
    All met and the check passes: step 4. Otherwise fix the plan and go again.
-4. **Result.** The sketch `result`: each requirement and whether it is met, the tests
+4. **Result.** The sketch `result` (`iter note sketch new result`): each requirement and whether it is met, the tests
    and what they printed, what is open, and `## Commits` (short shas, one per line).
    Tell the user in a few lines.
 5. **Close.** Ask: another round, edit the result, commit only (a), or conclude

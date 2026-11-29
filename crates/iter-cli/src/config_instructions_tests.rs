@@ -363,14 +363,18 @@ fn run_records_keep_loading_and_carry_the_instruction_name() {
     assert_eq!(name_of(now), "review");
 }
 
-/// `complete` names its subagents with `-i`, and says `-k` nowhere.
+/// `complete` starts its subagents with `-i <instruction>`, names each one as a run, and
+/// says `-k` nowhere.
 #[test]
 fn complete_names_its_subagents_with_i() {
     let path = shipped_dir().join("complete.md");
     let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-    for name in ["test", "develop", "check", "ingest"] {
-        let wanted = format!("iter task solve -i {name} --subagent");
-        assert!(text.contains(&wanted), "{wanted}");
+    for wanted in [
+        "iter task solve -i <instruction> --subagent",
+        "runs `test`, `develop`, `check`",
+        "the run `ingest`",
+    ] {
+        assert!(text.contains(wanted), "{wanted}");
     }
     assert!(!text.contains("-k "), "complete.md still says -k");
     assert!(!text.contains("--kind"), "complete.md still says --kind");
@@ -508,4 +512,51 @@ fn the_voice_instruction_takes_no_yes_to_a_question_nobody_heard() {
         !body.contains("answer everything below it"),
         "voice.md still says to answer everything below the note"
     );
+}
+
+/// Task 344, round 5, decision 5: the voice agent can read what a waiting session asks
+/// (`iter session last`) and send the user's answer (`iter session say`): it reads the answer
+/// back and sends only after the user's yes to that read-back, in plain words, never twice; a
+/// notice (a dialog) is not answered by voice. Fails today: voice.md names neither command.
+#[test]
+fn the_voice_instruction_reads_and_answers_a_waiting_session() {
+    let path = shipped_dir().join("voice.md");
+    let raw = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    let body = iter_core::agent::instruction::split(&raw).1;
+    for command in ["iter session last", "iter session say", "-m"] {
+        assert!(body.contains(command), "voice.md does not name `{command}`");
+    }
+    let lower = body.to_lowercase();
+    for rule in [
+        "read the answer back",
+        "plain words",
+        "twice",
+        "cannot be answered by voice",
+    ] {
+        assert!(lower.contains(rule), "voice.md does not say `{rule}`");
+    }
+    // still never stops a session
+    assert!(
+        !body.contains("iter session stop "),
+        "voice.md tells the agent to stop a session"
+    );
+}
+
+/// Task 344, round 5 addition, decisions 7 and 8: a notice (a menu, a permission prompt) is read
+/// aloud with its question and options and discussed, but the agent never picks an option: it
+/// offers to open the session (`iter session open`) so the user chooses. Fails today: voice.md
+/// says none of it.
+#[test]
+fn the_voice_instruction_reads_a_menu_and_offers_to_open_the_session() {
+    let path = shipped_dir().join("voice.md");
+    let raw = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    let body = iter_core::agent::instruction::split(&raw).1;
+    assert!(
+        body.contains("iter session open"),
+        "voice.md does not name `iter session open`"
+    );
+    let lower = body.to_lowercase();
+    for rule in ["never pick an option", "open the session", "options"] {
+        assert!(lower.contains(rule), "voice.md does not say `{rule}`");
+    }
 }

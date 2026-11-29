@@ -72,6 +72,9 @@ pub trait Multiplexer {
     /// What the pane `target` runs now (`#{pane_current_command}`); none when it cannot be asked.
     fn pane_command(&self, target: &str) -> Option<String>;
 
+    /// Presses Enter in the pane `target`, once: submits what was pasted there.
+    fn press_enter(&self, target: &str) -> Result<()>;
+
     /// Session plus hooks: the part of `session new` that can fail, so its unwind guards this call.
     fn start_tracked_session(&self, name: &str, cwd: &str) -> Result<()> {
         self.create_session(name, cwd)?;
@@ -291,6 +294,10 @@ impl Multiplexer for TmuxClient<'_> {
             "#{pane_current_command}",
         ])
     }
+
+    fn press_enter(&self, target: &str) -> Result<()> {
+        self.run(&["send-keys", "-t", target, "Enter"])
+    }
 }
 
 /// The pane of window `window` in exactly the session `session`, for [`Multiplexer::paste_buffer`]
@@ -505,6 +512,23 @@ mod tests {
             assert!(calls[1].contains(piece), "{piece} in {}", calls[1]);
         }
         assert!(!calls.iter().any(|c| c.contains("send-keys")), "{calls:?}");
+    }
+
+    /// Task 344, round 5, decision 4: `session say` submits what it pasted with one Enter in
+    /// exactly that pane, nothing else typed. Fails today: there is no `press_enter`.
+    #[test]
+    fn enter_is_pressed_in_exactly_the_pane() {
+        let runner = FakeRunner::default();
+        client(&runner, false)
+            .press_enter(&window_target("web/1 login", "claude"))
+            .unwrap();
+        assert_eq!(
+            runner.calls(),
+            ["tmux send-keys -t =web/1 login:claude Enter"]
+        );
+        let runner = FakeRunner::default();
+        runner.fail("tmux send-keys");
+        assert!(client(&runner, false).press_enter("=gone:claude").is_err());
     }
 
     /// R4c, the edge: a prompt that starts with `-` (a list, front matter) is the buffer's data,

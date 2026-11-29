@@ -1888,6 +1888,9 @@ Commands:
   start   Manually start a session for a task (for tmux-less projects, or when the tmux hooks aren't in play)
   stop    Manually end the open session for a task
   elapse  Time spent so far on the currently open session of the task of the tmux session you're in
+  last    What the claude in the task's session is waiting for: its last question, or the dialog (a permission, a menu) open in it
+  say     Answer the question the claude in the task's session is waiting on: the text is pasted into its window and sent. Refused when it is not waiting on a question (a dialog is answered in the session) or claude no longer runs there
+  open    Bring the task's tmux session in front of you: switches to it inside tmux, else opens a terminal window attached to it (macOS), else prints the command that attaches
   help    Print this message or the help of the given subcommand(s)
 
 Options:
@@ -1942,6 +1945,45 @@ Options:
 Time spent so far on the currently open session of the task of the tmux session you're in
 
 Usage: iter session elapse
+
+Options:
+  -h, --help
+          Print help
+===== iter session last
+What the claude in the task's session is waiting for: its last question, or the dialog (a permission, a menu) open in it
+
+Usage: iter session last [TASK]
+
+Arguments:
+  [TASK]
+          `<project>/<task>` (default: the task of the tmux session you're in)
+
+Options:
+  -h, --help
+          Print help
+===== iter session say
+Answer the question the claude in the task's session is waiting on: the text is pasted into its window and sent. Refused when it is not waiting on a question (a dialog is answered in the session) or claude no longer runs there
+
+Usage: iter session say --message <MESSAGE> [TASK]
+
+Arguments:
+  [TASK]
+          `<project>/<task>` (default: the task of the tmux session you're in)
+
+Options:
+  -m, --message <MESSAGE>
+          The answer, sent as one message
+
+  -h, --help
+          Print help
+===== iter session open
+Bring the task's tmux session in front of you: switches to it inside tmux, else opens a terminal window attached to it (macOS), else prints the command that attaches
+
+Usage: iter session open [TASK]
+
+Arguments:
+  [TASK]
+          `<project>/<task>` (default: the task of the tmux session you're in)
 
 Options:
   -h, --help
