@@ -14,7 +14,8 @@
 //   shows the agents waiting (a badge, while the chat is closed) and listen's activity
 //   (#voice[data-activity]).
 // - The chat's state is kept in sessionStorage `iter.voice` as it changes, so the next page shows
-//   it as it was, before the first paint. Close forgets it.
+//   it as it was, before the first paint. Close forgets it. Under a pop-up (#voice inert) the chat
+//   is not shown and its state is kept for the next page.
 // - On the /voice page (no bottom chat; [data-voice-page]) the script sends the page's composer
 //   without leaving it, shows the open conversation as it goes on and loads older conversations
 //   when scrolled to the top.
@@ -129,8 +130,14 @@
 
     // ---- the saved state --------------------------------------------------------------------
 
+    // Whether a pop-up covers the page (frame.rs makes #voice inert): the chat is not shown, and its
+    // saved state is left as it is for the next page.
+    function covered() {
+      return !!root.closest("[inert]");
+    }
+
     function save() {
-      if (!chat) return;
+      if (!chat || covered()) return;
       try {
         if (!open) {
           window.sessionStorage.removeItem(KEY);
@@ -830,7 +837,7 @@
 
     // ---- at load ----------------------------------------------------------------------------------
 
-    var state = chat ? saved() : null;
+    var state = chat && !covered() ? saved() : null;
     if (state && state.open) {
       if (field && typeof state.draft === "string") field.value = state.draft;
       if (typeof state.fromBottom === "number") fromBottom = state.fromBottom;

@@ -9,36 +9,48 @@
    Scrolled back it takes half the page, its history fading out at the top. */
 :root{--chat-bg:#fff}
 @media (prefers-color-scheme:dark){:root{--chat-bg:#2f3549}}
-.voice{position:fixed;top:6px;right:12px;z-index:45;width:40px;height:40px;
+/* the button is 24px at rest, the size of the site's mark (.brand .mark), centred in the bar;
+   48px off the bar: in the open chat, at the Q pie's centre and on /voice */
+.voice{position:fixed;top:14px;right:20px;z-index:45;width:var(--voice-size);height:var(--voice-size);--voice-size:24px;
   --chat-w:min(46rem,calc(100% - 24px));--chat-pad:20px}
+.voice[data-open],.voice[data-place="cursor"],.voice[data-page="voice"]{--voice-size:48px}
 .in-preview .voice{display:none}
 .voice[data-open]{top:auto;bottom:14px;right:calc((100% - var(--chat-w)) / 2 + 12px)}
+/* /voice is the chat: the button stays at the bottom right, beside the page's composer */
+.voice[data-page="voice"]{top:auto;bottom:16px;right:16px}
+/* under a pop-up (frame.rs makes #voice inert) the chat is not shown at all; voice.js keeps its
+   saved state for the next page */
+.voice[inert] .voice-chat{display:none}
 
-.voice-button{position:relative;z-index:2;display:flex;align-items:center;justify-content:center;width:40px;height:40px;
-  border-radius:50%;background:var(--accent);color:var(--on-accent);box-shadow:var(--shadow-lift);font-size:1.125rem;
+.voice-button{position:relative;z-index:2;display:flex;align-items:center;justify-content:center;
+  width:var(--voice-size);height:var(--voice-size);border-radius:50%;background:var(--accent);color:var(--on-accent);
+  box-shadow:var(--shadow-lift);font-size:calc(var(--voice-size) * 2 / 3);
   touch-action:none;user-select:none;-webkit-user-select:none;-webkit-user-drag:none}
+/* the hit area: 32px round the 24px button, a finger's --touch on a coarse pointer */
+.voice-button::before{content:"";position:absolute;inset:-4px;border-radius:50%}
 .voice-button .i{stroke-width:2.25;-webkit-user-drag:none}
 .voice-button[aria-expanded="true"]{box-shadow:0 0 0 4px var(--accent-tint),var(--shadow-lift)}
 .voice-button:focus-visible{outline-offset:3px;border-radius:50%}
 
 /* the agents waiting for an answer (hidden at 0 and while the chat is open): left of the button,
-   clear of the activity ring (26px from its centre at most: the 6px breath), never on it; a
-   wider count grows leftwards, away from the ring */
-.voice-badge{position:absolute;top:11px;right:50px;min-width:18px;height:18px;padding:0 5px;border-radius:var(--r-pill);
+   clear of the activity ring (18px from the resting button's centre at most: the 6px breath),
+   never on it; a wider count grows leftwards, away from the ring */
+.voice-badge{position:absolute;top:3px;right:32px;min-width:18px;height:18px;padding:0 5px;border-radius:var(--r-pill);
   background:var(--danger);color:var(--bg);box-shadow:0 0 0 2px var(--bg);
   font-size:.6875rem;font-weight:700;line-height:18px;text-align:center;font-variant-numeric:tabular-nums}
 .voice-badge[hidden]{display:none}
+.voice:is([data-place="cursor"],[data-page="voice"]) .voice-badge{top:15px;right:56px}
 
-/* what iter listen does: a still ring or arc, animated below for those who did not ask for less */
+/* what iter listen does: a still ring, animated below for those who did not ask for less */
 .voice-button::after{content:"";position:absolute;inset:-5px;border:2px solid transparent;border-radius:50%;pointer-events:none}
 .voice[data-activity="listening"] .voice-button{box-shadow:0 0 0 4px var(--accent-tint),var(--shadow-lift)}
 .voice[data-activity="thinking"] .voice-button::after{border-color:var(--accent) transparent transparent transparent}
 .voice[data-activity="talking"] .voice-button{box-shadow:0 0 0 3px var(--bg),0 0 0 5px var(--accent),var(--shadow-lift)}
 
-/* the pie: dots are 36px, round the button's centre (20,20) */
-.voice-pie{position:absolute;left:0;top:0;z-index:3;width:40px;height:40px;pointer-events:none}
+/* the pie: dots are 36px, round the button's centre (12,12 at rest; 24,24 at the cursor) */
+.voice-pie{position:absolute;left:0;top:0;z-index:3;width:100%;height:100%;pointer-events:none}
 .voice-pie[hidden]{display:none}
-.voice-pie[data-place="cursor"]{position:fixed;left:calc(var(--voice-x) - 20px);top:calc(var(--voice-y) - 20px)}
+.voice-pie[data-place="cursor"]{position:fixed;left:calc(var(--voice-x) - 24px);top:calc(var(--voice-y) - 24px);width:48px;height:48px}
 .voice-dot{position:absolute;display:flex;align-items:center;justify-content:center;width:36px;height:36px;padding:0;
   border:1px solid var(--line-2);border-radius:50%;background:var(--bg);color:var(--fg);box-shadow:var(--shadow-lift);
   font:inherit;font-size:1rem;cursor:pointer;pointer-events:auto;transition:background var(--fast) var(--ease-out)}
@@ -46,17 +58,17 @@
 .voice-dot:focus-visible{border-radius:50%}
 /* "top" (the default, round the resting button): an arc of 96px below the bar, so no dot covers
    Search; Chat 62 degrees left of straight down, Talk 31, Open straight down */
-.voice-dot[data-voice-feature="chat"]{left:-82.8px;top:47.1px}
-.voice-dot[data-voice-feature="talk"]{left:-47.4px;top:84.3px}
-.voice-dot[data-voice-feature="open"]{left:2px;top:98px}
+.voice-dot[data-voice-feature="chat"]{left:-90.8px;top:39.1px}
+.voice-dot[data-voice-feature="talk"]{left:-55.4px;top:76.3px}
+.voice-dot[data-voice-feature="open"]{left:-6px;top:90px}
 /* "bottom" (the button in the open chat), 80px: Chat left, Talk up-left, Open above */
-.voice-pie[data-place="bottom"] .voice-dot[data-voice-feature="chat"]{left:-78px;top:2px}
-.voice-pie[data-place="bottom"] .voice-dot[data-voice-feature="talk"]{left:-54.6px;top:-54.6px}
-.voice-pie[data-place="bottom"] .voice-dot[data-voice-feature="open"]{left:2px;top:-78px}
+.voice-pie[data-place="bottom"] .voice-dot[data-voice-feature="chat"]{left:-74px;top:6px}
+.voice-pie[data-place="bottom"] .voice-dot[data-voice-feature="talk"]{left:-50.6px;top:-50.6px}
+.voice-pie[data-place="bottom"] .voice-dot[data-voice-feature="open"]{left:6px;top:-74px}
 /* "cursor" (Q at the mouse), 80px: Chat left, Talk above, Open right */
-.voice-pie[data-place="cursor"] .voice-dot[data-voice-feature="chat"]{left:-78px;top:2px}
-.voice-pie[data-place="cursor"] .voice-dot[data-voice-feature="talk"]{left:2px;top:-78px}
-.voice-pie[data-place="cursor"] .voice-dot[data-voice-feature="open"]{left:82px;top:2px}
+.voice-pie[data-place="cursor"] .voice-dot[data-voice-feature="chat"]{left:-74px;top:6px}
+.voice-pie[data-place="cursor"] .voice-dot[data-voice-feature="talk"]{left:6px;top:-74px}
+.voice-pie[data-place="cursor"] .voice-dot[data-voice-feature="open"]{left:86px;top:6px}
 
 /* the chat: no area of its own (nothing between the messages hides the page); each message, the
    composer and the chat's lines carry their own halo of --chat-bg, a few px round them and fading
@@ -102,7 +114,10 @@
 .voice-status{position:relative;isolation:isolate;display:flex;align-items:center;justify-content:center;min-height:40px;margin:0 52px 0 0;
   color:var(--muted);font-size:.875rem;text-align:center;overflow-wrap:anywhere;pointer-events:auto}
 .voice-status[hidden]{display:none}
-@media (pointer:coarse){.voice-tool{width:var(--touch);height:var(--touch)}}
+@media (pointer:coarse){
+  .voice-tool{width:var(--touch);height:var(--touch)}
+  .voice-button::before{inset:calc((var(--voice-size) - var(--touch)) / 2)}
+}
 
 /* the /voice page: the full chat. It fills the window below the bar, the conversation sits on
    the composer, which sticks to the window's bottom; the page has no site footer.

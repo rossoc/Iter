@@ -26,7 +26,7 @@ pub const FEATURES: [(&str, &str, &str); 3] = [
 #[component]
 pub async fn voice(covered: bool, chat: bool) -> Result<impl View> {
     Ok(view! {
-        <div id="voice" class="voice" data-activity="idle" if covered { inert="" }>
+        <div id="voice" class="voice" data-activity="idle" if !chat { data-page="voice" } if covered { inert="" }>
             <a id="voice-button" class="voice-button" href="/voice" aria-label="AI" title="AI (hold Q)" draggable="false"
                 aria-haspopup="menu" aria-expanded="false" aria-controls="voice-pie">
                 (icon(SPARKLES))
