@@ -63,7 +63,6 @@ pub async fn voice(covered: bool, chat: bool) -> Result<impl View> {
                     </div>
                     <div class="voice-core">
                         <ol class="voice-list" data-voice-list="" aria-label="Conversation"></ol>
-                        <p class="voice-status" data-voice-status="" role="status" hidden=""></p>
                         <div class="voice-dock">
                             <form class="voice-compose" data-voice-compose="" method="post" action="/voice/send">
                                 <label class="sr" for="voice-text">"Message"</label>

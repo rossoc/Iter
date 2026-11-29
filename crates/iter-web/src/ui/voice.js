@@ -6,8 +6,10 @@
 //   letting Q go picks the dot nearest the mouse, a quick tap leaves them open for a click. Esc
 //   folds them wherever the focus is.
 // - Chat and Talk open the bottom chat (#voice[data-open]): the latest line of each side as
-//   bubbles, then one composer (posting to /voice/send), with iter listen's status under it in
-//   talk mode (Talk starts the loop; Talk again or Close stops it). In the open chat the button
+//   bubbles, then one composer (posting to /voice/send). No status line (R61): the button's icon
+//   tells what iter listen does, and an error (listen's, or a failed typed turn) is a toast, once
+//   per distinct error. Talk starts the loop; Talk again stops it, and closing the chat (× or Esc)
+//   stops a loop that runs, however it was started (R66). In the open chat the button
 //   does what its icon says (R28, R29): send the draft (#voice[data-draft]), pause the loop while
 //   it listens or talks, resume it while paused, else focus the composer; it never opens the pie
 //   there (Q does). The first keystroke in the composer while the loop listens pauses it; sending
@@ -19,7 +21,8 @@
 //   shows the agents waiting (a dot, while the chat is closed; the count in its label) and listen's activity
 //   (#voice[data-activity]).
 // - The chat's state is kept in sessionStorage `iter.voice` as it changes, so the next page shows
-//   it as it was, before the first paint. Close forgets it. Under a pop-up (#voice inert) the chat
+//   it as it was, before the first paint. Close forgets it (only the last error toasted stays, so
+//   a navigation does not toast it again). Under a pop-up (#voice inert) the chat
 //   is not shown and its state is kept for the next page.
 // - On the /voice page (no bottom chat; [data-voice-page]) the button acts as in the open chat on
 //   the page's composer (send, pause, resume, focus; never the pie), which sends without leaving, shows the open conversation as it goes on and loads older conversations
@@ -122,7 +125,6 @@
     var list = chat && chat.querySelector("[data-voice-list]");
     var compose = chat && chat.querySelector("[data-voice-compose]");
     var field = compose && compose.querySelector("textarea, input");
-    var status = chat && chat.querySelector("[data-voice-status]");
     var closer = chat && chat.querySelector("[data-voice-close]");
     var label = button.getAttribute("aria-label") || "AI";
     var title = button.getAttribute("title") || label;
@@ -141,7 +143,7 @@
     var open = false; // the chat is open
     var drafting = false; // the composer holds a draft (#voice[data-draft])
     var pausedByTyping = false; // the first keystroke paused the loop: sending or clearing resumes it
-    var mode = "chat"; // "chat" (the composer) or "talk" (listen's status)
+    var mode = "chat"; // "chat" or "talk" (opened by Talk: Talk again stops the loop)
     var expanded = false; // scrolled back to half the page
     var now = null; // the last answer of /voice/now
     var listening = false; // iter listen runs (or is starting)
@@ -154,6 +156,7 @@
     var q = null; // Q held: where the mouse was, and whether it was held long enough to pick
     var mouse = null; // the last place of the mouse
     var fromBottom = null; // a scroll-back position to give back once the list is drawn
+    var toasted = (saved() || {}).toasted || null; // the last error toasted, kept across pages
 
     // ---- the button's place: the bar's slot or #voice ---------------------------------------------
 
@@ -211,7 +214,8 @@
       if (!chat || covered()) return;
       try {
         if (!open) {
-          window.sessionStorage.removeItem(KEY);
+          if (toasted) window.sessionStorage.setItem(KEY, JSON.stringify({ open: false, toasted: toasted }));
+          else window.sessionStorage.removeItem(KEY);
           return;
         }
         var scroller = expanded ? list : null;
@@ -224,6 +228,7 @@
             fromBottom: scroller ? (scroller.scrollHeight || 0) - (scroller.scrollTop || 0) : null,
             draft: field ? field.value : "",
             focus: !!field && document.activeElement === field,
+            toasted: toasted,
           })
         );
       } catch (e) {
@@ -501,7 +506,7 @@
 
     function talk(jumped) {
       if (!chat) {
-        // the /voice page: start or stop the loop, its status shows on the page
+        // the /voice page: start or stop the loop (the button's icon follows)
         toggleListen(!listening);
         return;
       }
@@ -517,7 +522,6 @@
     function toggleListen(on) {
       listening = on;
       if (on && now) now = Object.assign({}, now, { starting: true });
-      drawStatus();
       post(on ? "/voice/listen/start" : "/voice/listen/stop", new URLSearchParams())
         .catch(function (e) {
           failed(e.message);
@@ -528,8 +532,6 @@
     function setMode(m) {
       mode = m;
       if (compose) compose.hidden = false;
-      if (status) status.hidden = m !== "talk";
-      drawStatus();
       save();
     }
 
@@ -635,7 +637,8 @@
 
     function close() {
       if (!chat) return;
-      if (mode === "talk" && listening) toggleListen(false);
+      // the mic is off whenever the chat is closed (R66), however the loop was started
+      if (listening) toggleListen(false);
       var first = open ? measure() : null;
       open = false;
       expand(false);
@@ -785,8 +788,7 @@
       if (!list) return;
       var c = conversation();
       var thinking = !!(now && now.thinking);
-      var error = now && (now.error || logError(now));
-      var key = JSON.stringify([expanded, c, thinking, error, expanded ? history.length : 0]);
+      var key = JSON.stringify([expanded, c, thinking, expanded ? history.length : 0]);
       if (key === shown) return;
       shown = key;
       var items = [];
@@ -803,7 +805,6 @@
         items = latest(c.lines).map(bubble);
       }
       if (thinking) items.push(el("li", "voice-thinking", "thinking…"));
-      if (error) items.push(el("li", "voice-error", error));
       list.replaceChildren.apply(list, items);
       if (fromBottom !== null && list.scrollHeight != null) {
         list.scrollTop = Math.max(0, list.scrollHeight - fromBottom);
@@ -837,29 +838,27 @@
       return !n.listening && !!n.log && /\bingesting\b/i.test(n.log);
     }
 
-    // A log line that is an error, shown in full in the chat (.voice-error), not in the status.
+    // A log line that is an error (not the closing ingest's line).
     function logError(n) {
       if (n.listening || !n.log || ingesting(n)) return null;
       return /^\s*error\b|\berror:/i.test(n.log) ? n.log : null;
     }
 
-    // The status is one word (R57); the full line (the log's, or why listen exited) is its title.
-    function drawStatus() {
-      if (!status) return;
-      var n = now || {};
-      var a = n.activity;
-      var text;
-      if (n.listening && a === "paused") text = "Paused";
-      else if (n.listening && (a === "thinking" || n.thinking)) text = "Thinking…";
-      else if (n.listening && a === "talking") text = "Talking";
-      else if (n.listening) text = "Listening";
-      else if (listening || n.starting) text = "Starting…";
-      else if (ingesting(n)) text = "Ingesting";
-      else text = "Not listening";
-      var why = n.listening || listening ? "" : n.log || (n.exited ? "Not listening: " + n.exited : "");
-      status.textContent = text;
-      if (why) status.setAttribute("title", why);
-      else status.removeAttribute("title");
+    // An error from /voice/now (a failed typed turn, or listen's) is a toast, once per distinct
+    // error however many polls bring it again (R61); the last one toasted is kept across pages.
+    function toastError(n) {
+      var error = n.error || logError(n);
+      if (!error) {
+        if (toasted) {
+          toasted = null;
+          save();
+        }
+        return;
+      }
+      if (error === toasted) return;
+      toasted = error;
+      failed(error);
+      save();
     }
 
     function drawBadge() {
@@ -876,7 +875,7 @@
       mark("data-activity", now.activity || "idle");
       drawBadge();
       drawButton();
-      drawStatus();
+      toastError(now);
       draw();
       if (page) page.render(now);
     }
@@ -1008,7 +1007,6 @@
       if (!main) return null;
       var log = main.querySelector("[data-voice-log]");
       var form = main.querySelector("form[data-voice-page-send]");
-      var pageStatus = main.querySelector("[data-voice-page-status]");
       var more = main.querySelector("[data-voice-older]");
       var cursor = more ? more.getAttribute("data-voice-older") : null;
       var newest = !main.hasAttribute("data-voice-before");
@@ -1078,9 +1076,6 @@
         // the open conversation as it goes on: its bubbles replace the page's copy of it, or join
         // the page when it is new (only on the newest page)
         render: function (n) {
-          if (pageStatus) {
-            pageStatus.textContent = n.listening ? "iter listen is running." : n.starting ? "iter listen is starting…" : "iter listen is not running.";
-          }
           var c = n.conversation;
           if (!newest || !log || !c || !c.lines) return;
           var key = JSON.stringify([c, !!n.thinking]);
