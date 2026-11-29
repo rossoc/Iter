@@ -67,7 +67,7 @@ fn every_scenario_of_the_voice_harness_has_a_test() {
     assert_eq!(listed, tested);
 }
 
-const SCENARIOS: [&str; 32] = [
+const SCENARIOS: [&str; 36] = [
     "a_click_shows_the_dots_and_does_not_leave_the_page",
     "a_click_on_chat_opens_the_chat",
     "a_release_picks_the_nearest_dot",
@@ -100,6 +100,10 @@ const SCENARIOS: [&str; 32] = [
     "a_wheel_on_the_chats_core_expands_it",
     "the_voice_page_lands_on_the_newest_message",
     "a_new_reply_on_the_voice_page_comes_into_view",
+    "q_puts_the_button_in_the_middle_of_the_pie",
+    "a_press_outside_collapses_the_history",
+    "the_expanded_history_scrolls_natively_and_keeps_its_place",
+    "the_chat_hides_under_a_pop_up_and_comes_back",
 ];
 
 /// R1 (347 R2, kept): a click on the resting button shows the three dots (chat, talk, open) round
@@ -249,7 +253,8 @@ fn an_expanded_chat_fills_itself_when_it_does_not_overflow() {
 }
 
 /// R6 (new): Esc in the expanded chat brings it back to compact (still open); Esc in the compact
-/// chat closes it. The collapse control collapses too.
+/// chat closes it. Round 3 (R23) adapted its end: a press outside the chat collapses it, in place
+/// of the collapse control (gone). Fails today: a press outside does not collapse.
 #[test]
 fn escape_collapses_then_closes_the_chat() {
     scenario("escape_collapses_then_closes_the_chat");
@@ -305,8 +310,9 @@ fn close_clears_the_saved_chat() {
 }
 
 /// R16 (round 2): a wheel up on the chat's opaque core itself (`.voice-core`, between the
-/// bubbles) expands it, and so does a touch drag down on it. Passes today (the chat listens and the
-/// events bubble); it guards the script while R16's CSS makes the core take the pointer.
+/// bubbles) expands it, and so does a touch drag down on it. Round 3 (R23) adapted it: between the
+/// two it collapses with a press outside the chat, not the collapse control (gone). Fails today:
+/// a press outside does not collapse.
 #[test]
 fn a_wheel_on_the_chats_core_expands_it() {
     scenario("a_wheel_on_the_chats_core_expands_it");
@@ -326,4 +332,39 @@ fn the_voice_page_lands_on_the_newest_message() {
 #[test]
 fn a_new_reply_on_the_voice_page_comes_into_view() {
     scenario("a_new_reply_on_the_voice_page_comes_into_view");
+}
+
+/// R20 (round 3): Q opens the pie with the AI button itself in its middle: `#voice` says
+/// `data-place="cursor"` while Q's pie is open (the CSS puts the button at the mouse) and goes back
+/// when the pie folds or a dot is picked; a click on the resting button never moves it. Fails
+/// today: `#voice` has no `data-place`.
+#[test]
+fn q_puts_the_button_in_the_middle_of_the_pie() {
+    scenario("q_puts_the_button_in_the_middle_of_the_pie");
+}
+
+/// R23 (round 3): a press on the page outside the chat collapses the expanded history at once,
+/// back to the latest two messages, the chat still open; a press on a bubble does not; a press
+/// outside the compact chat does not close it. Fails today: nothing collapses on a press.
+#[test]
+fn a_press_outside_collapses_the_history() {
+    scenario("a_press_outside_collapses_the_history");
+}
+
+/// R22 (round 3): the expanded history scrolls natively (wheel and touch not prevented), loads
+/// older conversations before the top is reached (within one list height of it), and keeps the
+/// same message in view when they are put above it or a poll redraws. Fails today: older pages
+/// load only 80px from the top, so the scroll stops at the top while they load.
+#[test]
+fn the_expanded_history_scrolls_natively_and_keeps_its_place() {
+    scenario("the_expanded_history_scrolls_natively_and_keeps_its_place");
+}
+
+/// R25 (round 3): under a pop-up form (`#voice` inert) the saved chat is not shown (hidden, no
+/// `data-open`, the pie folded) and is kept, even through the pop-up page's `pagehide`; listen is
+/// left alone; the next page without the pop-up shows the chat as it was. Fails today: the chat
+/// opens under the pop-up.
+#[test]
+fn the_chat_hides_under_a_pop_up_and_comes_back() {
+    scenario("the_chat_hides_under_a_pop_up_and_comes_back");
 }

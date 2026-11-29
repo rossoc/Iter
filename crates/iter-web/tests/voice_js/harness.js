@@ -21,7 +21,7 @@
 //       ... "talk", "open"
 //     </div>
 //     <section id="voice-chat" class="voice-chat" aria-label="Chat" hidden>   data-expanded
-//       <button type="button" data-voice-collapse>  <button type="button" data-voice-close>
+//       <button type="button" data-voice-close>          round 3 (R23): no collapse control
 //       <div class="voice-core">                          round 2: the opaque core (R13, R16)
 //         <ol class="voice-list" data-voice-list></ol>    .voice-bubble.iter / .voice-bubble.user
 //         <form class="voice-compose" data-voice-compose method="post" action="/voice/send">
@@ -30,8 +30,12 @@
 //       </div>
 //     </section>
 //
-// With `world.pageKind = "voice"` the page is /voice instead (voicePageDom, R14).
 //   </div>
+//
+// With `world.pageKind = "voice"` the page is /voice instead (voicePageDom, R14): no bottom chat,
+// `#voice[data-page="voice"]` and, since round 3 (R19), no site footer. With `world.inert` a
+// pop-up form is open (R25): the bar, <main> and #voice are inert and a .modal-box[role=dialog] is
+// on the page, as frame.rs renders it.
 //
 // What the script is held to:
 // - `#voice[data-open]` while the chat is open; `#voice[data-activity]` is /voice/now's
@@ -41,10 +45,14 @@
 //   script places the pie with its `style.left`/`style.top` (px, in the window) or the custom
 //   properties `--voice-x`/`--voice-y` (style.setProperty).
 // - `#voice-chat[data-expanded]` while scrolled back to half the page.
+// - Round 3 (R20): while Q's pie is open `#voice` says `data-place="cursor"` and the CSS puts the
+//   button itself at the pie's centre; the mouse's place may be on #voice or on the pie
+//   (`style.left/top` or `--voice-x/--voice-y`).
 // - The chat's state is in sessionStorage `iter.voice` (JSON, with at least `open` and `mode`).
 //
 // The stub does no layout, so the harness plays the CSS: the button is at the top right of a
-// 1280x800 window while the chat is closed and at the bottom right inside it while open, and the
+// 1280x800 window while the chat is closed (24px, the mark's size: R26), at the bottom right inside
+// it while open and at the mouse while Q's pie is open (48px both), and the
 // dots sit 80 px from the pie's centre: "top" fans down-left (Chat left, Talk down-left, Open
 // below), "bottom" fans up-left (Chat left, Talk up-left, Open above), "cursor" all round (Chat
 // left, Talk above, Open right). A scenario that cares whether the chat's list overflows sets
@@ -98,8 +106,10 @@ class KeyEventStub extends EventStub {
 
 // ---- the page --------------------------------------------------------------------------------------
 
-const RESTING = { left: 1224, top: 8, width: 40, height: 40 }; // centre (1244, 28): top right
-const IN_CHAT = { left: 1224, top: 744, width: 40, height: 40 }; // centre (1244, 764): in the chat
+// Round 3 (R26): 24px at rest (was 40), 48px in the chat and at the Q pie's centre (was 40).
+const RESTING = { left: 1232, top: 14, width: 24, height: 24 }; // centre (1244, 26): top right
+const IN_CHAT = { left: 1220, top: 740, width: 48, height: 48 }; // centre (1244, 764): in the chat
+const FULL = 48;
 const DOT = 36;
 const D = 80 / Math.SQRT2;
 // The dots' centres from the pie's centre, by data-place.
@@ -120,6 +130,12 @@ function chatOpen() {
 }
 
 function buttonRect() {
+  const v = world.document.getElementById("voice");
+  if (v.getAttribute("data-place") === "cursor") {
+    // R20: Q's pie has the button itself in its middle, at the mouse
+    const a = cursorAnchor(v) || cursorAnchor(world.document.getElementById("voice-pie"));
+    if (a) return rect(a.x, a.y, FULL, FULL);
+  }
   const r = chatOpen() ? IN_CHAT : RESTING;
   return rect(r.left + r.width / 2, r.top + r.height / 2, r.width, r.height);
 }
@@ -145,7 +161,7 @@ function dotRect(pie, feature) {
   const where = place(pie);
   let centre;
   if (where === "cursor") {
-    centre = cursorAnchor(pie);
+    centre = cursorAnchor(pie) || cursorAnchor(world.document.getElementById("voice"));
     if (!centre) return rect(-1000, -1000, 0, 0);
   } else {
     const b = buttonRect();
@@ -188,7 +204,6 @@ function page(doc) {
   const chat = e(
     "section#voice-chat.voice-chat",
     { "aria-label": "Chat", hidden: "" },
-    e("button", { type: "button", "data-voice-collapse": "" }, "Collapse"),
     e("button", { type: "button", "data-voice-close": "" }, "Close"),
     e(
       "div.voice-core",
@@ -203,6 +218,8 @@ function page(doc) {
       e("p.voice-status", { "data-voice-status": "", hidden: "" })
     )
   );
+  // R25: under a pop-up form the frame makes the bar, <main> and #voice inert
+  const covered = (attrs) => (world.inert ? { ...attrs, inert: "" } : attrs);
   const html = e(
     "html",
     null,
@@ -210,16 +227,17 @@ function page(doc) {
     e(
       "body",
       null,
-      e("header.bar", null, e("a#home", { href: "/" }, "Home"), e("input#search", { type: "search" })),
+      e("header.bar", covered({}), e("a#home", { href: "/" }, "Home"), e("input#search", { type: "search" })),
       e(
         "main#main",
-        { "data-live": "", tabindex: "-1" },
+        covered({ "data-live": "", tabindex: "-1" }),
         e("h1", null, "v1"),
         e("textarea#note", { name: "text" }),
         e("div#editor", { contenteditable: "true" }, "words")
       ),
-      e("div#voice.voice", { "data-activity": "idle" }, button, pie, chat),
-      e("div#toasts.toasts", { "aria-live": "polite" })
+      e("div#voice.voice", covered({ "data-activity": "idle" }), button, pie, chat),
+      e("div#toasts.toasts", { "aria-live": "polite" }),
+      ...(world.inert ? [e("div.modal-box", { role: "dialog", "aria-modal": "true" }, e("input#note-title", { type: "text" }))] : [])
     )
   );
   doc.appendChild(html);
@@ -227,9 +245,9 @@ function page(doc) {
 }
 
 // The /voice page (pages/voice/page.rs; R7, R14): the full chat in <main>, an Older link, the log
-// (the conversation of 11:30 and the open one, oldest first), the composer, then the site footer;
-// the AI button without the bottom chat. The document is 3000 px tall in an 800 px window: the
-// footer is the last of it, the newest bubble well above it.
+// (the conversation of 11:30 and the open one, oldest first), the composer; the AI button without
+// the bottom chat, marked data-page="voice". The document is 3000 px tall in an 800 px window.
+// Round 3 (R19) took the site footer out of this page, as /voice now renders it.
 function voicePageDom(doc, e, button, pie) {
   const said = (l) => e("li.voice-bubble." + (l.who === "iter" ? "iter" : "user"), null, l.text);
   const older = conversation("2026-11-29/1130", "d");
@@ -266,8 +284,7 @@ function voicePageDom(doc, e, button, pie) {
           )
         )
       ),
-      e("footer.site-foot", null, e("a", { href: "/settings" }, "Settings")),
-      e("div#voice.voice", { "data-activity": "idle" }, button, pie),
+      e("div#voice.voice", { "data-activity": "idle", "data-page": "voice" }, button, pie),
       e("div#toasts.toasts", { "aria-live": "polite" })
     )
   );
@@ -741,6 +758,17 @@ async function scrollBack() {
   await advance(300);
 }
 
+// A press on the page outside #voice (the page's heading), as a mouse gives it.
+async function pressOutside() {
+  const target = $("#main h1");
+  pointer("pointerdown", 200, 200, target);
+  world.document.dispatchEvent(new PointerEventStub("mousedown", { clientX: 200, clientY: 200 }));
+  pointer("pointerup", 200, 200, target);
+  world.captured = null;
+  target.dispatchEvent(new PointerEventStub("click", { bubbles: true, cancelable: true, clientX: 200, clientY: 200, detail: 1 }));
+  await advance(50);
+}
+
 function badgeLabel() {
   return [badge().getAttribute("aria-label"), badge().getAttribute("title"), button().getAttribute("aria-label")].filter(Boolean).join(" | ");
 }
@@ -1100,7 +1128,8 @@ const scenarios = {
   },
 
   // R6 (new): Esc in the expanded chat brings it back to compact (still open); Esc in the compact
-  // chat closes it. The collapse control collapses too.
+  // chat closes it. Round 3 (R23) adapted its end: the collapse control is gone, a press outside
+  // the chat collapses it instead.
   async escape_collapses_then_closes_the_chat() {
     world.now = { ...quiet(), conversation: OPEN };
     await openChat();
@@ -1117,8 +1146,8 @@ const scenarios = {
     layout(1000, 400);
     await scrollBack();
     check(expanded(), "expanded again");
-    await clickOn($("[data-voice-collapse]"));
-    check(!expanded(), "the collapse control did not collapse it");
+    await pressOutside();
+    check(!expanded(), "a press outside the chat did not collapse it");
     chatOn("chat", "collapsed, still open");
   },
 
@@ -1230,7 +1259,8 @@ const scenarios = {
   },
 
   // R16 (round 2): a wheel up on the chat's opaque core itself (between the bubbles, not on one)
-  // expands it, as on a bubble; a touch drag down on the core too.
+  // expands it, as on a bubble; a touch drag down on the core too. Round 3 (R23) adapted it: it
+  // collapses between the two with a press outside the chat, not the collapse control (gone).
   async a_wheel_on_the_chats_core_expands_it() {
     world.now = { ...quiet(), conversation: OPEN };
     await openChat();
@@ -1240,7 +1270,7 @@ const scenarios = {
     core.dispatchEvent(new PointerEventStub("wheel", { bubbles: true, cancelable: true, deltaY: -120, clientX: 640, clientY: 720 }));
     await advance(300);
     check(expanded(), "a wheel up on the chat's core (between the bubbles) did not expand it");
-    await clickOn($("[data-voice-collapse]"));
+    await pressOutside();
     check(!expanded(), "collapsed again");
     const t = (y) => [{ clientX: 640, clientY: y, identifier: 1 }];
     core.dispatchEvent(new PointerEventStub("touchstart", { bubbles: true, cancelable: true, touches: t(700) }));
@@ -1294,6 +1324,139 @@ const scenarios = {
     check(state === null || state.open === false, "Close left the chat saved as open: " + JSON.stringify(state));
     await navigate();
     chatClosed("on the next page after Close");
+  },
+
+  // ---- round 3 -------------------------------------------------------------------------------
+
+  // R20 (round 3): Q opens the pie with the AI button itself in its middle: #voice says
+  // data-place="cursor" (the CSS puts the button at the mouse) while Q's pie is open, and the
+  // mouse's place is set; when the pie folds (Esc, or a pick) the button goes back. A click on
+  // the resting button never puts it at the cursor. Fails today: #voice has no data-place.
+  async q_puts_the_button_in_the_middle_of_the_pie() {
+    world.document.body.focus();
+    hover(600, 400);
+    await holdQ(80);
+    pieOpen("after a tap on Q");
+    check(voice().getAttribute("data-place") === "cursor", "Q's pie: #voice does not say data-place=cursor (the button stays in the bar): " + voice().getAttribute("data-place"));
+    const anchor = cursorAnchor(voice()) || cursorAnchor(pie());
+    check(anchor && Math.abs(anchor.x - 600) < 1 && Math.abs(anchor.y - 400) < 1, "the mouse's place is not given to the button and the pie: " + JSON.stringify(anchor));
+    const c = centre(button());
+    check(Math.abs(c.x - 600) < 1 && Math.abs(c.y - 400) < 1, "the button is not at the pie's centre: " + JSON.stringify(c));
+    check(shown(button()), "the button is hidden in Q's pie");
+    await press("Escape");
+    pieClosed("Esc");
+    check(voice().getAttribute("data-place") !== "cursor", "after Esc the button stays at the mouse");
+    await clickOn(button());
+    pieOpen("a click on the resting button");
+    check(voice().getAttribute("data-place") !== "cursor", "a click on the resting button put it at the cursor");
+    await press("Escape");
+    world.document.body.focus();
+    hover(600, 400);
+    await holdQ(300, async () => {
+      check(voice().getAttribute("data-place") === "cursor", "Q held: #voice is not at the cursor");
+      hover(520, 405);
+    });
+    chatOn("chat", "let go nearest Chat");
+    check(voice().getAttribute("data-place") !== "cursor", "after a pick the button stays at the mouse instead of going into the chat");
+  },
+
+  // R23 (round 3): a press anywhere on the page outside the chat collapses the expanded history at
+  // once, back to the latest two messages, and leaves the chat open; a press inside the chat (on
+  // a bubble) does not; a press outside the compact chat does not close it. Fails today: only
+  // Esc and the collapse control collapse it.
+  async a_press_outside_collapses_the_history() {
+    world.now = { ...quiet(), conversation: OPEN };
+    await openChat();
+    layout(1000, 400);
+    await scrollBack();
+    check(expanded(), "expanded");
+    const inside = list().querySelector(".voice-bubble");
+    pointer("pointerdown", 640, 600, inside);
+    pointer("pointerup", 640, 600, inside);
+    world.captured = null;
+    await advance(50);
+    check(expanded(), "a press on a bubble collapsed the history");
+    await pressOutside();
+    check(!expanded(), "a press on the page outside the chat did not collapse the history");
+    chatOn("chat", "collapsed by a press outside, the chat stays open");
+    check(bubbles("iter").length === 1 && bubbles("user").length === 1, "collapsed, the latest two messages show: " + textOf(list()));
+    await pressOutside();
+    chatOn("chat", "a press outside the compact chat leaves it open");
+    check($("[data-voice-collapse]") === null, "the harness still has a collapse control");
+  },
+
+  // R22 (round 3): the expanded history scrolls natively and keeps its place. Wheel and touch on
+  // the expanded list are not prevented (the browser scrolls it); older conversations load before
+  // the top is reached (within one list height of it); when they are put above, the scroll moves
+  // by their height, so the same message stays in view; a poll that redraws keeps the place too.
+  // Fails today: older pages load only 80px from the top.
+  async the_expanded_history_scrolls_natively_and_keeps_its_place() {
+    world.now = { ...quiet(), conversation: OPEN };
+    await openChat();
+    const l = list();
+    const ITEM = 200; // px each item takes in the list
+    Object.defineProperty(l, "scrollHeight", { get: () => l.children.length * ITEM, set() {}, configurable: true });
+    l.clientHeight = 400;
+    l.scrollTop = 0;
+    chat().scrollHeight = 400;
+    chat().clientHeight = 400;
+    chat().scrollTop = 0;
+    await scrollBack();
+    check(expanded(), "a wheel up expanded the chat");
+    const items = l.children.length;
+    check(items >= 5, "expanded, the open conversation shows whole: " + textOf(l));
+    check(fetchesOf("/voice/history").length === 0, "the history was asked for before a scroll, though the list overflows: " + JSON.stringify(world.fetches));
+    const wheel = new PointerEventStub("wheel", { bubbles: true, cancelable: true, deltaY: -120, clientX: 640, clientY: 600 });
+    l.querySelector(".voice-bubble").dispatchEvent(wheel);
+    check(!wheel.defaultPrevented, "a wheel on the expanded history was prevented: the list does not scroll natively");
+    const t = (y) => [{ clientX: 640, clientY: y, identifier: 1 }];
+    l.dispatchEvent(new PointerEventStub("touchstart", { bubbles: true, cancelable: true, touches: t(500) }));
+    const move = new PointerEventStub("touchmove", { bubbles: true, cancelable: true, touches: t(600) });
+    l.dispatchEvent(move);
+    l.dispatchEvent(new PointerEventStub("touchend", { bubbles: true, cancelable: true, touches: [] }));
+    check(!move.defaultPrevented, "a touch drag on the expanded history was prevented");
+    await advance(300);
+    l.scrollTop = 300; // a screen and a half from the end, less than one list height from the top
+    l.dispatchEvent(new EventStub("scroll"));
+    await advance(300);
+    check(fetchesOf("/voice/history").length === 1, "older conversations were not asked for before the top was reached (scrollTop 300 in a 400px list): " + JSON.stringify(world.fetches));
+    const added = (l.children.length - items) * ITEM;
+    check(added > 0, "the older conversation was not put above: " + textOf(l));
+    check(Math.abs(l.scrollTop - (300 + added)) < 1, "the scroll jumped: it is " + l.scrollTop + ", not " + (300 + added) + " (where the same message stays in view)");
+    const kept = l.scrollTop;
+    world.now = { ...world.now, thinking: true };
+    await advance(2000);
+    check(Math.abs(l.scrollTop - kept) < 1, "a poll's redraw moved the scrolled-back history from " + kept + " to " + l.scrollTop);
+  },
+
+  // R25 (round 3): while a pop-up form is open (#voice inert) the chat is not shown: the restored
+  // state does not open it (hidden, #voice without data-open, the pie folded) and is not cleared,
+  // not even by the pop-up page's pagehide; listen is neither started nor stopped. The next page
+  // without the pop-up brings the chat back as it was. Fails today: the chat opens under the
+  // pop-up.
+  async the_chat_hides_under_a_pop_up_and_comes_back() {
+    world.now = { ...quiet(), conversation: OPEN };
+    await openChat();
+    field().focus();
+    field().value = "half a thou";
+    field().dispatchEvent(new EventStub("input", { bubbles: true }));
+    await advance(50);
+    world.inert = true;
+    await navigate();
+    check(voice().hasAttribute("inert"), "the harness made #voice inert");
+    check(!shown(chat()), "under a pop-up the chat shows");
+    check(!voice().hasAttribute("data-open"), "under a pop-up #voice says data-open (the button leaves the bar)");
+    pieClosed("under a pop-up");
+    let state = saved();
+    check(state && state.open === true && state.draft === "half a thou", "under a pop-up the saved chat was dropped: " + JSON.stringify(state));
+    await advance(3000);
+    check(fetchesOf("/voice/listen/start").length === 0 && fetchesOf("/voice/listen/stop").length === 0, "under a pop-up listen was started or stopped: " + JSON.stringify(world.fetches));
+    world.inert = false;
+    await navigate();
+    chatOn("chat", "the next page without the pop-up");
+    check(field().value === "half a thou", "the draft came back after the pop-up: " + JSON.stringify(field().value));
+    state = saved();
+    check(state && state.open === true, "the chat is saved open again: " + JSON.stringify(state));
   },
 };
 
