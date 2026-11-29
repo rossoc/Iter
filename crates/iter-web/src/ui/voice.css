@@ -15,7 +15,14 @@
   --chat-w:min(46rem,calc(100% - 24px));--chat-pad:20px}
 .voice[data-open],.voice[data-place="cursor"],.voice[data-page="voice"]{--voice-size:48px}
 .in-preview .voice{display:none}
-.voice[data-open]{top:auto;bottom:14px;right:calc((100% - var(--chat-w)) / 2 + 12px)}
+/* the open chat takes the button to its bottom right; from the top (not top:auto) so the move
+   from the bar slides (below); the bar then gives Search the room the button left */
+.voice[data-open]{top:calc(100% - var(--voice-size) - 14px);bottom:14px;right:calc((100% - var(--chat-w)) / 2 + 12px)}
+.voice[data-open] .voice-button{position:relative}
+body:has(.voice:is([data-open],[data-page="voice"])) .bar{padding-right:20px}
+/* Q's pie has the button itself in its middle, at the mouse (voice.js sets --voice-x/--voice-y);
+   it jumps there and back (data-jump), it does not slide */
+.voice[data-place="cursor"]{top:calc(var(--voice-y) - 24px);left:calc(var(--voice-x) - 24px);right:auto}
 /* /voice is the chat: the button stays at the bottom right, beside the page's composer */
 .voice[data-page="voice"]{top:auto;bottom:16px;right:16px}
 /* under a pop-up (frame.rs makes #voice inert) the chat is not shown at all; voice.js keeps its
@@ -50,7 +57,6 @@
 /* the pie: dots are 36px, round the button's centre (12,12 at rest; 24,24 at the cursor) */
 .voice-pie{position:absolute;left:0;top:0;z-index:3;width:100%;height:100%;pointer-events:none}
 .voice-pie[hidden]{display:none}
-.voice-pie[data-place="cursor"]{position:fixed;left:calc(var(--voice-x) - 24px);top:calc(var(--voice-y) - 24px);width:48px;height:48px}
 .voice-dot{position:absolute;display:flex;align-items:center;justify-content:center;width:36px;height:36px;padding:0;
   border:1px solid var(--line-2);border-radius:50%;background:var(--bg);color:var(--fg);box-shadow:var(--shadow-lift);
   font:inherit;font-size:1rem;cursor:pointer;pointer-events:auto;transition:background var(--fast) var(--ease-out)}
@@ -137,7 +143,10 @@
 .voice-page-send textarea{min-height:44px;max-height:12rem;resize:none;field-sizing:content}
 
 /* the bar is two rows (82px, base.css): the pie round the resting button drops below them */
-@media (max-width:700px){.voice-pie[data-place="top"]{top:30px}}
+@media (max-width:700px){
+  .voice-pie[data-place="top"]{top:30px}
+  body:has(.voice:is([data-open],[data-page="voice"])) .bar{padding-right:12px}
+}
 @media (max-width:600px){
   .voice{--chat-w:calc(100% - 8px);--chat-pad:12px}
   .voice-chat{--fade-x:24px;--fade-y:56px}
@@ -145,6 +154,13 @@
 }
 
 @media (prefers-reduced-motion:no-preference){
+  /* the button slides from the bar into the open chat and back, growing to 48px; Search slides
+     into the room it frees */
+  .voice{transition:top var(--slow) var(--ease-out),right var(--slow) var(--ease-out),
+    width var(--slow) var(--ease-out),height var(--slow) var(--ease-out)}
+  .voice-button{transition:width var(--slow) var(--ease-out),height var(--slow) var(--ease-out),font-size var(--slow) var(--ease-out)}
+  .voice:is([data-place="cursor"],[data-jump]),.voice:is([data-place="cursor"],[data-jump]) .voice-button{transition:none}
+  .bar{transition:padding-right var(--slow) var(--ease-out)}
   .voice-dot{animation:voice-fan var(--fast) var(--ease-out)}
   .voice[data-activity="listening"] .voice-button{animation:voice-breathe 2.4s ease-in-out infinite}
   .voice[data-activity="thinking"] .voice-button::after{animation:voice-orbit 1s linear infinite}

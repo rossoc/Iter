@@ -1,10 +1,10 @@
 // The AI button (ui/voice.rs, tasks 347 and 351). Without this script the button is a link to
 // /voice. With it:
-// - A click on the button, or a press dragged towards a dot and released, fans out three dots
-//   round it (data-place "top" at rest, "bottom" inside the open chat): Chat, Talk, Open chat.
-//   Q held outside a text field opens them at the mouse (data-place "cursor"); letting Q go picks
-//   the dot nearest the mouse, a quick tap leaves them open for a click. Esc folds them wherever
-//   the focus is.
+// - A click on the resting button, or a press dragged towards a dot and released, fans out three
+//   dots round it (data-place "top"): Chat, Talk, Open chat. Q held outside a text field opens
+//   them at the mouse with the button in their middle (#voice and the pie data-place "cursor");
+//   letting Q go picks the dot nearest the mouse, a quick tap leaves them open for a click. Esc
+//   folds them wherever the focus is.
 // - Chat and Talk open the bottom chat (#voice[data-open]): the latest line of each side as
 //   bubbles, then a composer (Chat, posting to /voice/send) or iter listen's status (Talk, which
 //   starts the loop; Talk again or Close stops it). A wheel up or a touch drag down expands it to
@@ -175,21 +175,43 @@
       return !pie.hasAttribute("hidden");
     }
 
-    // Shows the dots round the button ("top" at rest, "bottom" in the open chat) or at (x, y).
+    // Shows the dots round the resting button ("top"), or with the button itself in their middle
+    // at (x, y): #voice and the pie say data-place="cursor" and carry --voice-x/--voice-y, and the
+    // CSS puts the button there (R20). Folded, the button goes back to its place.
     function showPie(on, at) {
-      if (on) {
-        if (at) {
-          pie.setAttribute("data-place", "cursor");
-          pie.style.setProperty("--voice-x", at.x + "px");
-          pie.style.setProperty("--voice-y", at.y + "px");
-        } else {
-          pie.setAttribute("data-place", open ? "bottom" : "top");
+      if (on && at) {
+        [root, pie].forEach(function (e) {
+          e.setAttribute("data-place", "cursor");
+          e.style.setProperty("--voice-x", at.x + "px");
+          e.style.setProperty("--voice-y", at.y + "px");
+        });
+      } else {
+        if (root.getAttribute("data-place") === "cursor") jump();
+        root.removeAttribute("data-place");
+        root.style.removeProperty("--voice-x");
+        root.style.removeProperty("--voice-y");
+        if (on) {
+          pie.setAttribute("data-place", "top");
           pie.style.removeProperty("--voice-x");
           pie.style.removeProperty("--voice-y");
         }
       }
       pie.hidden = !on;
       button.setAttribute("aria-expanded", on ? "true" : "false");
+    }
+
+    // The button leaves the mouse for its place at once, without the slide between the bar and
+    // the chat (data-jump drops the transition for two frames).
+    function jump() {
+      root.setAttribute("data-jump", "");
+      var frame = window.requestAnimationFrame || function (fn) {
+        return setTimeout(fn, 16);
+      };
+      frame(function () {
+        frame(function () {
+          root.removeAttribute("data-jump");
+        });
+      });
     }
 
     function centre(e) {
