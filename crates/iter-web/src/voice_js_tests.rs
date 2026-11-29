@@ -67,7 +67,7 @@ fn every_scenario_of_the_voice_harness_has_a_test() {
     assert_eq!(listed, tested);
 }
 
-const SCENARIOS: [&str; 36] = [
+const SCENARIOS: [&str; 43] = [
     "a_click_shows_the_dots_and_does_not_leave_the_page",
     "a_click_on_chat_opens_the_chat",
     "a_release_picks_the_nearest_dot",
@@ -104,6 +104,13 @@ const SCENARIOS: [&str; 36] = [
     "a_press_outside_collapses_the_history",
     "the_expanded_history_scrolls_natively_and_keeps_its_place",
     "the_chat_hides_under_a_pop_up_and_comes_back",
+    "the_button_icon_follows_the_draft_and_the_pause",
+    "in_the_open_chat_the_button_sends_the_draft",
+    "in_the_open_chat_the_button_pauses_and_resumes",
+    "a_refused_pause_is_said_in_a_toast",
+    "typing_while_listening_pauses_once_and_sending_resumes",
+    "clearing_the_draft_resumes_the_loop",
+    "maximize_opens_the_chat_page_with_the_draft",
 ];
 
 /// R1 (347 R2, kept): a click on the resting button shows the three dots (chat, talk, open) round
@@ -148,7 +155,8 @@ fn escape_folds_the_dots_wherever_the_focus_is() {
 }
 
 /// R1 (347 R2, kept with the new dots): Enter on the button opens the dots with focus on the
-/// first; the arrows move between them; Enter picks the focused one.
+/// first; the arrows move between them; Enter picks the focused one. Round 3 (R29): it ends in
+/// talk mode, which now keeps the composer (fails today: talk mode hides it).
 #[test]
 fn the_dots_are_reached_with_the_keyboard() {
     scenario("the_dots_are_reached_with_the_keyboard");
@@ -169,7 +177,8 @@ fn a_cancelled_press_picks_nothing() {
 }
 
 /// R2 (new): Q held on the page opens the pie at the mouse (data-place "cursor", placed at the
-/// mouse); moving up and letting Q go picks Talk, the dot nearest the mouse.
+/// mouse); moving up and letting Q go picks Talk, the dot nearest the mouse. Round 3 (R29): talk
+/// mode keeps the composer (fails today: it hides it).
 #[test]
 fn holding_q_opens_the_pie_at_the_mouse_and_release_picks() {
     scenario("holding_q_opens_the_pie_at_the_mouse_and_release_picks");
@@ -188,8 +197,10 @@ fn q_in_a_field_types_normally() {
     scenario("q_in_a_field_types_normally");
 }
 
-/// R3 (new): data-open moves the button into the chat: the pie opened from it is placed bottom;
-/// Close closes the chat, takes data-open off and gives focus back to the button.
+/// R3 (new): data-open moves the button into the chat; Close closes the chat, takes data-open off
+/// and gives focus back to the button. Round 3 (R29) adapted it: a click on the idle button in the
+/// open chat focuses the composer and opens no pie (it was placed bottom); Q opens it at the mouse.
+/// Fails today: the click opens the pie.
 #[test]
 fn the_button_moves_into_the_open_chat_and_back() {
     scenario("the_button_moves_into_the_open_chat_and_back");
@@ -210,7 +221,9 @@ fn chat_posts_the_typed_line_and_stays() {
 }
 
 /// R5 (replaces 347's talk_starts_and_stops_the_loop): Talk starts iter listen and shows its
-/// status where the composer was; Talk again stops it; Talk, then Close, stops it too.
+/// status; Talk again stops it; Talk, then Close, stops it too. Round 3 (R29) adapted it: the
+/// composer stays in talk mode, and Talk again is picked from Q's pie (a click on the button in the
+/// open chat pauses). Fails today: talk mode hides the composer.
 #[test]
 fn talk_starts_listen_and_talk_or_close_stops_it() {
     scenario("talk_starts_listen_and_talk_or_close_stops_it");
@@ -282,7 +295,8 @@ fn the_button_follows_the_activity() {
 }
 
 /// R11 (347 R3, adapted): a live swap (live.js replaces <main> and fires iter:live) leaves the
-/// chat open in its mode, and the poll goes on.
+/// chat open in its mode, and the poll goes on. Round 3 (R29): talk mode keeps the composer
+/// (fails today: it hides it).
 #[test]
 fn the_chat_survives_a_live_swap() {
     scenario("the_chat_survives_a_live_swap");
@@ -297,7 +311,8 @@ fn the_chat_comes_back_after_a_navigation() {
 }
 
 /// R12 (new): talk mode comes back after a navigation without starting listen again (it is its
-/// own process), and the focus is not taken (the composer did not have it).
+/// own process), and the focus is not taken (the composer did not have it). Round 3 (R29): talk
+/// mode keeps the composer (fails today: it hides it).
 #[test]
 fn talk_comes_back_after_a_navigation_without_a_new_listen() {
     scenario("talk_comes_back_after_a_navigation_without_a_new_listen");
@@ -367,4 +382,55 @@ fn the_expanded_history_scrolls_natively_and_keeps_its_place() {
 #[test]
 fn the_chat_hides_under_a_pop_up_and_comes_back() {
     scenario("the_chat_hides_under_a_pop_up_and_comes_back");
+}
+
+/// R28, R31 (round 3): `#voice[data-draft]` while the composer holds text (the button shows send),
+/// gone once cleared; with listen off typing posts nothing; data-activity follows /voice/now to
+/// "paused", and typing while paused posts no pause. Fails today: no data-draft.
+#[test]
+fn the_button_icon_follows_the_draft_and_the_pause() {
+    scenario("the_button_icon_follows_the_draft_and_the_pause");
+}
+
+/// R29 (round 3): in the open chat a click on the button with a draft sends it to /voice/send,
+/// empties the composer, opens no pie. Fails today: the click opens the pie.
+#[test]
+fn in_the_open_chat_the_button_sends_the_draft() {
+    scenario("in_the_open_chat_the_button_sends_the_draft");
+}
+
+/// R29, R30 (round 3): in the open chat a click on the button pauses while listening or talking
+/// (POST /voice/listen/pause) and resumes while paused (POST /voice/listen/resume); never the
+/// pie, never a stop. Fails today: the click opens the pie.
+#[test]
+fn in_the_open_chat_the_button_pauses_and_resumes() {
+    scenario("in_the_open_chat_the_button_pauses_and_resumes");
+}
+
+/// R30 (round 3): a pause the server refuses (409, listen off) shows an error toast. Fails today:
+/// the button posts no pause.
+#[test]
+fn a_refused_pause_is_said_in_a_toast() {
+    scenario("a_refused_pause_is_said_in_a_toast");
+}
+
+/// R31 (round 3): the first input into the composer while listen listens posts one pause;
+/// sending posts the text, then a resume. Fails today: typing posts nothing.
+#[test]
+fn typing_while_listening_pauses_once_and_sending_resumes() {
+    scenario("typing_while_listening_pauses_once_and_sending_resumes");
+}
+
+/// R31 (round 3): clearing the draft without sending posts a resume; typing again pauses again.
+/// Fails today: typing posts nothing.
+#[test]
+fn clearing_the_draft_resumes_the_loop() {
+    scenario("clearing_the_draft_resumes_the_loop");
+}
+
+/// R32 (round 3): the maximize link goes to /voice and saves the chat open with the draft as it
+/// is at the click. Fails today: nothing saves the draft on that click.
+#[test]
+fn maximize_opens_the_chat_page_with_the_draft() {
+    scenario("maximize_opens_the_chat_page_with_the_draft");
 }

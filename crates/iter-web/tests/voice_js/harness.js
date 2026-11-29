@@ -15,18 +15,24 @@
 //   <div id="voice" class="voice" data-activity="idle">       data-open while the chat is open
 //     <a id="voice-button" class="voice-button" href="/voice" aria-haspopup="menu"
 //        aria-expanded="false" aria-controls="voice-pie" draggable="false">
-//       <svg class="i"> <span class="voice-badge" hidden></span></a>
+//       <span class="voice-icon" data-voice-icon="idle"><svg class="i"></span>   round 3 (R28): one per
+//       ... "thinking", "talking", "pause", "play", "listening", "send"           state, the CSS shows one
+//       <span class="voice-badge" hidden></span></a>
 //     <div id="voice-pie" class="voice-pie" role="menu" hidden>   data-place="top|bottom|cursor"
 //       <button class="voice-dot" role="menuitem" type="button" data-voice-feature="chat">
 //       ... "talk", "open"
 //     </div>
 //     <section id="voice-chat" class="voice-chat" aria-label="Chat" hidden>   data-expanded
-//       <button type="button" data-voice-close>          round 3 (R23): no collapse control
+//       <button type="button" data-voice-close>          round 3 (R23): no collapse control; the
+//                                                         chat's first control, top left (R29)
+//       <a href="/voice" data-voice-maximize>             round 3 (R32): the full chat page
 //       <div class="voice-core">                          round 2: the opaque core (R13, R16)
 //         <ol class="voice-list" data-voice-list></ol>    .voice-bubble.iter / .voice-bubble.user
 //         <form class="voice-compose" data-voice-compose method="post" action="/voice/send">
-//           <textarea id="voice-text" rows="1"></textarea> <button type="submit">Send</button></form>
-//         <p class="voice-status" data-voice-status hidden></p>
+//           <textarea id="voice-text" rows="1"></textarea></form>   round 3 (R29): no send button,
+//                                                         the AI button sends
+//         <p class="voice-status" data-voice-status hidden></p>   round 3 (R29): a small line, beside
+//                                                         the composer in talk mode
 //       </div>
 //     </section>
 //
@@ -49,6 +55,14 @@
 //   button itself at the pie's centre; the mouse's place may be on #voice or on the pie
 //   (`style.left/top` or `--voice-x/--voice-y`).
 // - The chat's state is in sessionStorage `iter.voice` (JSON, with at least `open` and `mode`).
+// - Round 3, second part (R28-R31): `#voice[data-draft]` while the composer holds text (the button
+//   shows send); `#voice[data-activity]` may be "paused". One composer in chat and talk mode. In
+//   the open chat a click on the button sends the draft, pauses (talking or listening), resumes
+//   (paused) or focuses the composer, and never opens the pie. Typing while listen runs posts
+//   /voice/listen/pause once; sending posts /voice/send then /voice/listen/resume; clearing the
+//   draft posts resume. `world.pauseRefused` makes /voice/listen/pause answer 409 (listen off).
+// - A click on a link that the script does not prevent follows its href (world.navigated), as a
+//   browser does (R32: the maximize link).
 //
 // The stub does no layout, so the harness plays the CSS: the button is at the top right of a
 // 1280x800 window while the chat is closed (24px, the mark's size: R26), at the bottom right inside
@@ -185,7 +199,10 @@ function page(doc) {
   const button = e(
     "a#voice-button.voice-button",
     { href: "/voice", "aria-haspopup": "menu", "aria-expanded": "false", "aria-controls": "voice-pie", draggable: "false" },
-    e("svg.i", { "aria-hidden": "true", draggable: "false" }),
+    // R28: one icon per state; the CSS shows the one #voice's data-activity / data-draft names
+    ...["idle", "thinking", "talking", "pause", "play", "listening", "send"].map((role) =>
+      e("span.voice-icon", { "data-voice-icon": role }, e("svg.i", { "aria-hidden": "true", draggable: "false" }))
+    ),
     e("span.voice-badge", { hidden: "" })
   );
   button._placed = true;
@@ -205,6 +222,7 @@ function page(doc) {
     "section#voice-chat.voice-chat",
     { "aria-label": "Chat", hidden: "" },
     e("button", { type: "button", "data-voice-close": "" }, "Close"),
+    e("a.voice-maximize", { href: "/voice", "data-voice-maximize": "" }, "Open the full chat"),
     e(
       "div.voice-core",
       null,
@@ -212,8 +230,7 @@ function page(doc) {
       e(
         "form.voice-compose",
         { "data-voice-compose": "", method: "post", action: "/voice/send" },
-        e("textarea#voice-text", { rows: "1" }),
-        e("button", { type: "submit" }, "Send")
+        e("textarea#voice-text", { rows: "1" })
       ),
       e("p.voice-status", { "data-voice-status": "", hidden: "" })
     )
@@ -380,6 +397,7 @@ function build() {
   world.location = loc;
   world.fetches = [];
   world.toasts = [];
+  world.pauseRefused = world.pauseRefused || false;
   world.captured = null;
   world.now = world.now || quiet();
   world.session = world.session || new Map();
@@ -433,6 +451,16 @@ function build() {
     if (method === "POST" && url.pathname === "/voice/listen/stop") {
       world.now = { ...world.now, listening: false, activity: "idle" };
       return answer(202, { ok: true });
+    }
+    // R30: pause and resume the whole loop; a pause with listen off is a 409
+    if (method === "POST" && url.pathname === "/voice/listen/pause") {
+      if (world.pauseRefused || !world.now.listening) return answer(409, "iter listen is not running.");
+      world.now = { ...world.now, activity: "paused" };
+      return answer(200, { paused: true });
+    }
+    if (method === "POST" && url.pathname === "/voice/listen/resume") {
+      if (world.now.listening) world.now = { ...world.now, activity: "listening" };
+      return answer(200, { paused: false });
     }
     return answer(404, "not found");
   }
@@ -646,6 +674,10 @@ async function clickOn(el) {
   world.captured = null;
   const click = new PointerEventStub("click", { bubbles: true, cancelable: true, detail: 1 });
   el.dispatchEvent(click);
+  // a browser follows a link whose click nothing prevented
+  if (el.tagName === "A" && !click.defaultPrevented && el.getAttribute("href")) {
+    world.navigated.push(new URL(el.getAttribute("href"), world.location.href).pathname);
+  }
   await advance(50);
   return click;
 }
@@ -695,16 +727,17 @@ function pieClosed(why) {
   check(button().getAttribute("aria-expanded") !== "true", why + ": the button says it is collapsed");
 }
 
-// The chat is open (and `#voice` says so), in `mode`: chat shows the composer, talk the status.
+// The chat is open (and `#voice` says so), in `mode`: chat shows the composer, talk the composer
+// and the status. Round 3 (R29) adapted it: one composer, also in talk mode (it no longer gives
+// its place to the status), and the status a small line beside it.
 function chatOn(mode, why) {
   check(shown(chat()), why + ": the chat is open");
   check(voice().hasAttribute("data-open"), why + ": #voice has no data-open while the chat is open");
   if (mode === "chat") {
     check(shown(compose()), why + ": the composer shows in chat mode");
-    check(!shown(status()), why + ": the talk status is hidden in chat mode");
   } else if (mode === "talk") {
     check(shown(status()), why + ": the talk status shows in talk mode");
-    check(!shown(compose()), why + ": the composer is hidden in talk mode (the status is in its place)");
+    check(shown(compose()), why + ": the composer is hidden in talk mode (R29: the chat always has its write bar)");
   }
 }
 
@@ -767,6 +800,27 @@ async function pressOutside() {
   world.captured = null;
   target.dispatchEvent(new PointerEventStub("click", { bubbles: true, cancelable: true, clientX: 200, clientY: 200, detail: 1 }));
   await advance(50);
+}
+
+// Q held on the page at (600, 400), the mouse moved towards `feature`'s dot of the pie at the
+// cursor, then Q let go: picks it (R2), whatever the chat is doing.
+async function qPick(feature) {
+  world.document.body.focus();
+  hover(600, 400);
+  const [dx, dy] = FAN.cursor[feature];
+  await holdQ(300, async () => hover(600 + dx * 0.9, 400 + dy * 0.9));
+}
+
+// The composer holds `text` now, as typing (or clearing) it leaves it: an input event.
+async function typeInto(text) {
+  field().focus();
+  field().value = text;
+  field().dispatchEvent(new EventStub("input", { bubbles: true }));
+  await advance(100);
+}
+
+function posts(path) {
+  return world.fetches.filter((f) => f.method === "POST" && f.path === path);
 }
 
 function badgeLabel() {
@@ -953,14 +1007,23 @@ const scenarios = {
     check(!down.defaultPrevented, "Q in the composer was prevented");
   },
 
-  // R3 (new): data-open moves the button into the chat: the pie opened from it is placed bottom;
-  // Close closes the chat, takes data-open off and gives focus back to the button.
+  // R3 (new): data-open moves the button into the chat; Close closes the chat, takes data-open
+  // off and gives focus back to the button. Round 3 (R29) adapted it: a click on the button in the
+  // open chat (nothing to send, no listen) no longer opens the pie (placed bottom): it focuses the
+  // composer; Q still opens the pie, at the mouse, and Esc folds only the pie.
   async the_button_moves_into_the_open_chat_and_back() {
     check(!voice().hasAttribute("data-open"), "no data-open at load");
     await openChat();
+    world.document.body.focus();
     await clickOn(button());
-    pieOpen("a click on the button inside the chat");
-    check(pie().getAttribute("data-place") === "bottom", "the pie round the button in the chat is placed bottom, not " + pie().getAttribute("data-place"));
+    pieClosed("a click on the button inside the chat (R29: it never opens the pie there)");
+    check(world.document.activeElement === field(), "a click on the idle button in the chat focuses the composer, not " + describe(world.document.activeElement));
+    check(world.fetches.every((f) => f.method !== "POST"), "a click on the idle button posted something: " + JSON.stringify(world.fetches));
+    world.document.body.focus();
+    hover(600, 400);
+    await holdQ(80);
+    pieOpen("Q in the open chat");
+    check(pie().getAttribute("data-place") === "cursor", "Q's pie in the open chat is placed cursor, not " + pie().getAttribute("data-place"));
     await press("Escape");
     pieClosed("Esc");
     chatOn("chat", "Esc on the pie folds only the pie");
@@ -1003,7 +1066,9 @@ const scenarios = {
   },
 
   // R5 (replaces 347's talk_starts_and_stops_the_loop): Talk starts iter listen and shows its
-  // status where the composer was; Talk again stops it; Talk, then Close, stops it too.
+  // status; Talk again stops it; Talk, then Close, stops it too. Round 3 (R29) adapted it: the
+  // composer stays beside the status (chatOn), and Talk again is picked from Q's pie, since a
+  // click on the button in the open chat pauses instead of opening the pie.
   async talk_starts_listen_and_talk_or_close_stops_it() {
     await clickOn(button());
     await clickOn(dot("talk"));
@@ -1011,12 +1076,10 @@ const scenarios = {
     await advance(2000);
     chatOn("talk", "after Talk");
     check(/listening/i.test(textOf(status())), "the status says it listens: " + textOf(status()));
-    await clickOn(button());
-    await clickOn(dot("talk"));
+    await qPick("talk");
     check(fetchesOf("/voice/listen/stop").length === 1, "Talk again stops it: " + JSON.stringify(world.fetches));
     await advance(2000);
-    await clickOn(button());
-    await clickOn(dot("talk"));
+    await qPick("talk");
     check(fetchesOf("/voice/listen/start").length === 2, "Talk starts it again: " + JSON.stringify(world.fetches));
     await advance(2000);
     await clickOn($("[data-voice-close]"));
@@ -1457,6 +1520,138 @@ const scenarios = {
     check(field().value === "half a thou", "the draft came back after the pop-up: " + JSON.stringify(field().value));
     state = saved();
     check(state && state.open === true, "the chat is saved open again: " + JSON.stringify(state));
+  },
+
+  // ---- round 3, second part: icons, one composer, pause ----------------------------------------
+
+  // R28, R31 (round 3): #voice says data-draft while the composer holds text (the button shows
+  // send) and not once it is cleared; with listen off typing posts nothing. data-activity follows
+  // /voice/now to "paused" too, and typing while paused posts no second pause. Fails today: no
+  // data-draft.
+  async the_button_icon_follows_the_draft_and_the_pause() {
+    await openChat();
+    check(!voice().hasAttribute("data-draft"), "an empty composer: #voice says data-draft");
+    await typeInto("Rem");
+    check(voice().hasAttribute("data-draft"), "the composer holds text: #voice does not say data-draft (the button does not show send)");
+    check(posts("/voice/listen/pause").length === 0 && posts("/voice/listen/resume").length === 0, "listen off: typing posted a pause or a resume: " + JSON.stringify(world.fetches));
+    await typeInto("");
+    check(!voice().hasAttribute("data-draft"), "the composer was cleared: #voice still says data-draft");
+    world.now = { ...quiet(), listening: true, activity: "paused" };
+    await advance(2000);
+    check(voice().getAttribute("data-activity") === "paused", "listen paused: #voice says data-activity=" + voice().getAttribute("data-activity"));
+    await typeInto("x");
+    check(posts("/voice/listen/pause").length === 0, "typing while listen is already paused posted a pause: " + JSON.stringify(world.fetches));
+    check(voice().hasAttribute("data-draft"), "typing while paused: no data-draft");
+  },
+
+  // R29 (round 3): in the open chat a click on the button with a draft sends it, as Enter does:
+  // one POST to /voice/send with the text, the composer emptied, data-draft gone, no pie, the chat
+  // open. Fails today: the click opens the pie.
+  async in_the_open_chat_the_button_sends_the_draft() {
+    await openChat();
+    await typeInto("Remember the milk.");
+    await clickOn(button());
+    await advance(100);
+    pieClosed("a click on the button with a draft");
+    const sent = posts("/voice/send");
+    check(sent.length === 1, "the button did not send the draft: " + JSON.stringify(world.fetches));
+    const body = bodyText(sent[0].body);
+    check(/text=Remember(\+|%20| )the(\+|%20| )milk\./.test(body), "the draft is sent as `text`: " + body);
+    check(field().value === "", "the composer is emptied: " + JSON.stringify(field().value));
+    check(!voice().hasAttribute("data-draft"), "sent: #voice still says data-draft");
+    chatOn("chat", "after sending with the button");
+  },
+
+  // R29, R30 (round 3): in the open chat, while listen listens or talks, a click on the button
+  // posts /voice/listen/pause; while paused it posts /voice/listen/resume; it never opens the pie
+  // and never stops listen. Fails today: the click opens the pie and posts nothing.
+  async in_the_open_chat_the_button_pauses_and_resumes() {
+    await clickOn(button());
+    await clickOn(dot("talk"));
+    await advance(2000);
+    chatOn("talk", "after Talk");
+    check(voice().getAttribute("data-activity") === "listening", "listening: " + voice().getAttribute("data-activity"));
+    world.document.body.focus();
+    await clickOn(button());
+    pieClosed("a click on the button while listening");
+    check(posts("/voice/listen/pause").length === 1, "listening: the button did not pause: " + JSON.stringify(world.fetches));
+    await advance(2000);
+    check(voice().getAttribute("data-activity") === "paused", "paused: #voice says " + voice().getAttribute("data-activity"));
+    await clickOn(button());
+    pieClosed("a click on the button while paused");
+    check(posts("/voice/listen/resume").length === 1, "paused: the button did not resume (play): " + JSON.stringify(world.fetches));
+    await advance(2000);
+    world.now = { ...world.now, activity: "talking" };
+    await advance(2000);
+    await clickOn(button());
+    pieClosed("a click on the button while talking");
+    check(posts("/voice/listen/pause").length === 2, "talking: the button did not pause: " + JSON.stringify(world.fetches));
+    check(posts("/voice/listen/stop").length === 0 && posts("/voice/send").length === 0, "the button stopped listen or sent something: " + JSON.stringify(world.fetches));
+    chatOn("talk", "pausing leaves the chat open");
+  },
+
+  // R30 (round 3): a pause the server refuses (409: listen is off) is said in a toast. Fails today:
+  // the button posts no pause.
+  async a_refused_pause_is_said_in_a_toast() {
+    world.now = { ...quiet(), listening: true, activity: "listening" };
+    world.pauseRefused = true;
+    await openChat();
+    world.document.body.focus();
+    await clickOn(button());
+    await advance(200);
+    check(posts("/voice/listen/pause").length === 1, "the button did not ask for a pause: " + JSON.stringify(world.fetches));
+    check(world.toasts.some((t) => t.kind === "error" && /not running/.test(t.text)), "the refused pause is not said in an error toast: " + JSON.stringify(world.toasts));
+  },
+
+  // R31 (round 3): typing while listen listens pauses the loop once (the first input), not again
+  // as the draft grows; sending posts the text, then resumes the loop (send before resume). Fails
+  // today: typing posts nothing.
+  async typing_while_listening_pauses_once_and_sending_resumes() {
+    world.now = { ...quiet(), listening: true, activity: "listening" };
+    await openChat();
+    await typeInto("Rem");
+    check(posts("/voice/listen/pause").length === 1, "the first keystroke while listening did not pause the loop: " + JSON.stringify(world.fetches));
+    await typeInto("Remember");
+    await typeInto("Remember the milk.");
+    await advance(2000);
+    check(posts("/voice/listen/pause").length === 1, "typing on paused the loop again: " + JSON.stringify(world.fetches));
+    check(voice().hasAttribute("data-draft"), "typing: #voice does not say data-draft");
+    const submit = new EventStub("submit", { bubbles: true, cancelable: true });
+    compose().dispatchEvent(submit);
+    await advance(300);
+    const sent = posts("/voice/send");
+    const resumed = posts("/voice/listen/resume");
+    check(sent.length === 1, "the draft was not sent: " + JSON.stringify(world.fetches));
+    check(resumed.length === 1, "sending did not resume the loop: " + JSON.stringify(world.fetches));
+    check(world.fetches.indexOf(sent[0]) < world.fetches.indexOf(resumed[0]), "the loop resumed before the text reached it: " + JSON.stringify(world.fetches.map((f) => f.path)));
+  },
+
+  // R31 (round 3): clearing the draft without sending resumes the loop; typing again pauses it
+  // again. Fails today: typing posts nothing.
+  async clearing_the_draft_resumes_the_loop() {
+    world.now = { ...quiet(), listening: true, activity: "listening" };
+    await openChat();
+    await typeInto("Rem");
+    check(posts("/voice/listen/pause").length === 1, "typing did not pause the loop: " + JSON.stringify(world.fetches));
+    await advance(2000);
+    await typeInto("");
+    check(posts("/voice/listen/resume").length === 1, "clearing the draft did not resume the loop: " + JSON.stringify(world.fetches));
+    check(posts("/voice/send").length === 0, "clearing sent something: " + JSON.stringify(world.fetches));
+    await advance(2000);
+    await typeInto("A");
+    check(posts("/voice/listen/pause").length === 2, "typing again did not pause the loop again: " + JSON.stringify(world.fetches));
+  },
+
+  // R32 (round 3): the maximize link opens /voice and keeps the chat's state with the draft as it
+  // is at the click (even with no input event since). Fails today: the click saves nothing.
+  async maximize_opens_the_chat_page_with_the_draft() {
+    await openChat();
+    field().value = "half a thou";
+    await clickOn($("[data-voice-maximize]"));
+    check(world.navigated.includes("/voice"), "the maximize link did not go to /voice: " + JSON.stringify(world.navigated));
+    const state = saved();
+    check(state && state.open === true, "maximize closed the saved chat: " + JSON.stringify(state));
+    check(state && state.draft === "half a thou", "maximize did not keep the draft: " + JSON.stringify(state));
   },
 };
 
