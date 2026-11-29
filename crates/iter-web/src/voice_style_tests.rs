@@ -133,47 +133,90 @@ fn first_value(found: &[(String, String)], property: &str) -> Option<(String, St
         .find_map(|(s, d)| value(d, property).map(|v| (s.clone(), v.to_string())))
 }
 
-/// R3 (351; replaces 347's bottom-right test): with the chat closed `.voice` rests fixed at the
-/// top right, in the bar's corner (pinned by `top` and `right`, not by `bottom` or `left`).
-/// Round 4 (R44) adapted it: it was `the_button_rests_fixed_at_the_top_right_above_the_toasts`
-/// and also asked a resting `z-index` over 40; at rest the button belongs to the bar now, so its
-/// stacking is asked by `at_rest_the_button_stacks_with_the_bar` (under a pop-up's 30), and only
-/// the open chat, the Q pie and the /voice button go over the toasts.
+/// R58 (round 6; replaces R3's `the_button_rests_fixed_at_the_top_right`, which asked `.voice`
+/// to rest `position:fixed` at the top right, drawn over the bar's corner): at rest the button is
+/// an element of the bar's own row, in its slot after Search (`.voice-slot`, rendered by
+/// `frame.rs`; voice_tests' `the_resting_button_has_its_slot_in_the_bar_after_search`), so it
+/// scrolls and overscrolls with the bar. The sheets (this one or `ui/frame.css`) have a
+/// `.voice-slot` rule that is neither `fixed` nor `absolute`, and no rule for the button in the
+/// slot (a selector naming `.voice-slot`) makes it `fixed` or `absolute`; there is one that places
+/// it (`position:static` or `relative`, or `inset`/`top` reset). Fails today: there is no slot.
 #[test]
-fn the_button_rests_fixed_at_the_top_right() {
-    let voice = rule(".voice");
-    assert_eq!(value(&voice, "position"), Some("fixed"), ".voice: {voice}");
-    for side in ["right", "top"] {
-        let v = value(&voice, side).unwrap_or_else(|| panic!(".voice sets no {side}: {voice}"));
-        assert_ne!(v, "auto", ".voice: {side}:auto");
+fn at_rest_the_button_sits_in_the_bars_row() {
+    let sheets = [SHEET, "ui/frame.css"];
+    let mut slot = Vec::new();
+    let mut in_slot = Vec::new();
+    for sheet in sheets {
+        for (list, d) in rules(&uncommented(&source(sheet))) {
+            for s in selectors(&list) {
+                let last = simple_selectors(last_compound(&s));
+                if last.iter().any(|x| x == ".voice-slot") {
+                    slot.push((s.clone(), d.clone()));
+                } else if s.contains(".voice-slot") && last.iter().any(|x| x == ".voice-button") {
+                    in_slot.push((s.clone(), d.clone()));
+                }
+            }
+        }
     }
-    for side in ["left", "bottom", "inset"] {
+    assert!(
+        !slot.is_empty(),
+        "no `.voice-slot` rule in {sheets:?}: the resting button has no place in the bar's row"
+    );
+    for (s, d) in slot.iter().chain(in_slot.iter()) {
         assert!(
-            matches!(value(&voice, side), None | Some("auto")),
-            ".voice is pinned by {side}: {voice}"
+            !matches!(value(d, "position"), Some("fixed" | "absolute")),
+            "`{s}` takes the resting button out of the bar's row: {d}"
         );
     }
+    assert!(
+        in_slot
+            .iter()
+            .any(|(_, d)| matches!(value(d, "position"), Some("static" | "relative"))),
+        "no rule for `.voice-slot .voice-button` gives it a place in the row (position static or relative): {in_slot:?}"
+    );
 }
 
-/// R3: the bar leaves room for the resting button: a `.bar` rule (in `ui/frame.css` or this
-/// sheet) sets `padding-right` (or `padding-inline-end`), so the button never covers the search
-/// button. Fails today: the bar's padding is the same on both sides.
+/// R58 (round 6; replaces R3's `the_bar_leaves_room_for_the_resting_button`, which asked the bar
+/// for a `padding-right` reserve under the fixed button): the button is in the bar's row now, so
+/// the bar keeps no reserve: the last `.bar` rule's right padding (`padding-right`,
+/// `padding-inline-end` or the shorthand, in `ui/frame.css` or this sheet) equals its left one.
+/// Checked on a wide window and a narrow one (the narrow blocks kept). Fails today: 64px on the
+/// right, 20px (12px narrow) on the left.
 #[test]
-fn the_bar_leaves_room_for_the_resting_button() {
-    let found = [SHEET, "ui/frame.css"].iter().any(|sheet| {
-        rules(&uncommented(&source(sheet)))
-            .into_iter()
-            .any(|(list, d)| {
-                selectors(&list).iter().any(|s| s == ".bar")
-                    && ["padding-right", "padding-inline-end"]
-                        .iter()
-                        .any(|p| value(&d, p).is_some_and(|v| v != "0" && v != "0px"))
-            })
-    });
-    assert!(
-        found,
-        "no `.bar{{padding-right:...}}` in {SHEET} or ui/frame.css: the resting button covers the bar's end"
-    );
+fn the_bar_keeps_no_room_for_a_fixed_button() {
+    for narrow in [false, true] {
+        let mut right = None;
+        let mut left = None;
+        for sheet in ["ui/frame.css", SHEET] {
+            let css = uncommented(&source(sheet));
+            let css = if narrow {
+                css
+            } else {
+                without_media(&css, "max-width")
+            };
+            for (list, d) in rules(&css) {
+                if !selectors(&list).iter().any(|s| s == ".bar") {
+                    continue;
+                }
+                if let Some(v) = box_side(&d, "padding", 1) {
+                    right = Some(v);
+                }
+                if let Some(v) = value(&d, "padding-inline-end") {
+                    right = Some(v.to_string());
+                }
+                if let Some(v) = box_side(&d, "padding", 3) {
+                    left = Some(v);
+                }
+                if let Some(v) = value(&d, "padding-inline-start") {
+                    left = Some(v.to_string());
+                }
+            }
+        }
+        assert_eq!(
+            right, left,
+            "`.bar` keeps a right padding of {right:?} (its left is {left:?}; narrow: {narrow}): a reserve for a button drawn over its corner"
+        );
+    }
 }
 
 /// R3: with the chat open (`#voice[data-open]`, set by `voice.js`) the button sits at the bottom
@@ -1238,9 +1281,6 @@ const POSITION: [&str; 7] = [
     "translate",
 ];
 
-/// The position properties that can carry the button down from the bar to the chat.
-const VERTICAL: [&str; 5] = ["top", "bottom", "inset", "transform", "translate"];
-
 /// Whether `selector` is the AI button's box: `.voice` (in a state or not) or its `.voice-button`.
 fn is_the_button(selector: &str) -> bool {
     let s = selector.trim();
@@ -1248,57 +1288,16 @@ fn is_the_button(selector: &str) -> bool {
         || s.ends_with(".voice-button")
 }
 
-/// R21 (round 3): the button slides from the bar into the open chat and back, only for those who
-/// did not ask for less motion. Inside `prefers-reduced-motion:no-preference` a rule for `.voice`
-/// (or its `.voice-button`) transitions a position property that the open chat really moves: the
-/// `.voice[data-open]` rule for the same element sets it to something other than `auto`, and the
-/// resting rule does too (a `transform`/`translate` may be unset at rest). It must carry the
-/// button down (`top`, `bottom`, `inset`, `transform` or `translate`), not only sideways. Outside that block no
-/// rule for the button transitions its position. Fails today: the button jumps (and `top:auto`
-/// cannot be animated).
+/// R21 (round 3), adapted by R58 (round 6): the button moves between the bar and the open chat
+/// only for those who did not ask for less motion. Round 3 also asked a CSS transition of `top`
+/// (or `bottom`, `transform`...) on `.voice` inside `prefers-reduced-motion:no-preference`; with the
+/// button in the bar's row (R58) the move is a FLIP run by `voice.js` (voice_js_tests'
+/// `the_button_rests_in_the_bar_and_flips_only_for_the_user`, which also asks for no FLIP under
+/// reduced motion), so that half is dropped. Kept: outside that block no rule for the button
+/// (`.voice` or its `.voice-button`) transitions its position. Passes today; a guard.
 #[test]
 fn the_button_slides_into_the_chat_only_with_motion() {
     let css = desktop();
-    let moving: Vec<(String, String)> = media(&css, "prefers-reduced-motion:no-preference")
-        .iter()
-        .flat_map(|b| rules(b))
-        .flat_map(|(list, d)| selectors(&list).into_iter().map(move |s| (s, d.clone())))
-        .filter(|(s, _)| is_the_button(s))
-        .collect();
-    let mut slides = Vec::new();
-    for (selector, d) in &moving {
-        let Some(t) = value(d, "transition") else {
-            continue;
-        };
-        let on_button = selector.ends_with(".voice-button");
-        let (rest, open) = if on_button {
-            (".voice-button", ".voice[data-open] .voice-button")
-        } else {
-            (".voice", ".voice[data-open]")
-        };
-        for p in transitioned(t) {
-            // the move from the bar down to the chat: a horizontal slide alone does not count
-            let props: Vec<&str> = VERTICAL
-                .iter()
-                .copied()
-                .filter(|q| p == "all" || *q == p)
-                .collect();
-            for q in props {
-                let opened = last_value(&css, open, q).is_some_and(|v| v != "auto");
-                let resting = match last_value(&css, rest, q) {
-                    Some(v) => v != "auto",
-                    None => matches!(q, "transform" | "translate"),
-                };
-                if opened && resting {
-                    slides.push(format!("{selector}: {q}"));
-                }
-            }
-        }
-    }
-    assert!(
-        !slides.is_empty(),
-        "{SHEET}: no transition inside prefers-reduced-motion:no-preference moves the button between its two places: {moving:?}"
-    );
     let still = without_media(&css, "prefers-reduced-motion:no-preference");
     for (list, d) in rules(&still) {
         for s in selectors(&list) {
@@ -1330,76 +1329,37 @@ const OFFSETS: [&str; 6] = [
     "translate",
 ];
 
-/// R21 (round 3): the bar's Search takes the space the button frees when the chat opens, and
-/// slides into it: a rule for `.bar` or `.search-btn` under the open chat (a selector with
-/// `data-open`, e.g. `body:has(.voice[data-open]) .bar`) changes its offset (`padding-right`,
-/// `margin-right`, their inline forms, `transform` or `translate`), and inside
-/// `prefers-reduced-motion:no-preference` the same element (`.bar` or `.search-btn`) transitions
-/// that property (or `all`); outside it, it does not. Fails today: the bar keeps the button's room
-/// with the chat open.
+/// R58 (round 6; replaces R21's `search_slides_into_the_freed_space`, which asked the bar to
+/// give Search the button's room under `[data-open]` and to slide it there): the button's slot
+/// stays in the bar's row (or collapses by itself), so Search no longer moves when the chat opens:
+/// no rule under the open chat (a selector with `data-open` or the early `voice-open`) changes the
+/// offset of `.bar` or `.search-btn` (`padding-right`, `margin-right`, their inline forms,
+/// `transform`, `translate`). Fails today: `body:has(.voice[data-open]) .bar` sets
+/// `padding-right:20px`.
 #[test]
-fn search_slides_into_the_freed_space() {
-    let mut changed = Vec::new();
+fn nothing_in_the_bar_moves_when_the_chat_opens() {
+    let mut moves = Vec::new();
     for sheet in BAR_SHEETS {
         for (list, d) in rules(&uncommented(&source(sheet))) {
             for s in selectors(&list) {
-                let target = if s.ends_with(".bar") {
-                    ".bar"
-                } else if s.ends_with(".search-btn") {
-                    ".search-btn"
-                } else {
+                if !(s.ends_with(".bar") || s.ends_with(".search-btn")) {
                     continue;
-                };
-                if !s.contains("data-open") {
+                }
+                if !(s.contains("data-open") || s.contains("voice-open")) {
                     continue;
                 }
                 for p in OFFSETS {
-                    if value(&d, p).is_some() {
-                        changed.push((target, p));
+                    if let Some(v) = value(&d, p) {
+                        moves.push(format!("{sheet}: `{s}` {p}:{v}"));
                     }
                 }
             }
         }
     }
     assert!(
-        !changed.is_empty(),
-        "no `.bar` or `.search-btn` rule under `[data-open]` in {BAR_SHEETS:?} gives Search the button's room"
-    );
-    let mut slides = false;
-    for sheet in BAR_SHEETS {
-        let css = uncommented(&source(sheet));
-        for block in media(&css, "prefers-reduced-motion:no-preference") {
-            for (list, d) in rules(&block) {
-                let Some(t) = value(&d, "transition") else {
-                    continue;
-                };
-                let names = transitioned(t);
-                for s in selectors(&list) {
-                    slides |= changed.iter().any(|(target, p)| {
-                        s == *target && names.iter().any(|n| n == "all" || n == p)
-                    });
-                }
-            }
-        }
-        for (list, d) in rules(&without_media(&css, "prefers-reduced-motion:no-preference")) {
-            let Some(t) = value(&d, "transition") else {
-                continue;
-            };
-            let names = transitioned(t);
-            for s in selectors(&list) {
-                let jumps = changed
-                    .iter()
-                    .any(|(target, p)| s == *target && names.iter().any(|n| n == "all" || n == p));
-                assert!(
-                    !jumps,
-                    "{sheet}: `{s}` slides ({t}) outside prefers-reduced-motion:no-preference"
-                );
-            }
-        }
-    }
-    assert!(
-        slides,
-        "no transition of {changed:?} on `.bar`/`.search-btn` inside prefers-reduced-motion:no-preference in {BAR_SHEETS:?}"
+        moves.is_empty(),
+        "Search moves when the chat opens:\n{}",
+        moves.join("\n")
     );
 }
 
@@ -2313,6 +2273,8 @@ fn last_compound(selector: &str) -> &str {
 
 /// Where `#voice` is: at rest in the bar (all false), in the open chat, at Q's pie (`cursor`),
 /// on the `/voice` page, under a pop-up (`inert`); `hover` for a hovered or focused control.
+/// Round 6: `palette` while the search palette is open (`.palette-open` on `<html>`, R52), `early`
+/// while the early restore's `.voice-open` is on `<html>` (R53), `jump` while `#voice[data-jump]`.
 #[derive(Clone, Copy, Debug, Default)]
 struct Place {
     open: bool,
@@ -2320,6 +2282,9 @@ struct Place {
     page: bool,
     inert: bool,
     hover: bool,
+    palette: bool,
+    early: bool,
+    jump: bool,
 }
 
 /// One simple selector of [`place_picks`]: whether it holds in `place`, and its specificity;
@@ -2340,6 +2305,7 @@ fn place_holds(simple: &str, place: Place) -> Option<(bool, (u32, u32, u32))> {
             ("data-place", Some("cursor")) => place.cursor,
             ("data-page", _) => place.page,
             ("inert", _) => place.inert,
+            ("data-jump", _) => place.jump,
             ("data-activity", None) => true,
             ("data-activity", Some(v)) => v == "idle",
             _ => false,
@@ -2370,7 +2336,13 @@ fn place_holds(simple: &str, place: Place) -> Option<(bool, (u32, u32, u32))> {
         });
     }
     if simple.starts_with('.') {
-        return Some((simple != ".in-preview", class));
+        let holds = match simple {
+            ".in-preview" => false,
+            ".palette-open" => place.palette,
+            ".voice-open" => place.early,
+            _ => true,
+        };
+        return Some((holds, class));
     }
     if simple.starts_with('#') {
         return Some((true, (1, 0, 0)));
@@ -2424,6 +2396,9 @@ const REST: Place = Place {
     page: false,
     inert: false,
     hover: false,
+    palette: false,
+    early: false,
+    jump: false,
 };
 const OPEN: Place = Place { open: true, ..REST };
 const CURSOR: Place = Place {
@@ -3610,6 +3585,14 @@ fn one_line(
     content.max(min)
 }
 
+/// Round 6 (R56): the frosted band round the composer row, in the bottom chat and on `/voice`.
+const DOCK: [&str; 3] = [
+    ".voice-dock",
+    ".voice-core .voice-dock",
+    ".voice-chat .voice-dock",
+];
+const PAGE_DOCK: [&str; 3] = [".voice-dock", ".voice-page .voice-dock", ".voice-page-dock"];
+
 const CHAT_FIELD: [&str; 3] = [
     ".voice-compose textarea",
     ".voice-compose .control",
@@ -3641,8 +3624,10 @@ fn the_button_is_centred_on_the_input_bar() {
         let chat_bottom = cascade(&css, "voice-chat", OPEN, &["bottom"])
             .and_then(|b| length(&b, units, &vars))
             .expect("the chat's bottom");
+        // round 6 (R56): the band round the composer row, when there is one, counts too
         let bar = chat_bottom
             + side_px(&css, &[".voice-core"], "padding", 2, units, &vars)
+            + insets(&css, &[&DOCK], 2, units, &vars)
             + side_px(&css, &[".voice-compose"], "margin", 2, units, &vars)
             + side_px(&css, &[".voice-compose"], "padding", 2, units, &vars)
             + one_line(&css, &CHAT_FIELD, units, &vars) / 2.0;
@@ -3654,6 +3639,7 @@ fn the_button_is_centred_on_the_input_bar() {
         }
         let vars = vars_of(&css, &voice_scopes(PAGE), narrow);
         let bar = px_on(&css, &[".voice-page-send"], "bottom", units, &vars).unwrap_or(0.0)
+            + insets(&css, &[&PAGE_DOCK], 2, units, &vars)
             + side_px(&css, &[".voice-page-send"], "margin", 2, units, &vars)
             + side_px(&css, &[".voice-page-send"], "padding", 2, units, &vars)
             + one_line(&css, &PAGE_FIELD, units, &vars) / 2.0;
@@ -3762,10 +3748,10 @@ fn the_bottom_chat_shares_its_edges_with_the_button() {
         let iter_left = gutter + insets(&css, &[core, &CHAT_LIST], 3, units, &vars);
         let input_left = gutter
             + side_px(&css, core, "padding", 3, units, &vars)
-            + insets(&css, &[&[".voice-compose"]], 3, units, &vars);
+            + insets(&css, &[&DOCK, &[".voice-compose"]], 3, units, &vars);
         let input_right = gutter
             + side_px(&css, core, "padding", 1, units, &vars)
-            + insets(&css, &[&[".voice-compose"]], 1, units, &vars);
+            + insets(&css, &[&DOCK, &[".voice-compose"]], 1, units, &vars);
         let right = cascade(&css, "voice", OPEN, &["right"]).expect("#voice's right");
         let button_right =
             length(&right, units, &vars).unwrap_or_else(|| panic!("#voice right {right}"));
@@ -3813,8 +3799,8 @@ fn the_voice_page_shares_its_edges_with_the_button() {
         let form: &[&str] = &[".voice-page-send"];
         let user_right = column + insets(&css, &[page, &PAGE_LIST], 1, units, &vars);
         let iter_left = column + insets(&css, &[page, &PAGE_LIST], 3, units, &vars);
-        let input_left = column + insets(&css, &[page, form], 3, units, &vars);
-        let input_right = column + insets(&css, &[page, form], 1, units, &vars);
+        let input_left = column + insets(&css, &[page, &PAGE_DOCK, form], 3, units, &vars);
+        let input_right = column + insets(&css, &[page, &PAGE_DOCK, form], 1, units, &vars);
         let right = cascade(&css, "voice", PAGE, &["right"]).expect("#voice's right on /voice");
         let button_right =
             length(&right, units, &vars).unwrap_or_else(|| panic!("#voice right {right}"));
@@ -3926,13 +3912,14 @@ fn blur_px(v: &str) -> Option<f64> {
     length(v[at..end].trim(), WIDE, &|_| None)
 }
 
-/// R51 (round 5): the frosted parts are frosted like the bar but more opaque, so text behind them
-/// cannot be read: each of the agent's and the user's bubbles, the input bar and the two tools
-/// (R45's `FROSTED`), and every other part of the sheet that is frosted (a background that is a
-/// `color-mix(.., transparent)`: the small lines too), has a fill of at least 92% of its colour,
-/// and its `backdrop-filter` and `-webkit-backdrop-filter` blur at least 12px. The user's bubbles
-/// stay accent (R45's test). Fails today: the user's bubbles are 88% accent, the agent's bubbles,
-/// the input, the tools and the small lines 78%.
+/// R55 (round 6; revises R51, which asked a fill of at least 92% and a blur of 12px: the user
+/// wants to see that something lies behind, so less fill and a stronger blur): each of the agent's
+/// and the user's bubbles, the input bar and the two tools (R45's `FROSTED`) has a fill of 80% to
+/// 90% of its colour (about 85%) and a `backdrop-filter` and `-webkit-backdrop-filter` blur of at
+/// least 20px, so text behind shows as something but cannot be read. Every other frosted part of
+/// the sheet (a `color-mix(.., transparent)` background: the small lines, the band of R56) is
+/// translucent too (at most 90%), and every blur of the sheet is at least 20px. The user's bubbles
+/// stay accent (R45's test). Fails today: 94% fills and 12px blurs.
 #[test]
 fn the_frost_hides_the_text_behind() {
     let mut wrong = Vec::new();
@@ -3944,17 +3931,17 @@ fn the_frost_hides_the_text_behind() {
         };
         let fill = frosted_value(classes, side, &["background", "background-color"]);
         match fill.as_deref().and_then(frost_share) {
-            Some(p) if p >= 92.0 => {}
+            Some(p) if (80.0..=90.0).contains(&p) => {}
             got => wrong.push(format!(
-                "{what}: its fill {fill:?} is {got:?}% colour, under 92%"
+                "{what}: its fill {fill:?} is {got:?}% colour, not 80% to 90%"
             )),
         }
         for p in ["backdrop-filter", "-webkit-backdrop-filter"] {
             let filter = frosted_value(classes, side, &[p]);
             match filter.as_deref().and_then(blur_px) {
-                Some(b) if b >= 12.0 => {}
+                Some(b) if b >= 20.0 => {}
                 got => wrong.push(format!(
-                    "{what}: {p} {filter:?} blurs {got:?}px, under 12px"
+                    "{what}: {p} {filter:?} blurs {got:?}px, under 20px"
                 )),
             }
         }
@@ -3966,10 +3953,8 @@ fn the_frost_hides_the_text_behind() {
                 && v.contains("transparent")
             {
                 match frost_share(v) {
-                    Some(share) if share >= 92.0 => {}
-                    got => wrong.push(format!(
-                        "`{selector}` {p}:{v} is {got:?}% colour, under 92%"
-                    )),
+                    Some(share) if share <= 90.0 => {}
+                    got => wrong.push(format!("`{selector}` {p}:{v} is {got:?}% colour, over 90%")),
                 }
             }
         }
@@ -3978,8 +3963,8 @@ fn the_frost_hides_the_text_behind() {
                 && v.contains("blur(")
             {
                 match blur_px(v) {
-                    Some(b) if b >= 12.0 => {}
-                    got => wrong.push(format!("`{selector}` {p}:{v} blurs {got:?}px, under 12px")),
+                    Some(b) if b >= 20.0 => {}
+                    got => wrong.push(format!("`{selector}` {p}:{v} blurs {got:?}px, under 20px")),
                 }
             }
         }
@@ -4067,5 +4052,449 @@ fn the_round_5_readers_read_right() {
     assert_eq!(
         bubble_cascade(sheet, "iter", false, "max-width").as_deref(),
         Some("1px")
+    );
+}
+
+// ---- task 351, round 6: the palette, the button fixed in place, the status above, the band ------
+
+const PALETTE_REST: Place = Place {
+    palette: true,
+    ..REST
+};
+const PALETTE_OPEN: Place = Place {
+    palette: true,
+    ..OPEN
+};
+const EARLY: Place = Place {
+    early: true,
+    ..REST
+};
+
+/// The search palette's `z-index` (`ui/search.css` `.palette`).
+fn palette_z() -> i32 {
+    rules(&uncommented(&source("ui/search.css")))
+        .into_iter()
+        .filter(|(l, _)| selectors(l).iter().any(|s| s == ".palette"))
+        .filter_map(|(_, d)| value(&d, "z-index").and_then(|z| z.parse().ok()))
+        .next_back()
+        .expect("ui/search.css: .palette has a z-index")
+}
+
+/// R52 (round 6): while the search palette is open (`search.js` puts `palette-open` on `<html>`)
+/// the open chat is not shown: the cascade gives `#voice-chat` (or the whole `#voice`)
+/// `display:none` or `visibility:hidden` under `.palette-open`, and only there. Fails today: the
+/// chat stays over the palette's page.
+#[test]
+fn the_palette_hides_the_chat() {
+    let css = look_css();
+    let shown = |place: Place| {
+        cascade(&css, "voice-chat", place, &["display"]).as_deref() != Some("none")
+            && cascade(&css, "voice", place, &["display"]).as_deref() != Some("none")
+            && cascade(&css, "voice-chat", place, &["visibility"]).as_deref() != Some("hidden")
+    };
+    assert!(
+        !shown(PALETTE_OPEN),
+        "{SHEET}: no `.palette-open .voice-chat{{display:none}}`: the chat shows with the palette open"
+    );
+    assert!(
+        shown(OPEN),
+        "{SHEET}: the open chat is hidden without the palette"
+    );
+}
+
+/// R52 (round 6): the palette covers the AI button: at rest (it belongs to the bar, R44, R58) and
+/// with the chat open, under `.palette-open` `#voice` is not drawn (`display:none`,
+/// `visibility:hidden`) or stacks below the palette (`z-index` under `.palette`'s 40; none at all
+/// is below it too). Fails today: with the chat open `#voice` is 45, over the palette.
+#[test]
+fn the_palette_covers_the_button() {
+    let css = look_css();
+    let pz = palette_z();
+    for (what, place) in [
+        ("at rest", PALETTE_REST),
+        ("with the chat open", PALETTE_OPEN),
+    ] {
+        let hidden = cascade(&css, "voice", place, &["display"]).as_deref() == Some("none")
+            || cascade(&css, "voice", place, &["visibility"]).as_deref() == Some("hidden");
+        let z = cascade(&css, "voice", place, &["z-index"]);
+        let below = z
+            .as_deref()
+            .is_none_or(|z| z.parse::<i32>().is_ok_and(|z| z < pz));
+        assert!(
+            hidden || below,
+            "{SHEET}: {what} with the palette open #voice is z-index {z:?}, over the palette ({pz})"
+        );
+    }
+}
+
+/// R53 (round 6): while the chat is open the button stays in one place: `#voice`'s `bottom` and
+/// `right` in the open chat are fixed lengths of the window (px, %, vw, the sheet's own custom
+/// properties; never a property the script sets from the chat's content), at 1280px and 390px, fine
+/// and coarse pointer; and no rule moves the button with the chat's state (a selector for `.voice`
+/// or `.voice-button` naming `data-expanded` or `:has(` setting a place, a margin or a transform).
+/// Passes today; a guard.
+#[test]
+fn the_open_place_is_fixed() {
+    for (what, units, coarse) in WINDOWS {
+        let css = sheet_at(units, coarse);
+        let vars = vars_of(&css, &voice_scopes(OPEN), units.width < 700.0);
+        for p in ["bottom", "right"] {
+            let v = cascade(&css, "voice", OPEN, &[p])
+                .unwrap_or_else(|| panic!("{what}: #voice has no {p} in the open chat"));
+            assert!(
+                length(&v, units, &vars).is_some(),
+                "{what}: the open button's {p} `{v}` is not a fixed length"
+            );
+        }
+    }
+    let moving = rules_where(|s| {
+        let last = simple_selectors(last_compound(s));
+        last.iter().any(|x| x == ".voice" || x == ".voice-button")
+            && (s.contains("data-expanded") || s.contains(":has("))
+    });
+    for (s, d) in moving {
+        for p in POSITION.iter().chain(
+            [
+                "margin",
+                "margin-top",
+                "margin-bottom",
+                "margin-right",
+                "position",
+            ]
+            .iter(),
+        ) {
+            assert!(
+                value(&d, p).is_none(),
+                "{SHEET}: `{s}` moves the open button with the chat ({p}): {d}"
+            );
+        }
+    }
+}
+
+/// R53 (round 6): the early restore's `voice-open` on `<html>` (voice_js_tests'
+/// `the_early_restore_marks_the_page_before_voice_js`) places the button in the chat from the
+/// first paint, before `voice.js` sets `data-open`: under `.voice-open` the cascade gives `#voice`
+/// the open chat's `top`, `bottom`, `right`, `left`, size and `z-index`, and its button the open
+/// chat's look; and inside `prefers-reduced-motion:no-preference` neither `#voice` nor its button
+/// transitions under it (no slide on a navigation, R48). Fails today: nothing keys on `voice-open`.
+#[test]
+fn the_early_state_places_the_button_in_the_chat() {
+    let css = look_css();
+    let mut wrong = Vec::new();
+    for p in ["top", "bottom", "right", "left", "--voice-size", "z-index"] {
+        let early = cascade(&css, "voice", EARLY, &[p]);
+        let open = cascade(&css, "voice", OPEN, &[p]);
+        if early != open {
+            wrong.push(format!(
+                "#voice {p}: {early:?} early, {open:?} in the open chat"
+            ));
+        }
+    }
+    for p in ["background", "border-radius", "color", "font-size"] {
+        let early = cascade(&css, "voice-button", EARLY, &[p]);
+        let open = cascade(&css, "voice-button", OPEN, &[p]);
+        if early != open {
+            wrong.push(format!(
+                "the button's {p}: {early:?} early, {open:?} in the open chat"
+            ));
+        }
+    }
+    let moving = media(&css, "prefers-reduced-motion:no-preference").join("\n");
+    for class in ["voice", "voice-button"] {
+        let t = cascade(&moving, class, EARLY, &["transition"]);
+        if t.as_deref().is_some_and(|t| t != "none") {
+            wrong.push(format!(
+                ".{class} transitions ({t:?}) under the early state"
+            ));
+        }
+    }
+    assert!(wrong.is_empty(), "{SHEET}:\n{}", wrong.join("\n"));
+}
+
+/// R53a (round 6): nothing in the bar moves on a page change with the chat open. Whatever the open
+/// chat changes on `.bar`, `.search-btn` or the button's `.voice-slot` (a rule naming `data-open`:
+/// an offset, a width), the early `voice-open` state changes the same way from the first paint;
+/// and when that element transitions it inside `prefers-reduced-motion:no-preference`, rules naming
+/// `voice-open` and `[data-jump]` set its `transition:none`. With nothing changed (R58: the bar
+/// keeps its row) it holds at once. Fails today: the bar's `padding-right` changes under
+/// `data-open` only, and slides on every navigation.
+#[test]
+fn nothing_in_the_bar_moves_on_a_restore() {
+    let props: Vec<&str> = OFFSETS
+        .iter()
+        .copied()
+        .chain([
+            "width",
+            "min-width",
+            "flex-basis",
+            "margin-left",
+            "padding-left",
+        ])
+        .collect();
+    let all: Vec<(String, String)> = BAR_SHEETS
+        .iter()
+        .flat_map(|sheet| {
+            rules(&uncommented(&source(sheet)))
+                .into_iter()
+                .flat_map(|(l, d)| selectors(&l).into_iter().map(move |s| (s, d.clone())))
+        })
+        .collect();
+    let moving: Vec<(String, String)> = BAR_SHEETS
+        .iter()
+        .flat_map(|sheet| {
+            media(
+                &uncommented(&source(sheet)),
+                "prefers-reduced-motion:no-preference",
+            )
+        })
+        .flat_map(|b| rules(&b))
+        .flat_map(|(l, d)| selectors(&l).into_iter().map(move |s| (s, d.clone())))
+        .collect();
+    let mut wrong = Vec::new();
+    for target in [".bar", ".search-btn", ".voice-slot"] {
+        for (s, d) in &all {
+            if !s.ends_with(target) || !s.contains("data-open") {
+                continue;
+            }
+            for p in &props {
+                let Some(v) = value(d, p) else { continue };
+                let early = all.iter().any(|(e, ed)| {
+                    e.ends_with(target) && e.contains("voice-open") && value(ed, p) == Some(v)
+                });
+                if !early {
+                    wrong.push(format!(
+                        "`{s}` {p}:{v} with the chat open, but not under the early `voice-open`"
+                    ));
+                }
+                let slides = moving.iter().any(|(m, md)| {
+                    m.ends_with(target)
+                        && !m.contains("voice-open")
+                        && !m.contains("data-jump")
+                        && value(md, "transition")
+                            .is_some_and(|t| transitioned(t).iter().any(|n| n == "all" || n == p))
+                });
+                if slides {
+                    for state in ["voice-open", "data-jump"] {
+                        let still = moving.iter().any(|(m, md)| {
+                            m.ends_with(target)
+                                && m.contains(state)
+                                && value(md, "transition") == Some("none")
+                        });
+                        if !still {
+                            wrong.push(format!(
+                                "{target} slides its {p} and no rule naming {state} stops it"
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{BAR_SHEETS:?}:\n{}", wrong.join("\n"));
+}
+
+/// R54 (round 6): the status line sits above the input, between the messages and the bar, never
+/// under it (it would push the input up while the button stays fixed): in the bottom chat
+/// (`ui/voice.rs`) the status comes before what holds the composer (its `.voice-dock`, or the
+/// form), or the sheet orders it first (`order`), and `.voice-core` is not `column-reverse`.
+/// Fails today: the status follows the form.
+#[test]
+fn the_status_line_sits_above_the_input() {
+    let rs = source("ui/voice.rs");
+    let chat = &rs[rs
+        .find("id=\"voice-chat\"")
+        .expect("the bottom chat in voice.rs")..];
+    let status_at = chat
+        .find("data-voice-status")
+        .expect("the status in the chat");
+    let compose_at = chat
+        .find("data-voice-compose")
+        .expect("the composer in the chat");
+    let dock_at = chat.find("voice-dock").filter(|d| *d < compose_at);
+    let (holder, holder_at) = match dock_at {
+        Some(d) => ("voice-dock", d),
+        None => ("voice-compose", compose_at),
+    };
+    let css = look_css();
+    let order = |class: &str| -> i32 {
+        cascade(&css, class, OPEN, &["order"]).map_or(0, |o| o.parse().unwrap_or(0))
+    };
+    let (s, h) = (order("voice-status"), order(holder));
+    assert!(
+        s < h || (s == h && status_at < holder_at),
+        "the status line comes after the input (order {s} vs {h}; in voice.rs at {status_at} vs {holder_at})"
+    );
+    assert_ne!(
+        cascade(&css, "voice-core", OPEN, &["flex-direction"]).as_deref(),
+        Some("column-reverse"),
+        ".voice-core reverses its column"
+    );
+}
+
+/// The lengths in px (`px`, `rem`) of a value.
+fn lengths_in(v: &str) -> Vec<f64> {
+    let mut out = Vec::new();
+    let b = v.as_bytes();
+    let mut i = 0;
+    while i < b.len() {
+        if b[i].is_ascii_digit() || (b[i] == b'.' && b.get(i + 1).is_some_and(u8::is_ascii_digit)) {
+            let start = i;
+            while i < b.len() && (b[i].is_ascii_digit() || b[i] == b'.') {
+                i += 1;
+            }
+            let n: f64 = v[start..i].parse().unwrap_or(0.0);
+            if v[i..].starts_with("px") {
+                out.push(n);
+            } else if v[i..].starts_with("rem") {
+                out.push(n * 16.0);
+            }
+        } else {
+            i += 1;
+        }
+    }
+    out
+}
+
+/// R56, revised (round 6): the frosted band of the input and the button is the bottom of the
+/// message area (`.voice-dock`, in the bottom chat and on /voice; voice_tests'
+/// `the_composer_row_sits_in_a_band`):
+/// - it lies over the list, not under it in the flow: `position` sticky or fixed (or absolute),
+///   pinned by a `bottom` length;
+/// - its fill is a translucent `--bg` (`color-mix(.. var(--bg) .., transparent)`), blurred by
+///   `backdrop-filter` and `-webkit-backdrop-filter` of 20px or more, so messages passing behind are
+///   washed out, never cut;
+/// - no line: no `border`/`border-top` and no `box-shadow`; its top fades in through a
+///   `mask-image` (or `-webkit-`) linear gradient whose lengths are all 24px or less;
+/// - the list's last item gets bottom space (padding or margin on a `:last-child` of the list) at
+///   least the band's height (its `height`/`min-height`, or its padding round one line of the
+///   composer), so the newest message scrolls fully above it; and the list itself keeps no bottom
+///   margin, so its scroll box reaches the band's bottom.
+///
+/// Fails today: there is no band.
+#[test]
+fn the_band_is_the_bottom_of_the_message_area() {
+    let dock = |props: &[&str]| frosted_value(&["voice-dock"], None, props);
+    assert!(
+        dock(&["position"]).is_some() || dock(&["background"]).is_some(),
+        "{SHEET}: no `.voice-dock` rule: the input and the button have no band"
+    );
+    let mut wrong = Vec::new();
+    match dock(&["position"]).as_deref() {
+        Some("sticky" | "fixed" | "absolute") => {}
+        p => wrong.push(format!(
+            "the band is position {p:?}, in the flow under the list"
+        )),
+    }
+    if dock(&["bottom", "inset"]).is_none_or(|b| b.starts_with("auto")) {
+        wrong.push("the band is not pinned by its bottom".into());
+    }
+    let fill = dock(&["background", "background-color"]);
+    if !fill.as_deref().is_some_and(|f| {
+        f.contains("color-mix(") && f.contains("var(--bg)") && f.contains("transparent")
+    }) {
+        wrong.push(format!(
+            "the band's fill is {fill:?}, not a translucent --bg"
+        ));
+    }
+    for p in ["backdrop-filter", "-webkit-backdrop-filter"] {
+        let f = dock(&[p]);
+        if !f.as_deref().and_then(blur_px).is_some_and(|b| b >= 20.0) {
+            wrong.push(format!(
+                "the band's {p} is {f:?}, not a blur of 20px or more"
+            ));
+        }
+    }
+    for p in ["border", "border-top", "box-shadow"] {
+        if let Some(v) = dock(&[p])
+            && !matches!(v.as_str(), "none" | "0" | "0px")
+        {
+            wrong.push(format!("the band draws a line: {p}:{v}"));
+        }
+    }
+    let mask = dock(&["mask-image", "-webkit-mask-image"]);
+    match mask.as_deref() {
+        Some(m) if m.contains("linear-gradient(") => {
+            let ls = lengths_in(m);
+            if ls.is_empty() || ls.iter().any(|l| *l > 24.0) {
+                wrong.push(format!("the band's top fade `{m}` is not 24px or less"));
+            }
+        }
+        m => wrong.push(format!("the band's top has no mask gradient: {m:?}")),
+    }
+    let css = look_css();
+    let vars = vars_of(
+        &css,
+        &[
+            ":root",
+            ".voice",
+            ".voice[data-open]",
+            ".voice-chat",
+            ".voice-core",
+            ".voice-dock",
+        ],
+        false,
+    );
+    let px = |v: &str| length(v, WIDE, &vars);
+    let band = dock(&["height", "min-height"])
+        .and_then(|h| px(&h))
+        .unwrap_or_else(|| {
+            side_px(&css, &DOCK, "padding", 0, WIDE, &vars)
+                + side_px(&css, &DOCK, "padding", 2, WIDE, &vars)
+                + insets(&css, &[&[".voice-compose"]], 0, WIDE, &vars)
+                + insets(&css, &[&[".voice-compose"]], 2, WIDE, &vars)
+                + one_line(&css, &CHAT_FIELD, WIDE, &vars)
+        });
+    let space = rules_where(|s| {
+        (s.contains(".voice-list") || s.contains(".voice-log"))
+            && (s.contains(":last-child") || s.contains(":last-of-type"))
+    })
+    .iter()
+    .flat_map(|(_, d)| {
+        ["padding", "margin"]
+            .iter()
+            .filter_map(|p| box_side(d, p, 2))
+            .collect::<Vec<_>>()
+    })
+    .filter_map(|v| px(&v))
+    .fold(0.0, f64::max);
+    if space + 1.0 < band {
+        wrong.push(format!(
+            "the list's last item has {space}px below it, the band is {band}px tall: the newest message stays behind it"
+        ));
+    }
+    let list_bottom = side_px(&css, &CHAT_LIST, "margin", 2, WIDE, &vars);
+    if list_bottom > 0.0 {
+        wrong.push(format!(
+            "the list ends {list_bottom}px above the chat's bottom: its scroll box does not reach under the band"
+        ));
+    }
+    assert!(wrong.is_empty(), "{SHEET}:\n{}", wrong.join("\n"));
+}
+
+/// The round 6 readers read right (passes today).
+#[test]
+fn the_round_6_readers_read_right() {
+    assert_eq!(
+        lengths_in("linear-gradient(transparent,#000 1.25rem,#000 calc(100% - 4px))"),
+        vec![20.0, 4.0]
+    );
+    let sheet = ".voice{z-index:10}.palette-open .voice{z-index:5}.voice-open .voice{top:1px}\
+                 .voice[data-jump]{top:2px}";
+    assert_eq!(
+        cascade(sheet, "voice", REST, &["z-index"]).as_deref(),
+        Some("10")
+    );
+    assert_eq!(
+        cascade(sheet, "voice", PALETTE_REST, &["z-index"]).as_deref(),
+        Some("5")
+    );
+    assert_eq!(
+        cascade(sheet, "voice", EARLY, &["top"]).as_deref(),
+        Some("1px")
+    );
+    assert_eq!(cascade(sheet, "voice", REST, &["top"]), None);
+    assert_eq!(
+        cascade(sheet, "voice", Place { jump: true, ..REST }, &["top"]).as_deref(),
+        Some("2px")
     );
 }
