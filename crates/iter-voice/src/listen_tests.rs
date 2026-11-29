@@ -5,6 +5,9 @@
 //! session; a task newly awaiting is said once. Task 347, R8: a turn typed on the web waits in
 //! the inbox and joins the loop as a turn of the user's.
 //!
+//! Task 351, R8: the loop tells what it does in `<transcripts>/listen.state` (listening,
+//! thinking, talking) as its flight changes, and removes the file when it ends.
+//!
 //! Round 4 (barge-in): the brain and the mouth are started, polled and stopped, never waited on,
 //! and the user may speak over them. Time is the items' `at`, never the wall clock: the fakes
 //! share a clock that the item stream moves forward (to the latest `at` seen), so a fake brain
@@ -312,6 +315,18 @@ fn run_with(
     watch: FakeWatch,
     silent: bool,
 ) -> Outcome {
+    run_observed(dir, heard, brain, watch, silent, &mut |_| {})
+}
+
+/// [`run_with`], calling `observe` with each item just before the loop gets it.
+fn run_observed(
+    dir: &Path,
+    heard: Vec<Heard>,
+    brain: Option<FakeBrain>,
+    watch: FakeWatch,
+    silent: bool,
+    observe: &mut dyn FnMut(&Heard),
+) -> Outcome {
     let now = clock();
     let mut closed = Vec::new();
     let mut named = Vec::new();
@@ -337,6 +352,7 @@ fn run_with(
     let ticking = now.clone();
     let items = heard.into_iter().inspect(move |h| {
         ticking.set(ticking.get().max(at_of(h)));
+        observe(h);
     });
     run(
         items,
@@ -1389,4 +1405,122 @@ fn an_empty_inbox_leaves_the_stream_as_it_was() {
     let merged: Vec<Heard> = with_inbox(heard, &dir).collect();
     assert_eq!(merged.len(), count);
     assert!(matches!(&merged[15], Heard::Turn { text, .. } if text == "Hello."));
+}
+
+// ---- task 351, R8: the state file --------------------------------------------------------------
+
+/// Runs the loop and reads `<dir>/listen.state` as each item reaches it: the states seen, as
+/// `(ms of the item, the file's word or "none")`, one entry per change.
+fn states_seen(
+    dir: &Path,
+    heard: Vec<Heard>,
+    brain: Option<FakeBrain>,
+    watch: FakeWatch,
+) -> (Vec<(i64, String)>, Outcome) {
+    let file = dir.join("listen.state");
+    let mut seen: Vec<(i64, String)> = Vec::new();
+    let out = run_observed(dir, heard, brain, watch, false, &mut |h| {
+        let word = std::fs::read_to_string(&file)
+            .map(|t| t.trim().to_string())
+            .unwrap_or_else(|_| "none".into());
+        if seen.last().is_none_or(|(_, w)| *w != word) {
+            seen.push(((at_of(h) - t0()).num_milliseconds(), word));
+        }
+    });
+    (seen, out)
+}
+
+/// The words of `seen` from the first one written (a file not there yet at the start is no
+/// change).
+fn words(seen: &[(i64, String)]) -> Vec<&str> {
+    seen.iter()
+        .map(|(_, w)| w.as_str())
+        .skip_while(|w| *w == "none")
+        .collect()
+}
+
+/// The ms at which `word` was first seen after `after` ms.
+fn first(seen: &[(i64, String)], word: &str, after: i64) -> Option<i64> {
+    seen.iter()
+        .find(|(at, w)| *at >= after && w == word)
+        .map(|(at, _)| *at)
+}
+
+/// R8: across a turn the state file goes listening (or not there yet) → thinking while the brain
+/// thinks (from 1.5 s, 2 s of item time) → talking while the reply is spoken (from 3.5 s, four
+/// sentences of 2 s) → listening; it is never removed while the loop runs, and it is gone once
+/// the loop ended. Fails today: nothing writes it.
+#[test]
+fn the_state_file_follows_a_turn_and_goes_at_the_end() {
+    let dir = scratch("state-turn");
+    let (seen, _) = states_seen(
+        &dir,
+        script(vec![(1500, turn(0, "What are my tasks?"))], 30_000),
+        Some(FakeBrain::default()),
+        FakeWatch::new(&[&[]]),
+    );
+    let w = words(&seen);
+    assert!(!w.is_empty(), "the state file was never written: {seen:?}");
+    let from = usize::from(w[0] == "listening");
+    assert_eq!(
+        w.get(from..from + 3),
+        Some(&["thinking", "talking", "listening"][..]),
+        "listening, thinking, talking, listening: {seen:?}"
+    );
+    assert!(
+        !w.contains(&"none"),
+        "the state file went away while the loop ran: {seen:?}"
+    );
+    let thinking = first(&seen, "thinking", 0).expect("thinking");
+    let talking = first(&seen, "talking", thinking).expect("talking");
+    let listening = first(&seen, "listening", talking).expect("listening again");
+    assert!(
+        (1500..3500).contains(&thinking),
+        "thinking from the turn (1.5 s): {seen:?}"
+    );
+    assert!(
+        (3500..5000).contains(&talking),
+        "talking once the reply came (3.5 s): {seen:?}"
+    );
+    assert!(
+        listening >= 11_500,
+        "listening once the reply was spoken (11.5 s): {seen:?}"
+    );
+    assert!(
+        !dir.join("listen.state").exists(),
+        "the state file outlived the loop"
+    );
+}
+
+/// R8: an announcement of a waiting task is talking too (Announcing), then listening; with no
+/// brain nothing is ever thinking. Fails today: nothing writes the state file.
+#[test]
+fn an_announcement_is_talking_in_the_state_file() {
+    let dir = scratch("state-announce");
+    let (seen, out) = states_seen(
+        &dir,
+        script(vec![], 40_000),
+        None,
+        FakeWatch::new(&[&[], &["app/fix-it"]]),
+    );
+    assert!(
+        out.mouth
+            .spoken
+            .iter()
+            .any(|s| s.1.join(" ").contains("app/fix-it")),
+        "the waiting task was announced: {:?}",
+        out.mouth.spoken
+    );
+    let w = words(&seen);
+    let talking = first(&seen, "talking", 0)
+        .unwrap_or_else(|| panic!("never talking while announcing: {seen:?}"));
+    assert!(
+        first(&seen, "listening", talking).is_some(),
+        "listening after the announcement: {seen:?}"
+    );
+    assert!(!w.contains(&"thinking"), "thinking with no brain: {seen:?}");
+    assert!(
+        !dir.join("listen.state").exists(),
+        "the state file outlived the loop"
+    );
 }

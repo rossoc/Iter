@@ -1164,6 +1164,12 @@ fn now_counts_no_agent_waiting_without_a_tmux_session() {
             .expect("reads")
             .expect("the task");
         let dir = iter_core::agent::taskdir::of(&db, &project, &task).expect("the folder");
+        let home = PathBuf::from(std::env::var_os("HOME").expect("a scratch home"));
+        assert!(
+            dir.root().starts_with(&home),
+            "the task folder {} is outside the scratch home",
+            dir.root().display()
+        );
         dir.ensure().expect("made");
         std::fs::write(dir.root().join("awaiting"), "").expect("the marker");
     }

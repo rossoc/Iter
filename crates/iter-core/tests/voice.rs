@@ -457,6 +457,59 @@ fn a_stale_pid_file_is_no_running_listen() {
     drop(held);
 }
 
+/// Task 351, R8: while a listen runs, its activity is in `<transcripts>/listen.state`
+/// (`listening`, `thinking` or `talking`), written with `write_activity` and read with
+/// `activity`; dropping the claim removes the state file with the pid file. Fails today: there is
+/// no state file.
+#[test]
+fn a_running_listen_tells_its_activity_in_its_state_file() {
+    use listen_state::Activity;
+    let dir = scratch("state");
+    assert_eq!(listen_state::state_file(&dir), dir.join("listen.state"));
+    let held = listen_state::claim(&dir).expect("the listen starts");
+    assert_eq!(listen_state::activity(&dir), None, "nothing written yet");
+    for (activity, word) in [
+        (Activity::Thinking, "thinking"),
+        (Activity::Talking, "talking"),
+        (Activity::Listening, "listening"),
+    ] {
+        let _ = listen_state::write_activity(&dir, activity);
+        assert_eq!(read(&dir.join("listen.state")).trim(), word);
+        assert_eq!(listen_state::activity(&dir), Some(activity));
+    }
+    drop(held);
+    assert!(
+        !dir.join("listen.state").exists(),
+        "the state file outlived the listen"
+    );
+    assert_eq!(listen_state::activity(&dir), None);
+}
+
+/// Task 351, R8: a state file is believed only while its listen runs: with no pid file, or one
+/// whose process is gone, there is no activity; a state file that holds no known word is none.
+/// Fails today: there is no state file.
+#[test]
+fn a_state_file_without_a_running_listen_is_no_activity() {
+    let dir = scratch("state-stale");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("listen.state"), "talking\n").unwrap();
+    assert_eq!(listen_state::activity(&dir), None, "no pid file");
+    let mut gone = std::process::Command::new("true").spawn().unwrap();
+    let dead = gone.id();
+    gone.wait().unwrap();
+    std::fs::write(dir.join("listen.pid"), format!("{dead}\n")).unwrap();
+    assert_eq!(listen_state::activity(&dir), None, "a dead pid");
+    let held = listen_state::claim(&dir).expect("a stale file is taken over");
+    std::fs::write(dir.join("listen.state"), "singing\n").unwrap();
+    assert_eq!(listen_state::activity(&dir), None, "an unknown word");
+    std::fs::write(dir.join("listen.state"), "talking\n").unwrap();
+    assert_eq!(
+        listen_state::activity(&dir),
+        Some(listen_state::Activity::Talking)
+    );
+    drop(held);
+}
+
 // ---- R8/R9: the inbox ---------------------------------------------------------------------------
 
 /// R8: a typed turn waits as a file in `<transcripts>/inbox/`; `take` gives the waiting texts
