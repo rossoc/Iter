@@ -260,7 +260,10 @@ fn the_history_is_newest_first_a_page_at_a_time() {
     std::fs::write(dir.join("misc/0900.md"), "# not a day folder\n").unwrap();
 
     let first = history(&dir, None, 2).unwrap();
-    assert_eq!(ids(&first.conversations), ["2026-11-29/1405", "2026-11-29/1130-2"]);
+    assert_eq!(
+        ids(&first.conversations),
+        ["2026-11-29/1405", "2026-11-29/1130-2"]
+    );
     assert_eq!(first.conversations[0].started, day(29, 14, 5));
     assert_eq!(
         first.conversations[0].lines,
@@ -269,14 +272,14 @@ fn the_history_is_newest_first_a_page_at_a_time() {
             iter(time(14, 5, 3), "reply to e")
         ]
     );
-    assert_eq!(
-        first.conversations[0].path,
-        dir.join("2026-11-29/1405.md")
-    );
+    assert_eq!(first.conversations[0].path, dir.join("2026-11-29/1405.md"));
     let cursor = first.before.expect("an older page");
 
     let second = history(&dir, Some(cursor.as_str()), 2).unwrap();
-    assert_eq!(ids(&second.conversations), ["2026-11-29/1130", "2026-11-28/1745"]);
+    assert_eq!(
+        ids(&second.conversations),
+        ["2026-11-29/1130", "2026-11-28/1745"]
+    );
     let cursor = second.before.expect("an older page");
 
     let last = history(&dir, Some(cursor.as_str()), 2).unwrap();
@@ -395,8 +398,14 @@ fn the_brains_arguments_are_unchanged_by_the_move() {
         argv.extend(denied.map(String::from));
         argv
     };
-    assert_eq!(args("haiku", Session::New("id-1")), tail("--session-id", "id-1"));
-    assert_eq!(args("haiku", Session::Resume("id-1")), tail("--resume", "id-1"));
+    assert_eq!(
+        args("haiku", Session::New("id-1")),
+        tail("--session-id", "id-1")
+    );
+    assert_eq!(
+        args("haiku", Session::Resume("id-1")),
+        tail("--resume", "id-1")
+    );
 }
 
 /// The silence that closes a conversation is shared: the web's turn resumes a conversation only
@@ -420,10 +429,15 @@ fn a_running_listen_holds_its_pid_file_and_a_second_is_refused() {
     let pid = std::process::id();
     assert_eq!(read(&dir.join("listen.pid")).trim(), pid.to_string());
     assert_eq!(listen_state::running(&dir), Some(pid));
-    let refused = listen_state::claim(&dir).err().expect("a second listen is refused");
+    let refused = listen_state::claim(&dir)
+        .err()
+        .expect("a second listen is refused");
     assert!(refused.to_string().contains(&pid.to_string()), "{refused}");
     drop(held);
-    assert!(!dir.join("listen.pid").exists(), "the pid file outlived the listen");
+    assert!(
+        !dir.join("listen.pid").exists(),
+        "the pid file outlived the listen"
+    );
     assert_eq!(listen_state::running(&dir), None);
 }
 
@@ -465,7 +479,10 @@ fn the_inbox_gives_each_typed_turn_once_oldest_first() {
         ["first words", "second words", "third words"]
     );
     assert!(inbox::take(&dir).is_empty(), "taken once");
-    assert!(dir.join("inbox/.partial").exists(), "a dotted file is not taken");
+    assert!(
+        dir.join("inbox/.partial").exists(),
+        "a dotted file is not taken"
+    );
 }
 
 // ---- R9: a turn asked with no listen running ----------------------------------------------------
@@ -558,11 +575,18 @@ fn a_turn_without_listen_resumes_a_recent_conversation_or_starts_one() {
     let again = ask.turn(at(14, 9, 0), "Start the first one.").unwrap();
     assert_eq!(again, first, "within ten minutes: the same conversation");
     let call = &calls(&log)[1];
-    assert_eq!(after(call, "--resume").as_deref(), Some(session.as_str()), "{call}");
+    assert_eq!(
+        after(call, "--resume").as_deref(),
+        Some(session.as_str()),
+        "{call}"
+    );
     assert!(!call.contains("VOICE-INSTRUCTION"), "{call}");
     let parsed = parse(&read(&first));
     assert_eq!(parsed.lines.len(), 4, "{parsed:?}");
-    assert_eq!(parsed.lines[2], user(time(14, 9, 0), "Start the first one."));
+    assert_eq!(
+        parsed.lines[2],
+        user(time(14, 9, 0), "Start the first one.")
+    );
     assert_eq!(parsed.lines[3].who, Who::Iter);
 
     let later = ask.turn(at(14, 30, 0), "Anything new?").unwrap();

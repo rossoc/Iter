@@ -61,7 +61,9 @@ fn uncommented(css: &str) -> String {
     let mut rest = css;
     while let Some(start) = rest.find("/*") {
         out.push_str(&rest[..start]);
-        rest = rest[start..].find("*/").map_or("", |end| &rest[start + end + 2..]);
+        rest = rest[start..]
+            .find("*/")
+            .map_or("", |end| &rest[start + end + 2..]);
     }
     out.push_str(rest);
     out
@@ -87,7 +89,13 @@ fn literal_colours(css: &str) -> Vec<String> {
         }
     }
     for (_, declarations) in rules(css) {
-        for property in ["color", "background", "background-color", "border-color", "fill"] {
+        for property in [
+            "color",
+            "background",
+            "background-color",
+            "border-color",
+            "fill",
+        ] {
             if let Some(v) = value(&declarations, property)
                 && matches!(v, "white" | "black" | "red" | "blue" | "gray" | "grey")
             {
@@ -108,7 +116,11 @@ fn the_button_is_fixed_at_the_bottom_right_above_the_toasts() {
         assert_ne!(v, "auto", ".voice: {side}:auto");
     }
     for side in ["left", "top", "inset"] {
-        assert_eq!(value(&voice, side), None, ".voice is pinned by {side}: {voice}");
+        assert_eq!(
+            value(&voice, side),
+            None,
+            ".voice is pinned by {side}: {voice}"
+        );
     }
     let z: i32 = value(&voice, "z-index")
         .unwrap_or_else(|| panic!(".voice sets no z-index: {voice}"))
@@ -126,9 +138,20 @@ fn the_panel_floats_over_the_button_and_covers_nothing_else() {
         matches!(value(&panel, "position"), Some("absolute" | "fixed")),
         ".voice-panel is not positioned: {panel}"
     );
-    assert!(value(&panel, "bottom").is_some(), ".voice-panel is not anchored by its bottom: {panel}");
-    assert_eq!(value(&panel, "inset"), None, ".voice-panel covers the page: {panel}");
-    assert_ne!(value(&panel, "top"), Some("0"), ".voice-panel reaches the top: {panel}");
+    assert!(
+        value(&panel, "bottom").is_some(),
+        ".voice-panel is not anchored by its bottom: {panel}"
+    );
+    assert_eq!(
+        value(&panel, "inset"),
+        None,
+        ".voice-panel covers the page: {panel}"
+    );
+    assert_ne!(
+        value(&panel, "top"),
+        Some("0"),
+        ".voice-panel reaches the top: {panel}"
+    );
     let height = value(&panel, "max-height")
         .unwrap_or_else(|| panic!(".voice-panel has no max-height: {panel}"));
     assert!(
@@ -156,7 +179,10 @@ fn the_voice_button_is_hidden_in_the_preview_frame() {
             }
         }
     }
-    assert!(hidden, "no `.in-preview .voice{{display:none}}` in {SHEET} or ui/search.css");
+    assert!(
+        hidden,
+        "no `.in-preview .voice{{display:none}}` in {SHEET} or ui/search.css"
+    );
 }
 
 /// The custom properties (`--name: value`) a stylesheet text defines, with their values.
@@ -262,11 +288,20 @@ fn the_sheet_readers_read_right() {
 fn the_voice_sheet_has_a_forced_colors_fallback() {
     let css = uncommented(&source(SHEET));
     let blocks = media(&css, "forced-colors:active");
-    assert!(!blocks.is_empty(), "{SHEET}: no @media (forced-colors:active) block");
+    assert!(
+        !blocks.is_empty(),
+        "{SHEET}: no @media (forced-colors:active) block"
+    );
     let edges = blocks.iter().flat_map(|b| rules(b)).any(|(list, d)| {
-        list.contains("voice") && (value(&d, "border").is_some() || value(&d, "outline").is_some() || value(&d, "border-color").is_some())
+        list.contains("voice")
+            && (value(&d, "border").is_some()
+                || value(&d, "outline").is_some()
+                || value(&d, "border-color").is_some())
     });
-    assert!(edges, "{SHEET}: the forced-colors block gives the button no border: {blocks:?}");
+    assert!(
+        edges,
+        "{SHEET}: the forced-colors block gives the button no border: {blocks:?}"
+    );
 }
 
 /// R2, R3: the pie's fan and the panel's opening may move, but only inside
@@ -299,8 +334,13 @@ fn the_voice_motion_respects_reduced_motion() {
 fn the_button_is_not_dragged_natively() {
     let css = uncommented(&source(SHEET));
     let found = rules(&css).into_iter().any(|(list, declarations)| {
-        selectors(&list).iter().any(|s| s.starts_with(".voice-button"))
+        selectors(&list)
+            .iter()
+            .any(|s| s.starts_with(".voice-button"))
             && value(&declarations, "-webkit-user-drag") == Some("none")
     });
-    assert!(found, "{SHEET}: no `.voice-button` rule with -webkit-user-drag:none");
+    assert!(
+        found,
+        "{SHEET}: no `.voice-button` rule with -webkit-user-drag:none"
+    );
 }

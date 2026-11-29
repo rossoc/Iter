@@ -29,7 +29,10 @@ fn open_live(port: u16) -> TcpStream {
         match TcpStream::connect(("127.0.0.1", port)) {
             Ok(s) => break s,
             Err(e) => {
-                assert!(start.elapsed() < Duration::from_secs(10), "the server never listened: {e}");
+                assert!(
+                    start.elapsed() < Duration::from_secs(10),
+                    "the server never listened: {e}"
+                );
                 std::thread::sleep(Duration::from_millis(50));
             }
         }

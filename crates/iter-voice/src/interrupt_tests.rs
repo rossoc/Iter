@@ -91,7 +91,8 @@ fn mark(dir: &Path, name: &str) {
 /// once whisper is loaded, and a SIGINT before kills `listen` with its pid file left behind).
 #[test]
 fn a_stop_while_the_models_load_leaves_at_once_and_frees_the_pid_file() {
-    let Some((mut child, dir)) = child("a_stop_while_the_models_load_leaves_at_once_and_frees_the_pid_file")
+    let Some((mut child, dir)) =
+        child("a_stop_while_the_models_load_leaves_at_once_and_frees_the_pid_file")
     else {
         let dir = scratch();
         let _claim = listen_state::claim(&dir).expect("the pid file");
@@ -102,20 +103,29 @@ fn a_stop_while_the_models_load_leaves_at_once_and_frees_the_pid_file() {
         mark(&dir, "loaded");
         return;
     };
-    let ready = wait_for("the child to claim and arm", Duration::from_secs(20), || {
-        dir.join("ready").exists()
-    });
+    let ready = wait_for(
+        "the child to claim and arm",
+        Duration::from_secs(20),
+        || dir.join("ready").exists(),
+    );
     if !ready {
         let _ = child.kill();
     }
     assert!(ready, "the child never got ready");
-    assert!(listen_state::pid_file(&dir).exists(), "the claim wrote the pid file");
+    assert!(
+        listen_state::pid_file(&dir).exists(),
+        "the claim wrote the pid file"
+    );
     sigint(&child);
     let code = exits_within(&mut child, Duration::from_secs(2));
     let pid_left = listen_state::pid_file(&dir).exists();
     let loaded = dir.join("loaded").exists();
     let _ = std::fs::remove_dir_all(&dir);
-    assert_eq!(code, Some(130), "a stop during the load leaves at once with 130");
+    assert_eq!(
+        code,
+        Some(130),
+        "a stop during the load leaves at once with 130"
+    );
     assert!(!loaded, "the load went on after the stop");
     assert!(!pid_left, "the pid file is left behind");
 }
@@ -125,7 +135,8 @@ fn a_stop_while_the_models_load_leaves_at_once_and_frees_the_pid_file() {
 /// `interrupts` does not exist.
 #[test]
 fn once_loaded_a_first_stop_closes_and_a_second_leaves() {
-    let Some((mut child, dir)) = child("once_loaded_a_first_stop_closes_and_a_second_leaves") else {
+    let Some((mut child, dir)) = child("once_loaded_a_first_stop_closes_and_a_second_leaves")
+    else {
         let dir = scratch();
         let _claim = listen_state::claim(&dir).expect("the pid file");
         let interrupts = crate::interrupts(&dir);
@@ -142,9 +153,11 @@ fn once_loaded_a_first_stop_closes_and_a_second_leaves() {
         std::thread::sleep(Duration::from_secs(30));
         return;
     };
-    let ready = wait_for("the child to claim and arm", Duration::from_secs(20), || {
-        dir.join("ready").exists()
-    });
+    let ready = wait_for(
+        "the child to claim and arm",
+        Duration::from_secs(20),
+        || dir.join("ready").exists(),
+    );
     if !ready {
         let _ = child.kill();
     }

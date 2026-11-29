@@ -147,7 +147,10 @@ fn every_page_has_the_voice_button_outside_main() {
             .body
             .find(r#"id="voice""#)
             .unwrap_or_else(|| panic!("{path}: no voice button"));
-        assert!(at < open || at > close, "{path}: the button is inside <main>");
+        assert!(
+            at < open || at > close,
+            "{path}: the button is inside <main>"
+        );
         for marker in [
             r#"href="/voice""#,
             r#"data-voice-feature="history""#,
@@ -201,9 +204,15 @@ fn the_voice_button_is_inert_under_a_dialog() {
     drop(db);
     let covered = get("/task/1?tab=notes&new=note");
     assert_eq!(covered.status, StatusCode::OK, "{}", covered.body);
-    assert!(covered.body.contains(r#"id="note-title""#), "the pop-up is open");
+    assert!(
+        covered.body.contains(r#"id="note-title""#),
+        "the pop-up is open"
+    );
     let tag = tag_with(&covered.body, r#"id="voice""#);
-    assert!(tag.contains("inert"), "the button is inert under the pop-up: {tag}");
+    assert!(
+        tag.contains("inert"),
+        "the button is inert under the pop-up: {tag}"
+    );
 
     let plain = get("/task/1?tab=notes");
     let tag = tag_with(&plain.body, r#"id="voice""#);
@@ -232,14 +241,27 @@ fn the_history_is_newest_first_a_page_at_a_time() {
             .and_hms_opt(8 + n % 6, 0, 0)
             .unwrap();
         let name = start.format("%H%M").to_string();
-        transcript(&dir, start, &name, Some("s"), &[(0, "user", "words"), (3, "iter", "reply")]);
+        transcript(
+            &dir,
+            start,
+            &name,
+            Some("s"),
+            &[(0, "user", "words"), (3, "iter", "reply")],
+        );
         written.push(format!("{}/{name}", start.format("%Y-%m-%d")));
     }
     // a second conversation in the last minute: newer than the plain file of that minute
     let last = written.last().unwrap().clone();
     let (folder, minute) = last.split_once('/').unwrap();
-    let start = NaiveDateTime::parse_from_str(&format!("{folder} {minute}"), "%Y-%m-%d %H%M").unwrap();
-    transcript(&dir, start, &format!("{minute}-2"), None, &[(40, "user", "again")]);
+    let start =
+        NaiveDateTime::parse_from_str(&format!("{folder} {minute}"), "%Y-%m-%d %H%M").unwrap();
+    transcript(
+        &dir,
+        start,
+        &format!("{minute}-2"),
+        None,
+        &[(40, "user", "again")],
+    );
     written.push(format!("{last}-2"));
     std::fs::write(dir.join("listen.log"), "not a transcript").unwrap();
 
@@ -309,7 +331,10 @@ fn the_voice_page_shows_the_history_and_a_send_form() {
             start,
             &name,
             None,
-            &[(0, "user", &format!("words {n:02}")), (2, "iter", &format!("reply {n:02}"))],
+            &[
+                (0, "user", &format!("words {n:02}")),
+                (2, "iter", &format!("reply {n:02}")),
+            ],
         );
     }
     let page = get("/voice");
@@ -322,7 +347,10 @@ fn the_voice_page_shows_the_history_and_a_send_form() {
     assert!(newest < older, "newest first");
     assert!(newest < reply && reply < older, "both sides, in order");
     assert!(!main.contains("words 00"), "one page, not all forty");
-    assert!(main.contains(r#"href="/voice?before="#), "a link to the older page");
+    assert!(
+        main.contains(r#"href="/voice?before="#),
+        "a link to the older page"
+    );
     let form = tag_with(main, r#"action="/voice/send""#);
     assert!(form.contains(r#"method="post""#), "{form}");
     assert!(main.contains(r#"name="text""#), "the text field");
@@ -376,7 +404,12 @@ fn a_send_while_talk_runs_goes_to_the_inbox() {
     std::fs::write(dir.join("listen.pid"), std::process::id().to_string()).unwrap();
 
     let answer = fetch_post("/voice/send", "text=Remember+the+milk.");
-    assert!(answer.status.is_success(), "{} {}", answer.status, answer.body);
+    assert!(
+        answer.status.is_success(),
+        "{} {}",
+        answer.status,
+        answer.body
+    );
     let files: Vec<PathBuf> = std::fs::read_dir(dir.join("inbox"))
         .expect("the inbox")
         .map(|e| e.expect("entry").path())
@@ -385,7 +418,9 @@ fn a_send_while_talk_runs_goes_to_the_inbox() {
     assert_eq!(read(&files[0]).trim(), "Remember the milk.");
     let days = std::fs::read_dir(&dir)
         .unwrap()
-        .filter(|e| e.as_ref().unwrap().path().is_dir() && e.as_ref().unwrap().file_name() != "inbox")
+        .filter(|e| {
+            e.as_ref().unwrap().path().is_dir() && e.as_ref().unwrap().file_name() != "inbox"
+        })
         .count();
     assert_eq!(days, 0, "the loop writes the transcript, not the server");
 
@@ -484,7 +519,12 @@ fn a_send_with_talk_off_asks_the_agent_in_the_background() {
     let dir = transcripts();
     let started = Instant::now();
     let answer = fetch_post("/voice/send", "text=What+are+my+tasks%3F");
-    assert!(answer.status.is_success(), "{} {}", answer.status, answer.body);
+    assert!(
+        answer.status.is_success(),
+        "{} {}",
+        answer.status,
+        answer.body
+    );
     assert!(
         started.elapsed() < Duration::from_millis(1500),
         "the request waited for claude ({:?})",
@@ -492,22 +532,31 @@ fn a_send_with_talk_off_asks_the_agent_in_the_background() {
     );
     // claude thinks 3 s: meanwhile the open conversation holds the typed line, and a reply is due
     let mut last = serde_json::Value::Null;
-    wait_for("the typed line while thinking", Duration::from_millis(2500), || {
-        last = json(&get("/voice/now"));
-        last["thinking"] == true
-            && last["conversation"]["lines"]
-                .as_array()
-                .is_some_and(|l| l.iter().any(|l| l["text"] == "What are my tasks?"))
-    });
+    wait_for(
+        "the typed line while thinking",
+        Duration::from_millis(2500),
+        || {
+            last = json(&get("/voice/now"));
+            last["thinking"] == true
+                && last["conversation"]["lines"]
+                    .as_array()
+                    .is_some_and(|l| l.iter().any(|l| l["text"] == "What are my tasks?"))
+        },
+    );
     assert_eq!(last["listening"], false, "{last}");
 
-    wait_for("the reply in the transcript", Duration::from_secs(15), || {
-        newest_transcript(&dir).is_some_and(|p| read(&p).contains("**iter:** Noted."))
-    });
+    wait_for(
+        "the reply in the transcript",
+        Duration::from_secs(15),
+        || newest_transcript(&dir).is_some_and(|p| read(&p).contains("**iter:** Noted.")),
+    );
     let text = read(&newest_transcript(&dir).unwrap());
     assert!(text.contains(" What are my tasks?\n"), "{text}");
     assert!(text.contains("<!-- session: "), "{text}");
-    assert!(read(&log).contains("YOU ARE THE VOICE."), "the instruction went first");
+    assert!(
+        read(&log).contains("YOU ARE THE VOICE."),
+        "the instruction went first"
+    );
     let now = json(&get("/voice/now"));
     assert_eq!(now["thinking"], false, "{now}");
     let lines = now["conversation"]["lines"].as_array().expect("lines");
@@ -538,7 +587,12 @@ fn a_send_with_talk_off_resumes_a_recent_conversation() {
         &[(0, "user", "Hello."), (2, "iter", "Hi.")],
     );
     let answer = fetch_post("/voice/send", "text=And+then%3F");
-    assert!(answer.status.is_success(), "{} {}", answer.status, answer.body);
+    assert!(
+        answer.status.is_success(),
+        "{} {}",
+        answer.status,
+        answer.body
+    );
     wait_for("the reply", Duration::from_secs(15), || {
         read(&file).matches("**iter:**").count() == 2
     });
@@ -586,11 +640,7 @@ fn fake_loop(transcripts: &Path) -> (PathBuf, PathBuf) {
 #[cfg(unix)]
 #[test]
 fn talk_starts_and_stops_the_voice_loop() {
-    if isolated_in(
-        module_path!(),
-        "talk_starts_and_stops_the_voice_loop",
-        None,
-    ) {
+    if isolated_in(module_path!(), "talk_starts_and_stops_the_voice_loop", None) {
         return;
     }
     let dir = transcripts();
@@ -599,16 +649,30 @@ fn talk_starts_and_stops_the_voice_loop() {
 
     let started = Instant::now();
     let answer = fetch_post("/voice/listen/start", "");
-    assert!(answer.status.is_success(), "{} {}", answer.status, answer.body);
+    assert!(
+        answer.status.is_success(),
+        "{} {}",
+        answer.status,
+        answer.body
+    );
     assert!(started.elapsed() < Duration::from_secs(2), "start waited");
-    wait_for("the loop's pid file", Duration::from_secs(10), || pid.exists());
-    wait_for("the loop's output in listen.log", Duration::from_secs(10), || {
-        read(&dir.join("listen.log")).contains("started")
+    wait_for("the loop's pid file", Duration::from_secs(10), || {
+        pid.exists()
     });
+    wait_for(
+        "the loop's output in listen.log",
+        Duration::from_secs(10),
+        || read(&dir.join("listen.log")).contains("started"),
+    );
     assert_eq!(json(&get("/voice/now"))["listening"], true);
 
     let again = fetch_post("/voice/listen/start", "");
-    assert!(!again.status.is_server_error(), "{} {}", again.status, again.body);
+    assert!(
+        !again.status.is_server_error(),
+        "{} {}",
+        again.status,
+        again.body
+    );
     std::thread::sleep(Duration::from_millis(500));
     assert_eq!(
         read(&marker).matches("ARGS:").count(),
@@ -622,7 +686,9 @@ fn talk_starts_and_stops_the_voice_loop() {
     wait_for("SIGINT reaching the loop", Duration::from_secs(10), || {
         read(&marker).contains("INT")
     });
-    wait_for("the pid file gone", Duration::from_secs(10), || !pid.exists());
+    wait_for("the pid file gone", Duration::from_secs(10), || {
+        !pid.exists()
+    });
     assert_eq!(json(&get("/voice/now"))["listening"], false);
 }
 
@@ -645,7 +711,12 @@ fn a_stop_with_nothing_running_is_harmless() {
     gone.wait().unwrap();
     std::fs::write(dir.join("listen.pid"), dead.to_string()).unwrap();
     let stop = fetch_post("/voice/listen/stop", "");
-    assert!(!stop.status.is_server_error(), "{} {}", stop.status, stop.body);
+    assert!(
+        !stop.status.is_server_error(),
+        "{} {}",
+        stop.status,
+        stop.body
+    );
     assert_eq!(json(&get("/voice/now"))["listening"], false);
 }
 
@@ -672,10 +743,19 @@ fn now_shows_the_open_conversation_and_the_log() {
     .unwrap();
 
     let old = Local::now().naive_local() - Span::hours(2);
-    transcript(&dir, old, &old.format("%H%M").to_string(), Some("a"), &[(0, "user", "Old.")]);
+    transcript(
+        &dir,
+        old,
+        &old.format("%H%M").to_string(),
+        Some("a"),
+        &[(0, "user", "Old.")],
+    );
     let now = json(&get("/voice/now"));
     assert_eq!(now["listening"], true, "{now}");
-    assert!(now["conversation"].is_null(), "an old conversation is not open: {now}");
+    assert!(
+        now["conversation"].is_null(),
+        "an old conversation is not open: {now}"
+    );
     assert_eq!(now["thinking"], false, "{now}");
     assert_eq!(
         now["log"], "error: this iter was built without the voice feature",
@@ -688,17 +768,27 @@ fn now_shows_the_open_conversation_and_the_log() {
         start,
         &start.format("%H%M").to_string(),
         Some("b"),
-        &[(0, "user", "List my tasks."), (5, "iter", "Three."), (20, "user", "And the web?")],
+        &[
+            (0, "user", "List my tasks."),
+            (5, "iter", "Three."),
+            (20, "user", "And the web?"),
+        ],
     );
     let now = json(&get("/voice/now"));
-    let lines = now["conversation"]["lines"].as_array().unwrap_or_else(|| panic!("{now}"));
+    let lines = now["conversation"]["lines"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{now}"));
     assert_eq!(lines.len(), 3, "{now}");
     assert_eq!(lines[1]["who"], "iter");
     assert_eq!(now["thinking"], true, "the last line is the user's: {now}");
 
     std::fs::write(
         &file,
-        read(&file) + &format!("- {} **iter:** Two.\n", (start + Span::seconds(25)).format("%H:%M:%S")),
+        read(&file)
+            + &format!(
+                "- {} **iter:** Two.\n",
+                (start + Span::seconds(25)).format("%H:%M:%S")
+            ),
     )
     .unwrap();
     let now = json(&get("/voice/now"));
@@ -722,12 +812,18 @@ fn the_voice_button_is_not_dragged_as_a_link() {
     let page = get("/");
     assert_eq!(page.status, StatusCode::OK, "{}", page.body);
     let link = tag_with(&page.body, r#"id="voice-button""#);
-    assert!(link.contains(r#"draggable="false""#), "the link drags: {link}");
+    assert!(
+        link.contains(r#"draggable="false""#),
+        "the link drags: {link}"
+    );
     let at = page.body.find(r#"id="voice-button""#).expect("the button");
     let inside = &page.body[at..at + page.body[at..].find("</a>").expect("the link closes")];
     let svg = inside.find("<svg").expect("the button's icon");
     let icon = &inside[svg..=svg + inside[svg..].find('>').expect("a closed tag")];
-    assert!(icon.contains(r#"draggable="false""#), "the icon drags: {icon}");
+    assert!(
+        icon.contains(r#"draggable="false""#),
+        "the icon drags: {icon}"
+    );
 }
 
 /// A stand-in for `iter listen` still loading its models: it says `ARGS` in `<home>/marker` at
@@ -776,7 +872,12 @@ fn a_stop_while_talk_is_loading_stops_it() {
     let dir = transcripts();
     let (marker, pid) = slow_loop(&dir);
     let answer = fetch_post("/voice/listen/start", "");
-    assert!(answer.status.is_success(), "{} {}", answer.status, answer.body);
+    assert!(
+        answer.status.is_success(),
+        "{} {}",
+        answer.status,
+        answer.body
+    );
     wait_for("the loop started", Duration::from_secs(5), || {
         read(&marker).contains("ARGS:")
     });
@@ -784,9 +885,11 @@ fn a_stop_while_talk_is_loading_stops_it() {
 
     let stop = fetch_post("/voice/listen/stop", "");
     assert!(stop.status.is_success(), "{} {}", stop.status, stop.body);
-    wait_for("SIGINT reaching the loading loop", Duration::from_secs(3), || {
-        read(&marker).contains("INT")
-    });
+    wait_for(
+        "SIGINT reaching the loading loop",
+        Duration::from_secs(3),
+        || read(&marker).contains("INT"),
+    );
     std::thread::sleep(Duration::from_secs(3));
     assert!(!pid.exists(), "the loop went on and listens");
     assert_eq!(json(&get("/voice/now"))["listening"], false);
