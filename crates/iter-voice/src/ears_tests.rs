@@ -6,7 +6,7 @@
 //! transcriber names each turn by how loud it is.
 
 use crate::audio::SAMPLE_RATE;
-use crate::ears::{Chunk, Ears, JOIN_WITHIN};
+use crate::ears::{Chunk, Ears, JOIN_WITHIN, Transcribe};
 use crate::listen::Heard;
 use chrono::{NaiveDate, NaiveDateTime};
 use std::cell::Cell;
@@ -45,7 +45,7 @@ const THRESHOLD: f32 = 0.02;
 
 /// The fake whisper: a loud turn (a 0.3 tone) is "Make a task", a softer one (0.1) is
 /// "for the web."; it counts its calls.
-fn fake_transcriber(calls: Rc<Cell<usize>>) -> Box<dyn FnMut(&[f32]) -> crate::Result<String>> {
+fn fake_transcriber(calls: Rc<Cell<usize>>) -> Transcribe {
     Box::new(move |samples: &[f32]| {
         calls.set(calls.get() + 1);
         let loud = crate::gate::rms(samples) > 0.1;

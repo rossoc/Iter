@@ -98,6 +98,9 @@ pub enum Chunk {
 /// with no new turn open. Measured in audio (samples), not on the wall clock.
 pub const JOIN_WITHIN: Duration = Duration::from_millis(1500);
 
+/// What turns audio into words: whisper, or a stand-in in the tests.
+pub type Transcribe = Box<dyn FnMut(&[f32]) -> crate::Result<String>>;
+
 /// A transcribed turn waiting for [`JOIN_WITHIN`] to pass.
 struct Held {
     at: NaiveDateTime,
@@ -110,7 +113,7 @@ struct Held {
 pub struct Ears<S: FnMut() -> Chunk> {
     source: S,
     gate: Gate,
-    transcribe: Box<dyn FnMut(&[f32]) -> crate::Result<String>>,
+    transcribe: Transcribe,
     clock: Box<dyn FnMut() -> NaiveDateTime>,
     held: Option<Held>,
     ended: bool,
