@@ -118,6 +118,7 @@
     var label = button.getAttribute("aria-label") || "AI";
     var title = button.getAttribute("title") || label;
     var maximizer = chat && chat.querySelector("[data-voice-maximize]");
+    var tools = chat && chat.querySelector(".voice-tools");
 
     var open = false; // the chat is open
     var drafting = false; // the composer holds a draft (#voice[data-draft])
@@ -464,6 +465,7 @@
       drawBadge();
       drawButton();
       draw();
+      placeTools();
       if (how.focus && field && m === "chat") field.focus();
       if (!how.restore) kick();
       save();
@@ -559,6 +561,7 @@
       expanded = on;
       chat.toggleAttribute("data-expanded", on);
       draw();
+      placeTools();
       if (on) {
         toBottom();
         // a half page the open conversation does not fill asks for older ones at once
@@ -586,6 +589,7 @@
       if (loading || older === null) return;
       loading = true;
       var url = "/voice/history" + (older ? "?before=" + encodeURIComponent(older) : "");
+      var grew = false;
       getJson(url)
         .then(function (page) {
           var before = list.scrollHeight || 0;
@@ -593,7 +597,8 @@
           older = page.before || null;
           draw();
           var after = list.scrollHeight || 0;
-          if (after > before) list.scrollTop = (list.scrollTop || 0) + (after - before);
+          grew = after > before;
+          if (grew) list.scrollTop = (list.scrollTop || 0) + (after - before);
         })
         .catch(function (e) {
           older = null;
@@ -601,15 +606,18 @@
         })
         .then(function () {
           loading = false;
-          if (expanded && older && !overflows()) loadOlder();
+          // fill a half page the history does not reach yet, but only while each page makes the
+          // list taller: a list that does not grow would ask for every page at once (R35)
+          if (expanded && older && grew && !overflows()) loadOlder();
         });
     }
 
     // The expanded list scrolls natively (no wheel or touch is prevented once expanded); older
     // conversations load while the reader is still a list's height from the top, so the scroll
-    // rarely meets the top.
+    // rarely meets the top. A list that does not overflow asks for nothing (R35).
     function scrolled(ev) {
-      if (!expanded || loading || older === null) return;
+      placeTools();
+      if (!expanded || loading || older === null || !overflows()) return;
       var s = ev.currentTarget || list;
       if ((s.scrollTop || 0) <= (s.clientHeight || 0)) loadOlder();
     }
@@ -702,6 +710,25 @@
       } else if (!expanded) {
         toBottom();
       }
+      placeTools();
+    }
+
+    // The × and maximize sit on the row of the user's latest message, left of it, their top level
+    // with its top (R41); with no user message on the first row; expanded at the list's top. The
+    // CSS place (the chat's top) stays while nothing is drawn.
+    function placeTools() {
+      if (!tools || !open) return;
+      var target = list;
+      if (!expanded) {
+        var users = list.querySelectorAll(".voice-bubble.user");
+        target = users.length ? users[users.length - 1] : list.querySelector(".voice-bubble");
+      }
+      if (!target || !target.getBoundingClientRect) {
+        tools.style.removeProperty("top");
+        return;
+      }
+      var top = target.getBoundingClientRect().top - chat.getBoundingClientRect().top;
+      tools.style.top = Math.round(Math.max(0, top)) + "px";
     }
 
     function drawStatus() {
@@ -855,6 +882,7 @@
     }
 
     window.addEventListener("pagehide", save);
+    window.addEventListener("resize", placeTools);
 
     // ---- the /voice page ------------------------------------------------------------------------
 

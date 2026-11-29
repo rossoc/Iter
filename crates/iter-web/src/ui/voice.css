@@ -4,12 +4,10 @@
    button; "cursor" all round the mouse, the button in their middle. In the open chat a click on
    the button does what its icon says (voice.js); it never opens the pie there.
    The chat is a layer fixed at the bottom, centred, that lets the pointer through: only its
-   messages, composer and controls take it. Each of them carries a halo of --chat-bg (white in
-   light, a surface lifted above --bg in dark) fading out left and right; nothing else is painted,
-   so no white area spreads over the page. While it is open the button sits at its bottom right.
-   Scrolled back it takes half the page, its history fading out at the top. */
-:root{--chat-bg:#fff}
-@media (prefers-color-scheme:dark){:root{--chat-bg:#2f3549}}
+   messages, composer and controls take it. Each of them is frosted like the bar (frame.css): a
+   translucent fill over the page, blurred, so it fits the page and the footer alike; nothing else
+   is painted. While it is open the button sits at its bottom right. Scrolled back it takes half
+   the page, its history fading out at the top. */
 /* the button is 24px at rest, the size of the site's mark (.brand .mark), centred in the bar;
    48px off the bar: in the open chat, at the Q pie's centre and on /voice */
 .voice{position:fixed;top:14px;right:20px;z-index:45;width:var(--voice-size);height:var(--voice-size);--voice-size:24px;
@@ -94,46 +92,61 @@ body:has(.voice:is([data-open],[data-page="voice"])) .bar{padding-right:20px}
 .voice-pie[data-place="cursor"] .voice-dot[data-voice-feature="open"]{left:86px;top:6px}
 
 /* the chat: no area of its own (nothing between the messages hides the page); each message, the
-   composer and the chat's lines carry their own halo of --chat-bg, a few px round them and fading
-   out left and right (a horizontal gradient), so they read over any page. Expanded, the history
-   fades out at its top where the messages scroll away. */
+   composer and the two tools are frosted like the bar, so they read over any page. Expanded, the
+   history fades out at its top where the messages scroll away. */
 .voice-chat{position:fixed;left:50%;bottom:0;transform:translateX(-50%);z-index:1;display:flex;flex-direction:column;
-  width:var(--chat-w);max-height:min(45vh,24rem);padding-top:44px;color:var(--fg);pointer-events:none}
+  width:var(--chat-w);max-height:min(45vh,24rem);padding-top:8px;color:var(--fg);pointer-events:none}
+/* with no message yet the tools have no row to sit on: they get a band of their own */
+.voice-chat:has(.voice-list:empty){padding-top:44px}
 .voice-chat[hidden]{display:none}
 .voice-chat[data-expanded]{height:50vh;height:50dvh;max-height:none}
 .voice-core{display:flex;flex-direction:column;gap:10px;flex:1 1 auto;min-height:0;padding:0 4px 14px}
 .voice-chat[data-expanded] .voice-list{pointer-events:auto;
   -webkit-mask-image:linear-gradient(transparent,#000 3rem);mask-image:linear-gradient(transparent,#000 3rem)}
-.voice-chat .voice-bubble::before,.voice-compose::before,.voice-status::before,
-.voice-list > :is(.voice-started,.voice-thinking,.voice-error,.voice-quiet)::before{content:"";position:absolute;z-index:-1;inset:-6px -16px;
-  border-radius:24px;background:linear-gradient(to right,transparent,var(--chat-bg) 16px,var(--chat-bg) calc(100% - 16px),transparent)}
 
-/* the chat's two tools at its top left: close, then maximize (to /voice) */
-.voice-tools{position:absolute;top:8px;left:var(--chat-pad);display:flex;gap:4px}
-.voice-tool{display:flex;align-items:center;justify-content:center;width:30px;height:30px;padding:0;border:0;border-radius:50%;
-  background:var(--bg-2);color:var(--muted);font:inherit;cursor:pointer;transition:color var(--fast) var(--ease-out)}
-.voice-tool:hover,.voice-tool:focus-visible{color:var(--fg)}
+/* the chat's two tools at its left: close, then maximize (to /voice). voice.js sets their top
+   level with the user's latest message (its row, left of the bubble), or the list's top while
+   expanded; this is the place before it does. They look like the site's .button (its border),
+   frosted, and turn accent on hover and focus, so they show on any background. */
+.voice-tools{position:absolute;z-index:1;top:8px;left:var(--chat-pad);display:flex;gap:4px}
+.voice-tool{display:flex;align-items:center;justify-content:center;width:30px;height:30px;padding:0;
+  border:1px solid var(--control-line);border-radius:50%;
+  background:color-mix(in srgb,var(--bg-2) 78%,transparent);
+  backdrop-filter:saturate(1.4) blur(12px);-webkit-backdrop-filter:saturate(1.4) blur(12px);
+  color:var(--muted);font:inherit;cursor:pointer;
+  transition:color var(--fast) var(--ease-out),border-color var(--fast) var(--ease-out)}
+.voice-tool:hover,.voice-tool:focus-visible{color:var(--accent);border-color:var(--accent)}
 .voice-tool[hidden]{display:none}
 .voice-chat button,.voice-tool{pointer-events:auto}
 
-.voice-list{display:grid;align-content:end;gap:10px;flex:1 1 auto;min-height:0;margin:0;padding:8px 18px;list-style:none;
+.voice-list{display:grid;align-content:safe end;gap:10px;flex:1 1 auto;min-height:0;margin:0;padding:8px 18px;list-style:none;
   overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;isolation:isolate}
 .voice-bubble{position:relative;max-width:85%;padding:8px 12px;border-radius:16px;font-size:.9375rem;line-height:1.45;
-  white-space:pre-line;overflow-wrap:anywhere;pointer-events:auto}
-.voice-bubble.iter{justify-self:start;border-bottom-left-radius:4px;background:var(--bg-2);border:1px solid var(--line)}
-.voice-bubble.user{justify-self:end;border-bottom-right-radius:4px;background:var(--accent);color:var(--on-accent)}
+  white-space:pre-line;overflow-wrap:anywhere;pointer-events:auto;
+  backdrop-filter:saturate(1.4) blur(12px);-webkit-backdrop-filter:saturate(1.4) blur(12px)}
+.voice-bubble.iter{justify-self:start;border-bottom-left-radius:4px;background:color-mix(in srgb,var(--bg-2) 78%,transparent);border:1px solid var(--line)}
+.voice-bubble.user{justify-self:end;border-bottom-right-radius:4px;background:color-mix(in srgb,var(--accent) 88%,transparent);color:var(--on-accent)}
+/* the user's bubble leaves the row's left to the tools (voice.js puts them on its row) */
+.voice-chat .voice-bubble.user{max-width:min(85%,calc(100% - 72px))}
 .voice-meta{margin-left:8px;font-size:.6875rem;opacity:.7;white-space:nowrap;font-variant-numeric:tabular-nums}
 .voice-list > li{position:relative}
 .voice-started{justify-self:center;margin-top:12px;font-size:.75rem;font-weight:600;letter-spacing:.04em;color:var(--muted)}
 .voice-thinking{justify-self:start;padding:2px 12px;color:var(--muted);font-size:.875rem;font-style:italic}
 .voice-error{justify-self:center;color:var(--danger);font-size:.875rem;pointer-events:auto}
 .voice-quiet{justify-self:center;color:var(--muted);font-size:.875rem}
+/* the chat's small lines are frosted too, so they read over the page */
+.voice-chat .voice-list > :is(.voice-started,.voice-error,.voice-quiet),.voice-status{padding:2px 10px}
+.voice-chat .voice-list > :is(.voice-started,.voice-thinking,.voice-error,.voice-quiet),.voice-status{border-radius:var(--r-pill);
+  background:color-mix(in srgb,var(--bg) 78%,transparent);
+  backdrop-filter:saturate(1.4) blur(12px);-webkit-backdrop-filter:saturate(1.4) blur(12px)}
 
 /* the one composer, left of the button (which sends it), and in talk mode listen's status, a
    small line under it */
 .voice-compose{position:relative;isolation:isolate;margin-left:16px;display:flex;align-items:flex-end;gap:8px;margin-right:52px;pointer-events:auto}
 .voice-compose[hidden]{display:none}
 .voice-compose textarea{flex:1;min-height:40px;max-height:8rem;padding:9px 14px;border-radius:20px;resize:none;field-sizing:content}
+#voice-text{background:color-mix(in srgb,var(--bg-2) 78%,transparent);
+  backdrop-filter:saturate(1.4) blur(12px);-webkit-backdrop-filter:saturate(1.4) blur(12px)}
 .voice-status{position:relative;isolation:isolate;align-self:flex-start;margin:-4px 52px 0 30px;
   color:var(--muted);font-size:.75rem;overflow-wrap:anywhere;pointer-events:auto}
 .voice-status[hidden]{display:none}
