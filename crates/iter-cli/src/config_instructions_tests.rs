@@ -484,3 +484,28 @@ fn the_voice_instruction_asks_to_go_on_when_the_words_stop_mid_sentence() {
         "voice.md does not say to ask the user to go on"
     );
 }
+
+/// Task 344, check of round 4, run F: a reply that asked "hand it to the planner?" was thrown
+/// away, the re-sent "Yes, create it." below the note was taken as consent, and `task solve` ran
+/// unapproved. The voice instruction says that a question the user did not hear was never asked,
+/// to ask it again, and to act on a yes only when it answers a question the user heard. And
+/// (run E) one iter command per Bash call: a compound is refused.
+#[test]
+fn the_voice_instruction_takes_no_yes_to_a_question_nobody_heard() {
+    let path = shipped_dir().join("voice.md");
+    let raw = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    let body = iter_core::agent::instruction::split(&raw).1;
+    for rule in [
+        "A question in the lost reply was never asked:\n  ask it again.",
+        "question in the part they did not hear was never asked either",
+        "Act on a yes only when it answers a question the user heard.",
+        "never one they did not hear",
+        "Run one iter command per Bash call",
+    ] {
+        assert!(body.contains(rule), "voice.md does not say `{rule}`");
+    }
+    assert!(
+        !body.contains("answer everything below it"),
+        "voice.md still says to answer everything below the note"
+    );
+}

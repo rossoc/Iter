@@ -74,7 +74,7 @@ pub fn listen(app: &App, options: Options) -> Result<()> {
     )?;
 
     let mut mouth: Box<dyn mouth::Mouth> = match options.quiet {
-        true => Box::new(mouth::Silent),
+        true => Box::new(mouth::Silent::default()),
         false => Box::new(mouth::Say::new(PathBuf::from("say"))),
     };
     let mut claude = brain::Claude::new(

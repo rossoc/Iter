@@ -1,9 +1,9 @@
 //! The brain: one Claude session per conversation. The first turn runs `claude -p --output-format
-//! json` with the `voice` instruction before the words; the JSON gives the reply and the session
-//! id, and later turns `--resume` it. What keeps it from closing or deleting anything is not a gate
-//! in this code but the permissions of the run: `dontAsk` (what no rule allows is refused), only
-//! the shell and the readers as tools, none of the user's settings or hooks, [`ALLOWED`] and
-//! [`DENIED`] (deny wins).
+//! json --session-id <a new uuid>` with the `voice` instruction before the words, and later turns
+//! `--resume` that id, also after a first turn stopped before its reply (what it ran is in that
+//! session). What keeps it from closing or deleting anything is not a gate in this code but the
+//! permissions of the run: `dontAsk` (what no rule allows is refused), only the shell and the
+//! readers as tools, none of the user's settings or hooks, [`ALLOWED`] and [`DENIED`] (deny wins).
 
 use iter_core::error::IterError;
 use std::io::{Read, Write};
@@ -75,31 +75,40 @@ pub trait Brain {
     /// Starts a turn on what the user said and returns at once. The loop never asks while a
     /// turn is in flight.
     fn ask(&mut self, said: &str) -> crate::Result<()>;
-    /// The reply, once, when the turn in flight ended; the session id is known then.
+    /// The reply, once, when the turn in flight ended.
     fn poll(&mut self) -> Option<crate::Result<String>>;
     /// Stops the turn in flight (nothing without one): its reply is never given and the session
-    /// stays the one before.
+    /// stays the same (a first turn's too).
     fn cancel(&mut self);
     /// Blocks until the turn in flight ended and gives its reply.
     fn wait(&mut self) -> crate::Result<String>;
     /// Drops the session: the next turn starts a new one.
     fn forget(&mut self);
-    /// The id of the session, once a reply gave one.
+    /// The id of the session, from its first turn on.
     fn session(&self) -> Option<String>;
 }
 
-/// `claude`'s arguments for a turn: print mode, JSON out, the model, `--resume` after the first
-/// turn, then the permissions, the same on every turn: `dontAsk`, only the shell and the readers,
-/// no settings file (so no hook or foreign rule of the user's applies; the login is not a
-/// setting), the allow list and the deny list last. The prompt goes on standard input.
-pub fn args(model: &str, resume: Option<&str>) -> Vec<String> {
+/// Which session a turn runs in: a new one with this id (the first turn), or this one resumed.
+#[derive(Clone, Copy, Debug)]
+pub enum Session<'a> {
+    New(&'a str),
+    Resume(&'a str),
+}
+
+/// `claude`'s arguments for a turn: print mode, JSON out, the model, `--session-id` on the first
+/// turn and `--resume` after it, then the permissions, the same on every turn: `dontAsk`, only
+/// the shell and the readers, no settings file (so no hook or foreign rule of the user's applies;
+/// the login is not a setting), the allow list and the deny list last. The prompt goes on standard input.
+pub fn args(model: &str, session: Session) -> Vec<String> {
     let mut argv: Vec<String> = ["-p", "--output-format", "json", "--model", model]
         .into_iter()
         .map(String::from)
         .collect();
-    if let Some(id) = resume {
-        argv.extend(["--resume".to_string(), id.to_string()]);
-    }
+    let (flag, id) = match session {
+        Session::New(id) => ("--session-id", id),
+        Session::Resume(id) => ("--resume", id),
+    };
+    argv.extend([flag.to_string(), id.to_string()]);
     argv.extend(
         [
             "--permission-mode",
@@ -117,6 +126,33 @@ pub fn args(model: &str, resume: Option<&str>) -> Vec<String> {
     argv.extend(DENIED.iter().map(|t| t.to_string()));
     argv
 }
+
+/// A new session id, a random (v4) UUID made from 16 bytes of `/dev/urandom` (std has no
+/// random numbers, and a crate for this one line is not worth it).
+pub fn new_session_id() -> crate::Result<String> {
+    let mut b = [0u8; 16];
+    std::fs::File::open("/dev/urandom")?.read_exact(&mut b)?;
+    Ok(uuid_v4(b))
+}
+
+/// The v4 UUID of 16 random bytes: the version and variant bits set, written 8-4-4-4-12.
+pub fn uuid_v4(mut b: [u8; 16]) -> String {
+    b[6] = (b[6] & 0x0f) | 0x40;
+    b[8] = (b[8] & 0x3f) | 0x80;
+    let hex: String = b.iter().map(|x| format!("{x:02x}")).collect();
+    format!(
+        "{}-{}-{}-{}-{}",
+        &hex[0..8],
+        &hex[8..12],
+        &hex[12..16],
+        &hex[16..20],
+        &hex[20..32]
+    )
+}
+
+/// What `claude --resume` says on standard error for a session that is not on disk: a first turn
+/// killed before claude wrote it.
+pub const NO_SESSION: &str = "No conversation found";
 
 /// The reply and the session id of `claude -p --output-format json`'s answer.
 pub fn parse_reply(json: &str) -> crate::Result<(String, String)> {
@@ -156,13 +192,19 @@ pub struct Claude {
     cwd: PathBuf,
     model: String,
     instruction: String,
+    /// Given to the first turn; dropped by `forget`.
     session: Option<String>,
+    /// Whether a reply came in this session (until then a resume may find it not on disk).
+    answered: bool,
     turn: Option<Turn>,
 }
 
 /// A `claude` run in flight, its two pipes read on threads of their own so a long answer
 /// never stalls it on a full pipe.
 struct Turn {
+    /// A resume of a session no reply came in yet: the words, to start it anew with the
+    /// instruction if claude has no such session.
+    retry: Option<String>,
     child: Child,
     stdout: JoinHandle<Vec<u8>>,
     stderr: JoinHandle<Vec<u8>>,
@@ -186,46 +228,22 @@ impl Claude {
             model,
             instruction,
             session: None,
+            answered: false,
             turn: None,
         }
     }
 
-    /// The reply of a run that exited, and its session id kept.
-    fn finish(
+    /// Starts `claude` on `prompt` in `session`.
+    fn spawn(
         &mut self,
-        status: ExitStatus,
-        stdout: Vec<u8>,
-        stderr: Vec<u8>,
-    ) -> crate::Result<String> {
-        let stdout = String::from_utf8_lossy(&stdout);
-        if !status.success() && stdout.trim().is_empty() {
-            let stderr = String::from_utf8_lossy(&stderr);
-            return Err(IterError::CommandFailed(format!(
-                "claude {status}: {}",
-                stderr.trim()
-            )));
-        }
-        let (reply, id) = parse_reply(&stdout)?;
-        self.session = Some(id);
-        Ok(reply)
-    }
-}
-
-fn no_turn() -> IterError {
-    IterError::CommandFailed("no turn of the agent is in flight".into())
-}
-
-impl Brain for Claude {
-    fn ask(&mut self, said: &str) -> crate::Result<()> {
-        self.cancel();
-        let prompt = match self.session {
-            Some(_) => said.to_string(),
-            None => first_message(&self.instruction, said),
-        };
+        session: Session,
+        prompt: &str,
+        retry: Option<String>,
+    ) -> crate::Result<()> {
         std::fs::create_dir_all(&self.cwd)?;
         let mut command = Command::new(&self.program);
         command
-            .args(args(&self.model, self.session.as_deref()))
+            .args(args(&self.model, session))
             .current_dir(&self.cwd)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -246,11 +264,69 @@ impl Brain for Claude {
         let stdout = drain(child.stdout.take());
         let stderr = drain(child.stderr.take());
         self.turn = Some(Turn {
+            retry,
             child,
             stdout,
             stderr,
         });
         Ok(())
+    }
+
+    /// A failed resume of a session claude never wrote (its first turn was killed at once) starts
+    /// that session anew, with the instruction and the words; `true` when it did.
+    fn retried(&mut self, retry: Option<String>, stderr: &[u8]) -> crate::Result<bool> {
+        let (Some(said), Some(id)) = (retry, self.session.clone()) else {
+            return Ok(false);
+        };
+        if !String::from_utf8_lossy(stderr).contains(NO_SESSION) {
+            return Ok(false);
+        }
+        let prompt = first_message(&self.instruction, &said);
+        self.spawn(Session::New(&id), &prompt, None)?;
+        Ok(true)
+    }
+
+    /// The reply of a run that exited, and its session id kept.
+    fn finish(
+        &mut self,
+        status: ExitStatus,
+        stdout: Vec<u8>,
+        stderr: Vec<u8>,
+    ) -> crate::Result<String> {
+        let stdout = String::from_utf8_lossy(&stdout);
+        if !status.success() && stdout.trim().is_empty() {
+            let stderr = String::from_utf8_lossy(&stderr);
+            return Err(IterError::CommandFailed(format!(
+                "claude {status}: {}",
+                stderr.trim()
+            )));
+        }
+        let (reply, id) = parse_reply(&stdout)?;
+        self.session = Some(id);
+        self.answered = true;
+        Ok(reply)
+    }
+}
+
+fn no_turn() -> IterError {
+    IterError::CommandFailed("no turn of the agent is in flight".into())
+}
+
+impl Brain for Claude {
+    fn ask(&mut self, said: &str) -> crate::Result<()> {
+        self.cancel();
+        match self.session.clone() {
+            None => {
+                let id = new_session_id()?;
+                self.session = Some(id.clone());
+                let prompt = first_message(&self.instruction, said);
+                self.spawn(Session::New(&id), &prompt, None)
+            }
+            Some(id) => {
+                let retry = (!self.answered).then(|| said.to_string());
+                self.spawn(Session::Resume(&id), said, retry)
+            }
+        }
     }
 
     fn poll(&mut self) -> Option<crate::Result<String>> {
@@ -269,7 +345,11 @@ impl Brain for Claude {
         let turn = self.turn.take()?;
         let stdout = turn.stdout.join().unwrap_or_default();
         let stderr = turn.stderr.join().unwrap_or_default();
-        Some(self.finish(status, stdout, stderr))
+        match self.retried(turn.retry, &stderr) {
+            Ok(true) => None,
+            Ok(false) => Some(self.finish(status, stdout, stderr)),
+            Err(e) => Some(Err(e)),
+        }
     }
 
     /// SIGKILL, not SIGINT: the trial (s27) found that a killed run resumes cleanly and the agent
@@ -288,12 +368,16 @@ impl Brain for Claude {
         let status = turn.child.wait()?;
         let stdout = turn.stdout.join().unwrap_or_default();
         let stderr = turn.stderr.join().unwrap_or_default();
+        if self.retried(turn.retry, &stderr)? {
+            return self.wait();
+        }
         self.finish(status, stdout, stderr)
     }
 
     fn forget(&mut self) {
         self.cancel();
         self.session = None;
+        self.answered = false;
     }
 
     fn session(&self) -> Option<String> {

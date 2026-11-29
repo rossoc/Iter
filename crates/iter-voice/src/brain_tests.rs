@@ -1,11 +1,12 @@
 //! V3, V4 and V5 of task 344: the brain is one `claude -p` session per conversation (the first
-//! turn gives its id in the JSON, the next ones `--resume` it), allowed only the commands of
+//! turn gives it an id with `--session-id`, the next ones `--resume` it), allowed only the commands of
 //! [`ALLOWED`] and never those of [`DENIED`]. Round 4 (barge-in): the brain is asked, polled,
 //! cancelled and waited for, so the loop never blocks on it. The mouth's tests are in
 //! `mouth_tests.rs`. No test runs the real `claude`: a shell script in a temp folder stands in.
 
 use crate::brain::{
-    ALLOWED, Brain, Claude, DENIED, args, first_message, inspect_line, parse_reply,
+    ALLOWED, Brain, Claude, DENIED, NO_SESSION, Session, args, first_message, inspect_line,
+    new_session_id, parse_reply, uuid_v4,
 };
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -27,11 +28,19 @@ fn after<'a>(argv: &'a [String], flag: &str) -> Option<&'a str> {
 
 // ---- V3: the arguments, the reply, the instruction, the inspect line ----
 
-/// First turn: print mode, JSON out (it carries the session id), the model, the allow list; no
-/// `--resume`. The prompt is not an argument (it goes on standard input).
+/// First turn: print mode, JSON out, the model, the allow list, the session's id given with
+/// `--session-id`; no `--resume`. The prompt is not an argument (it goes on standard input).
 #[test]
 fn the_first_turn_starts_a_session_with_json_out() {
-    let argv = args("haiku", None);
+    let argv = args(
+        "haiku",
+        Session::New("1b4e28ba-2fa1-41d2-883f-0016d3cca427"),
+    );
+    assert_eq!(
+        after(&argv, "--session-id"),
+        Some("1b4e28ba-2fa1-41d2-883f-0016d3cca427"),
+        "{argv:?}"
+    );
     assert!(argv.iter().any(|a| a == "-p"), "{argv:?}");
     assert_eq!(after(&argv, "--output-format"), Some("json"), "{argv:?}");
     assert_eq!(after(&argv, "--model"), Some("haiku"), "{argv:?}");
@@ -48,8 +57,9 @@ fn the_first_turn_starts_a_session_with_json_out() {
 /// Later turns resume the session by its id, with the same model and allow list.
 #[test]
 fn a_later_turn_resumes_the_session() {
-    let argv = args("sonnet", Some("abc-123"));
+    let argv = args("sonnet", Session::Resume("abc-123"));
     assert_eq!(after(&argv, "--resume"), Some("abc-123"), "{argv:?}");
+    assert!(!argv.iter().any(|a| a == "--session-id"), "{argv:?}");
     assert_eq!(after(&argv, "--model"), Some("sonnet"), "{argv:?}");
     assert_eq!(after(&argv, "--output-format"), Some("json"), "{argv:?}");
     assert!(argv.iter().any(|a| a == "-p"), "{argv:?}");
@@ -58,10 +68,30 @@ fn a_later_turn_resumes_the_session() {
     }
 }
 
+/// The id of a new session is a v4 UUID (`claude --session-id` takes only a valid one): the
+/// version and variant bits set over random bytes, 8-4-4-4-12 hex; two ids differ.
+#[test]
+fn a_new_session_id_is_a_v4_uuid() {
+    assert_eq!(uuid_v4([0xff; 16]), "ffffffff-ffff-4fff-bfff-ffffffffffff");
+    assert_eq!(uuid_v4([0; 16]), "00000000-0000-4000-8000-000000000000");
+    let id = new_session_id().unwrap();
+    let parts: Vec<&str> = id.split('-').collect();
+    assert_eq!(
+        parts.iter().map(|p| p.len()).collect::<Vec<_>>(),
+        [8, 4, 4, 4, 12]
+    );
+    assert!(parts[2].starts_with('4'), "{id}");
+    assert!("89ab".contains(&parts[3][..1]), "{id}");
+    assert_ne!(id, new_session_id().unwrap());
+}
+
 /// Nothing turns the permissions off: the allow list is the safety.
 #[test]
 fn no_argument_skips_the_permissions() {
-    for argv in [args("haiku", None), args("haiku", Some("x"))] {
+    for argv in [
+        args("haiku", Session::New("x")),
+        args("haiku", Session::Resume("x")),
+    ] {
         let joined = argv.join(" ");
         assert!(!joined.contains("dangerously"), "{joined}");
         assert!(!joined.contains("bypassPermissions"), "{joined}");
@@ -234,7 +264,10 @@ fn permitted(command: &str) -> bool {
 /// and it overrides a `defaultMode: plan` in the user's settings. On every turn.
 #[test]
 fn the_agent_runs_in_dont_ask_mode() {
-    for argv in [args("haiku", None), args("haiku", Some("abc-123"))] {
+    for argv in [
+        args("haiku", Session::New("abc-123")),
+        args("haiku", Session::Resume("abc-123")),
+    ] {
         assert_eq!(
             after(&argv, "--permission-mode"),
             Some("dontAsk"),
@@ -247,7 +280,10 @@ fn the_agent_runs_in_dont_ask_mode() {
 /// Write, web or subagent tool, whatever a rule says.
 #[test]
 fn the_agent_has_only_the_shell_and_the_readers() {
-    for argv in [args("haiku", None), args("haiku", Some("abc-123"))] {
+    for argv in [
+        args("haiku", Session::New("abc-123")),
+        args("haiku", Session::Resume("abc-123")),
+    ] {
         let value = after(&argv, "--tools").unwrap_or_else(|| panic!("no --tools: {argv:?}"));
         let mut tools: Vec<&str> = value.split([',', ' ']).filter(|t| !t.is_empty()).collect();
         tools.sort();
@@ -260,7 +296,10 @@ fn the_agent_has_only_the_shell_and_the_readers() {
 /// (the sketch `develop` says which).
 #[test]
 fn the_users_settings_and_hooks_do_not_apply() {
-    for argv in [args("haiku", None), args("haiku", Some("abc-123"))] {
+    for argv in [
+        args("haiku", Session::New("abc-123")),
+        args("haiku", Session::Resume("abc-123")),
+    ] {
         let isolated = after(&argv, "--setting-sources") == Some("")
             || argv.iter().any(|a| a == "--restricted");
         assert!(isolated, "the user's settings still apply: {argv:?}");
@@ -275,7 +314,10 @@ fn the_users_settings_and_hooks_do_not_apply() {
 #[test]
 fn the_deny_list_is_passed_on_every_turn() {
     assert!(!DENIED.is_empty());
-    for argv in [args("haiku", None), args("haiku", Some("abc-123"))] {
+    for argv in [
+        args("haiku", Session::New("abc-123")),
+        args("haiku", Session::Resume("abc-123")),
+    ] {
         let i = argv
             .iter()
             .position(|a| a == "--disallowedTools")
@@ -452,6 +494,11 @@ fn the_claude_brain_starts_then_resumes_one_session_per_conversation() {
         "{}",
         calls[0]
     );
+    assert!(
+        calls[0].lines().next().unwrap().contains("--session-id"),
+        "{}",
+        calls[0]
+    );
     assert!(calls[0].contains("VOICE-INSTRUCTION") && calls[0].contains("list my tasks"));
     assert!(
         calls[1]
@@ -496,7 +543,7 @@ fn a_failing_claude_is_an_error() {
     let mut brain = Claude::new(program, dir.clone(), "haiku".into(), "I".into());
     let failed = brain.ask("hello").and_then(|()| brain.wait());
     assert!(failed.is_err(), "{failed:?}");
-    assert_eq!(brain.session(), None);
+    assert!(brain.session().is_some(), "the id given to the first turn");
 }
 
 // ---- Round 4 (barge-in), decision 8: the brain is asked, polled and stopped ----
@@ -685,4 +732,117 @@ fn a_turn_after_a_cancel_resumes_the_same_session_with_the_same_flags() {
         "{last}"
     );
     assert_eq!(brain.session().as_deref(), Some("abc-123"));
+}
+
+/// Waits (up to 5 s) until the stand-in wrote `path`: the first run of a script just written may
+/// take a while to start on macOS.
+fn started(path: &Path) {
+    let start = Instant::now();
+    while !path.exists() {
+        assert!(
+            start.elapsed() < Duration::from_secs(5),
+            "the stand-in never started"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// Check of round 4, runs A and E: a first turn killed while thinking (no reply, so no id from
+/// the JSON) used to leave its session orphaned and start a new one that ran nothing. Now the
+/// first turn names its session with `--session-id`, and the next turn resumes that id, with only
+/// the words (the instruction is in that session already).
+#[cfg(unix)]
+#[test]
+fn a_first_turn_cancelled_before_its_reply_keeps_its_session() {
+    let dir = scratch("brain-first-cancel");
+    let log = dir.join("log.txt");
+    let program = stand_in(
+        &dir,
+        &log,
+        &format!("case \"$*\" in *--session-id*) exec sleep 30 ;; esac\n{ANSWER}"),
+    );
+    let mut brain = Claude::new(
+        program,
+        dir.clone(),
+        "haiku".into(),
+        "VOICE-INSTRUCTION".into(),
+    );
+    brain.ask("first, which thinks for long").unwrap();
+    started(&log);
+    brain.cancel();
+    let id = brain.session().expect("the first turn's id");
+    brain.ask("[iter: a note]\n\nsecond").unwrap();
+    assert_eq!(brain.wait().unwrap(), "ok, done");
+
+    let text = std::fs::read_to_string(&log).unwrap();
+    let calls: Vec<&str> = text.split("ARGS: ").skip(1).collect();
+    assert_eq!(calls.len(), 2, "{text}");
+    let argv_of = |call: &str| call.lines().next().unwrap().to_string();
+    assert!(
+        argv_of(calls[0]).contains(&format!("--session-id {id}")),
+        "{}",
+        calls[0]
+    );
+    assert!(
+        argv_of(calls[1]).contains(&format!("--resume {id}")),
+        "{}",
+        calls[1]
+    );
+    assert!(
+        calls[1].contains("second") && !calls[1].contains("VOICE-INSTRUCTION"),
+        "{}",
+        calls[1]
+    );
+}
+
+/// A first turn killed before claude wrote its session (at once) leaves nothing to resume:
+/// `--resume` then says "No conversation found", and the brain starts that same id anew with
+/// the instruction and the words, so the turn still gets its reply.
+#[cfg(unix)]
+#[test]
+fn a_resume_of_a_session_never_written_starts_it_with_the_instruction() {
+    let dir = scratch("brain-never-written");
+    let log = dir.join("log.txt");
+    let program = stand_in(
+        &dir,
+        &log,
+        &format!(
+            "case \"$*\" in *--resume*) echo '{NO_SESSION} with session ID: x' >&2; exit 1 ;; \
+             *--session-id*) [ -e '{flag}' ] || {{ touch '{flag}'; exec sleep 30; }} ;; esac\n{ANSWER}",
+            flag = dir.join("started").display()
+        ),
+    );
+    let mut brain = Claude::new(
+        program,
+        dir.clone(),
+        "haiku".into(),
+        "VOICE-INSTRUCTION".into(),
+    );
+    brain.ask("first").unwrap();
+    started(&dir.join("started"));
+    brain.cancel();
+    let id = brain.session().unwrap();
+    brain.ask("second").unwrap();
+    let reply = poll_for(&mut brain, Duration::from_secs(5));
+    assert_eq!(reply.unwrap().unwrap(), "ok, done");
+
+    let text = std::fs::read_to_string(&log).unwrap();
+    let calls: Vec<&str> = text.split("ARGS: ").skip(1).collect();
+    assert_eq!(calls.len(), 3, "{text}");
+    let argv_of = |call: &str| call.lines().next().unwrap().to_string();
+    assert!(
+        argv_of(calls[1]).contains(&format!("--resume {id}")),
+        "{}",
+        calls[1]
+    );
+    assert!(
+        argv_of(calls[2]).contains(&format!("--session-id {id}")),
+        "{}",
+        calls[2]
+    );
+    assert!(
+        calls[2].contains("VOICE-INSTRUCTION") && calls[2].contains("second"),
+        "{}",
+        calls[2]
+    );
 }

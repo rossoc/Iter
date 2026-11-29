@@ -119,15 +119,11 @@ impl Drop for Say {
 }
 
 /// `--quiet`: the replies are only printed, and done at once. It remembers how many sentences
-/// it was given, so it is a struct with a field; the constant of the same name lets it be written
-/// `Silent` like a unit struct.
+/// it was given (`Silent::default()` was given none).
+#[derive(Default)]
 pub struct Silent {
     count: usize,
 }
-
-/// A `Silent` mouth that was given nothing yet.
-#[allow(non_upper_case_globals)]
-pub const Silent: Silent = Silent { count: 0 };
 
 impl Mouth for Silent {
     fn speak(&mut self, sentences: &[String]) {

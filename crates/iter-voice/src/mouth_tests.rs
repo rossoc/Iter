@@ -202,7 +202,7 @@ fn speak_again_after_stop_starts_over_with_the_new_sentences() {
 /// accepted at once.
 #[test]
 fn silent_is_done_at_once() {
-    let mut mouth = Silent;
+    let mut mouth = Silent::default();
     mouth.speak(&owned(&["One.", "Two.", "Three."]));
     assert_eq!(mouth.poll(), 3);
     assert_eq!(mouth.stop(), 3);

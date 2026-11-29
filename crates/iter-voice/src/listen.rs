@@ -30,15 +30,19 @@ pub const PROJECTS_QUESTION: &str = "The conversation is closing. Which of iter'
 /// not let it start); later, it stands and the agent is told what was heard.
 pub const HEARD_AFTER: Duration = Duration::from_secs(5);
 
-/// The note before the user's words when a reply was thrown away or the run stopped.
-pub const THROWN_AWAY: &str = "[iter: the user went on speaking before hearing your reply. Below is \
+/// The note before the user's words when a reply was thrown away or the run stopped. The words
+/// below it may be re-sent ones from before the reply (a "yes" to an earlier question): the note
+/// says that none of them answers it.
+pub const THROWN_AWAY: &str = "[iter: the user went on speaking before hearing your reply, so a \
+     question in it was never asked and nothing below answers it: ask it again. Below is \
      everything they said. What you already ran is done: do not run it again.]";
 
 /// The note before the user's words when they interrupted a reply that stands.
 pub fn heard_in_part(heard: &[String], unheard: &[String]) -> String {
     format!(
         "[iter: the user interrupted your reply. They heard: \"{}\". They did not hear: \"{}\". \
-         Answer what they say now, then repeat what they did not hear if it still matters.]",
+         Answer what they say now, then repeat what they did not hear if it still matters: a \
+         question in it was never asked and nothing they said answers it.]",
         heard.join(" "),
         unheard.join(" ")
     )

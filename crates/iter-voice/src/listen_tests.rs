@@ -313,7 +313,7 @@ fn run_with(
         now: now.clone(),
         ..FakeMouth::default()
     };
-    let mut silence = Silent;
+    let mut silence = Silent::default();
     let mut watch = FakeWatch {
         now: now.clone(),
         ..watch
@@ -806,13 +806,16 @@ fn the_line_between_thrown_away_and_heard_is_five_seconds() {
     assert_eq!(HEARD_AFTER, Duration::from_secs(5));
 }
 
-/// The note for a reply thrown away (or a run stopped while thinking), word for word as decided.
+/// The note for a reply thrown away (or a run stopped while thinking), word for word: a question
+/// in that reply was never heard, so no words below it (re-sent ones included) answer it (check
+/// of round 4, run F: a re-sent "Yes" was taken as consent to a question nobody heard).
 #[test]
-fn the_thrown_away_note_says_what_ran_is_done() {
+fn the_thrown_away_note_says_its_question_was_never_asked_and_what_ran_is_done() {
     assert_eq!(
         THROWN_AWAY,
-        "[iter: the user went on speaking before hearing your reply. Below is everything they \
-         said. What you already ran is done: do not run it again.]"
+        "[iter: the user went on speaking before hearing your reply, so a question in it was \
+         never asked and nothing below answers it: ask it again. Below is everything they said. \
+         What you already ran is done: do not run it again.]"
     );
 }
 
@@ -826,7 +829,8 @@ fn the_heard_in_part_note_names_the_heard_and_the_unheard_sentences() {
         heard_in_part(&heard, &unheard),
         "[iter: the user interrupted your reply. They heard: \"You have two tasks. One waits.\". \
          They did not hear: \"Shall I start it?\". Answer what they say now, then repeat what \
-         they did not hear if it still matters.]"
+         they did not hear if it still matters: a question in it was never asked and nothing \
+         they said answers it.]"
     );
 }
 
