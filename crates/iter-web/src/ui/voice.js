@@ -4,7 +4,7 @@
 // The panel is not modal and lives outside <main>, so a live swap (iter:live) never touches it.
 //
 // History lists /voice/history newest first and asks for the older page when scrolled to its
-// end. Send posts a typed turn to /voice/send and stays. Talk starts and stops `iter listen`.
+// end, or at once while the list does not fill the panel. Send posts a typed turn to /voice/send and stays. Talk starts and stops `iter listen`.
 // While Send or Talk is open, /voice/now is polled about every 1.5 s: the open conversation,
 // "thinking…" while a reply is due, why the loop stopped.
 (function () {
@@ -102,8 +102,14 @@
     }
 
     button.addEventListener("pointerup", release);
+    // the browser took the pointer (a scroll, a drag): the press picks nothing
     button.addEventListener("pointercancel", function () {
       press = null;
+    });
+    // the button is a link with an icon: Safari and Firefox would drag it natively on a
+    // press-and-move and cancel the pointer before the release that picks a dot
+    root.addEventListener("dragstart", function (ev) {
+      ev.preventDefault();
     });
 
     button.addEventListener("click", function (ev) {
@@ -264,7 +270,15 @@
         })
         .then(function () {
           loading = false;
+          if (feature === "history" && older && !overflows()) loadHistory(older);
         });
+    }
+
+    // Whether the history overflows the panel, so a scroll can ask for the older page.
+    function overflows() {
+      return [historyView, list].some(function (scroller) {
+        return scroller.scrollHeight > scroller.clientHeight;
+      });
     }
 
     function nearTheEnd(scroller) {
@@ -281,11 +295,12 @@
     // ---- now: Send and Talk ---------------------------------------------------------------------
 
     function render(now) {
-      listening = !!now.listening;
+      // while the loop loads (no pid file yet) Stop already stops it
+      listening = !!now.listening || !!now.starting;
       if (listen) listen.textContent = listening ? "Stop talking" : "Start talking";
       panel.querySelectorAll("[data-voice-now]").forEach(function (box) {
         var parts = [];
-        var status = listening ? "Listening." : "Not listening.";
+        var status = now.listening ? "Listening." : now.starting ? "Starting…" : now.exited ? "Not listening: " + now.exited + "." : "Not listening.";
         if (box.closest('[data-voice-view="talk"]')) parts.push(el("p", "voice-status", status));
         if (now.conversation && now.conversation.lines && now.conversation.lines.length) {
           var lines = el("ol", "voice-lines");

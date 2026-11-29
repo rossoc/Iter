@@ -2,9 +2,11 @@
 //! `listening` (an `iter listen` holds its pid file), the open conversation (the newest, its last
 //! line within `CLOSE_AFTER`), `thinking` (a reply is due: a typed turn is asked, or the loop runs
 //! and the user spoke last), the last line of `listen.log` (why a loop the web started stopped)
-//! and the error of the last typed turn, if it failed.
+//! and the error of the last typed turn, if it failed. Also `starting` (the loop this server
+//! started is loading, Stop stops it) and `exited` ("listen exited" when a loop died leaving its
+//! pid file, which is removed, until the next start).
 
-use super::{conversation_json, send, transcripts};
+use super::{conversation_json, send, talk, transcripts};
 use crate::{assets::json, prelude::*};
 use iter_core::voice::transcript::{Conversation, Who, latest};
 use iter_core::voice::{CLOSE_AFTER, listen_state};
@@ -30,7 +32,9 @@ fn last_log_line(dir: &Path) -> Option<String> {
 #[route(GET "/voice/now")]
 pub(super) async fn now_json(cx: &Cx) -> Result<Response> {
     let dir = transcripts()?;
+    let exited = talk::exited(&dir);
     let listening = listen_state::running(&dir).is_some();
+    let starting = talk::starting(&dir);
     let open = open_conversation(&dir)?;
     let user_last = open
         .as_ref()
@@ -39,6 +43,8 @@ pub(super) async fn now_json(cx: &Cx) -> Result<Response> {
     let thinking = send::in_flight() || (listening && user_last);
     let body = serde_json::json!({
         "listening": listening,
+        "starting": starting,
+        "exited": (exited && !listening && !starting).then_some("listen exited"),
         "thinking": thinking,
         "conversation": open.as_ref().map(conversation_json),
         "log": last_log_line(&dir),

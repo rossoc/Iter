@@ -79,12 +79,30 @@ pub fn claim(transcripts: &Path) -> Result<Claim> {
 /// Asks the running listen to close its conversation and stop (SIGINT, its Ctrl-C); `false`
 /// when none runs.
 pub fn stop(transcripts: &Path) -> bool {
-    let Some(pid) = running(transcripts) else {
-        return false;
-    };
+    running(transcripts).is_some_and(interrupt)
+}
+
+/// Sends SIGINT (Ctrl-C) to process `pid`; `false` when it could not.
+pub fn interrupt(pid: u32) -> bool {
     let Ok(pid) = libc::pid_t::try_from(pid) else {
         return false;
     };
-    // SAFETY: sends SIGINT to a process that exists; touches no memory.
+    if pid <= 0 {
+        return false;
+    }
+    // SAFETY: sends SIGINT to one process; touches no memory.
     unsafe { libc::kill(pid, libc::SIGINT) == 0 }
+}
+
+/// Removes a pid file that names a process that is gone (a listen killed before it could remove
+/// it); `true` when it did. An empty or unreadable file is left alone: a listen may be writing it.
+pub fn clear_stale(transcripts: &Path) -> bool {
+    let path = pid_file(transcripts);
+    let Ok(text) = std::fs::read_to_string(&path) else {
+        return false;
+    };
+    let Ok(pid) = text.trim().parse::<u32>() else {
+        return false;
+    };
+    !alive(pid) && std::fs::remove_file(&path).is_ok()
 }
