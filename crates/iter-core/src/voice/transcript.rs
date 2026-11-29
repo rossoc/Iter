@@ -337,6 +337,20 @@ pub fn history(dir: &Path, before: Option<&str>, limit: usize) -> std::io::Resul
     })
 }
 
+/// The cursor of the page newer than the one [`history`] gives for `before` (pages of `limit`):
+/// `None` when that newer page is the newest one (no cursor).
+pub fn newer(dir: &Path, before: &str, limit: usize) -> std::io::Result<Option<String>> {
+    let Some(cursor) = key_of(before) else {
+        return Ok(None);
+    };
+    let all = all(dir)?;
+    let at = all.iter().take_while(|(key, _)| *key >= cursor).count();
+    Ok(match at.checked_sub(limit + 1) {
+        Some(i) => all.get(i).map(|(_, id)| id.clone()),
+        None => None,
+    })
+}
+
 /// The newest conversation of `dir`, if any.
 pub fn latest(dir: &Path) -> std::io::Result<Option<Conversation>> {
     Ok(history(dir, None, 1)?.conversations.into_iter().next())
