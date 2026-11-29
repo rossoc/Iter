@@ -24,6 +24,13 @@
 // - On the /voice page (no bottom chat; [data-voice-page]) the button acts as in the open chat on
 //   the page's composer (send, pause, resume, focus; never the pie), which sends without leaving, shows the open conversation as it goes on and loads older conversations
 //   when scrolled to the top.
+// - At rest the button sits in the bar's row, in its slot after Search ([data-voice-slot], R58):
+//   it scrolls and overscrolls with the bar. The open chat (and Q's pie) take it into #voice; the
+//   user's open and close move it with a FLIP (none under reduced motion), a restore after a
+//   navigation leaves it in the chat from the first paint (voice_early.js marked <html>
+//   voice-open, R53). The slot carries #voice's data-activity and data-draft for its icons.
+// - The search palette (search.js's .palette-open on <html>) folds the pie and keeps Q from
+//   opening it; voice.css hides the chat under it, its state kept (R52).
 // The button lives outside <main>, so a live swap (iter:live) never touches it.
 (function () {
   "use strict";
@@ -38,6 +45,8 @@
   var MARGIN = 96; // px the pie at the mouse keeps from the window's edges
   var DRAG_DOWN = 30; // px of a touch drag down that expands the chat
   var KEY = "iter.voice";
+  var EARLY = "voice-open"; // voice_early.js's mark on <html>: the chat was open on the last page
+  var FLIP_MS = 300; // ms of the button's move between the bar and the chat
 
   function el(tag, cls, text) {
     var e = document.createElement(tag);
@@ -119,6 +128,8 @@
     var title = button.getAttribute("title") || label;
     var maximizer = chat && chat.querySelector("[data-voice-maximize]");
     var tools = chat && chat.querySelector(".voice-tools");
+    var slot = document.querySelector("header.bar [data-voice-slot]");
+    var html = document.documentElement;
     // the /voice page has no bottom chat: its own composer is the one the button sends (R36)
     var pageForm = chat ? null : document.querySelector("form[data-voice-page-send]");
     var onPage = !!pageForm;
@@ -143,6 +154,50 @@
     var q = null; // Q held: where the mouse was, and whether it was held long enough to pick
     var mouse = null; // the last place of the mouse
     var fromBottom = null; // a scroll-back position to give back once the list is drawn
+
+    // ---- the button's place: the bar's slot or #voice ---------------------------------------------
+
+    // An attribute of #voice the button's icons follow, on the bar's slot too.
+    function mark(name, value) {
+      [root, slot].forEach(function (e) {
+        if (!e) return;
+        if (value === false || value == null) e.removeAttribute(name);
+        else e.setAttribute(name, value === true ? "" : value);
+      });
+    }
+
+    function lessMotion() {
+      return !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+    }
+
+    // Where the button is now, if a FLIP may follow: null under reduced motion or without animate().
+    function measure() {
+      if (lessMotion() || typeof button.animate !== "function") return null;
+      return button.getBoundingClientRect();
+    }
+
+    // Puts the button in #voice (the chat, Q's pie, /voice) or in the bar's slot; `first` (from
+    // measure(), taken before the place changed) plays the move from there to here.
+    function seat(inVoice, first) {
+      var to = inVoice || !slot ? root : slot;
+      if (button.parentNode !== to) {
+        var focused = document.activeElement === button;
+        if (to === root) root.insertBefore(button, pie);
+        else slot.appendChild(button);
+        if (focused) button.focus({ preventScroll: true });
+      }
+      if (!first) return;
+      var last = button.getBoundingClientRect();
+      if (!last.width) return;
+      var dx = first.left + first.width / 2 - (last.left + last.width / 2);
+      var dy = first.top + first.height / 2 - (last.top + last.height / 2);
+      var k = first.width / last.width;
+      if (!dx && !dy && k === 1) return;
+      button.animate(
+        [{ transform: "translate(" + dx + "px, " + dy + "px) scale(" + k + ")" }, { transform: "none" }],
+        { duration: FLIP_MS, easing: "cubic-bezier(.2, .8, .2, 1)" }
+      );
+    }
 
     // ---- the saved state --------------------------------------------------------------------
 
@@ -196,16 +251,19 @@
     // CSS puts the button there (R20). Folded, the button goes back to its place.
     function showPie(on, at) {
       if (on && at) {
+        seat(true, null);
         [root, pie].forEach(function (e) {
           e.setAttribute("data-place", "cursor");
           e.style.setProperty("--voice-x", at.x + "px");
           e.style.setProperty("--voice-y", at.y + "px");
         });
       } else {
-        if (root.getAttribute("data-place") === "cursor") jump();
+        var fromCursor = root.getAttribute("data-place") === "cursor";
+        if (fromCursor) jump();
         root.removeAttribute("data-place");
         root.style.removeProperty("--voice-x");
         root.style.removeProperty("--voice-y");
+        if (fromCursor && !open && !onPage) seat(false, null);
         if (on) {
           pie.setAttribute("data-place", "top");
           pie.style.removeProperty("--voice-x");
@@ -288,9 +346,12 @@
       press = null;
     });
     // the button is a link with an icon: Safari and Firefox would drag it natively on a
-    // press-and-move and cancel the pointer before the release that picks a dot
-    root.addEventListener("dragstart", function (ev) {
-      ev.preventDefault();
+    // press-and-move and cancel the pointer before the release that picks a dot (on the button
+    // itself: at rest it is in the bar, outside #voice)
+    [root, button].forEach(function (e) {
+      e.addEventListener("dragstart", function (ev) {
+        if (!ev.defaultPrevented) ev.preventDefault();
+      });
     });
 
     button.addEventListener("click", function (ev) {
@@ -333,7 +394,7 @@
     // a press anywhere else folds the dots, and brings a scrolled-back history down to the latest
     // two messages at once (the chat stays open)
     document.addEventListener("pointerdown", function (ev) {
-      if (root.contains(ev.target)) return;
+      if (root.contains(ev.target) || button.contains(ev.target)) return;
       if (pieOpen()) showPie(false);
       if (expanded) expand(false);
     });
@@ -350,9 +411,22 @@
       return (ev.key === "q" || ev.key === "Q" || ev.code === "KeyQ") && !ev.ctrlKey && !ev.metaKey && !ev.altKey;
     }
 
-    // Whether the page lets Q open the pie: the button is not under a pop-up.
+    function paletteOpen() {
+      return html.classList.contains("palette-open");
+    }
+
+    // Whether the page lets Q open the pie: the button is not under a pop-up or the palette.
     function available() {
-      return !root.closest("[inert]") && !document.querySelector("dialog[open]");
+      return !root.closest("[inert]") && !document.querySelector("dialog[open]") && !paletteOpen();
+    }
+
+    // The palette opening folds the pie and drops a held Q (R52); the chat's state is untouched.
+    if (window.MutationObserver) {
+      new MutationObserver(function () {
+        if (!paletteOpen()) return;
+        q = null;
+        if (pieOpen()) showPie(false);
+      }).observe(html, { attributes: true, attributeFilter: ["class"] });
     }
 
     // The pie's centre at the mouse, kept far enough from the window's edges for its dots.
@@ -412,18 +486,20 @@
     // ---- the features ---------------------------------------------------------------------------
 
     function pick(feature) {
+      // from Q's pie the button jumps to the chat, it does not fly from the bar
+      var jumped = root.getAttribute("data-place") === "cursor";
       showPie(false);
       if (feature === "open") {
         save();
         window.location.assign("/voice");
       } else if (feature === "talk") {
-        talk();
+        talk(jumped);
       } else {
-        openChat("chat", { focus: true });
+        openChat("chat", { focus: true, jump: jumped });
       }
     }
 
-    function talk() {
+    function talk(jumped) {
       if (!chat) {
         // the /voice page: start or stop the loop, its status shows on the page
         toggleListen(!listening);
@@ -434,7 +510,7 @@
         setMode("chat");
         return;
       }
-      openChat("talk", {});
+      openChat("talk", { jump: !!jumped });
       if (!listening) toggleListen(true);
     }
 
@@ -458,15 +534,17 @@
     }
 
     // Opens the chat in `m`; `how.focus` puts the focus in the composer, `how.restore` comes back
-    // from the saved state.
+    // from the saved state (the button is in the chat already), `how.jump` from Q's pie (no FLIP).
     function openChat(m, how) {
       if (!chat) {
         var page = document.querySelector("[data-voice-page] textarea");
         if (page) page.focus();
         return;
       }
+      var first = open || how.restore || how.jump ? null : measure();
       open = true;
       root.setAttribute("data-open", "");
+      seat(true, first);
       chat.hidden = false;
       setMode(m);
       drawBadge();
@@ -516,7 +594,7 @@
     function drafted() {
       var was = drafting;
       drafting = !!field && field.value.trim() !== "";
-      root.toggleAttribute("data-draft", drafting);
+      mark("data-draft", drafting);
       if (drafting && !was && pausable()) {
         pausedByTyping = true;
         hold(true);
@@ -558,10 +636,13 @@
     function close() {
       if (!chat) return;
       if (mode === "talk" && listening) toggleListen(false);
+      var first = open ? measure() : null;
       open = false;
       expand(false);
       chat.hidden = true;
       root.removeAttribute("data-open");
+      html.classList.remove(EARLY);
+      seat(false, first);
       showPie(false);
       button.setAttribute("title", title);
       drawBadge();
@@ -704,7 +785,7 @@
       if (!list) return;
       var c = conversation();
       var thinking = !!(now && now.thinking);
-      var error = now && now.error;
+      var error = now && (now.error || logError(now));
       var key = JSON.stringify([expanded, c, thinking, error, expanded ? history.length : 0]);
       if (key === shown) return;
       shown = key;
@@ -751,17 +832,34 @@
       tools.style.top = Math.round(Math.max(0, top)) + "px";
     }
 
+    // iter listen's last log line tells of the closing ingest into the wiki.
+    function ingesting(n) {
+      return !n.listening && !!n.log && /\bingesting\b/i.test(n.log);
+    }
+
+    // A log line that is an error, shown in full in the chat (.voice-error), not in the status.
+    function logError(n) {
+      if (n.listening || !n.log || ingesting(n)) return null;
+      return /^\s*error\b|\berror:/i.test(n.log) ? n.log : null;
+    }
+
+    // The status is one word (R57); the full line (the log's, or why listen exited) is its title.
     function drawStatus() {
       if (!status) return;
       var n = now || {};
+      var a = n.activity;
       var text;
-      if (n.listening && n.activity === "paused") text = "Paused.";
-      else if (n.listening) text = "Listening.";
+      if (n.listening && a === "paused") text = "Paused";
+      else if (n.listening && (a === "thinking" || n.thinking)) text = "Thinking…";
+      else if (n.listening && a === "talking") text = "Talking";
+      else if (n.listening) text = "Listening";
       else if (listening || n.starting) text = "Starting…";
-      else if (n.exited) text = "Not listening: " + n.exited + ".";
-      else text = "Not listening.";
-      if (!n.listening && !listening && n.log) text += " " + n.log;
+      else if (ingesting(n)) text = "Ingesting";
+      else text = "Not listening";
+      var why = n.listening || listening ? "" : n.log || (n.exited ? "Not listening: " + n.exited : "");
       status.textContent = text;
+      if (why) status.setAttribute("title", why);
+      else status.removeAttribute("title");
     }
 
     function drawBadge() {
@@ -775,7 +873,7 @@
     function render(answer) {
       now = answer || {};
       listening = !!now.listening || !!now.starting;
-      root.setAttribute("data-activity", now.activity || "idle");
+      mark("data-activity", now.activity || "idle");
       drawBadge();
       drawButton();
       drawStatus();
@@ -1016,7 +1114,7 @@
       if (field && typeof state.draft === "string") {
         field.value = state.draft;
         drafting = field.value.trim() !== "";
-        root.toggleAttribute("data-draft", drafting);
+        mark("data-draft", drafting);
       }
       if (typeof state.fromBottom === "number") fromBottom = state.fromBottom;
       // Back after a navigation: the button is already in the chat, so it lands there without
@@ -1024,9 +1122,14 @@
       jump();
       openChat(state.mode === "talk" ? "talk" : "chat", { restore: true, focus: !!state.focus });
       if (state.expanded) expand(true);
-    } else if (chat) {
-      setMode("chat");
+    } else {
+      // the chat is closed (or under a pop-up): the button rests in the bar, and the early mark of
+      // an open chat goes
+      html.classList.remove(EARLY);
+      if (chat) setMode("chat");
+      if (!onPage) seat(false, null);
     }
+    mark("data-activity", root.getAttribute("data-activity") || "idle");
     drawButton();
     kick();
   }

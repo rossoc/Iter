@@ -45,6 +45,7 @@ pub async fn frame(
     Ok(view! {
         <title>(document_title(title, error.is_some()))</title>
         <script src="/search.js"></script>
+        <script src="/voice_early.js"></script>
         <script src="/combobox.js" defer=""></script>
         <script src="/path_pick.js" defer=""></script>
         <script src="/notice.js" defer=""></script>
@@ -59,6 +60,9 @@ pub async fn frame(
                     }
                 </nav>
                 search_button()
+                // the AI button's place in the bar's row while the chat is closed (voice.js puts it
+                // here; it keeps its width while the button is in the chat, so Search never moves)
+                <span class="voice-slot" data-voice-slot=""></span>
             </header>
             <main id="main" tabindex="-1" data-live="" if covered { inert="" }>(child)</main>
             palette()

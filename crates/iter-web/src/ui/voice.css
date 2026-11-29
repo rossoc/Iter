@@ -1,31 +1,41 @@
-/* The AI button (voice.rs, voice.js; tasks 347, 351). At rest it is fixed at the top right, in
-   the bar's corner (frame.css leaves it room), one of the bar's controls: it stacks with the bar
-   (10), so a pop-up (30) covers it as it covers the bar. A click, or Q held at the
+/* The AI button (voice.rs, voice.js; tasks 347, 351). At rest it is an element of the bar's row,
+   in its slot after Search (frame.rs, .voice-slot; voice.js puts it there), so it scrolls,
+   overscrolls and blurs with the bar; #voice, which holds the pie and the chat, stays fixed over
+   the slot's place (and holds the button itself without script). It stacks with the bar (10), so
+   a pop-up (30) or the search palette (40) covers it as it covers the bar. A click, or Q held at the
    mouse, fans out three dots round its centre: "top" below the bar, down-left of the resting
    button; "cursor" all round the mouse, the button in their middle. In the open chat a click on
    the button does what its icon says (voice.js); it never opens the pie there.
    The chat is a layer fixed at the bottom, centred, that lets the pointer through: only its
    messages, composer and controls take it. Each of them is frosted like the bar (frame.css): a
    fill over the page almost opaque (94%), blurred, so it fits the page and the footer alike; nothing else
-   is painted. While it is open the button sits at its bottom right. Scrolled back it takes half
-   the page, its history fading out at the top. */
+   is painted. While it is open the button sits at its bottom right, in #voice (voice.js moves it
+   there with a FLIP; on a page change the early restore's .voice-open on <html> places it there
+   from the first paint, voice_early.js). Scrolled back it takes half the page, its history fading
+   out at the top. */
 /* at rest the button is as tall as Search beside it (32px, search.css), centred in the bar;
    48px off the bar, over the page and the toasts (40): in the open chat, at the Q pie's centre and
    on /voice. Under a pop-up it stays with the bar, below it. */
 .voice{position:fixed;top:10px;right:20px;z-index:10;width:var(--voice-size);height:var(--voice-size);--voice-size:32px;
   --chat-w:min(46rem,calc(100% - 24px));--chat-pad:20px}
-.voice[data-open],.voice[data-place="cursor"],.voice[data-page="voice"]{--voice-size:48px}
-.voice:is([data-open],[data-place="cursor"],[data-page="voice"]){z-index:45}
+.voice[data-open],.voice[data-place="cursor"],.voice[data-page="voice"],.voice-open .voice:not([inert],[data-page]){--voice-size:48px}
+.voice:is([data-open],[data-place="cursor"],[data-page="voice"]),.voice-open .voice:not([inert],[data-page]){z-index:45}
 .voice[inert]{z-index:10}
 .in-preview .voice{display:none}
+/* the search palette covers the chat and the button: the chat is not shown while it is open
+   (search.js's .palette-open on <html>); voice.js keeps its state, so it comes back as it was */
+.palette-open .voice{display:none}
+/* the resting button's slot in the bar's row, after Search (the bar's 24px gap less 12: the gap
+   Search kept from the fixed button before); it keeps its width while the button is in the chat
+   or at Q's pie, so nothing in the bar moves */
+.voice-slot{position:relative;display:flex;flex:none;width:32px;height:32px;margin-left:-12px;--voice-size:32px}
+.voice-slot .voice-button{position:relative}
 /* the open chat takes the button to its bottom right, on the composer's row, its centre level
    with the one-line composer's (the core's 14px under a 40px field: 34px up), its right edge the
    user's messages' (the core's 4px and the list's 18px inside the chat); from the top (not
-   top:auto) so the move from the bar slides (below); the bar then gives Search the room the
-   button left */
-.voice[data-open]{top:calc(100% - var(--voice-size) - 10px);bottom:10px;right:calc((100% - var(--chat-w)) / 2 + 22px)}
-.voice[data-open] .voice-button{position:relative}
-body:has(.voice:is([data-open],[data-page="voice"])) .bar{padding-right:20px}
+   top:auto, as before the FLIP: R53's fixed place); the same under the early .voice-open */
+.voice[data-open],.voice-open .voice:not([inert],[data-page]){top:calc(100% - var(--voice-size) - 10px);bottom:10px;right:calc((100% - var(--chat-w)) / 2 + 22px)}
+.voice[data-open] .voice-button,.voice-open .voice:not([inert],[data-page]) .voice-button{position:relative}
 /* Q's pie has the button itself in its middle, at the mouse (voice.js sets --voice-x/--voice-y);
    it jumps there and back (data-jump), it does not slide */
 .voice[data-place="cursor"]{top:calc(var(--voice-y) - 24px);left:calc(var(--voice-x) - 24px);right:auto}
@@ -44,9 +54,10 @@ body:has(.voice:is([data-open],[data-page="voice"])) .bar{padding-right:20px}
    corner, a muted icon turning accent on hover and focus */
 .voice-button{border:1px solid var(--control-line);border-radius:var(--r-md);background:var(--bg-2);color:var(--muted);
   font-size:calc(var(--voice-size) / 2)}
-.voice:not([data-open],[data-place="cursor"],[data-page="voice"]) .voice-button:is(:hover,:focus-visible,[aria-expanded="true"]){color:var(--accent);border-color:var(--accent)}
+.voice:not([data-open],[data-place="cursor"],[data-page="voice"]) .voice-button:is(:hover,:focus-visible,[aria-expanded="true"]),
+.voice-slot:not([data-open]) .voice-button:is(:hover,:focus-visible,[aria-expanded="true"]){color:var(--accent);border-color:var(--accent)}
 /* off the bar a round accent button */
-.voice:is([data-open],[data-place="cursor"],[data-page="voice"]) .voice-button{border-color:var(--accent);border-radius:50%;
+.voice:is([data-open],[data-place="cursor"],[data-page="voice"]) .voice-button,.voice-open .voice:not([inert],[data-page]) .voice-button{border-color:var(--accent);border-radius:50%;
   background:var(--accent);color:var(--on-accent);font-size:calc(var(--voice-size) * 2 / 3)}
 /* the hit area: a finger's --touch on a coarse pointer (below) */
 .voice-button::before{content:"";position:absolute;inset:-4px;border-radius:50%}
@@ -73,6 +84,13 @@ body:has(.voice:is([data-open],[data-page="voice"])) .bar{padding-right:20px}
 .voice:not([data-draft])[data-activity="listening"] [data-voice-icon="listening"],
 .voice:not([data-draft])[data-activity="paused"] [data-voice-icon="play"],
 .voice[data-draft] [data-voice-icon="send"]{display:flex}
+/* the same in the bar's slot, which voice.js gives #voice's data-activity and data-draft */
+.voice-slot:not([data-open]):not([data-draft])[data-activity="idle"] [data-voice-icon="idle"],
+.voice-slot:not([data-open]):not([data-draft])[data-activity="thinking"] [data-voice-icon="thinking"],
+.voice-slot:not([data-open]):not([data-draft])[data-activity="talking"] [data-voice-icon="talking"],
+.voice-slot:not([data-open]):not([data-draft])[data-activity="listening"] [data-voice-icon="listening"],
+.voice-slot:not([data-open]):not([data-draft])[data-activity="paused"] [data-voice-icon="play"],
+.voice-slot:not([data-open])[data-draft] [data-voice-icon="send"]{display:flex}
 .voice[data-open]:not([data-draft]):is([data-activity="talking"],[data-activity="listening"]) .voice-button:focus-visible [data-voice-icon="pause"]{display:flex}
 .voice[data-open]:not([data-draft]):is([data-activity="talking"],[data-activity="listening"]) .voice-button:focus-visible :is([data-voice-icon="talking"],[data-voice-icon="listening"]){display:none}
 @media (hover:hover){
@@ -86,16 +104,16 @@ body:has(.voice:is([data-open],[data-page="voice"])) .bar{padding-right:20px}
 /* the moving lines scale round their own centre, their caps kept round; a non-scaling stroke is
    in screen px, so it is given in em of the icon box (2 of 24 units); the mic's stubs grow up
    from their base, never onto the capsule */
-.voice .wave{transform-box:fill-box;transform-origin:center;vector-effect:non-scaling-stroke;stroke-width:calc(1em / 12)}
-.voice .wave.stub{transform-origin:center bottom}
+:is(.voice,.voice-slot) .wave{transform-box:fill-box;transform-origin:center;vector-effect:non-scaling-stroke;stroke-width:calc(1em / 12)}
+:is(.voice,.voice-slot) .wave.stub{transform-origin:center bottom}
 /* each line swings round its drawn length (--lo, --hi); the wave's delays are after the motion
    below */
-.voice :is(.w1,.w6){--lo:.6;--hi:1.8}
-.voice :is(.w2,.w5){--lo:.45;--hi:1.1}
-.voice [data-voice-icon="talking"] .w3{--lo:.5;--hi:1.05}
-.voice [data-voice-icon="talking"] .w4{--lo:.5;--hi:1.5}
-.voice [data-voice-icon="listening"] .w3{--lo:.35;--hi:1.3}
-.voice [data-voice-icon="listening"] .w4{--lo:1;--hi:7}
+:is(.voice,.voice-slot) :is(.w1,.w6){--lo:.6;--hi:1.8}
+:is(.voice,.voice-slot) :is(.w2,.w5){--lo:.45;--hi:1.1}
+:is(.voice,.voice-slot) [data-voice-icon="talking"] .w3{--lo:.5;--hi:1.05}
+:is(.voice,.voice-slot) [data-voice-icon="talking"] .w4{--lo:.5;--hi:1.5}
+:is(.voice,.voice-slot) [data-voice-icon="listening"] .w3{--lo:.35;--hi:1.3}
+:is(.voice,.voice-slot) [data-voice-icon="listening"] .w4{--lo:1;--hi:7}
 
 /* the pie: dots are 36px, round the button's centre (16,16 at rest; 24,24 at the cursor) */
 .voice-pie{position:absolute;left:0;top:0;z-index:3;width:100%;height:100%;pointer-events:none}
@@ -207,7 +225,8 @@ main:has(.voice-page){padding-bottom:0}
 /* the bar is two rows (82px, base.css): the pie round the resting button drops below them */
 @media (max-width:700px){
   .voice-pie[data-place="top"]{top:30px}
-  body:has(.voice:is([data-open],[data-page="voice"])) .bar{padding-right:12px}
+  .voice{right:12px}
+  .voice-slot{margin-left:0}
 }
 @media (max-width:600px){
   .voice{--chat-w:calc(100% - 8px);--chat-pad:12px}
@@ -215,38 +234,37 @@ main:has(.voice-page){padding-bottom:0}
 }
 
 @media (prefers-reduced-motion:no-preference){
-  /* the button slides from the bar into the open chat and back, growing to 48px; Search slides
-     into the room it frees */
-  .voice{transition:top var(--slow) var(--ease-out),right var(--slow) var(--ease-out),
-    width var(--slow) var(--ease-out),height var(--slow) var(--ease-out)}
+  /* the move between the bar and the open chat is voice.js's FLIP (R58); the jump to Q's pie
+     and a restore's place are instant. Its size grows only where it stays put (a move to another
+     parent starts no transition); never on a page change with the chat open (.voice-open). */
   .voice-button{transition:width var(--slow) var(--ease-out),height var(--slow) var(--ease-out),font-size var(--slow) var(--ease-out)}
+  .voice-open .voice-button{transition:none}
   .voice:is([data-place="cursor"],[data-jump]),.voice:is([data-place="cursor"],[data-jump]) .voice-button{transition:none}
-  .bar{transition:padding-right var(--slow) var(--ease-out)}
   .voice-dot{animation:voice-fan var(--fast) var(--ease-out)}
   .voice-maximize .i{transition:scale var(--fast) var(--ease-out)}
   .voice-maximize:is(:hover,:focus-visible) .i{scale:1.12}
   /* the incoming icon fades and grows in */
   .voice-icon{animation:voice-swap var(--fast) var(--ease-out)}
   /* listening and talking: the lines move as one wave, right to left (delays above) */
-  .voice :is([data-voice-icon="talking"],[data-voice-icon="listening"]) .wave{animation:voice-wave 1.2s cubic-bezier(.37,0,.63,1) infinite}
+  :is(.voice,.voice-slot) :is([data-voice-icon="talking"],[data-voice-icon="listening"]) .wave{animation:voice-wave 1.2s cubic-bezier(.37,0,.63,1) infinite}
   /* thinking: the spokes fade one after the other, clockwise */
-  .voice [data-voice-icon="thinking"] path{animation:voice-spoke .8s linear infinite}
-  .voice [data-voice-icon="thinking"] path:nth-child(1){animation-delay:-.8s}
-  .voice [data-voice-icon="thinking"] path:nth-child(2){animation-delay:-.7s}
-  .voice [data-voice-icon="thinking"] path:nth-child(3){animation-delay:-.6s}
-  .voice [data-voice-icon="thinking"] path:nth-child(4){animation-delay:-.5s}
-  .voice [data-voice-icon="thinking"] path:nth-child(5){animation-delay:-.4s}
-  .voice [data-voice-icon="thinking"] path:nth-child(6){animation-delay:-.3s}
-  .voice [data-voice-icon="thinking"] path:nth-child(7){animation-delay:-.2s}
-  .voice [data-voice-icon="thinking"] path:nth-child(8){animation-delay:-.1s}
+  :is(.voice,.voice-slot) [data-voice-icon="thinking"] path{animation:voice-spoke .8s linear infinite}
+  :is(.voice,.voice-slot) [data-voice-icon="thinking"] path:nth-child(1){animation-delay:-.8s}
+  :is(.voice,.voice-slot) [data-voice-icon="thinking"] path:nth-child(2){animation-delay:-.7s}
+  :is(.voice,.voice-slot) [data-voice-icon="thinking"] path:nth-child(3){animation-delay:-.6s}
+  :is(.voice,.voice-slot) [data-voice-icon="thinking"] path:nth-child(4){animation-delay:-.5s}
+  :is(.voice,.voice-slot) [data-voice-icon="thinking"] path:nth-child(5){animation-delay:-.4s}
+  :is(.voice,.voice-slot) [data-voice-icon="thinking"] path:nth-child(6){animation-delay:-.3s}
+  :is(.voice,.voice-slot) [data-voice-icon="thinking"] path:nth-child(7){animation-delay:-.2s}
+  :is(.voice,.voice-slot) [data-voice-icon="thinking"] path:nth-child(8){animation-delay:-.1s}
 }
 /* one wave runs right to left: the same period for all lines, each a step (.15s, an eighth of
    it) behind the one on its right; after the motion's shorthand, and as specific, so it wins */
-.voice .wave.w2{animation-delay:-.15s}
-.voice .wave.w3{animation-delay:-.3s}
-.voice .wave.w4{animation-delay:-.45s}
-.voice .wave.w5{animation-delay:-.6s}
-.voice .wave.w6{animation-delay:-.75s}
+:is(.voice,.voice-slot) .wave.w2{animation-delay:-.15s}
+:is(.voice,.voice-slot) .wave.w3{animation-delay:-.3s}
+:is(.voice,.voice-slot) .wave.w4{animation-delay:-.45s}
+:is(.voice,.voice-slot) .wave.w5{animation-delay:-.6s}
+:is(.voice,.voice-slot) .wave.w6{animation-delay:-.75s}
 @keyframes voice-fan{from{opacity:0;transform:scale(.6)}}
 @keyframes voice-swap{from{opacity:0;scale:.8}}
 @keyframes voice-spoke{0%{opacity:1}100%{opacity:.2}}
@@ -256,5 +274,6 @@ main:has(.voice-page){padding-bottom:0}
   .voice-button,.voice-dot,.voice-tool{border:1px solid ButtonText}
   .voice-bubble{border:1px solid CanvasText}
   .voice-badge{outline:1px solid CanvasText}
-  .voice:is([data-activity="listening"],[data-activity="talking"]) .voice-button{outline:2px solid Highlight;outline-offset:2px}
+  .voice:is([data-activity="listening"],[data-activity="talking"]) .voice-button,
+  .voice-slot:is([data-activity="listening"],[data-activity="talking"]) .voice-button{outline:2px solid Highlight;outline-offset:2px}
 }
