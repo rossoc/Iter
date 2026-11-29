@@ -1,25 +1,28 @@
 //! The brain: one Claude session per conversation. The first turn runs `claude -p --output-format
 //! json` with the `voice` instruction before the words; the JSON gives the reply and the session
-//! id, and later turns `--resume` it. Its Bash tool is allowed only [`ALLOWED`]: that list, not
-//! a gate in this code, is what keeps it from closing or deleting anything.
+//! id, and later turns `--resume` it. What keeps it from closing or deleting anything is not a gate
+//! in this code but the permissions of the run: `dontAsk` (what no rule allows is refused), only
+//! the shell and the readers as tools, none of the user's settings or hooks, [`ALLOWED`] and
+//! [`DENIED`] (deny wins).
 
 use iter_core::error::IterError;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-/// What the voice agent may run without asking (in `-p` there is no one to ask, so anything else
-/// is refused): reads, `task new`, `session new`, `task solve --instruction plan`, task notes, and
-/// its own Read/Grep/Glob over the past transcripts in its working folder. Nothing closes, deletes,
+/// What the voice agent may run (in `dontAsk` mode anything else is refused, never asked):
+/// reads, `task new` with a name (without one iter opens nvim, which has no terminal here),
+/// `session new`, `task solve` handing a task to the planner and nothing more, task notes, and its
+/// own Read/Grep/Glob over the past transcripts in its working folder. Nothing closes, deletes,
 /// stops or pushes.
 pub const ALLOWED: &[&str] = &[
     "Bash(iter task list*)",
     "Bash(iter task info *)",
     "Bash(iter task plan * --show)",
     "Bash(iter project list*)",
-    "Bash(iter task new *)",
+    "Bash(iter task new * --name *)",
     "Bash(iter session new *)",
-    "Bash(iter task solve * --instruction plan*)",
+    "Bash(iter task solve * --instruction plan --yes)",
     "Bash(iter note list*)",
     "Bash(iter note show*)",
     "Bash(iter note read *)",
@@ -35,6 +38,37 @@ pub const ALLOWED: &[&str] = &[
     "Glob",
 ];
 
+/// What the voice agent may never run, whatever allows it (a deny rule wins over an allow rule and
+/// over the read-only commands Claude Code allows by itself): every `iter` subcommand that closes,
+/// deletes, stops, edits or pushes, as `iter --help` lists them (`org` is `organization`'s alias),
+/// and `--replace` anywhere (it overwrites a note).
+pub const DENIED: &[&str] = &[
+    "Bash(iter task done*)",
+    "Bash(iter task delete*)",
+    "Bash(iter task edit*)",
+    "Bash(iter task push*)",
+    "Bash(iter task run-worker*)",
+    "Bash(iter project delete*)",
+    "Bash(iter project edit*)",
+    "Bash(iter organization delete*)",
+    "Bash(iter organization edit*)",
+    "Bash(iter organization push*)",
+    "Bash(iter organization key*)",
+    "Bash(iter org delete*)",
+    "Bash(iter org edit*)",
+    "Bash(iter org push*)",
+    "Bash(iter org key*)",
+    "Bash(iter tag delete*)",
+    "Bash(iter tag edit*)",
+    "Bash(iter board delete*)",
+    "Bash(iter board edit*)",
+    "Bash(iter session stop*)",
+    "Bash(iter wiki mv*)",
+    "Bash(iter internal*)",
+    "Bash(iter comment*)",
+    "Bash(* --replace*)",
+];
+
 pub trait Brain {
     /// The reply to what the user said.
     fn reply(&mut self, said: &str) -> crate::Result<String>;
@@ -45,7 +79,9 @@ pub trait Brain {
 }
 
 /// `claude`'s arguments for a turn: print mode, JSON out, the model, `--resume` after the first
-/// turn, the allow list last. The prompt goes on standard input.
+/// turn, then the permissions, the same on every turn: `dontAsk`, only the shell and the readers,
+/// no settings file (so no hook or foreign rule of the user's applies; the login is not a
+/// setting), the allow list and the deny list last. The prompt goes on standard input.
 pub fn args(model: &str, resume: Option<&str>) -> Vec<String> {
     let mut argv: Vec<String> = ["-p", "--output-format", "json", "--model", model]
         .into_iter()
@@ -54,8 +90,21 @@ pub fn args(model: &str, resume: Option<&str>) -> Vec<String> {
     if let Some(id) = resume {
         argv.extend(["--resume".to_string(), id.to_string()]);
     }
+    argv.extend(
+        [
+            "--permission-mode",
+            "dontAsk",
+            "--tools",
+            "Bash,Read,Grep,Glob",
+            "--setting-sources",
+            "",
+        ]
+        .map(String::from),
+    );
     argv.push("--allowedTools".into());
     argv.extend(ALLOWED.iter().map(|t| t.to_string()));
+    argv.push("--disallowedTools".into());
+    argv.extend(DENIED.iter().map(|t| t.to_string()));
     argv
 }
 
