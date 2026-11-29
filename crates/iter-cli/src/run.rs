@@ -77,6 +77,8 @@ pub fn run(args: &Args, app: &App) -> Result<()> {
         // the one command the binary's root runs itself: the web front end is not the CLI's
         #[cfg(feature = "web")]
         Command::Serve { .. } => Err(iter_core::error::failed("`serve` is started by main")),
+        #[cfg(feature = "voice")]
+        Command::Listen { .. } => Err(iter_core::error::failed("`listen` is started by main")),
         Command::Internal { action } => action.run(app),
     }
 }

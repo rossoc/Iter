@@ -11,6 +11,7 @@ edition = "2024"
 iter-macros = { path = "crates/iter-macros" }
 iter-core = { path = "crates/iter-core" }
 iter-web = { path = "crates/iter-web" }
+iter-voice = { path = "crates/iter-voice" }
 chrono = "0.4.37"
 clap = { version = "4.5.45", features = ["derive"] }
 clap_complete = { version = "4.6.9", features = ["unstable-dynamic"] }

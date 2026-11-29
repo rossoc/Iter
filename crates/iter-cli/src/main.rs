@@ -1,6 +1,7 @@
 //! The `iter` binary: the command line (`args`), one module per group of subcommands, shell
 //! completion, and the pieces they are built from (`entity`, `output`, `editor`). The only
-//! crate that names `clap`, and, through the `web` feature, the one that starts `iter-web`.
+//! crate that names `clap`, and, through the `web` and `voice` features, the one that starts
+//! `iter-web` and `iter-voice`.
 
 mod agent;
 mod args;
@@ -55,6 +56,21 @@ fn main() -> ExitCode {
     let result = match &args.command {
         #[cfg(feature = "web")]
         args::Command::Serve { port, no_open } => iter_web::serve(*port, !*no_open),
+        #[cfg(feature = "voice")]
+        args::Command::Listen {
+            no_agent,
+            quiet,
+            agent_model,
+            wav,
+        } => iter_voice::listen(
+            app,
+            iter_voice::Options {
+                no_agent: *no_agent,
+                quiet: *quiet,
+                agent_model: agent_model.clone(),
+                wav: wav.clone(),
+            },
+        ),
         _ => run::run(&args, app),
     };
     match result {

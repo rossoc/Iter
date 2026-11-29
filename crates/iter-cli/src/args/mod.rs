@@ -233,6 +233,28 @@ pub enum Command {
         no_open: bool,
     },
 
+    /// Talk to iter: the microphone is transcribed with whisper (locally)
+    /// into the transcripts folder, and a Claude session answers aloud: it
+    /// lists tasks, creates them, starts sessions, hands tasks to the planner
+    #[cfg(feature = "voice")]
+    Listen {
+        /// Only write the transcripts: no agent answers
+        #[clap(long)]
+        no_agent: bool,
+
+        /// Print the replies without speaking them
+        #[clap(long)]
+        quiet: bool,
+
+        /// The model of the voice agent
+        #[clap(long, default_value = "haiku")]
+        agent_model: String,
+
+        /// A WAV file instead of the microphone (to try it without one)
+        #[clap(long, hide = true)]
+        wav: Option<std::path::PathBuf>,
+    },
+
     /// Commands invoked by tmux hooks -- not meant to be run by hand
     #[clap(hide = true)]
     Internal {

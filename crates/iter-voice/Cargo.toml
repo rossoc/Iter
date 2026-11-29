@@ -4,11 +4,15 @@ version.workspace = true
 edition.workspace = true
 description = "`iter listen`: a voice loop over iter (microphone, whisper, a Claude session, `say`)."
 
-# The tests of task 344 came first: cpal and whisper-rs come with the code (step s10).
+# whisper.cpp is a C++ build (cmake): `iter-cli` names this crate only under its feature `voice`,
+# so the plain `cargo test` and the web build do not pay for it.
 [dependencies]
 iter-core.workspace = true
 chrono.workspace = true
 serde_json.workspace = true
+cpal = "0.18.2"
+whisper-rs = { version = "0.16.0", features = ["metal"] }
+ctrlc = "3.5.3"
 
 [dev-dependencies]
 iter-core = { workspace = true, features = ["test-support"] }

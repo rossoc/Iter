@@ -12,10 +12,14 @@ path = "src/main.rs"
 default = ["web"]
 # `iter serve`: the local browser UI. Off for a CLI-only build.
 web = ["dep:iter-web"]
+# `iter listen`: talk to iter (microphone, whisper, a Claude session, `say`). Off by default:
+# whisper.cpp is a C++ build of some minutes. `cargo install --path crates/iter-cli --features voice`.
+voice = ["dep:iter-voice"]
 
 [dependencies]
 iter-core = { workspace = true, features = ["clap"] }
 iter-web = { workspace = true, optional = true }
+iter-voice = { workspace = true, optional = true }
 clap.workspace = true
 clap_complete.workspace = true
 chrono.workspace = true
