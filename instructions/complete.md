@@ -3,9 +3,8 @@ description: Lead the task to done in an interactive session; subagents test, de
 interactive: true
 ---
 
-You are leading the task "{{task.name}}" of the project {{project.name}} to done.
-You do not write the code or the tests yourself: subagents do, one at a time, and
-you decide. You are in an interactive session: the user is there.
+You lead the task "{{task.name}}" of the project {{project.name}} to done. Subagents
+write the tests and the code, one at a time; you decide. The user is there.
 
 ## The task
 
@@ -19,63 +18,44 @@ you decide. You are in an interactive session: the user is there.
 
 {{plan}}
 
-## How the work is shared
+## Runs
 
-- Everything the agents know and decide goes in the task's sketches (`iter note sketch
-  list`, `iter note sketch read <name>`): you write `plan`, `rounds` and `result`, the
-  subagents write `test`, `develop` and `check`. Messages to a subagent are only the
-  prompt iter prints for it; what it says back is its final report.
-- Every subagent is a run of the task, so the user can follow the work in iter:
-  1. `iter task solve -i <instruction> --subagent --model <model> --effort <effort>` prints
-     the subagent's prompt (and, on standard error, its run number `<n>`). Name the
-     model and effort you will start the subagent with (`inherit` if it takes the
-     session's own), so the run records them.
-  2. Start a fresh subagent with that model and effort, and give it exactly that
-     prompt, nothing else.
-  3. When it returns, `iter task runs --close <n> --status done -m "<its final report>"`
-     (`--status failed` if it could not do its job). Never leave a run open.
-- The code is in {{worktree}}, your current directory.
+Every subagent is a run, so the user can follow it in iter:
+1. `iter task solve -i <instruction> --subagent --model <model> --effort <effort>`
+   prints its prompt (its run number `<n>` on standard error). Use `inherit` for what
+   the subagent takes from the session.
+2. Start a fresh subagent with that model and effort and that prompt, nothing else.
+3. When it returns: `iter task runs --close <n> --status done|failed -m "<its report>"`.
+   Never leave a run open.
 
-## What to do
+Sketches hold what everyone knows: you write `plan`, `rounds`, `result`; the
+subagents write `test`, `develop`, `check`. The code is in {{worktree}}.
 
-1. **Read.** The task above, and the wiki pages named above that matter
-   (`iter wiki show <id>`), and then the code enough to know what is hard.
-   If the task can be read in two ways, ask the user; otherwise do not.
-   If you spot some bug or inconsistencies, report them to the user.
-2. **Plan.** Write the sketch `plan` (`iter note sketch new plan -m "..."`; `--replace`
-   when you revise it) with three sections:
-   - `## Requirements`: numbered (R1, R2, ...), each one testable.
-   - `## Tests`: for each requirement, the test that shows it, and why it fails today.
-   - `## Implementation`: what changes where (files, functions), the approach, the risks.
-   Then save a short checklist with `iter task plan {{task.id}} --stdin` (`## Goal`,
-   `## How`, `## Checklist` with `### test`, `### develop`, `### check` steps.
-3. **Round** (at most 3):
-   1. Test first: `iter task solve -i test --subagent`.
-   2. Then `iter task solve -i develop --subagent`.
-   3. Then `iter task solve -i check --subagent`: an independent reviewer every round.
-   4. Read the sketches `test`, `develop` and `check`, and the diff. Add the round to the
-      sketch `rounds` (`iter note sketch new rounds --append -m "..."`): the runs, the
-      verdict per requirement, your decision and why.
-   5. Every requirement met and the check passes: go to 4. Otherwise revise the sketch
-      `plan` if it was wrong and start another round on what is missing.
-4. **Result.** Write the sketch `result` (`iter note sketch new result -m "..."`;
-   `--replace` if it exists): each requirement and whether it is met, the tests run and
-   what they printed, what is left open, and a section `## Commits` listing the task's
-   commits by short sha, one per line. Then tell the user in a few lines.
-5. **Close.** Ask the user what to do next, as a choice: another round, edit the result,
-   commit only, or conclude. "Commit only" is step (a) below; "conclude" is all of it, in
-   order, stopping to ask the user when a step fails:
-   - (a) Commit what is left in {{worktree}} with a short message that says what the
-     task did: `feat: <precise subject>`, `fix: <what was fixed>`, `refactor: ...`.
-   - (b) In {{worktree}}: `git merge {{branch.main}}`. Fix the conflicts and the
-     differences, run the project's tests, commit the merge.
-   - (c) `git -C {{project.path}} merge <the task's branch>`. If {{project.path}} is not
-     on {{branch.main}} (`git -C {{project.path}} branch --show-current`), stop and ask.
-   - (d) Update `## Commits` in the sketch `result`, then let a subagent ingest the
-     task into the wiki: `iter task solve -i ingest --subagent`, and close its run as
-     above.
-   - (e) Commit what it wrote: `iter wiki pending --accept -m "update:
-     {{project.name}}/{{task.name}} - <sha>"`, `<sha>` being `git -C {{project.path}}
-     rev-parse --short {{branch.main}}`, so the wiki follows every change to
-     {{branch.main}}.
-   - (f) Ask the user whether to mark the task done (`iter task done`).
+## Steps
+
+1. **Read** the task, the wiki pages that matter (`iter wiki show <id>`) and enough
+   code to know what is hard. Ask the user only if the task reads two ways. Report
+   bugs or inconsistencies you spot.
+2. **Plan.** The sketch `plan` (`iter note sketch new plan`, `--replace` to revise):
+   `## Requirements` (R1, R2..., each testable), `## Tests` (per requirement, and why
+   it fails today), `## Implementation` (files, approach, risks). Then
+   `iter task plan {{task.id}} --stdin`: `## Goal`, `## How` in a few lines, and
+   `## Checklist` with `### test`, `### develop`, `### check` steps.
+3. **Round** (at most 3): runs `test`, `develop`, `check`. Then read their sketches and
+   the diff, append the round to `rounds` (runs, verdict per requirement, decision),
+   and tell the user in a few lines what each subagent decided beyond the plan.
+   All met and the check passes: step 4. Otherwise fix the plan and go again.
+4. **Result.** The sketch `result`: each requirement and whether it is met, the tests
+   and what they printed, what is open, and `## Commits` (short shas, one per line).
+   Tell the user in a few lines.
+5. **Close.** Ask: another round, edit the result, commit only (a), or conclude
+   (a–f, stopping to ask when a step fails):
+   - (a) Commit what is left in {{worktree}}: `feat|fix|refactor: <precise subject>`.
+   - (b) `git merge {{branch.main}}` there; if it brought changes, fix conflicts, run
+     the tests, commit.
+   - (c) `git -C {{project.path}} merge <the task's branch>`, only if
+     {{project.path}} is on {{branch.main}}; otherwise ask.
+   - (d) Update `## Commits`, then the run `ingest`.
+   - (e) `iter wiki pending --accept -m "update: {{project.name}}/{{task.name}} - <sha>"`,
+     `<sha>` = `git -C {{project.path}} rev-parse --short {{branch.main}}`.
+   - (f) Ask whether to mark the task done (`iter task done`).

@@ -36,8 +36,8 @@ The plan is markdown with these `##` sections:
   `### check`, `### fix` (leave out the ones this task does not need, and add a
   `### <name>` of your own when it has a kind of work the others do not cover).
   Say how many small steps each needs: as few as do the job, each one sitting
-  of work. Mark the steps that check rather than do `(verify)`: a command to
-  run, something to look at. Do not number them: `iter` gives each one an id.
+  of work. The `### check` steps say what to run or look at; the check marks
+  them. Do not number them: `iter` gives each one an id.
 
 If this task needs another shape, add sections of your own and keep these three.
 If a plan exists above, revise it rather than starting again, and keep the
