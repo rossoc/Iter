@@ -1,0 +1,11 @@
+[package]
+name = "iter-mcp"
+version.workspace = true
+edition.workspace = true
+description = "`iter mcp`: a Model Context Protocol server over stdio, on the iter core."
+
+# The dependencies are the develop run's: iter-core, serde and serde_json only (tests/arch.rs).
+
+[dev-dependencies]
+iter-core = { workspace = true, features = ["test-support"] }
+serde_json.workspace = true

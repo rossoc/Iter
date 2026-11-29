@@ -1191,6 +1191,7 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "clap",
+ "iter-core",
  "iter-macros",
  "oxigraph",
  "regex",
@@ -1210,6 +1211,14 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.119",
+]
+
+[[package]]
+name = "iter-mcp"
+version = "0.1.0"
+dependencies = [
+ "iter-core",
+ "serde_json",
 ]
 
 [[package]]
