@@ -13,20 +13,24 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// The crates a person drives, with the prefix their files carry in a finding: the command
-/// line, the browser, and the voice (`iter listen`, task 344).
-const INTERFACE: [(&str, &str); 3] = [
+/// The crates a person (or an agent) drives, with the prefix their files carry in a finding: the
+/// command line, the browser, the voice (`iter listen`, task 344) and the MCP server (`iter mcp`,
+/// task 346).
+const INTERFACE: [(&str, &str); 4] = [
     ("iter-cli", "cli"),
     ("iter-web", "web"),
     ("iter-voice", "voice"),
+    ("iter-mcp", "mcp"),
 ];
 
 /// The core modules and their rank: a module imports only modules of a lower rank (sketch
 /// `architecture`, section 1). `agent` is the top of what the others may not reach.
-const RANKS: [(&str, u8); 26] = [
+const RANKS: [(&str, u8); 28] = [
     ("error", 0),
     ("text", 1),
     ("files", 1),
+    // task 346: the bus is std only (unix sockets beside `iter.db`); `db` and the task folder publish on it
+    ("bus", 2),
     ("process", 2),
     ("models", 2),
     ("config", 3),
@@ -49,6 +53,8 @@ const RANKS: [(&str, u8); 26] = [
     ("wiki", 6),
     ("agent", 7),
     ("note_ref", 8),
+    // task 346: the observer reads the tasks' states, runs and plans: above `agent`
+    ("observe", 8),
     // test support, outside the ranks: nothing imports it in production
     ("fixtures", 255),
 ];
@@ -240,7 +246,7 @@ fn sources() -> Vec<Source> {
     sources_of("iter-core", "")
 }
 
-/// Every production source file of the interface crates, named `cli/..`, `web/..`, `voice/..`.
+/// Every production source file of the interface crates, named `cli/..`, `web/..`, `voice/..`, `mcp/..`.
 fn interface_sources() -> Vec<Source> {
     INTERFACE
         .iter()
@@ -755,7 +761,7 @@ fn the_rebuild_step_has_no_hand_kept_index() {
 
 /// Every `.rs` file of the core and the interfaces as `(path, raw text)`, test files included: the rules
 /// below are about where code that drives the command line may sit, and its tests count. A path is
-/// under the core's `src/`, or starts with `cli/`, `web/` or `voice/`.
+/// under the core's `src/`, or starts with `cli/`, `web/`, `voice/` or `mcp/`.
 fn raw_files() -> Vec<(String, String)> {
     fn go(dir: &Path, out: &mut Vec<PathBuf>) {
         for e in fs::read_dir(dir).expect("a readable folder").flatten() {
@@ -773,6 +779,7 @@ fn raw_files() -> Vec<(String, String)> {
         ("iter-cli", "cli/"),
         ("iter-web", "web/"),
         ("iter-voice", "voice/"),
+        ("iter-mcp", "mcp/"),
     ] {
         let root = crate_src(name);
         let mut paths = Vec::new();
@@ -944,6 +951,66 @@ fn session_new_and_an_adopted_workspace_share_one_path() {
         .map(|(file, _)| file)
         .collect();
     none("the attach advice is written twice", twice);
+}
+
+/// Task 346: the bus and the observer are core modules of the design, in the ranks the rules
+/// need: the bus below `db` (which publishes on it) and the observer above `agent` (whose states
+/// and plans it reads).
+#[test]
+fn the_bus_and_the_observer_are_core_modules_of_the_design() {
+    for module in ["bus", "observe"] {
+        assert!(
+            src_path(&format!("{module}.rs")).exists() || src_path(module).is_dir(),
+            "iter-core/src/{module} is missing"
+        );
+    }
+    let (bus, db, agent, observe) = (
+        rank("bus").expect("bus is ranked"),
+        rank("db").expect("db is ranked"),
+        rank("agent").expect("agent is ranked"),
+        rank("observe").expect("observe is ranked"),
+    );
+    assert!(bus < db, "db publishes on the bus");
+    assert!(observe > agent, "the observer reads what agent holds");
+    // the bus is std only: no other module of the core, no outside crate
+    let sources = sources();
+    let found = imported_by(&sources, "bus");
+    assert!(found.is_empty(), "bus imports {found:?}");
+    let outside = Regex::new(r"\b(rusqlite|serde|serde_json|serde_yaml|chrono|regex)::").expect("regex");
+    let bad: Vec<String> = sources
+        .iter()
+        .filter(|s| s.module() == Some("bus") && outside.is_match(&s.scan.blank))
+        .map(|s| s.file.clone())
+        .collect();
+    none("the bus names a crate", bad);
+}
+
+/// Task 346 (R6): stdout is the protocol. Nothing in `iter-mcp` prints, and nothing writes to the
+/// process's own stdout or stderr but `main` through `serve`'s writer; the core adds no print
+/// either on the paths a server walks (the existing rule is the CLI's alone to print).
+#[test]
+fn the_mcp_crate_prints_nothing() {
+    let printing = Regex::new(r"\b(print|println|eprint|eprintln|dbg)!|io::stdout|io::stderr|process::exit")
+        .expect("regex");
+    let found: Vec<String> = sources_of("iter-mcp", "mcp")
+        .into_iter()
+        .filter(|s| printing.is_match(&s.scan.blank))
+        .map(|s| s.file)
+        .collect();
+    none("iter-mcp prints or exits", found);
+}
+
+/// Task 346 (R8): the core names no MCP type and no JSON-RPC framing.
+#[test]
+fn the_core_names_no_mcp_type() {
+    let named = Regex::new(r"iter_mcp|\bjsonrpc\b|JsonRpc|notifications/").expect("regex");
+    let found: Vec<String> = raw_files()
+        .into_iter()
+        .filter(|(file, _)| !file.starts_with("cli/") && !file.starts_with("web/") && !file.starts_with("voice/") && !file.starts_with("mcp/"))
+        .filter(|(_, text)| named.is_match(text))
+        .map(|(file, _)| file)
+        .collect();
+    none("the core names the MCP protocol", found);
 }
 
 /// The scanner is what every rule stands on, so it is tested while the rules are ignored.

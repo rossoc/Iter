@@ -96,6 +96,7 @@ fn the_workspace_is_the_four_crates_and_the_macros() {
         "iter-cli",
         "iter-web",
         "iter-voice",
+        "iter-mcp",
     ] {
         assert!(
             crate_dir(name).join("Cargo.toml").is_file(),
@@ -423,4 +424,129 @@ fn the_web_crate_exports_serve_and_nothing_else() {
         .collect();
     assert_eq!(public.len(), 1, "one public item: {public:?}");
     assert!(public[0].starts_with("pub fn serve("), "{public:?}");
+}
+
+/// Task 346: `iter-mcp` is an interface like the web and the voice: it reaches iter through the
+/// core only, and a protocol library is not needed (the JSON-RPC is written by hand), so its
+/// dependencies are exactly the core, serde and serde_json.
+#[test]
+fn the_mcp_crate_is_an_interface_over_the_core_with_three_dependencies() {
+    let toml = manifest("iter-mcp");
+    let deps = table(&toml, "dependencies");
+    let mut keys: Vec<&str> = deps.iter().map(|l| key(l)).collect();
+    keys.sort();
+    assert_eq!(
+        keys,
+        ["iter-core", "serde", "serde_json"],
+        "iter-mcp depends on the core, serde and serde_json only: {deps:?}"
+    );
+    for banned in [
+        "iter-cli",
+        "iter-web",
+        "iter-voice",
+        "rusqlite",
+        "oxigraph",
+        "ureq",
+        "clap",
+        "clap_complete",
+        "topcoat",
+        "tokio",
+    ] {
+        assert!(
+            dependency(&deps, banned).is_none(),
+            "iter-mcp depends on {banned}"
+        );
+    }
+    let root = read(&root().join("Cargo.toml"));
+    assert!(
+        table(&root, "workspace.dependencies")
+            .iter()
+            .any(|l| key(l) == "iter-mcp"),
+        "the workspace names iter-mcp beside iter-web and iter-voice"
+    );
+}
+
+/// Task 346: the CLI starts the server only through the feature `mcp`, which is on by default
+/// (an agent finds `iter mcp` in every normal build); `--no-default-features` still builds.
+#[test]
+fn the_cli_reaches_the_mcp_server_only_through_its_default_feature() {
+    let cli = manifest("iter-cli");
+    let mcp = dependency(&table(&cli, "dependencies"), "iter-mcp")
+        .cloned()
+        .expect("iter-cli names iter-mcp");
+    assert!(mcp.contains("optional = true"), "iter-mcp is optional: {mcp}");
+    let features = table(&cli, "features");
+    assert!(
+        features
+            .iter()
+            .any(|l| key(l) == "mcp" && l.contains("dep:iter-mcp")),
+        "feature mcp: {features:?}"
+    );
+    let default = features
+        .iter()
+        .find(|l| key(l) == "default")
+        .expect("a default feature list");
+    assert!(default.contains("mcp"), "mcp is on by default: {default}");
+    assert!(default.contains("web"), "and web still is: {default}");
+}
+
+/// Task 346: `mcp` is wired like `serve` and `listen`: only `main.rs` names `iter_mcp`, under the
+/// feature; no other crate names it, and it names no sibling interface.
+#[test]
+fn only_main_names_the_mcp_crate_under_its_feature() {
+    let cli = sources("iter-cli");
+    let named: Vec<_> = files_naming(&cli, "iter_mcp");
+    assert_eq!(
+        named
+            .iter()
+            .map(|p| p.file_name().unwrap().to_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["main.rs"],
+        "iter_mcp is named only in cli/main.rs: {named:?}"
+    );
+    let main = read(&crate_dir("iter-cli").join("src/main.rs"));
+    assert!(
+        main.contains(r#"cfg(feature = "mcp")"#),
+        "main.rs starts mcp under the feature"
+    );
+    let mcp = sources("iter-mcp");
+    for (word, files) in [
+        ("iter_mcp", &sources("iter-core")),
+        ("iter_mcp", &sources("iter-web")),
+        ("iter_mcp", &sources("iter-voice")),
+        ("iter_cli", &mcp),
+        ("iter_web", &mcp),
+        ("iter_voice", &mcp),
+    ] {
+        let found = files_naming(files, word);
+        assert!(found.is_empty(), "{word} named in {found:?}");
+    }
+}
+
+/// Task 346: a server is the only thing that reads or writes the protocol, so the library holds
+/// the `serve` entry and `Ctx`, and the tool table is not public API.
+#[test]
+fn the_mcp_crate_exports_serve_and_its_context() {
+    let lib = read(&crate_dir("iter-mcp").join("src/lib.rs"));
+    let public: Vec<&str> = lib
+        .lines()
+        .map(str::trim)
+        .filter(|l| l.starts_with("pub "))
+        .collect();
+    assert!(
+        public.iter().any(|l| {
+            l.starts_with("pub fn serve") || (l.starts_with("pub use") && l.contains("serve"))
+        }),
+        "pub fn serve: {public:?}"
+    );
+    assert!(
+        public.iter().any(|l| {
+            l.starts_with("pub struct Ctx") || (l.starts_with("pub use") && l.contains("Ctx"))
+        }),
+        "pub struct Ctx: {public:?}"
+    );
+    assert!(
+        !public.iter().any(|l| l.starts_with("pub mod")),
+        "the modules (rpc, tools, observe) are private: {public:?}"
+    );
 }
