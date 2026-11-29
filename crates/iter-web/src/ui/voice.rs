@@ -17,6 +17,8 @@ pub const FEATURES: [(&str, &str, &str); 3] = [
 ];
 
 /// The button, its pie and its panel; `covered` when a pop-up makes the rest of the page inert.
+/// The panel's textarea has no `name`: `voice.js` posts its text itself, and a page's own form
+/// field `text` (a note's editor) stays the only one on the page.
 #[component]
 pub async fn voice(covered: bool) -> Result<impl View> {
     Ok(view! {
@@ -43,12 +45,12 @@ pub async fn voice(covered: bool) -> Result<impl View> {
                 <form class="voice-view voice-send" data-voice-view="send" method="post" action="/voice/send">
                     <div class="voice-now voice-scroll" data-voice-now=""></div>
                     <label class="sr" for="voice-text">"Message"</label>
-                    <textarea class="control" id="voice-text" name="text" rows="3"
+                    <textarea class="control" id="voice-text" rows="3"
                         placeholder="Type to the voice agent…"></textarea>
                     <button type="submit" class="button primary">(icon(SEND)) "Send"</button>
                 </form>
                 <div class="voice-view voice-talk" data-voice-view="talk">
-                    <button type="button" class="button" data-voice-listen="">(icon(MIC)) "Start"</button>
+                    <button type="button" class="button" data-voice-listen="">"Start talking"</button>
                     <div class="voice-now voice-scroll" data-voice-now=""></div>
                 </div>
             </section>
