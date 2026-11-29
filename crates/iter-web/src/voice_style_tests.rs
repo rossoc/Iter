@@ -292,3 +292,15 @@ fn the_voice_motion_respects_reduced_motion() {
         }
     }
 }
+
+/// R12 (round 2): WebKit drags a link (and its icon) natively on a press-and-move unless the CSS
+/// says `-webkit-user-drag: none`; the voice button's rule says it. Fails today: it does not.
+#[test]
+fn the_button_is_not_dragged_natively() {
+    let css = uncommented(&source(SHEET));
+    let found = rules(&css).into_iter().any(|(list, declarations)| {
+        selectors(&list).iter().any(|s| s.starts_with(".voice-button"))
+            && value(&declarations, "-webkit-user-drag") == Some("none")
+    });
+    assert!(found, "{SHEET}: no `.voice-button` rule with -webkit-user-drag:none");
+}

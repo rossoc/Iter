@@ -704,3 +704,129 @@ fn now_shows_the_open_conversation_and_the_log() {
     let now = json(&get("/voice/now"));
     assert_eq!(now["thinking"], false, "answered: {now}");
 }
+
+// ---- round 2: R12, R13 -------------------------------------------------------------------------
+
+/// R12 (round 2): the voice button is a link with an icon, and Safari and Firefox drag a link
+/// natively on a press-and-move, cancelling the pointer before the drag-to-pick release. The
+/// link and its icon say `draggable="false"`. Fails today: neither does.
+#[test]
+fn the_voice_button_is_not_dragged_as_a_link() {
+    if isolated_in(
+        module_path!(),
+        "the_voice_button_is_not_dragged_as_a_link",
+        None,
+    ) {
+        return;
+    }
+    let page = get("/");
+    assert_eq!(page.status, StatusCode::OK, "{}", page.body);
+    let link = tag_with(&page.body, r#"id="voice-button""#);
+    assert!(link.contains(r#"draggable="false""#), "the link drags: {link}");
+    let at = page.body.find(r#"id="voice-button""#).expect("the button");
+    let inside = &page.body[at..at + page.body[at..].find("</a>").expect("the link closes")];
+    let svg = inside.find("<svg").expect("the button's icon");
+    let icon = &inside[svg..=svg + inside[svg..].find('>').expect("a closed tag")];
+    assert!(icon.contains(r#"draggable="false""#), "the icon drags: {icon}");
+}
+
+/// A stand-in for `iter listen` still loading its models: it says `ARGS` in `<home>/marker` at
+/// once and writes no pid file for its first 5 s; on SIGINT it writes `INT` there and exits.
+/// It gives up after 60 s.
+#[cfg(unix)]
+fn slow_loop(transcripts: &Path) -> (PathBuf, PathBuf) {
+    let home = PathBuf::from(std::env::var_os("HOME").expect("a scratch home"));
+    let program = home.join("bin/slow-loop");
+    let marker = home.join("marker");
+    let pid = transcripts.join("listen.pid");
+    executable(
+        &program,
+        &format!(
+            "#!/bin/sh\n\
+             trap 'echo INT >> \"{marker}\"; rm -f \"{pid}\"; exit 130' INT\n\
+             echo \"ARGS: $*\" >> '{marker}'\n\
+             echo 'loading whisper...'\n\
+             i=0\n\
+             while [ $i -lt 50 ]; do sleep 0.1; i=$((i+1)); done\n\
+             echo $$ > '{pid}'\n\
+             while [ $i -lt 600 ]; do sleep 0.1; i=$((i+1)); done\n\
+             rm -f '{pid}'\n",
+            pid = pid.display(),
+            marker = marker.display(),
+        ),
+    );
+    // SAFETY: the child runs this one test on one thread, before the server starts any.
+    unsafe { std::env::set_var("ITER_LISTEN_PROGRAM", &program) };
+    (marker, pid)
+}
+
+/// R13 (round 2): a Stop pressed while the loop is still loading (it has not written its pid file
+/// yet) stops it: the server remembers the child it started and sends it SIGINT. Fails today:
+/// the stop only reads `listen.pid`, so the loop goes on loading and starts listening.
+#[cfg(unix)]
+#[test]
+fn a_stop_while_talk_is_loading_stops_it() {
+    if isolated_in(
+        module_path!(),
+        "a_stop_while_talk_is_loading_stops_it",
+        None,
+    ) {
+        return;
+    }
+    let dir = transcripts();
+    let (marker, pid) = slow_loop(&dir);
+    let answer = fetch_post("/voice/listen/start", "");
+    assert!(answer.status.is_success(), "{} {}", answer.status, answer.body);
+    wait_for("the loop started", Duration::from_secs(5), || {
+        read(&marker).contains("ARGS:")
+    });
+    assert!(!pid.exists(), "the stand-in wrote its pid file early");
+
+    let stop = fetch_post("/voice/listen/stop", "");
+    assert!(stop.status.is_success(), "{} {}", stop.status, stop.body);
+    wait_for("SIGINT reaching the loading loop", Duration::from_secs(3), || {
+        read(&marker).contains("INT")
+    });
+    std::thread::sleep(Duration::from_secs(3));
+    assert!(!pid.exists(), "the loop went on and listens");
+    assert_eq!(json(&get("/voice/now"))["listening"], false);
+    // stopped, a new start starts again
+    let again = fetch_post("/voice/listen/start", "");
+    assert!(again.status.is_success(), "{} {}", again.status, again.body);
+    wait_for("a second loop", Duration::from_secs(5), || {
+        read(&marker).matches("ARGS:").count() == 2
+    });
+    let _ = fetch_post("/voice/listen/stop", "");
+}
+
+/// R13 (round 2): a `listen.pid` whose process is gone (a loop killed before it could remove it)
+/// is reported by `/voice/now` as a loop that exited, with the log's last line, and the stale file
+/// is removed. Fails today: the panel says "Not listening" and nothing more, and the file stays.
+#[cfg(unix)]
+#[test]
+fn now_reports_a_loop_that_died_and_clears_its_pid_file() {
+    if isolated_in(
+        module_path!(),
+        "now_reports_a_loop_that_died_and_clears_its_pid_file",
+        None,
+    ) {
+        return;
+    }
+    let dir = transcripts();
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut gone = std::process::Command::new("true").spawn().unwrap();
+    let dead = gone.id();
+    gone.wait().unwrap();
+    std::fs::write(dir.join("listen.pid"), format!("{dead}\n")).unwrap();
+    std::fs::write(dir.join("listen.log"), "loading whisper...\n").unwrap();
+
+    let answer = get("/voice/now");
+    let now = json(&answer);
+    assert_eq!(now["listening"], false, "{now}");
+    assert_eq!(now["log"], "loading whisper...", "{now}");
+    assert!(
+        answer.body.to_lowercase().contains("exited"),
+        "the loop is said to have exited: {now}"
+    );
+    assert!(!dir.join("listen.pid").exists(), "the stale pid file stays");
+}

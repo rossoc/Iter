@@ -29,6 +29,8 @@ mod prelude;
 #[cfg(test)]
 mod script_tests;
 #[cfg(test)]
+mod serve_tests;
+#[cfg(test)]
 mod task_note_tests;
 #[cfg(test)]
 mod task_state_tests;
