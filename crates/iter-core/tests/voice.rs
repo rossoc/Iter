@@ -12,8 +12,7 @@
 use chrono::{Duration as Span, NaiveDate, NaiveDateTime, NaiveTime};
 use iter_core::voice::brain::{ALLOWED, DENIED, Session, args};
 use iter_core::voice::transcript::{
-    Conversation, Said, Transcript, Who, history, latest, line, newer, parse, path_for,
-    reply_line,
+    Conversation, Said, Transcript, Who, history, latest, line, newer, parse, path_for, reply_line,
 };
 use iter_core::voice::{CLOSE_AFTER, ask::Ask, inbox, listen_state};
 use std::path::{Path, PathBuf};

@@ -13,9 +13,9 @@
 
 use super::{conversation_json, send, talk, transcripts};
 use crate::{assets::json, prelude::*};
-use iter_core::voice::transcript::{Conversation, Who, latest};
 use iter_core::agent::state::awaiting_count;
 use iter_core::tmux::TmuxClient;
+use iter_core::voice::transcript::{Conversation, Who, latest};
 use iter_core::voice::{CLOSE_AFTER, listen_state};
 use std::path::Path;
 
