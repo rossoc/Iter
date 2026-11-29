@@ -1166,6 +1166,9 @@ Options:
   -t, --task <TASK>
           A finished task: its sketches are ingested too
 
+      --transcript <TRANSCRIPT>
+          A conversation of `iter listen` (its transcript file): ingested too, as a second source where the notes win
+
       --dry-run
           Only list what is waiting and when it would run on its own
 

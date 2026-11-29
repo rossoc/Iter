@@ -12,6 +12,7 @@ use std::sync::{OnceLock, RwLock};
 const APP_DIR: &str = "iter";
 const CONFIG_FILE: &str = "iter.yaml";
 const DB_FILE: &str = "iter.db";
+const TRANSCRIPTS_DIR: &str = "transcripts";
 
 /// Gaps between sessions of at most this many minutes count as one continuous span.
 pub const DEFAULT_PAUSE_GAP_MINUTES: i64 = 17;
@@ -148,6 +149,11 @@ pub struct Config {
     #[serde(skip_serializing_if = "Option::is_none")]
     db_path: Option<String>,
 
+    /// Where `iter listen` writes what the user said; `None` means `transcripts/` beside the
+    /// config. A leading `~` is expanded.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    transcripts_dir: Option<String>,
+
     #[serde(default = "default_pause_gap_minutes")]
     pub pause_gap_minutes: i64,
 
@@ -165,6 +171,7 @@ impl Default for Config {
     fn default() -> Self {
         Config {
             db_path: None,
+            transcripts_dir: None,
             pause_gap_minutes: default_pause_gap_minutes(),
             editor: default_editor(),
             project: Settings::default(),
@@ -221,6 +228,18 @@ impl Config {
         match &self.db_path {
             Some(path) => expand_tilde(path, home),
             None => config_dir.join(DB_FILE),
+        }
+    }
+
+    /// The folder of `iter listen`'s transcripts (`<YYYY-MM-DD>/<HHMM>.md` inside).
+    pub fn transcripts_dir(&self) -> Result<PathBuf> {
+        Ok(self.transcripts_dir_within(&config_dir()?, home_dir().as_deref()))
+    }
+
+    fn transcripts_dir_within(&self, config_dir: &Path, home: Option<&Path>) -> PathBuf {
+        match &self.transcripts_dir {
+            Some(path) => expand_tilde(path, home),
+            None => config_dir.join(TRANSCRIPTS_DIR),
         }
     }
 }

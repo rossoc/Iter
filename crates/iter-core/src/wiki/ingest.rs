@@ -101,10 +101,19 @@ fn fill(template: &str, job: &Job, extra: &[(&str, String)]) -> String {
 }
 
 /// The prompt that ingests `notes`; `task` (`<project>/<task>`) is a finished task whose sketches,
-/// notes and commits are read as sources too. Every source is named by the command that reads it.
-pub fn ingest_prompt(job: &Job, notes: &[Waiting], task: Option<&str>) -> String {
+/// notes and commits are read as sources too; `transcript` is a conversation of `iter listen`, a
+/// second source where the notes win. Every source is named by the command or file that reads it.
+pub fn ingest_prompt(
+    job: &Job,
+    notes: &[Waiting],
+    task: Option<&str>,
+    transcript: Option<&Path>,
+) -> String {
     let dirty = if notes.is_empty() {
-        "(none: only the task below)".to_string()
+        match transcript {
+            Some(_) => "(none: only the transcript below)".to_string(),
+            None => "(none: only the task below)".to_string(),
+        }
     } else {
         notes
             .iter()
@@ -142,10 +151,31 @@ pub fn ingest_prompt(job: &Job, notes: &[Waiting], task: Option<&str>) -> String
         }
         None => String::new(),
     };
+    let extra = match transcript {
+        Some(path) => extra + &transcript_section(path),
+        None => extra,
+    };
     fill(
         include_str!("prompts/ingest.md"),
         job,
         &[("dirty", dirty), ("extra", extra)],
+    )
+}
+
+/// The section of [`ingest_prompt`] for a voice transcript: what the user said aloud to
+/// `iter listen`, one timestamped line per turn.
+fn transcript_section(path: &Path) -> String {
+    format!(
+        "\n### The transcript\n\n\
+         `{}` is what the user said aloud to `iter listen` in one conversation, one timestamped \
+         line per turn (only the user's words: the assistant's replies are not in it). Read it \
+         with your Read tool. Speech is a second source: whisper mishears names, and a spoken \
+         thought is less settled than a written one, so where it and a note disagree, the notes \
+         win. Keep what the project should remember: decisions, ideas, problems, new work.\n\n\
+         The wiki cannot see the transcripts folder, so a page made from it must not name it in \
+         `source` (that would be a dangling reference): say in the body that it comes from a \
+         conversation of that day, and leave `source` for the notes.\n",
+        path.display()
     )
 }
 

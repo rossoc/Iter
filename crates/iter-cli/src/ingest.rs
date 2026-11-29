@@ -3,7 +3,7 @@
 use crate::args::HarnessOpts;
 use iter_core::agent::ingest_job::{
     Auto, HarnessChoice, JobText, Target, Trigger, auto as wiki_auto, busy, changes, run_agent,
-    settle_with, spawn_ingest,
+    settle_with, spawn_ingest, spawn_transcript_ingest,
 };
 use iter_core::app::App;
 use iter_core::db::Table;
@@ -12,7 +12,7 @@ use iter_core::error::{IterError, Result};
 use iter_core::locate::{self, project_or_current};
 use iter_core::models::{Project, Task};
 use iter_core::wiki::ingest;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 fn choice(opts: &HarnessOpts) -> HarnessChoice {
     HarnessChoice {
@@ -42,11 +42,18 @@ pub fn ingest(
     app: &App,
     project: Option<&str>,
     task: Option<&str>,
+    transcript: Option<&Path>,
     dry_run: bool,
     detach: bool,
     opts: &HarnessOpts,
 ) -> Result<()> {
     let (project, task) = project_of(app, project, task)?;
+    if let Some(file) = transcript.filter(|f| !f.is_file()) {
+        return Err(IterError::NotFound {
+            kind: "transcript",
+            name: file.display().to_string(),
+        });
+    }
     let target = Target::new(&app.db, project)?;
     let waiting = ingest::waiting(&target.wiki);
     let sketches = task
@@ -66,10 +73,13 @@ pub fn ingest(
         if let Some(dir) = &sketches {
             println!("  sketches in {}", dir.display());
         }
+        if let Some(file) = transcript {
+            println!("  transcript {}", file.display());
+        }
         println!("{} notes waiting", waiting.len());
         return Ok(());
     }
-    if waiting.is_empty() && sketches.is_none() {
+    if waiting.is_empty() && sketches.is_none() && transcript.is_none() {
         println!("nothing to ingest: every note has pages made after it last changed");
         return Ok(());
     }
@@ -79,7 +89,10 @@ pub fn ingest(
         return Ok(());
     }
     if detach {
-        spawn_ingest(&target.project, task.as_ref(), &choice(opts))?;
+        match transcript {
+            Some(file) => spawn_transcript_ingest(&target.project, file, &choice(opts))?,
+            None => spawn_ingest(&target.project, task.as_ref(), &choice(opts))?,
+        }
         println!(
             "ingesting {} notes of {} in the background; review with `iter wiki pending {}`",
             waiting.len(),
@@ -93,7 +106,7 @@ pub fn ingest(
         .as_ref()
         .filter(|_| sketches.is_some())
         .map(|t| t.id().to_string());
-    let prompt = ingest::ingest_prompt(&text.job(&target), &waiting, name.as_deref());
+    let prompt = ingest::ingest_prompt(&text.job(&target), &waiting, name.as_deref(), transcript);
     println!(
         "ingesting {} notes of {}...",
         waiting.len(),

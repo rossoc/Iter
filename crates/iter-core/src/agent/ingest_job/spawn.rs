@@ -67,6 +67,46 @@ pub fn ingest_args(project: &Project, task: Option<&Task>, opts: &HarnessChoice)
     args
 }
 
+/// The arguments of `iter wiki ingest` for a voice transcript of `project`: like
+/// [`ingest_args`], with `--transcript=<file>` in place of a task.
+pub fn ingest_transcript_args(
+    project: &Project,
+    transcript: &std::path::Path,
+    opts: &HarnessChoice,
+) -> Vec<String> {
+    let mut args = ingest_args(project, None, opts);
+    args.insert(3, format!("--transcript={}", transcript.display()));
+    args
+}
+
+/// Starts an ingest of `transcript` (a conversation of `iter listen`) into the wiki of `project`,
+/// as a process that outlives this one. Refused, like [`ingest_in_background`], when the notes
+/// are not in git or an ingest is already writing that wiki.
+pub fn ingest_transcript_in_background(
+    db: &Db,
+    project: &Project,
+    transcript: &std::path::Path,
+) -> Result<()> {
+    let target = Target::new(db, project.clone())?;
+    target.require_git()?;
+    if busy(&target) {
+        return Err(AgentError::IngestRunning.into());
+    }
+    spawn_transcript_ingest(project, transcript, &HarnessChoice::default())
+}
+
+/// Starts `iter wiki ingest --transcript` for `project` as a process that outlives this one.
+pub fn spawn_transcript_ingest(
+    project: &Project,
+    transcript: &std::path::Path,
+    opts: &HarnessChoice,
+) -> Result<()> {
+    let mut command = std::process::Command::new(crate::process::host()?);
+    command.args(ingest_transcript_args(project, transcript, opts));
+    exec::spawn_detached(&mut command)?;
+    Ok(())
+}
+
 /// Starts an ingest of the project (and `task`'s sketches) in the background.
 pub fn ingest_in_background(db: &Db, project: &Project, task: Option<&Task>) -> Result<()> {
     let target = Target::new(db, project.clone())?;

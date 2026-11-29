@@ -27,9 +27,9 @@ pub use bridge::bridge_task_notes;
 pub use lock::busy;
 use lock::lock;
 pub use review::*;
-pub use spawn::ingest_args;
+pub use spawn::{ingest_args, ingest_transcript_args, ingest_transcript_in_background};
 pub use spawn::ingest_in_background;
-pub use spawn::{run_agent, spawn_ingest};
+pub use spawn::{run_agent, spawn_ingest, spawn_transcript_ingest};
 
 #[derive(Debug, Default)]
 pub struct HarnessChoice {
@@ -125,6 +125,7 @@ pub fn task_ingest_text(db: &Db, project: &Project, task: &Task) -> Option<Strin
         &text.job(&target),
         &waiting,
         Some(&task.id().to_string()),
+        None,
     ))
 }
 

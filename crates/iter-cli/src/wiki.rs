@@ -176,6 +176,7 @@ impl Run for WikiCommand {
             Self::Ingest {
                 project,
                 task,
+                transcript,
                 dry_run,
                 detach,
                 harness,
@@ -183,6 +184,7 @@ impl Run for WikiCommand {
                 app,
                 project.as_deref(),
                 task.as_deref(),
+                transcript.as_deref(),
                 *dry_run,
                 *detach,
                 harness,
