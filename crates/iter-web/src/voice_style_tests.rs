@@ -3491,3 +3491,581 @@ fn the_round_4_readers_read_right() {
         None
     );
 }
+
+// ---- task 351, round 5: no slide on restore, the button on the input, shared edges, opaque frost
+
+/// The sheet as a window `units` wide sees it, with a coarse pointer (a touch phone) or a fine
+/// one: comments removed; no forced-colors, dark or reduced-motion blocks; the narrow-screen
+/// blocks kept only under 700px.
+fn sheet_at(units: Units, coarse: bool) -> String {
+    let mut css = uncommented(&source(SHEET));
+    for q in [
+        "forced-colors",
+        "prefers-color-scheme:dark",
+        "prefers-reduced-motion:reduce",
+    ] {
+        css = without_media(&css, q);
+    }
+    if units.width > 700.0 {
+        css = without_media(&css, "max-width");
+    }
+    if !coarse {
+        css = without_media(&css, "pointer:coarse");
+    }
+    css
+}
+
+/// The windows round 5 measures: desktop and phone, each with a fine and a coarse pointer.
+const WINDOWS: [(&str, Units, bool); 4] = [
+    ("1280px, fine pointer", WIDE, false),
+    ("1280px, coarse pointer", WIDE, true),
+    ("390px, fine pointer", PHONE, false),
+    ("390px, coarse pointer (a touch phone)", PHONE, true),
+];
+
+/// The raw value the last rule of `css` for exactly one of `selectors_` gives the side `side` of
+/// `property` (`None` when none does).
+fn side_raw(css: &str, selectors_: &[&str], property: &str, side: usize) -> Option<String> {
+    let mut raw = None;
+    for (list, d) in rules(css) {
+        if selectors(&list)
+            .iter()
+            .any(|s| selectors_.contains(&s.as_str()))
+            && let Some(v) = box_side(&d, property, side)
+        {
+            raw = Some(v);
+        }
+    }
+    raw
+}
+
+/// The last value of `property` on exactly one of `selectors_` in `css`.
+fn raw_on(css: &str, selectors_: &[&str], property: &str) -> Option<String> {
+    let mut raw = None;
+    for (list, d) in rules(css) {
+        if selectors(&list)
+            .iter()
+            .any(|s| selectors_.contains(&s.as_str()))
+            && let Some(v) = value(&d, property)
+        {
+            raw = Some(v.to_string());
+        }
+    }
+    raw
+}
+
+/// The height of a one-line input (a `rows=1` textarea sized to its content, `box-sizing:
+/// border-box`): the larger of its `min-height` and its padding, line and border. The field's own
+/// rules (`fields`, in `css`) win over `.control`'s (`ui/control.css`), which win over the body's
+/// `15px/1.55` (base.css).
+fn one_line(
+    css: &str,
+    fields: &[&str],
+    units: Units,
+    vars: &dyn Fn(&str) -> Option<String>,
+) -> f64 {
+    let control = uncommented(&source("ui/control.css"));
+    let px = |v: &str| {
+        length(v, units, vars).unwrap_or_else(|| panic!("{fields:?}: `{v}` is not a length"))
+    };
+    let pad = |side: usize| {
+        side_raw(css, fields, "padding", side)
+            .or_else(|| side_raw(&control, &[".control"], "padding", side))
+            .map_or(0.0, |v| px(&v))
+    };
+    let border = raw_on(css, fields, "border-width")
+        .or_else(|| raw_on(css, fields, "border"))
+        .or_else(|| raw_on(&control, &[".control"], "border-width"))
+        .or_else(|| raw_on(&control, &[".control"], "border"))
+        .and_then(|b| {
+            b.split_whitespace()
+                .find_map(|t| (t == "0").then_some(0.0).or_else(|| length(t, units, vars)))
+        })
+        .unwrap_or(0.0);
+    // the font: the field's own size and line height, or its `font` shorthand, or the body's
+    let mut size = 15.0;
+    let mut line = "1.55".to_string();
+    if let Some(font) = raw_on(css, fields, "font")
+        && let Some(tok) = font.split_whitespace().find(|t| t.contains('/'))
+        && let Some((s, l)) = tok.split_once('/')
+    {
+        size = px(s);
+        line = l.to_string();
+    }
+    if let Some(s) = raw_on(css, fields, "font-size") {
+        size = length(&s, Units { em: 15.0, ..units }, vars)
+            .unwrap_or_else(|| panic!("{fields:?}: font-size `{s}`"));
+    }
+    if let Some(l) = raw_on(css, fields, "line-height") {
+        line = l;
+    }
+    let line = match line.parse::<f64>() {
+        Ok(k) => k * size,
+        Err(_) if line == "normal" => 1.2 * size,
+        Err(_) => length(&line, Units { em: size, ..units }, vars)
+            .unwrap_or_else(|| panic!("{fields:?}: line-height `{line}`")),
+    };
+    let content = pad(0) + pad(2) + line + 2.0 * border;
+    let min = px_on(css, fields, "min-height", units, vars).unwrap_or(0.0);
+    content.max(min)
+}
+
+const CHAT_FIELD: [&str; 3] = [
+    ".voice-compose textarea",
+    ".voice-compose .control",
+    "#voice-text",
+];
+const PAGE_FIELD: [&str; 2] = [".voice-page-send textarea", ".voice-page-send .control"];
+
+/// R49 (round 5): the AI button is centred vertically on the input bar, within 1px, in the bottom
+/// chat and on `/voice`, at 1280px and 390px with a fine and a coarse pointer. The bar grows
+/// upward from its bottom row, so its centre is taken on its one-line height: the larger of its
+/// `min-height` and what one line really takes (padding, the line's height, the border), above the
+/// chat's bottom, the core's bottom padding and the form's bottom margin and padding (on /voice,
+/// the sticky form's `bottom` and bottom padding). The button's centre is `#voice`'s `bottom` plus
+/// half its size. Unlike R34's test, the field's own line counts. Fails today: in the chat one
+/// line takes 9 + 9 + 23.25 (15px/1.55) + 2 = 43.25px, over the 40px `min-height`, so the bar's
+/// centre is 35.6px up and the button's 34px.
+#[test]
+fn the_button_is_centred_on_the_input_bar() {
+    let mut wrong = Vec::new();
+    for (what, units, coarse) in WINDOWS {
+        let css = sheet_at(units, coarse);
+        let narrow = units.width < 700.0;
+        let button = |place: Place, vars: &dyn Fn(&str) -> Option<String>| {
+            let bottom = cascade(&css, "voice", place, &["bottom"]).expect("#voice's bottom");
+            length(&bottom, units, vars).unwrap_or_else(|| panic!("#voice bottom {bottom}"))
+                + length("var(--voice-size)", units, vars).expect("--voice-size") / 2.0
+        };
+        let vars = vars_of(&css, &voice_scopes(OPEN), narrow);
+        let chat_bottom = cascade(&css, "voice-chat", OPEN, &["bottom"])
+            .and_then(|b| length(&b, units, &vars))
+            .expect("the chat's bottom");
+        let bar = chat_bottom
+            + side_px(&css, &[".voice-core"], "padding", 2, units, &vars)
+            + side_px(&css, &[".voice-compose"], "margin", 2, units, &vars)
+            + side_px(&css, &[".voice-compose"], "padding", 2, units, &vars)
+            + one_line(&css, &CHAT_FIELD, units, &vars) / 2.0;
+        let at = button(OPEN, &vars);
+        if (at - bar).abs() > 1.0 {
+            wrong.push(format!(
+                "{what}, the bottom chat: the button's centre is {at}px above the window's bottom, the input bar's {bar}px"
+            ));
+        }
+        let vars = vars_of(&css, &voice_scopes(PAGE), narrow);
+        let bar = px_on(&css, &[".voice-page-send"], "bottom", units, &vars).unwrap_or(0.0)
+            + side_px(&css, &[".voice-page-send"], "margin", 2, units, &vars)
+            + side_px(&css, &[".voice-page-send"], "padding", 2, units, &vars)
+            + one_line(&css, &PAGE_FIELD, units, &vars) / 2.0;
+        let at = button(PAGE, &vars);
+        if (at - bar).abs() > 1.0 {
+            wrong.push(format!(
+                "{what}, /voice: the button's centre is {at}px above the window's bottom, the input bar's {bar}px"
+            ));
+        }
+    }
+    assert!(wrong.is_empty(), "{SHEET}:\n{}", wrong.join("\n"));
+}
+
+/// The value the cascade of `css` gives `property` on a bubble of `side` (`iter` or `user`), in
+/// the bottom chat (`page` false: no `.voice-page`/`.voice-log` context) or on `/voice` (`page`
+/// true: no `.voice-chat`/`.voice-core` context): the highest specificity wins, then the later.
+fn bubble_cascade(css: &str, side: &str, page: bool, property: &str) -> Option<String> {
+    let other = if side == "user" { ".iter" } else { ".user" };
+    let elsewhere: &[&str] = if page {
+        &[".voice-chat", ".voice-core", ".voice-compose"]
+    } else {
+        &[".voice-page", ".voice-log", ".voice-page-send"]
+    };
+    let place = if page { PAGE } else { OPEN };
+    let mut best: Option<((u32, u32, u32), String)> = None;
+    for (list, d) in rules(css) {
+        for s in selectors(&list) {
+            let last = simple_selectors(last_compound(&s));
+            if !last.iter().any(|x| x == ".voice-bubble")
+                || last.iter().any(|x| x == other || x.starts_with(':'))
+            {
+                continue;
+            }
+            if simple_selectors(&s)
+                .iter()
+                .any(|x| elsewhere.contains(&x.as_str()))
+            {
+                continue;
+            }
+            let Some(spec) = place_picks(&s, place) else {
+                continue;
+            };
+            if let Some(v) = value(&d, property)
+                && best.as_ref().is_none_or(|(b, _)| spec >= *b)
+            {
+                best = Some((spec, v.to_string()));
+            }
+        }
+    }
+    best.map(|(_, v)| v)
+}
+
+const CHAT_LIST: [&str; 3] = [
+    ".voice-list",
+    ".voice-chat .voice-list",
+    ".voice-core .voice-list",
+];
+const PAGE_LIST: [&str; 5] = [
+    ".voice-list",
+    ".voice-log",
+    ".voice-list.voice-log",
+    ".voice-page .voice-list",
+    ".voice-page .voice-log",
+];
+
+/// The margin and padding `css` gives the side `side` of the first found of each box in `chain`.
+fn insets(
+    css: &str,
+    chain: &[&[&str]],
+    side: usize,
+    units: Units,
+    vars: &dyn Fn(&str) -> Option<String>,
+) -> f64 {
+    chain
+        .iter()
+        .map(|sels| {
+            side_px(css, sels, "margin", side, units, vars)
+                + side_px(css, sels, "padding", side, units, vars)
+        })
+        .sum()
+}
+
+/// R50 (round 5): the bottom chat is one column with shared edges, at 1280px and 390px, fine and
+/// coarse pointer. Measured from the window's edges, with the chat centred (`--chat-w`):
+/// - the right edge of the user's bubbles (the list's content edge: the core's and the list's
+///   right margin and padding) equals the round button's right edge (`#voice`'s `right`), within
+///   1px;
+/// - the left edge of the input bar (the core's left padding, the form's left margin and padding)
+///   equals the left edge of the agent's bubbles (the core's and the list's left insets);
+/// - the input bar still ends before the button, at least 4px from it.
+///
+/// Fails today: the user's bubbles end 10px left of the button's edge, and the input starts 2px
+/// left of the agent's bubbles.
+#[test]
+fn the_bottom_chat_shares_its_edges_with_the_button() {
+    let mut wrong = Vec::new();
+    for (what, units, coarse) in WINDOWS {
+        let css = sheet_at(units, coarse);
+        let vars = vars_of(&css, &voice_scopes(OPEN), units.width < 700.0);
+        let chat_w = cascade(&css, "voice-chat", OPEN, &["width"])
+            .and_then(|w| length(&w, units, &vars))
+            .expect("the chat's width");
+        let gutter = (units.width - chat_w) / 2.0;
+        let core: &[&str] = &[".voice-core"];
+        let user_right = gutter + insets(&css, &[core, &CHAT_LIST], 1, units, &vars);
+        let iter_left = gutter + insets(&css, &[core, &CHAT_LIST], 3, units, &vars);
+        let input_left = gutter
+            + side_px(&css, core, "padding", 3, units, &vars)
+            + insets(&css, &[&[".voice-compose"]], 3, units, &vars);
+        let input_right = gutter
+            + side_px(&css, core, "padding", 1, units, &vars)
+            + insets(&css, &[&[".voice-compose"]], 1, units, &vars);
+        let right = cascade(&css, "voice", OPEN, &["right"]).expect("#voice's right");
+        let button_right =
+            length(&right, units, &vars).unwrap_or_else(|| panic!("#voice right {right}"));
+        let button_left =
+            button_right + length("var(--voice-size)", units, &vars).expect("--voice-size");
+        if (user_right - button_right).abs() > 1.0 {
+            wrong.push(format!(
+                "{what}: the user's bubbles end {user_right}px from the window's right, the button {button_right}px"
+            ));
+        }
+        if (input_left - iter_left).abs() > 1.0 {
+            wrong.push(format!(
+                "{what}: the input bar starts {input_left}px from the window's left, the agent's bubbles {iter_left}px"
+            ));
+        }
+        if input_right < button_left + 4.0 {
+            wrong.push(format!(
+                "{what}: the input bar ends {input_right}px from the window's right, under or against the button (from {button_left}px)"
+            ));
+        }
+    }
+    assert!(wrong.is_empty(), "{SHEET}:\n{}", wrong.join("\n"));
+}
+
+/// R50 (round 5): `/voice` is the same column: the right edge of the user's bubbles equals the
+/// button's right edge, and the left edge of the input bar equals the agent's bubbles', within
+/// 1px, at 1280px and 390px, fine and coarse pointer; the input still ends 4px or more before
+/// the button. The page's column is `main` (`--main-w` wide at most, centred, `--main-pad` each
+/// side; `ui/frame.css`), then `.voice-page`, then the log (`.voice-list voice-log`) or the form
+/// (`.voice-page-send`). Fails today: the button sits 16px from the window's right, far right of
+/// the column (its bubbles end 132px from it at 1280px, 38px at 390px), and the input starts 18px
+/// left of the agent's bubbles.
+#[test]
+fn the_voice_page_shares_its_edges_with_the_button() {
+    let mut wrong = Vec::new();
+    for (what, units, coarse) in WINDOWS {
+        let css = sheet_at(units, coarse);
+        let vars = vars_of(&css, &voice_scopes(PAGE), units.width < 700.0);
+        let main_w = length("var(--main-w)", units, &vars)
+            .expect("--main-w")
+            .min(units.width);
+        let main_pad = length("var(--main-pad)", units, &vars).expect("--main-pad");
+        let column = (units.width - main_w) / 2.0 + main_pad;
+        let page: &[&str] = &[".voice-page"];
+        let form: &[&str] = &[".voice-page-send"];
+        let user_right = column + insets(&css, &[page, &PAGE_LIST], 1, units, &vars);
+        let iter_left = column + insets(&css, &[page, &PAGE_LIST], 3, units, &vars);
+        let input_left = column + insets(&css, &[page, form], 3, units, &vars);
+        let input_right = column + insets(&css, &[page, form], 1, units, &vars);
+        let right = cascade(&css, "voice", PAGE, &["right"]).expect("#voice's right on /voice");
+        let button_right =
+            length(&right, units, &vars).unwrap_or_else(|| panic!("#voice right {right}"));
+        let button_left =
+            button_right + length("var(--voice-size)", units, &vars).expect("--voice-size");
+        if (user_right - button_right).abs() > 1.0 {
+            wrong.push(format!(
+                "{what}: the user's bubbles end {user_right}px from the window's right, the button {button_right}px"
+            ));
+        }
+        if (input_left - iter_left).abs() > 1.0 {
+            wrong.push(format!(
+                "{what}: the input bar starts {input_left}px from the window's left, the agent's bubbles {iter_left}px"
+            ));
+        }
+        if input_right < button_left + 4.0 {
+            wrong.push(format!(
+                "{what}: the input bar ends {input_right}px from the window's right, under or against the button (from {button_left}px)"
+            ));
+        }
+    }
+    assert!(wrong.is_empty(), "{SHEET}:\n{}", wrong.join("\n"));
+}
+
+/// R50 (round 5): the chat's tools (× and maximize) never overlap the user's latest bubble, which
+/// they share a row with: the widest the bubble gets (its `max-width` in the bottom chat, of the
+/// list's content width) leaves the tools' room on its left (`.voice-tools`' `left`, two
+/// `.voice-tool`s and the gap between them) plus that gap again. Checked at 1280px and 390px,
+/// fine and coarse pointer. Fails today on a touch phone (run 14's defect): there the tools are
+/// `--touch` (44px) wide and reach 104px into the chat, while a long user bubble starts at 94px.
+#[test]
+fn the_tools_never_cover_the_users_bubble() {
+    let mut wrong = Vec::new();
+    for (what, units, coarse) in WINDOWS {
+        let css = sheet_at(units, coarse);
+        let vars = vars_of(&css, &voice_scopes(OPEN), units.width < 700.0);
+        let chat_w = cascade(&css, "voice-chat", OPEN, &["width"])
+            .and_then(|w| length(&w, units, &vars))
+            .expect("the chat's width");
+        let core: &[&str] = &[".voice-core"];
+        let left = insets(&css, &[core, &CHAT_LIST], 3, units, &vars);
+        let content = chat_w - left - insets(&css, &[core, &CHAT_LIST], 1, units, &vars);
+        let max = bubble_cascade(&css, "user", false, "max-width")
+            .expect("the user's bubble has a max-width in the chat");
+        let max = length(
+            &max,
+            Units {
+                width: content,
+                ..units
+            },
+            &vars,
+        )
+        .unwrap_or_else(|| panic!("the user's bubble max-width `{max}`"));
+        let bubble_left = left + content - max.min(content);
+        let tools = &[".voice-tools"];
+        let gap = px_on(&css, tools, "gap", units, &vars).unwrap_or(0.0);
+        let tools_left = px_on(&css, tools, "left", units, &vars).unwrap_or(0.0);
+        let tool =
+            px_on(&css, &[".voice-tool"], "width", units, &vars).expect(".voice-tool has a width");
+        let tools_right = tools_left + 2.0 * tool + gap;
+        if bubble_left < tools_right + gap {
+            wrong.push(format!(
+                "{what}: the tools reach {tools_right}px into the chat (and want {gap}px more), a long user bubble starts at {bubble_left}px"
+            ));
+        }
+    }
+    assert!(wrong.is_empty(), "{SHEET}:\n{}", wrong.join("\n"));
+}
+
+/// The share of colour in a `color-mix(in <space>, <colour> [p%], transparent [q%])`: the
+/// colour's percentage, or 100 minus transparent's, or 50. `None` when `v` has no such mix.
+fn frost_share(v: &str) -> Option<f64> {
+    let at = v.find("color-mix(")? + "color-mix(".len();
+    let mut depth = 1;
+    let end = v[at..].char_indices().find_map(|(i, c)| {
+        match c {
+            '(' => depth += 1,
+            ')' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(at + i);
+                }
+            }
+            _ => {}
+        }
+        None
+    })?;
+    let args = arguments(&v[at..end]);
+    let pct = |a: &str| {
+        a.split_whitespace()
+            .find_map(|p| p.strip_suffix('%').and_then(|n| n.parse::<f64>().ok()))
+    };
+    let (clear, colour): (Vec<&String>, Vec<&String>) = args
+        .iter()
+        .skip(1)
+        .partition(|a| a.trim().starts_with("transparent"));
+    let (clear, colour) = (clear.first()?, colour.first()?);
+    Some(
+        pct(colour)
+            .or_else(|| pct(clear).map(|q| 100.0 - q))
+            .unwrap_or(50.0),
+    )
+}
+
+/// The radius of the `blur(...)` in a filter value, in px.
+fn blur_px(v: &str) -> Option<f64> {
+    let at = v.find("blur(")? + "blur(".len();
+    let end = at + v[at..].find(')')?;
+    length(v[at..end].trim(), WIDE, &|_| None)
+}
+
+/// R51 (round 5): the frosted parts are frosted like the bar but more opaque, so text behind them
+/// cannot be read: each of the agent's and the user's bubbles, the input bar and the two tools
+/// (R45's `FROSTED`), and every other part of the sheet that is frosted (a background that is a
+/// `color-mix(.., transparent)`: the small lines too), has a fill of at least 92% of its colour,
+/// and its `backdrop-filter` and `-webkit-backdrop-filter` blur at least 12px. The user's bubbles
+/// stay accent (R45's test). Fails today: the user's bubbles are 88% accent, the agent's bubbles,
+/// the input, the tools and the small lines 78%.
+#[test]
+fn the_frost_hides_the_text_behind() {
+    let mut wrong = Vec::new();
+    for (what, classes) in FROSTED {
+        let side = match what {
+            "the agent's bubble" => Some("iter"),
+            "the user's bubble" => Some("user"),
+            _ => None,
+        };
+        let fill = frosted_value(classes, side, &["background", "background-color"]);
+        match fill.as_deref().and_then(frost_share) {
+            Some(p) if p >= 92.0 => {}
+            got => wrong.push(format!(
+                "{what}: its fill {fill:?} is {got:?}% colour, under 92%"
+            )),
+        }
+        for p in ["backdrop-filter", "-webkit-backdrop-filter"] {
+            let filter = frosted_value(classes, side, &[p]);
+            match filter.as_deref().and_then(blur_px) {
+                Some(b) if b >= 12.0 => {}
+                got => wrong.push(format!(
+                    "{what}: {p} {filter:?} blurs {got:?}px, under 12px"
+                )),
+            }
+        }
+    }
+    for (selector, d) in rules_where(|_| true) {
+        for p in ["background", "background-color"] {
+            if let Some(v) = value(&d, p)
+                && v.contains("color-mix(")
+                && v.contains("transparent")
+            {
+                match frost_share(v) {
+                    Some(share) if share >= 92.0 => {}
+                    got => wrong.push(format!(
+                        "`{selector}` {p}:{v} is {got:?}% colour, under 92%"
+                    )),
+                }
+            }
+        }
+        for p in ["backdrop-filter", "-webkit-backdrop-filter"] {
+            if let Some(v) = value(&d, p)
+                && v.contains("blur(")
+            {
+                match blur_px(v) {
+                    Some(b) if b >= 12.0 => {}
+                    got => wrong.push(format!("`{selector}` {p}:{v} blurs {got:?}px, under 12px")),
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{SHEET}:\n{}", wrong.join("\n"));
+}
+
+/// R48 (round 5): `[data-jump]` on `#voice` stops the slide: inside
+/// `prefers-reduced-motion:no-preference` a rule with `[data-jump]` sets `transition:none` on both
+/// `.voice` and its `.voice-button`, after every other transition rule for them in that block (so
+/// it wins over the slide). Passes today (Q's pie uses it); it guards what the restore relies on.
+#[test]
+fn a_jump_drops_the_buttons_transition() {
+    let css = desktop();
+    for target in ["voice", "voice-button"] {
+        let mut last_slide = None;
+        let mut last_jump = None;
+        for (i, (list, d)) in media(&css, "prefers-reduced-motion:no-preference")
+            .iter()
+            .flat_map(|b| rules(b))
+            .enumerate()
+        {
+            let Some(t) = value(&d, "transition") else {
+                continue;
+            };
+            for s in selectors(&list) {
+                let last = simple_selectors(last_compound(&s));
+                if !last.iter().any(|x| *x == format!(".{target}")) {
+                    continue;
+                }
+                if s.contains("[data-jump]") {
+                    if t == "none" {
+                        last_jump = Some(i);
+                    }
+                } else {
+                    last_slide = Some(i);
+                }
+            }
+        }
+        let jump = last_jump.unwrap_or_else(|| {
+            panic!("{SHEET}: no `[data-jump]` rule sets transition:none on .{target}")
+        });
+        assert!(
+            last_slide.is_none_or(|s| s < jump),
+            "{SHEET}: a transition rule for .{target} comes after the [data-jump] one"
+        );
+    }
+}
+
+/// The round 5 readers read right (passes today).
+#[test]
+fn the_round_5_readers_read_right() {
+    assert_eq!(
+        frost_share("color-mix(in srgb,var(--bg-2) 78%,transparent)"),
+        Some(78.0)
+    );
+    assert_eq!(
+        frost_share("color-mix(in srgb, var(--accent), transparent 6%)"),
+        Some(94.0)
+    );
+    assert_eq!(
+        frost_share("color-mix(in srgb, var(--accent), transparent)"),
+        Some(50.0)
+    );
+    assert_eq!(frost_share("var(--bg)"), None);
+    assert_eq!(blur_px("saturate(1.4) blur(12px)"), Some(12.0));
+    assert_eq!(blur_px("blur(.75rem) saturate(2)"), Some(12.0));
+    let none = |_: &str| None;
+    let css = ".voice-compose textarea{min-height:40px;padding:9px 14px}";
+    assert!((one_line(css, &CHAT_FIELD, WIDE, &none) - 43.25).abs() < 1e-9);
+    let css = "#voice-text{min-height:48px;padding:9px 14px}";
+    assert_eq!(one_line(css, &CHAT_FIELD, WIDE, &none), 48.0);
+    let css = "#voice-text{padding:4px;border:0;font:16px/1.5 x}";
+    assert_eq!(one_line(css, &CHAT_FIELD, WIDE, &none), 32.0);
+    let sheet = ".voice-bubble{max-width:85%}.voice-chat .voice-bubble.user{max-width:50%}\
+                 .voice-page .voice-bubble{max-width:10px}.voice-bubble.iter{max-width:1px}";
+    assert_eq!(
+        bubble_cascade(sheet, "user", false, "max-width").as_deref(),
+        Some("50%")
+    );
+    assert_eq!(
+        bubble_cascade(sheet, "user", true, "max-width").as_deref(),
+        Some("10px")
+    );
+    assert_eq!(
+        bubble_cascade(sheet, "iter", false, "max-width").as_deref(),
+        Some("1px")
+    );
+}
