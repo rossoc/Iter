@@ -73,18 +73,44 @@ fn an_empty_turn_is_not_written() {
     assert!(!t.path().exists());
 }
 
-/// A file that is already there (two conversations in the same minute) is appended to, never
-/// overwritten: the user's words are not lost.
+/// Round 3, finding 1: each conversation has a file of its own. A second conversation that
+/// begins in the same minute as one whose file is there gets `HHMM-2.md` (then `-3`), with its
+/// own heading, and the first file is left exactly as it was. `path_for` stays the pure name.
 #[test]
-fn an_existing_file_is_appended_to_not_overwritten() {
-    let dir = scratch("transcript-append");
+fn a_second_conversation_in_the_same_minute_gets_a_file_of_its_own() {
+    let dir = scratch("transcript-same-minute");
     let mut first = Transcript::new(&dir, at(11, 30, 0));
     first.append(at(11, 30, 5), "First words.").unwrap();
+    let before = std::fs::read_to_string(first.path()).unwrap();
+
     let mut second = Transcript::new(&dir, at(11, 30, 40));
-    assert_eq!(first.path(), second.path());
+    assert_eq!(second.path(), dir.join("2026-11-29/1130-2.md"));
     second.append(at(11, 30, 41), "Second words.").unwrap();
-    let text = std::fs::read_to_string(second.path()).unwrap();
-    assert!(text.contains("- 11:30:05 First words.\n"), "{text}");
-    assert!(text.ends_with("- 11:30:41 Second words.\n"), "{text}");
-    assert_eq!(text.matches("# 2026-11-29").count(), 1, "one heading: {text}");
+    assert_eq!(
+        std::fs::read_to_string(first.path()).unwrap(),
+        before,
+        "the first conversation's file was touched"
+    );
+    assert_eq!(
+        std::fs::read_to_string(second.path()).unwrap(),
+        "# 2026-11-29 11:30\n\n- 11:30:41 Second words.\n"
+    );
+
+    let third = Transcript::new(&dir, at(11, 30, 59));
+    assert_eq!(third.path(), dir.join("2026-11-29/1130-3.md"));
+    assert_eq!(
+        path_for(&dir, at(11, 30, 59)),
+        dir.join("2026-11-29/1130.md"),
+        "path_for is the plain name, whatever is on disk"
+    );
+}
+
+/// The free name is chosen when the conversation starts: a transcript whose file is not there
+/// yet keeps the plain name (a conversation that wrote nothing took no name).
+#[test]
+fn a_minute_whose_file_is_not_there_keeps_the_plain_name() {
+    let dir = scratch("transcript-free");
+    let _silent = Transcript::new(&dir, at(8, 15, 0));
+    let next = Transcript::new(&dir, at(8, 15, 30));
+    assert_eq!(next.path(), dir.join("2026-11-29/0815.md"));
 }

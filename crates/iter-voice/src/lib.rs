@@ -18,6 +18,8 @@ mod audio_tests;
 #[cfg(test)]
 mod brain_tests;
 #[cfg(test)]
+mod ears_tests;
+#[cfg(test)]
 mod ingest_tests;
 #[cfg(test)]
 mod listen_tests;
