@@ -21,6 +21,8 @@ mod ears_tests;
 #[cfg(test)]
 mod ingest_tests;
 #[cfg(test)]
+mod interrupt_tests;
+#[cfg(test)]
 mod listen_tests;
 #[cfg(test)]
 mod models_tests;
