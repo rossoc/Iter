@@ -22,7 +22,11 @@ fn sorted(mut v: Vec<String>) -> Vec<String> {
 fn the_names_the_agent_gives_get_the_ingest() {
     let projects = names(&["iter", "garden", "home lab"]);
     assert_eq!(
-        sorted(chosen(&names(&["Iter", "  home lab "]), &projects, Some("garden"))),
+        sorted(chosen(
+            &names(&["Iter", "  home lab "]),
+            &projects,
+            Some("garden")
+        )),
         ["home lab", "iter"]
     );
 }
@@ -31,14 +35,20 @@ fn the_names_the_agent_gives_get_the_ingest() {
 #[test]
 fn an_unknown_name_is_ignored() {
     let projects = names(&["iter", "garden"]);
-    assert_eq!(chosen(&names(&["iter", "kitchen"]), &projects, None), ["iter"]);
+    assert_eq!(
+        chosen(&names(&["iter", "kitchen"]), &projects, None),
+        ["iter"]
+    );
 }
 
 /// Each project once, however many times the agent says it.
 #[test]
 fn each_project_gets_it_once() {
     let projects = names(&["iter", "garden"]);
-    assert_eq!(chosen(&names(&["garden", "Garden", "GARDEN"]), &projects, None), ["garden"]);
+    assert_eq!(
+        chosen(&names(&["garden", "Garden", "GARDEN"]), &projects, None),
+        ["garden"]
+    );
 }
 
 /// haiku may answer in prose: a line that is not exactly a name is no name, even if a project's

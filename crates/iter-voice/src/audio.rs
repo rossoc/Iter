@@ -41,7 +41,8 @@ pub fn read_wav(bytes: &[u8]) -> Result<Vec<f32>, String> {
         return Err("not a WAV file (no RIFF/WAVE header)".into());
     }
     let u16_at = |i: usize| u16::from_le_bytes([bytes[i], bytes[i + 1]]);
-    let u32_at = |i: usize| u32::from_le_bytes([bytes[i], bytes[i + 1], bytes[i + 2], bytes[i + 3]]);
+    let u32_at =
+        |i: usize| u32::from_le_bytes([bytes[i], bytes[i + 1], bytes[i + 2], bytes[i + 3]]);
     let mut format = None;
     let mut at = 12;
     while at + 8 <= bytes.len() {
@@ -52,7 +53,11 @@ pub fn read_wav(bytes: &[u8]) -> Result<Vec<f32>, String> {
         if id == b"fmt " && size >= 16 {
             let tag = u16_at(body);
             // WAVE_FORMAT_EXTENSIBLE carries the real tag in its sub-format
-            let tag = if tag == 0xFFFE && size >= 26 { u16_at(body + 24) } else { tag };
+            let tag = if tag == 0xFFFE && size >= 26 {
+                u16_at(body + 24)
+            } else {
+                tag
+            };
             format = Some((tag, u16_at(body + 2), u32_at(body + 4), u16_at(body + 14)));
         } else if id == b"data" {
             let (tag, channels, rate, bits) = format.ok_or("a data chunk before the format")?;

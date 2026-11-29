@@ -660,7 +660,10 @@ mod tests {
         );
         let unset = serde_yaml::to_string(&Config::default()).expect("writes");
         assert!(!unset.contains("transcripts_dir"), "{unset}");
-        assert!(parse("transcript_dir: ~/talk\n").is_err(), "a typo is refused");
+        assert!(
+            parse("transcript_dir: ~/talk\n").is_err(),
+            "a typo is refused"
+        );
     }
 
     /// V1: the public path function reads the process's config dir, as `db_path` does.

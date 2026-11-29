@@ -100,7 +100,11 @@ fn a_ramp_stays_a_ramp() {
     let ramp: Vec<f32> = (0..4_800).map(|i| i as f32 / 4_800.0).collect();
     let out = to_mono_16k(&ramp, 1, 48_000);
     assert!(out.windows(2).all(|w| w[1] >= w[0]), "not monotonic");
-    assert!(out[0] < 0.01 && *out.last().unwrap() > 0.98, "{:?}", (out[0], out.last()));
+    assert!(
+        out[0] < 0.01 && *out.last().unwrap() > 0.98,
+        "{:?}",
+        (out[0], out.last())
+    );
 }
 
 #[test]
@@ -145,7 +149,10 @@ fn the_turn_is_given_as_soon_as_the_silence_is_long_enough() {
         }
     }
     let at = given_at.expect("a turn before the end of the input") as f32 / SAMPLE_RATE as f32;
-    assert!((1.7..=2.0).contains(&at), "given at {at} s, expected about 1.8 s");
+    assert!(
+        (1.7..=2.0).contains(&at),
+        "given at {at} s, expected about 1.8 s"
+    );
 }
 
 /// A pause shorter than 0.8 s (a breath between two clauses) does not split the turn.

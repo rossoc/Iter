@@ -36,7 +36,10 @@ fn the_file_is_named_by_the_day_and_minute_the_conversation_began() {
 /// a leading space or a line break).
 #[test]
 fn a_turn_is_one_timestamped_line() {
-    assert_eq!(line(at(14, 5, 12), "Hello there."), "- 14:05:12 Hello there.\n");
+    assert_eq!(
+        line(at(14, 5, 12), "Hello there."),
+        "- 14:05:12 Hello there.\n"
+    );
     assert_eq!(
         line(at(14, 5, 12), "  Make a task\nfor the  web.\n"),
         "- 14:05:12 Make a task for the web.\n"

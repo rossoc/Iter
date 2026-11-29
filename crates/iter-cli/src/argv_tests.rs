@@ -148,8 +148,16 @@ fn the_transcript_ingest_command_line_parses_as_wiki_ingest() {
     }
     // a transcript is a project's: it does not go with --task
     assert!(
-        Args::try_parse_from(["iter", "wiki", "ingest", "--task", "3", "--transcript", "/t.md"])
-            .is_err()
+        Args::try_parse_from([
+            "iter",
+            "wiki",
+            "ingest",
+            "--task",
+            "3",
+            "--transcript",
+            "/t.md"
+        ])
+        .is_err()
     );
 }
 
@@ -169,7 +177,10 @@ fn listen_parses_its_flags() {
     else {
         panic!("not listen");
     };
-    assert_eq!((no_agent, quiet, agent_model.as_str()), (false, false, "haiku"));
+    assert_eq!(
+        (no_agent, quiet, agent_model.as_str()),
+        (false, false, "haiku")
+    );
     assert_eq!(wav, None);
     let parsed = Args::try_parse_from([
         "iter",
@@ -191,7 +202,10 @@ fn listen_parses_its_flags() {
     else {
         panic!("not listen");
     };
-    assert_eq!((no_agent, quiet, agent_model.as_str()), (true, true, "sonnet"));
+    assert_eq!(
+        (no_agent, quiet, agent_model.as_str()),
+        (true, true, "sonnet")
+    );
     assert_eq!(
         wav.map(std::path::PathBuf::from),
         Some(std::path::PathBuf::from("/tmp/two sentences.wav"))

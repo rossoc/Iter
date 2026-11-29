@@ -13,7 +13,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::time::{Duration, Instant};
-use whisper_rs::{FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters, WhisperState};
+use whisper_rs::{
+    FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters, WhisperState,
+};
 
 /// The loudness (RMS) above which a 10 ms window counts as speech. A quiet room on a MacBook's
 /// microphone is about 0.001-0.005, speech at arm's length 0.02 and up.
@@ -32,7 +34,9 @@ pub struct Whisper {
 impl Whisper {
     pub fn load(model: &Path, vad: &Path) -> crate::Result<Self> {
         whisper_rs::install_logging_hooks();
-        let path = model.to_str().ok_or_else(|| failed("a model path that is not UTF-8"))?;
+        let path = model
+            .to_str()
+            .ok_or_else(|| failed("a model path that is not UTF-8"))?;
         let ctx = WhisperContext::new_with_params(path, WhisperContextParameters::default())
             .map_err(|e| failed(format!("could not load {path}: {e}")))?;
         let state = ctx
@@ -75,7 +79,11 @@ fn cleaned(text: &str) -> String {
     let bracketed = |t: &str| {
         (t.starts_with('[') && t.ends_with(']')) || (t.starts_with('(') && t.ends_with(')'))
     };
-    if bracketed(text) { String::new() } else { text.to_string() }
+    if bracketed(text) {
+        String::new()
+    } else {
+        text.to_string()
+    }
 }
 
 /// What a source of audio gives the ears.
@@ -210,7 +218,11 @@ pub fn from_microphone(
             on_error,
             None,
         ),
-        other => return Err(failed(format!("the microphone gives {other} samples: only f32 and i16"))),
+        other => {
+            return Err(failed(format!(
+                "the microphone gives {other} samples: only f32 and i16"
+            )));
+        }
     }
     .map_err(|e| failed(format!("the microphone: {e}")))?;
     stream

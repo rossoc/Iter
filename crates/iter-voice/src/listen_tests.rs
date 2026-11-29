@@ -145,7 +145,11 @@ fn go(dir: &Path, heard: Vec<Heard>, brain: Option<FakeBrain>, watch: FakeWatch)
         heard,
         Parts {
             transcripts: dir,
-            brain: if has_brain { Some(&mut brain as &mut dyn Brain) } else { None },
+            brain: if has_brain {
+                Some(&mut brain as &mut dyn Brain)
+            } else {
+                None
+            },
             mouth: &mut mouth,
             watch: &mut watch,
             out: &mut printed,
@@ -180,22 +184,42 @@ fn only_the_users_words_reach_the_transcript() {
     let dir = scratch("listen-words");
     let out = go(
         &dir,
-        vec![turn(0, "What are my tasks?"), turn(20, "Start the first one.")],
+        vec![
+            turn(0, "What are my tasks?"),
+            turn(20, "Start the first one."),
+        ],
         Some(FakeBrain::default()),
         FakeWatch::new(&[&[]]),
     );
-    assert_eq!(out.brain.heard, ["What are my tasks?", "Start the first one."]);
+    assert_eq!(
+        out.brain.heard,
+        ["What are my tasks?", "Start the first one."]
+    );
     assert_eq!(out.closed, [dir.join("2026-11-29/1405.md")]);
     let text = read(&out.closed[0]);
     assert!(text.contains("- 14:05:00 What are my tasks?\n"), "{text}");
     assert!(text.contains("- 14:05:20 Start the first one.\n"), "{text}");
-    assert!(!text.contains("REPLY"), "a reply reached the transcript: {text}");
+    assert!(
+        !text.contains("REPLY"),
+        "a reply reached the transcript: {text}"
+    );
     assert_eq!(
         out.mouth.said,
-        ["REPLY 1: What are my tasks?", "REPLY 2: Start the first one."]
+        [
+            "REPLY 1: What are my tasks?",
+            "REPLY 2: Start the first one."
+        ]
     );
-    assert!(out.printed.contains("REPLY 1: What are my tasks?"), "{}", out.printed);
-    assert!(out.printed.contains("REPLY 2: Start the first one."), "{}", out.printed);
+    assert!(
+        out.printed.contains("REPLY 1: What are my tasks?"),
+        "{}",
+        out.printed
+    );
+    assert!(
+        out.printed.contains("REPLY 2: Start the first one."),
+        "{}",
+        out.printed
+    );
 }
 
 /// V3: the line to open the session by hand is printed once per conversation, after the
@@ -215,7 +239,11 @@ fn the_inspect_line_is_printed_once_per_conversation() {
         "{}",
         out.printed
     );
-    assert!(out.printed.contains(&format!("cd {}", dir.display())), "{}", out.printed);
+    assert!(
+        out.printed.contains(&format!("cd {}", dir.display())),
+        "{}",
+        out.printed
+    );
 }
 
 /// `--no-agent`: the turns are written and nothing is answered.
@@ -230,10 +258,17 @@ fn without_a_brain_the_turns_are_only_written() {
     );
     assert_eq!(out.closed.len(), 1);
     let text = read(&out.closed[0]);
-    assert!(text.contains("Just taking notes.") && text.contains("Second line."), "{text}");
+    assert!(
+        text.contains("Just taking notes.") && text.contains("Second line."),
+        "{text}"
+    );
     assert!(out.mouth.said.is_empty(), "{:?}", out.mouth.said);
     assert!(!out.printed.contains("claude --resume"), "{}", out.printed);
-    assert_eq!(out.named, [Vec::<String>::new()], "no agent, no names: the fallback decides");
+    assert_eq!(
+        out.named,
+        [Vec::<String>::new()],
+        "no agent, no names: the fallback decides"
+    );
 }
 
 /// V7: ten minutes without a turn close the conversation while still listening (the ingest
@@ -245,14 +280,33 @@ fn ten_minutes_of_silence_close_the_conversation() {
     // a Quiet every 30 s for a quarter of an hour
     heard.extend((1..=30).map(|k| quiet(k * 30)));
     heard.push(turn(15 * 60 + 5, "Afternoon words."));
-    let out = go(&dir, heard, Some(FakeBrain::default()), FakeWatch::new(&[&[]]));
-    assert_eq!(out.brain.forgets, 1, "one new session for the second conversation");
+    let out = go(
+        &dir,
+        heard,
+        Some(FakeBrain::default()),
+        FakeWatch::new(&[&[]]),
+    );
+    assert_eq!(
+        out.brain.forgets, 1,
+        "one new session for the second conversation"
+    );
     assert_eq!(out.brain.heard, ["Morning words.", "Afternoon words."]);
-    assert!(out.printed.contains("claude --resume fake-1"), "{}", out.printed);
-    assert!(out.printed.contains("claude --resume fake-2"), "{}", out.printed);
+    assert!(
+        out.printed.contains("claude --resume fake-1"),
+        "{}",
+        out.printed
+    );
+    assert!(
+        out.printed.contains("claude --resume fake-2"),
+        "{}",
+        out.printed
+    );
     assert_eq!(
         out.closed,
-        [dir.join("2026-11-29/1405.md"), dir.join("2026-11-29/1420.md")]
+        [
+            dir.join("2026-11-29/1405.md"),
+            dir.join("2026-11-29/1420.md")
+        ]
     );
     assert!(read(&out.closed[0]).contains("Morning words."));
     assert!(!read(&out.closed[0]).contains("Afternoon words."));
@@ -294,7 +348,8 @@ fn the_close_happens_at_the_quiet_that_crosses_ten_minutes() {
         let mut on_close = |_: &Path, _: &[String]| log.borrow_mut().push("closed".into());
         let items = heard.into_iter().inspect(|h| {
             if let Heard::Quiet { at: when } = h {
-                log.borrow_mut().push(format!("quiet {}", (*when - t0()).num_seconds()));
+                log.borrow_mut()
+                    .push(format!("quiet {}", (*when - t0()).num_seconds()));
             }
         });
         run(
@@ -318,11 +373,21 @@ fn the_close_happens_at_the_quiet_that_crosses_ten_minutes() {
 #[test]
 fn the_end_of_the_input_closes_and_an_empty_conversation_leaves_nothing() {
     let dir = scratch("listen-end");
-    let out = go(&dir, vec![turn(0, "Only this.")], Some(FakeBrain::default()), FakeWatch::new(&[&[]]));
+    let out = go(
+        &dir,
+        vec![turn(0, "Only this.")],
+        Some(FakeBrain::default()),
+        FakeWatch::new(&[&[]]),
+    );
     assert_eq!(out.closed, [dir.join("2026-11-29/1405.md")]);
 
     let empty = scratch("listen-empty");
-    let out = go(&empty, vec![quiet(0), quiet(30), quiet(900)], Some(FakeBrain::default()), FakeWatch::new(&[&[]]));
+    let out = go(
+        &empty,
+        vec![quiet(0), quiet(30), quiet(900)],
+        Some(FakeBrain::default()),
+        FakeWatch::new(&[&[]]),
+    );
     assert!(out.closed.is_empty(), "{:?}", out.closed);
     assert!(!empty.join("2026-11-29").exists());
     assert_eq!(out.brain.forgets, 0);
@@ -337,9 +402,17 @@ fn a_failing_turn_is_reported_and_the_loop_goes_on() {
         fail_on: Some("break".into()),
         ..FakeBrain::default()
     };
-    let out = go(&dir, vec![turn(0, "break"), turn(5, "and now?")], Some(brain), FakeWatch::new(&[&[]]));
+    let out = go(
+        &dir,
+        vec![turn(0, "break"), turn(5, "and now?")],
+        Some(brain),
+        FakeWatch::new(&[&[]]),
+    );
     let text = read(&out.closed[0]);
-    assert!(text.contains("break") && text.contains("and now?"), "{text}");
+    assert!(
+        text.contains("break") && text.contains("and now?"),
+        "{text}"
+    );
     assert_eq!(out.brain.heard, ["and now?"]);
     assert_eq!(out.mouth.said.len(), 2, "{:?}", out.mouth.said);
     assert!(!out.mouth.said[0].contains("REPLY"), "{:?}", out.mouth.said);
@@ -359,7 +432,10 @@ fn the_announcer_says_each_new_wait_once() {
     assert!(a.update(&labels(&["app/fix-it"])).is_empty());
     assert_eq!(a.update(&labels(&["app/fix-it", "web/menu"])), ["web/menu"]);
     assert!(a.update(&labels(&["web/menu"])).is_empty());
-    assert_eq!(a.update(&labels(&["web/menu", "app/fix-it"])), ["app/fix-it"]);
+    assert_eq!(
+        a.update(&labels(&["web/menu", "app/fix-it"])),
+        ["app/fix-it"]
+    );
 }
 
 /// The watch is asked at most every 10 s (a poll reaches tmux and the database), and a task
@@ -369,17 +445,20 @@ fn a_waiting_task_is_spoken_once_and_polled_every_ten_seconds() {
     let dir = scratch("listen-awaiting");
     let mut heard = vec![turn(0, "Hello.")];
     heard.extend((1..=40).map(quiet)); // a Quiet every second for 40 s
-    let out = go(
-        &dir,
-        heard,
-        None,
-        FakeWatch::new(&[&[], &["app/fix-it"]]),
-    );
+    let out = go(&dir, heard, None, FakeWatch::new(&[&[], &["app/fix-it"]]));
     assert!((4..=5).contains(&out.polls), "{} polls in 40 s", out.polls);
-    let spoken: Vec<_> = out.mouth.said.iter().filter(|s| s.contains("app/fix-it")).collect();
+    let spoken: Vec<_> = out
+        .mouth
+        .said
+        .iter()
+        .filter(|s| s.contains("app/fix-it"))
+        .collect();
     assert_eq!(spoken.len(), 1, "{:?}", out.mouth.said);
     assert!(out.printed.contains("app/fix-it"), "{}", out.printed);
-    assert!(!read(&out.closed[0]).contains("fix-it"), "an announcement reached the transcript");
+    assert!(
+        !read(&out.closed[0]).contains("fix-it"),
+        "an announcement reached the transcript"
+    );
 }
 
 // ---- V7, round 3 finding 4: the agent says which projects the conversation was about ----
@@ -408,14 +487,28 @@ fn at_close_the_agent_is_asked_for_the_projects_in_the_same_session() {
         Some(brain),
         FakeWatch::new(&[&[]]),
     );
-    assert_eq!(out.brain.asked_in, [Some("fake-1".to_string())], "asked once, in the session");
+    assert_eq!(
+        out.brain.asked_in,
+        [Some("fake-1".to_string())],
+        "asked once, in the session"
+    );
     assert_eq!(out.brain.forgets, 0, "the same session, not a new one");
     assert_eq!(out.closed, [dir.join("2026-11-29/1405.md")]);
     assert_eq!(out.named, [vec!["iter".to_string(), "garden".to_string()]]);
     let text = read(&out.closed[0]);
-    assert!(!text.contains(PROJECTS_QUESTION), "the question reached the transcript: {text}");
-    assert!(!text.contains("garden"), "the answer reached the transcript: {text}");
-    assert_eq!(text.lines().filter(|l| l.starts_with("- ")).count(), 2, "{text}");
+    assert!(
+        !text.contains(PROJECTS_QUESTION),
+        "the question reached the transcript: {text}"
+    );
+    assert!(
+        !text.contains("garden"),
+        "the answer reached the transcript: {text}"
+    );
+    assert_eq!(
+        text.lines().filter(|l| l.starts_with("- ")).count(),
+        2,
+        "{text}"
+    );
     assert!(
         !out.mouth.said.iter().any(|s| s.contains("garden")),
         "the answer was spoken: {:?}",
@@ -431,7 +524,12 @@ fn a_failing_closing_turn_gives_no_names() {
         fail_close: true,
         ..FakeBrain::default()
     };
-    let out = go(&dir, vec![turn(0, "Hello.")], Some(brain), FakeWatch::new(&[&[]]));
+    let out = go(
+        &dir,
+        vec![turn(0, "Hello.")],
+        Some(brain),
+        FakeWatch::new(&[&[]]),
+    );
     assert_eq!(out.brain.asked_in.len(), 1);
     assert_eq!(out.closed.len(), 1);
     assert_eq!(out.named, [Vec::<String>::new()]);
@@ -441,7 +539,12 @@ fn a_failing_closing_turn_gives_no_names() {
 #[test]
 fn an_empty_conversation_asks_nothing() {
     let dir = scratch("listen-close-empty");
-    let out = go(&dir, vec![quiet(0), quiet(700)], Some(FakeBrain::default()), FakeWatch::new(&[&[]]));
+    let out = go(
+        &dir,
+        vec![quiet(0), quiet(700)],
+        Some(FakeBrain::default()),
+        FakeWatch::new(&[&[]]),
+    );
     assert!(out.brain.asked_in.is_empty(), "{:?}", out.brain.asked_in);
     assert!(out.named.is_empty());
 }

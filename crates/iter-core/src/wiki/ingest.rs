@@ -353,7 +353,10 @@ mod tests {
         let section = &section[..section[3..].find("\n## ").map_or(section.len(), |e| e + 3)];
         assert!(section.contains(&path.display().to_string()), "{section}");
         assert!(section.contains("the notes win"), "{section}");
-        assert!(section.contains("must not name it in `source`"), "{section}");
+        assert!(
+            section.contains("must not name it in `source`"),
+            "{section}"
+        );
         // the notes waiting are still listed: speech is a second source, not the only one
         assert!(text.contains("- `2026-10-27` (new): `iter note read 2026-10-27`"));
         assert!(!text.contains("{{"), "{text}");

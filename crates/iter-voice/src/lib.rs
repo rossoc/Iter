@@ -64,7 +64,10 @@ pub fn listen(app: &App, options: Options) -> Result<()> {
         false => voice_instruction(&app.db)?,
     };
     eprintln!("loading whisper...");
-    let whisper = ears::Whisper::load(&models.join(models::WHISPER.file), &models.join(models::VAD.file))?;
+    let whisper = ears::Whisper::load(
+        &models.join(models::WHISPER.file),
+        &models.join(models::VAD.file),
+    )?;
 
     let speaking = Arc::new(AtomicBool::new(false));
     let mut mouth: Box<dyn mouth::Mouth> = match options.quiet {

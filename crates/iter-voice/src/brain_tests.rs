@@ -3,7 +3,9 @@
 //! [`ALLOWED`]; the mouth is `say`, with the microphone told to ignore what it hears meanwhile.
 //! No test runs the real `claude` or `say`: a shell script in a temp folder stands in.
 
-use crate::brain::{ALLOWED, Brain, Claude, DENIED, args, first_message, inspect_line, parse_reply};
+use crate::brain::{
+    ALLOWED, Brain, Claude, DENIED, args, first_message, inspect_line, parse_reply,
+};
 use crate::mouth::{Mouth, Say};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -37,7 +39,10 @@ fn the_first_turn_starts_a_session_with_json_out() {
     assert!(!argv.iter().any(|a| a == "--resume"), "{argv:?}");
     assert!(argv.iter().any(|a| a == "--allowedTools"), "{argv:?}");
     for tool in ALLOWED {
-        assert!(argv.iter().any(|a| a == tool), "{tool} not passed: {argv:?}");
+        assert!(
+            argv.iter().any(|a| a == tool),
+            "{tool} not passed: {argv:?}"
+        );
     }
 }
 
@@ -100,14 +105,20 @@ fn the_inspect_line_opens_the_session_in_the_transcripts_folder() {
     );
     // a folder with a space is one shell word
     let line = inspect_line(Path::new("/My Notes/t"), "x");
-    assert!(line.starts_with("cd '/My Notes/t' && ") || line.starts_with(r"cd /My\ Notes/t && "), "{line}");
+    assert!(
+        line.starts_with("cd '/My Notes/t' && ") || line.starts_with(r"cd /My\ Notes/t && "),
+        "{line}"
+    );
 }
 
 // ---- V4: the allow list ----
 
 /// Claude's `Bash(<pattern>)`: `*` matches anything, the rest literally, the whole command.
 fn bash_allows(pattern: &str, command: &str) -> bool {
-    let Some(glob) = pattern.strip_prefix("Bash(").and_then(|p| p.strip_suffix(')')) else {
+    let Some(glob) = pattern
+        .strip_prefix("Bash(")
+        .and_then(|p| p.strip_suffix(')'))
+    else {
         return false;
     };
     let parts: Vec<&str> = glob.split('*').collect();
@@ -136,11 +147,17 @@ fn allowed(command: &str) -> bool {
 
 #[test]
 fn the_glob_of_the_test_reads_claudes_syntax() {
-    assert!(bash_allows("Bash(iter task list *)", "iter task list --format json"));
+    assert!(bash_allows(
+        "Bash(iter task list *)",
+        "iter task list --format json"
+    ));
     assert!(bash_allows("Bash(iter task list*)", "iter task list"));
     assert!(!bash_allows("Bash(iter task list *)", "iter task done 3"));
     assert!(bash_allows("Bash(iter task *)", "iter task done 3"));
-    assert!(bash_allows("Bash(iter task solve * plan*)", "iter task solve a/b --instruction plan --yes"));
+    assert!(bash_allows(
+        "Bash(iter task solve * plan*)",
+        "iter task solve a/b --instruction plan --yes"
+    ));
 }
 
 /// No entry mentions done or delete, and none is a wildcard over a whole command group.
@@ -151,7 +168,12 @@ fn the_allow_list_names_no_done_and_no_delete() {
         let lower = tool.to_lowercase();
         assert!(!lower.contains("done"), "{tool}");
         assert!(!lower.contains("delete"), "{tool}");
-        for broad in ["Bash(*)", "Bash(iter *)", "Bash(iter task *)", "Bash(iter session *)"] {
+        for broad in [
+            "Bash(*)",
+            "Bash(iter *)",
+            "Bash(iter task *)",
+            "Bash(iter session *)",
+        ] {
             assert_ne!(*tool, broad, "{tool} lets everything in its group through");
         }
     }
@@ -214,7 +236,11 @@ fn permitted(command: &str) -> bool {
 #[test]
 fn the_agent_runs_in_dont_ask_mode() {
     for argv in [args("haiku", None), args("haiku", Some("abc-123"))] {
-        assert_eq!(after(&argv, "--permission-mode"), Some("dontAsk"), "{argv:?}");
+        assert_eq!(
+            after(&argv, "--permission-mode"),
+            Some("dontAsk"),
+            "{argv:?}"
+        );
     }
 }
 
@@ -224,10 +250,7 @@ fn the_agent_runs_in_dont_ask_mode() {
 fn the_agent_has_only_the_shell_and_the_readers() {
     for argv in [args("haiku", None), args("haiku", Some("abc-123"))] {
         let value = after(&argv, "--tools").unwrap_or_else(|| panic!("no --tools: {argv:?}"));
-        let mut tools: Vec<&str> = value
-            .split([',', ' '])
-            .filter(|t| !t.is_empty())
-            .collect();
+        let mut tools: Vec<&str> = value.split([',', ' ']).filter(|t| !t.is_empty()).collect();
         tools.sort();
         assert_eq!(tools, ["Bash", "Glob", "Grep", "Read"], "{argv:?}");
     }
@@ -242,7 +265,10 @@ fn the_users_settings_and_hooks_do_not_apply() {
         let isolated = after(&argv, "--setting-sources") == Some("")
             || argv.iter().any(|a| a == "--restricted");
         assert!(isolated, "the user's settings still apply: {argv:?}");
-        assert!(!argv.iter().any(|a| a == "--bare"), "--bare drops the OAuth login: {argv:?}");
+        assert!(
+            !argv.iter().any(|a| a == "--bare"),
+            "--bare drops the OAuth login: {argv:?}"
+        );
     }
 }
 
@@ -255,7 +281,11 @@ fn the_deny_list_is_passed_on_every_turn() {
             .iter()
             .position(|a| a == "--disallowedTools")
             .unwrap_or_else(|| panic!("no --disallowedTools: {argv:?}"));
-        let given: Vec<&str> = argv[i + 1..].iter().take(DENIED.len()).map(String::as_str).collect();
+        let given: Vec<&str> = argv[i + 1..]
+            .iter()
+            .take(DENIED.len())
+            .map(String::as_str)
+            .collect();
         assert_eq!(given, DENIED, "{argv:?}");
     }
 }
@@ -303,7 +333,9 @@ fn replace_is_denied_anywhere() {
         assert!(denied(command), "not denied: {command}");
         assert!(!permitted(command), "permitted: {command}");
     }
-    assert!(permitted("iter note task new findings --task 344 -m \"call the plumber\""));
+    assert!(permitted(
+        "iter note task new findings --task 344 -m \"call the plumber\""
+    ));
 }
 
 /// Deny wins over allow: no deny rule may take away what the agent is for.
@@ -329,8 +361,13 @@ fn the_deny_list_leaves_the_agents_job_alone() {
 #[test]
 fn task_new_needs_a_name() {
     assert!(permitted("iter task new app --name Fix the login"));
-    assert!(permitted("iter task new app --name \"Fix the login\" --description \"the user's words\""));
-    for command in ["iter task new app", "iter task new app --description the login"] {
+    assert!(permitted(
+        "iter task new app --name \"Fix the login\" --description \"the user's words\""
+    ));
+    for command in [
+        "iter task new app",
+        "iter task new app --description the login",
+    ] {
         assert!(!permitted(command), "permitted without --name: {command}");
     }
 }
@@ -339,7 +376,9 @@ fn task_new_needs_a_name() {
 /// one answers): `--instruction plan --yes` and nothing after it.
 #[test]
 fn task_solve_only_hands_a_task_to_the_planner() {
-    assert!(permitted("iter task solve app/fix-it --instruction plan --yes"));
+    assert!(permitted(
+        "iter task solve app/fix-it --instruction plan --yes"
+    ));
     for command in [
         "iter task solve app/fix-it --instruction plan",
         "iter task solve app/fix-it --instruction plan --yes --worktree",
@@ -406,12 +445,32 @@ fn the_claude_brain_starts_then_resumes_one_session_per_conversation() {
     let text = std::fs::read_to_string(&log).unwrap();
     let calls: Vec<&str> = text.split("ARGS: ").skip(1).collect();
     assert_eq!(calls.len(), 3, "{text}");
-    assert!(!calls[0].lines().next().unwrap().contains("--resume"), "{}", calls[0]);
+    assert!(
+        !calls[0].lines().next().unwrap().contains("--resume"),
+        "{}",
+        calls[0]
+    );
     assert!(calls[0].contains("VOICE-INSTRUCTION") && calls[0].contains("list my tasks"));
-    assert!(calls[1].lines().next().unwrap().contains("--resume abc-123"), "{}", calls[1]);
+    assert!(
+        calls[1]
+            .lines()
+            .next()
+            .unwrap()
+            .contains("--resume abc-123"),
+        "{}",
+        calls[1]
+    );
     assert!(calls[1].contains("start the first one"));
-    assert!(!calls[1].contains("VOICE-INSTRUCTION"), "the instruction is sent once: {}", calls[1]);
-    assert!(!calls[2].lines().next().unwrap().contains("--resume"), "{}", calls[2]);
+    assert!(
+        !calls[1].contains("VOICE-INSTRUCTION"),
+        "the instruction is sent once: {}",
+        calls[1]
+    );
+    assert!(
+        !calls[2].lines().next().unwrap().contains("--resume"),
+        "{}",
+        calls[2]
+    );
     assert!(calls[2].contains("VOICE-INSTRUCTION"), "{}", calls[2]);
     let cwd = transcripts.canonicalize().unwrap();
     for call in &calls {
@@ -426,7 +485,11 @@ fn a_failing_claude_is_an_error() {
     use std::os::unix::fs::PermissionsExt;
     let dir = scratch("brain-fail");
     let program = dir.join("claude");
-    std::fs::write(&program, "#!/bin/sh\ncat > /dev/null\necho 'not logged in' >&2\nexit 1\n").unwrap();
+    std::fs::write(
+        &program,
+        "#!/bin/sh\ncat > /dev/null\necho 'not logged in' >&2\nexit 1\n",
+    )
+    .unwrap();
     std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
     let mut brain = Claude::new(program, dir.clone(), "haiku".into(), "I".into());
     assert!(brain.reply("hello").is_err());
@@ -474,8 +537,17 @@ fn say_speaks_from_standard_input_and_raises_the_speaking_flag_meanwhile() {
     let mut mouth = Say::new(program, speaking.clone());
     mouth.say("-n Two tasks are waiting.");
     watcher.join().unwrap();
-    assert!(seen.load(Ordering::SeqCst), "the flag never went up while say ran");
-    assert!(!speaking.load(Ordering::SeqCst), "the flag is down after say");
-    assert_eq!(std::fs::read_to_string(&out).unwrap().trim(), "-n Two tasks are waiting.");
+    assert!(
+        seen.load(Ordering::SeqCst),
+        "the flag never went up while say ran"
+    );
+    assert!(
+        !speaking.load(Ordering::SeqCst),
+        "the flag is down after say"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&out).unwrap().trim(),
+        "-n Two tasks are waiting."
+    );
     assert_eq!(std::fs::read_to_string(&args_file).unwrap().trim(), "0");
 }

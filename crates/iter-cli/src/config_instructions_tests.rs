@@ -461,7 +461,10 @@ fn the_voice_instruction_names_its_commands_and_its_rules() {
         assert!(lower.contains(rule), "voice.md does not say `{rule}`");
     }
     // `session new`, not `session start` (which only times an existing session)
-    assert!(!body.contains("iter session start"), "voice.md says `iter session start`");
+    assert!(
+        !body.contains("iter session start"),
+        "voice.md says `iter session start`"
+    );
 }
 
 /// Task 344, round 3 finding 2: a pause longer than the join (about 1.5 s) still splits a
@@ -476,5 +479,8 @@ fn the_voice_instruction_asks_to_go_on_when_the_words_stop_mid_sentence() {
         lower.contains("middle of a sentence"),
         "voice.md does not say what to do when the words stop in the middle of a sentence"
     );
-    assert!(lower.contains("go on"), "voice.md does not say to ask the user to go on");
+    assert!(
+        lower.contains("go on"),
+        "voice.md does not say to ask the user to go on"
+    );
 }

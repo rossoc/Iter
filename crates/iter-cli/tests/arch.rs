@@ -90,7 +90,13 @@ fn files_naming<'a>(files: &'a [(PathBuf, String)], word: &str) -> Vec<&'a Path>
 
 #[test]
 fn the_workspace_is_the_four_crates_and_the_macros() {
-    for name in ["iter-macros", "iter-core", "iter-cli", "iter-web", "iter-voice"] {
+    for name in [
+        "iter-macros",
+        "iter-core",
+        "iter-cli",
+        "iter-web",
+        "iter-voice",
+    ] {
         assert!(
             crate_dir(name).join("Cargo.toml").is_file(),
             "crates/{name}/Cargo.toml is missing"
@@ -286,7 +292,10 @@ fn the_voice_crate_is_an_interface_over_the_core_behind_the_voice_feature() {
         .iter()
         .find(|l| key(l) == "default")
         .expect("a default feature list");
-    assert!(!default.contains("voice"), "voice is off by default: {default}");
+    assert!(
+        !default.contains("voice"),
+        "voice is off by default: {default}"
+    );
     let root = read(&root().join("Cargo.toml"));
     assert!(
         table(&root, "workspace.dependencies")

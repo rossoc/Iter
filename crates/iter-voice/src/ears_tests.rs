@@ -28,13 +28,17 @@ fn at(seconds: f64) -> NaiveDateTime {
 fn tone(seconds: f32, amplitude: f32) -> Vec<f32> {
     let n = (seconds * SAMPLE_RATE as f32) as usize;
     (0..n)
-        .map(|i| amplitude * (2.0 * std::f32::consts::PI * 440.0 * i as f32 / SAMPLE_RATE as f32).sin())
+        .map(|i| {
+            amplitude * (2.0 * std::f32::consts::PI * 440.0 * i as f32 / SAMPLE_RATE as f32).sin()
+        })
         .collect()
 }
 
 fn hush(seconds: f32) -> Vec<f32> {
     let n = (seconds * SAMPLE_RATE as f32) as usize;
-    (0..n).map(|i| if i % 2 == 0 { 0.001 } else { -0.001 }).collect()
+    (0..n)
+        .map(|i| if i % 2 == 0 { 0.001 } else { -0.001 })
+        .collect()
 }
 
 const THRESHOLD: f32 = 0.02;
@@ -100,7 +104,14 @@ fn a_pause_up_to_a_second_and_a_half_joins() {
 /// 0.5 s and the gate closed it at 2.3 s; the second began at 2.7 s).
 #[test]
 fn two_bursts_1_2_seconds_apart_are_one_turn_with_the_first_ones_time() {
-    let audio = [hush(0.5), tone(1.0, 0.3), hush(1.2), tone(1.0, 0.1), hush(3.0)].concat();
+    let audio = [
+        hush(0.5),
+        tone(1.0, 0.3),
+        hush(1.2),
+        tone(1.0, 0.1),
+        hush(3.0),
+    ]
+    .concat();
     let out = hear(audio);
     assert_eq!(
         out.turns.iter().map(|t| t.1.as_str()).collect::<Vec<_>>(),
@@ -109,7 +120,10 @@ fn two_bursts_1_2_seconds_apart_are_one_turn_with_the_first_ones_time() {
         out.turns
     );
     let (when, _, _) = &out.turns[0];
-    assert!(*when >= at(0.5) && *when <= at(2.4), "the joined turn is at {when}, not the first one's time");
+    assert!(
+        *when >= at(0.5) && *when <= at(2.4),
+        "the joined turn is at {when}, not the first one's time"
+    );
 }
 
 /// Two seconds apart is two turns, in order, each at its own time; and the first is handed out
@@ -117,7 +131,14 @@ fn two_bursts_1_2_seconds_apart_are_one_turn_with_the_first_ones_time() {
 /// heard: the join adds no wait beyond that window.
 #[test]
 fn two_bursts_2_seconds_apart_are_two_turns() {
-    let audio = [hush(0.5), tone(1.0, 0.3), hush(2.0), tone(1.0, 0.1), hush(3.0)].concat();
+    let audio = [
+        hush(0.5),
+        tone(1.0, 0.3),
+        hush(2.0),
+        tone(1.0, 0.1),
+        hush(3.0),
+    ]
+    .concat();
     let out = hear(audio);
     assert_eq!(
         out.turns.iter().map(|t| t.1.as_str()).collect::<Vec<_>>(),
@@ -128,12 +149,18 @@ fn two_bursts_2_seconds_apart_are_two_turns() {
     let (first_at, _, first_out) = &out.turns[0];
     let (second_at, _, _) = &out.turns[1];
     assert!(*first_at <= at(2.4), "{first_at}");
-    assert!(*second_at >= at(3.5), "the second turn is at {second_at}, before its words began");
+    assert!(
+        *second_at >= at(3.5),
+        "the second turn is at {second_at}, before its words began"
+    );
     assert!(
         (2.9..=3.25).contains(first_out),
         "the first turn was handed out {first_out} s into the audio, expected about 3.0 s"
     );
-    assert_eq!(out.calls, 2, "each turn is transcribed once, as soon as the gate ends it");
+    assert_eq!(
+        out.calls, 2,
+        "each turn is transcribed once, as soon as the gate ends it"
+    );
 }
 
 /// A turn still held when the input ends (the end of a WAV, Ctrl-C) comes out: here the gate

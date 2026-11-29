@@ -15,7 +15,11 @@ fn scratch(tag: &str) -> PathBuf {
 #[test]
 fn the_models_are_whisper_small_en_q5_1_and_the_silero_vad() {
     assert_eq!(WHISPER.file, "ggml-small.en-q5_1.bin");
-    assert!(VAD.file.contains("silero") && VAD.file.ends_with(".bin"), "{}", VAD.file);
+    assert!(
+        VAD.file.contains("silero") && VAD.file.ends_with(".bin"),
+        "{}",
+        VAD.file
+    );
     assert_eq!(MODELS.len(), 2);
     for model in MODELS {
         assert!(
@@ -52,13 +56,28 @@ fn curl_downloads_to_a_part_file_and_fails_on_http_errors() {
         .filter(|a| a.starts_with('-') && !a.starts_with("--"))
         .map(|a| a.trim_start_matches('-'))
         .collect();
-    assert!(flags.contains('f') || argv.iter().any(|a| a == "--fail"), "{argv:?}");
-    assert!(flags.contains('L') || argv.iter().any(|a| a == "--location"), "{argv:?}");
+    assert!(
+        flags.contains('f') || argv.iter().any(|a| a == "--fail"),
+        "{argv:?}"
+    );
+    assert!(
+        flags.contains('L') || argv.iter().any(|a| a == "--location"),
+        "{argv:?}"
+    );
     let out = argv
         .iter()
         .position(|a| a == "-o" || a == "--output")
         .map(|i| argv[i + 1].clone())
         .expect("an output file");
-    assert_eq!(out, dir.join("ggml-small.en-q5_1.bin.part").display().to_string());
-    assert_eq!(argv.last().map(String::as_str), Some(WHISPER.url), "{argv:?}");
+    assert_eq!(
+        out,
+        dir.join("ggml-small.en-q5_1.bin.part")
+            .display()
+            .to_string()
+    );
+    assert_eq!(
+        argv.last().map(String::as_str),
+        Some(WHISPER.url),
+        "{argv:?}"
+    );
 }

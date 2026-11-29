@@ -76,7 +76,10 @@ pub fn parse_reply(json: &str) -> crate::Result<(String, String)> {
 
 /// The first message of a conversation: the instruction, then what the user said.
 pub fn first_message(instruction: &str, said: &str) -> String {
-    format!("{}\n\n## What the user said\n\n{said}\n", instruction.trim_end())
+    format!(
+        "{}\n\n## What the user said\n\n{said}\n",
+        instruction.trim_end()
+    )
 }
 
 /// The command that opens the session by hand (`claude` finds a session by its folder).

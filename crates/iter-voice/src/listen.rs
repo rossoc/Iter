@@ -63,7 +63,10 @@ pub fn run(heard: impl IntoIterator<Item = Heard>, mut parts: Parts) -> crate::R
     let mut announcer = Announcer::default();
     for item in heard {
         let at = item.at();
-        if conversation.as_ref().is_some_and(|c| at - c.last >= close_after) {
+        if conversation
+            .as_ref()
+            .is_some_and(|c| at - c.last >= close_after)
+        {
             close(conversation.take(), &mut parts);
         }
         if polled.is_none_or(|p| at - p >= poll_every) {
@@ -115,7 +118,9 @@ pub fn run(heard: impl IntoIterator<Item = Heard>, mut parts: Parts) -> crate::R
             }
             Err(e) => {
                 writeln!(parts.out, "error: {e}")?;
-                parts.mouth.say("Sorry, that did not work. The error is printed.");
+                parts
+                    .mouth
+                    .say("Sorry, that did not work. The error is printed.");
             }
         }
     }
