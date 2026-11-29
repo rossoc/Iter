@@ -57,7 +57,9 @@ fn the_handshake_names_the_protocol_the_server_and_what_it_offers() {
     assert!(answer.get("error").is_none(), "{answer}");
     let result = &answer["result"];
     assert!(
-        result["protocolVersion"].as_str().is_some_and(|v| !v.is_empty()),
+        result["protocolVersion"]
+            .as_str()
+            .is_some_and(|v| !v.is_empty()),
         "a protocol version: {result}"
     );
     assert!(result["capabilities"]["tools"].is_object(), "{result}");
@@ -165,7 +167,10 @@ fn bad_params_are_error_32602() {
     let mut server = Server::ready(world.ctx());
     for (method, params) in [
         ("tools/call", json!({})),
-        ("tools/call", json!({"name": "no_such_tool", "arguments": {}})),
+        (
+            "tools/call",
+            json!({"name": "no_such_tool", "arguments": {}}),
+        ),
         ("tools/call", json!({"name": 7})),
         ("resources/read", json!({})),
         ("resources/read", json!({"uri": "iter://project/nowhere"})),
@@ -228,7 +233,11 @@ fn every_line_of_a_scripted_session_is_json_rpc() {
     }
     let mut ids: Vec<i64> = answers.iter().filter_map(|a| a["id"].as_i64()).collect();
     ids.sort();
-    assert_eq!(ids, (1..=10).collect::<Vec<_>>(), "one answer to each request");
+    assert_eq!(
+        ids,
+        (1..=10).collect::<Vec<_>>(),
+        "one answer to each request"
+    );
     assert_eq!(
         answers.iter().filter(|a| a["id"].is_null()).count(),
         1,
@@ -243,7 +252,10 @@ fn every_line_of_a_scripted_session_is_json_rpc() {
         .into_iter()
         .map(|t| t.name)
         .collect();
-    assert!(names.contains(&"Made by the script".to_string()), "{names:?}");
+    assert!(
+        names.contains(&"Made by the script".to_string()),
+        "{names:?}"
+    );
 }
 
 /// A client that has not sent `initialized` is not refused: a script may skip it. (The protocol

@@ -120,7 +120,11 @@ impl Observer {
             }
         }
         inner.changed.notify_all();
-        let thread = inner.thread.lock().unwrap_or_else(|e| e.into_inner()).take();
+        let thread = inner
+            .thread
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
         if let Some(thread) = thread {
             let _ = thread.join();
         }
@@ -173,8 +177,8 @@ impl Inner {
         if !state.entries.contains_key(scope) {
             let listening = state.listening.as_ref().ok_or("not listening")?;
             let mux = self.ctx.mux();
-            let held = observe::snapshot(&listening.app.db, &*mux, scope)
-                .map_err(|e| e.to_string())?;
+            let held =
+                observe::snapshot(&listening.app.db, &*mux, scope).map_err(|e| e.to_string())?;
             state.entries.insert(
                 scope.clone(),
                 Entry {

@@ -172,7 +172,11 @@ fn a_snapshot_holds_state_runs_and_plan_progress() {
     let (project, row): (Project, Task) = land.db.task_with_project(task).unwrap().unwrap();
     let dir = taskdir::of(&land.db, &project, &row).unwrap();
     dir.write_run(&queued_run(1)).unwrap();
-    taskdir::save_plan(&dir, "## Goal\ng\n\n## Checklist\n- [ ] a\n- [ ] b\n- [ ] c\n").unwrap();
+    taskdir::save_plan(
+        &dir,
+        "## Goal\ng\n\n## Checklist\n- [ ] a\n- [ ] b\n- [ ] c\n",
+    )
+    .unwrap();
     taskdir::mark_step(&dir, "s1", State::Done).unwrap();
 
     let snap = snapshot(&land.db, &mux, &Scope::Task(format!("#{task}"))).unwrap();
@@ -246,11 +250,7 @@ fn one_task_status_and_one_run_status_give_exactly_those_two_changes() {
     let runner = FakeRunner::default();
     let mux = TmuxClient::new(&runner, false);
     // a queued run on the second task of `app`
-    let (project, row) = land
-        .db
-        .task_with_project(land.app[1])
-        .unwrap()
-        .unwrap();
+    let (project, row) = land.db.task_with_project(land.app[1]).unwrap().unwrap();
     let dir = taskdir::of(&land.db, &project, &row).unwrap();
     dir.write_run(&queued_run(1)).unwrap();
 

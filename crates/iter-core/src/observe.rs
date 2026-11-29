@@ -86,7 +86,9 @@ fn resolve(db: &Db, scope: &Scope) -> Result<Resolved> {
             let board = db.resolve::<Board>(name)?;
             Resolved::Projects(ids(db.projects_in::<Board>(board.id())?))
         }
-        Scope::Project(name) => Resolved::Projects(HashSet::from([db.resolve::<Project>(name)?.id()])),
+        Scope::Project(name) => {
+            Resolved::Projects(HashSet::from([db.resolve::<Project>(name)?.id()]))
+        }
         Scope::Task(text) => Resolved::Task(locate::task(db, &text.parse()?)?.1.id()),
     })
 }
@@ -96,11 +98,7 @@ fn ids(projects: Vec<Project>) -> HashSet<i64> {
 }
 
 /// What is observed of `tasks`, by id: their states (tmux asked once), runs and plans.
-fn observe(
-    db: &Db,
-    mux: &dyn Multiplexer,
-    tasks: &[Task],
-) -> Result<BTreeMap<i64, Snap>> {
+fn observe(db: &Db, mux: &dyn Multiplexer, tasks: &[Task]) -> Result<BTreeMap<i64, Snap>> {
     let states = task_states(db, mux, tasks)?;
     let mut projects: HashMap<i64, Option<Project>> = HashMap::new();
     let mut seen = BTreeMap::new();

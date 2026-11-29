@@ -474,7 +474,10 @@ fn the_cli_reaches_the_mcp_server_only_through_its_default_feature() {
     let mcp = dependency(&table(&cli, "dependencies"), "iter-mcp")
         .cloned()
         .expect("iter-cli names iter-mcp");
-    assert!(mcp.contains("optional = true"), "iter-mcp is optional: {mcp}");
+    assert!(
+        mcp.contains("optional = true"),
+        "iter-mcp is optional: {mcp}"
+    );
     let features = table(&cli, "features");
     assert!(
         features

@@ -72,7 +72,10 @@ fn tasks_are_listed_with_their_computed_state_and_filtered() {
     let all = server.data("task_list", json!({}));
     let rows = all.as_array().unwrap();
     assert_eq!(rows.len(), 2, "{all}");
-    let ours = rows.iter().find(|r| r["title"] == "Fix it").expect("our task");
+    let ours = rows
+        .iter()
+        .find(|r| r["title"] == "Fix it")
+        .expect("our task");
     assert_eq!(ours["id"], world.task_id);
     assert_eq!(ours["project"], "app");
     assert_eq!(ours["status"], "queue");
@@ -148,7 +151,11 @@ fn a_task_is_created_tagged_and_edited() {
     );
     assert!(!is_error(&tagged), "{}", text_of(&tagged));
     let info = server.data("task_info", json!({"task": format!("#{id}")}));
-    assert_eq!(tags_of(&info), ["mcp", "urgent-ish"], "added, kept, removed");
+    assert_eq!(
+        tags_of(&info),
+        ["mcp", "urgent-ish"],
+        "added, kept, removed"
+    );
 
     let edited = server.call(
         "task_edit",
@@ -158,7 +165,11 @@ fn a_task_is_created_tagged_and_edited() {
     let info = server.data("task_info", json!({"task": id.to_string()}));
     assert_eq!(info["name"], "Write the docs");
     assert_eq!(info["description"], "Shorter.");
-    assert_eq!(tags_of(&info), ["mcp", "urgent-ish"], "an edit leaves the tags");
+    assert_eq!(
+        tags_of(&info),
+        ["mcp", "urgent-ish"],
+        "an edit leaves the tags"
+    );
 
     let stored: Task = world.task(id);
     assert_eq!(stored.name, "Write the docs");
@@ -169,7 +180,10 @@ fn a_task_is_created_tagged_and_edited() {
         "task_create",
         json!({"project": "app", "name": "Started", "status": "wip"}),
     );
-    let info = server.data("task_info", json!({"task": wip["id"].as_i64().unwrap().to_string()}));
+    let info = server.data(
+        "task_info",
+        json!({"task": wip["id"].as_i64().unwrap().to_string()}),
+    );
     assert_eq!(info["state"], "wip");
     server.finish();
 }
@@ -187,7 +201,11 @@ fn a_refused_create_leaves_nothing_behind() {
         json!({"project": "app", "name": "Fine", "status": "sleeping"}),
     ] {
         let result = server.call("task_create", arguments.clone());
-        assert!(is_error(&result), "{arguments} was made: {}", text_of(&result));
+        assert!(
+            is_error(&result),
+            "{arguments} was made: {}",
+            text_of(&result)
+        );
     }
     let db = world.db();
     assert_eq!(db.list::<Task>().unwrap().len(), 1, "no task was made");
@@ -222,7 +240,11 @@ fn a_plan_is_written_and_read_back() {
         "## Goal\ng\n\n## Checklist\n- [ ] {s1} a\n- [ ] {s2} (verify) b\n"
     );
     assert_eq!(
-        (info["plan"]["done"].as_u64(), info["plan"]["doing"].as_u64(), info["plan"]["total"].as_u64()),
+        (
+            info["plan"]["done"].as_u64(),
+            info["plan"]["doing"].as_u64(),
+            info["plan"]["total"].as_u64()
+        ),
         (Some(0), Some(0), Some(2))
     );
 
@@ -304,7 +326,10 @@ fn a_queued_run_is_amended_and_one_that_began_is_not() {
         "run_amend",
         json!({"task": task, "run": 1, "instruction": "plan", "model": "x", "effort": "low", "prompt": "p"}),
     );
-    assert!(is_error(&late), "a run that is no longer queued is not edited: {late}");
+    assert!(
+        is_error(&late),
+        "a run that is no longer queued is not edited: {late}"
+    );
     server.finish();
 }
 
@@ -317,7 +342,10 @@ fn a_run_that_cannot_begin_is_a_tool_error_and_spawns_nothing() {
     server.data("run_queue", json!({"task": task, "instruction": "plan"}));
     server.call("run_cancel", json!({"task": task, "run": 1}));
     let cancelled = server.call("run_start", json!({"task": task, "run": 1}));
-    assert!(is_error(&cancelled), "a cancelled run does not begin: {cancelled}");
+    assert!(
+        is_error(&cancelled),
+        "a cancelled run does not begin: {cancelled}"
+    );
     assert!(
         world.dir(world.task_id).run(1).unwrap().pid.is_none(),
         "no process was started"
@@ -334,7 +362,10 @@ fn a_runs_log_is_read() {
     let log = server.call("run_log", json!({"task": task, "run": 1}));
     assert!(!is_error(&log), "{}", text_of(&log));
     let text = text_of(&log);
-    assert!(text.contains("line one") && text.contains("line two"), "{text}");
+    assert!(
+        text.contains("line one") && text.contains("line two"),
+        "{text}"
+    );
     let none = server.call("run_log", json!({"task": task, "run": 9}));
     assert!(is_error(&none), "no such run: {none}");
     server.finish();
@@ -348,7 +379,11 @@ fn done_is_refused_while_a_run_works() {
     world.dir(world.task_id).write_run(&working_run(1)).unwrap();
     let refused = server.call("task_done", json!({"task": task}));
     assert!(is_error(&refused), "{refused}");
-    assert!(text_of(&refused).contains("still working"), "{}", text_of(&refused));
+    assert!(
+        text_of(&refused).contains("still working"),
+        "{}",
+        text_of(&refused)
+    );
     assert_eq!(world.task(world.task_id).status, TaskStatus::Queue);
     let info = server.data("task_info", json!({"task": task}));
     assert_eq!(info["state"], "running");
@@ -391,7 +426,10 @@ fn an_unknown_task_is_a_tool_error_and_no_tool_guesses_a_task() {
         ("instruction_list", json!({})),
     ] {
         let result = server.call(tool, arguments.clone());
-        assert!(is_error(&result), "{tool} {arguments} guessed a task: {result}");
+        assert!(
+            is_error(&result),
+            "{tool} {arguments} guessed a task: {result}"
+        );
     }
     server.finish();
 }
@@ -438,7 +476,10 @@ fn wiki_pages_are_found_and_shown() {
     let shown = server.call("wiki_show", json!({"project": "app", "id": id}));
     assert!(!is_error(&shown), "{}", text_of(&shown));
     assert!(text_of(&shown).contains("back off"), "{}", text_of(&shown));
-    let missing = server.call("wiki_show", json!({"project": "app", "id": "wiki/ideas/nothing"}));
+    let missing = server.call(
+        "wiki_show",
+        json!({"project": "app", "id": "wiki/ideas/nothing"}),
+    );
     assert!(is_error(&missing), "{missing}");
     server.finish();
 }
@@ -449,7 +490,10 @@ fn instructions_are_listed_and_shown_from_the_project_or_task_asked_for() {
     let listed = server.data("instruction_list", json!({"project": "app"}));
     assert!(names(&listed).contains(&"plan".to_string()), "{listed}");
     let by_task = server.data("instruction_list", json!({"task": task}));
-    assert!(names(&by_task).contains(&"develop".to_string()), "{by_task}");
+    assert!(
+        names(&by_task).contains(&"develop".to_string()),
+        "{by_task}"
+    );
 
     let shipped = iter_core::fixtures::shipped("plan");
     let (_, body) = iter_core::agent::instruction::split(&shipped);
@@ -458,10 +502,16 @@ fn instructions_are_listed_and_shown_from_the_project_or_task_asked_for() {
         .map(str::trim)
         .find(|l| l.len() > 20)
         .expect("a line of the shipped instruction");
-    let shown = server.call("instruction_show", json!({"name": "plan", "project": "app"}));
+    let shown = server.call(
+        "instruction_show",
+        json!({"name": "plan", "project": "app"}),
+    );
     assert!(!is_error(&shown), "{}", text_of(&shown));
     assert!(text_of(&shown).contains(line), "{}", text_of(&shown));
-    let none = server.call("instruction_show", json!({"name": "no-such-one", "project": "app"}));
+    let none = server.call(
+        "instruction_show",
+        json!({"name": "no-such-one", "project": "app"}),
+    );
     assert!(is_error(&none), "{none}");
     server.finish();
 }

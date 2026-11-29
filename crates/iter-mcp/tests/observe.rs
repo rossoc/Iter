@@ -37,7 +37,11 @@ fn state_change(list: &[Value], task: i64) -> Option<&Value> {
 /// The first watch of a scope: its baseline, with nothing waited for.
 fn baseline(server: &mut Server, scope: &str) {
     let first = server.call("watch", json!({"scope": scope, "timeout_s": 0}));
-    assert_eq!(changes(&first), Vec::<Value>::new(), "a baseline has no change");
+    assert_eq!(
+        changes(&first),
+        Vec::<Value>::new(),
+        "a baseline has no change"
+    );
 }
 
 #[test]
@@ -100,8 +104,14 @@ fn a_change_between_two_watches_is_not_lost() {
     let result = server.call("watch", json!({"scope": ALL, "timeout_s": 15}));
     let list = changes(&result);
     let change = state_change(&list, world.task_id).unwrap_or_else(|| panic!("lost: {list:?}"));
-    assert_eq!((change["from"].as_str(), change["to"].as_str()), (Some("queue"), Some("wip")));
-    assert!(started.elapsed() < Duration::from_secs(10), "no waiting for what happened");
+    assert_eq!(
+        (change["from"].as_str(), change["to"].as_str()),
+        (Some("queue"), Some("wip"))
+    );
+    assert!(
+        started.elapsed() < Duration::from_secs(10),
+        "no waiting for what happened"
+    );
     // and it is reported once
     let again = server.call("watch", json!({"scope": ALL, "timeout_s": 0}));
     assert_eq!(changes(&again), Vec::<Value>::new());
@@ -121,8 +131,15 @@ fn each_scope_keeps_its_own_baseline_and_filter() {
     world.set_status(other, TaskStatus::Wip);
 
     let app = server.call("watch", json!({"scope": APP, "timeout_s": 1}));
-    assert_eq!(changes(&app), Vec::<Value>::new(), "a task of another project");
-    let web = changes(&server.call("watch", json!({"scope": "iter://project/web", "timeout_s": 1})));
+    assert_eq!(
+        changes(&app),
+        Vec::<Value>::new(),
+        "a task of another project"
+    );
+    let web = changes(&server.call(
+        "watch",
+        json!({"scope": "iter://project/web", "timeout_s": 1}),
+    ));
     assert_eq!(web.len(), 1, "{web:?}");
     assert_eq!(web[0]["task"], other);
     let task = changes(&server.call(
@@ -137,7 +154,12 @@ fn each_scope_keeps_its_own_baseline_and_filter() {
 fn a_scope_that_names_nothing_is_a_tool_error() {
     let world = Scratch::new("watch-bad-scope");
     let mut server = Server::ready(world.ctx());
-    for scope in ["iter://project/nowhere", "iter://org/nobody", "iter://task/99999", "not a uri"] {
+    for scope in [
+        "iter://project/nowhere",
+        "iter://org/nobody",
+        "iter://task/99999",
+        "not a uri",
+    ] {
         let result = server.call("watch", json!({"scope": scope, "timeout_s": 0}));
         assert!(is_error(&result), "{scope}: {result}");
     }
@@ -163,7 +185,9 @@ fn a_run_made_and_cancelled_through_the_tools_is_watched() {
     let list = changes(&server.call("watch", json!({"scope": APP, "timeout_s": 15})));
     assert_eq!(
         list,
-        [json!({"kind": "run", "task": world.task_id, "run": 1, "from": "queued", "to": "cancelled"})]
+        [
+            json!({"kind": "run", "task": world.task_id, "run": 1, "from": "queued", "to": "cancelled"})
+        ]
     );
     server.finish();
 }
@@ -183,7 +207,9 @@ fn ping_is_answered_while_a_watch_is_pending() {
     assert_eq!(pong["result"], json!({}));
     assert!(started.elapsed() < Duration::from_secs(5));
     assert!(
-        server.response_within(watch, Duration::from_millis(200)).is_none(),
+        server
+            .response_within(watch, Duration::from_millis(200))
+            .is_none(),
         "the watch is still waiting"
     );
     // and other tools too
@@ -199,7 +225,10 @@ fn ping_is_answered_while_a_watch_is_pending() {
 fn pushed(server: &mut Server, wait: Duration) -> Option<Value> {
     // the answers the server gives to requests are not pushes
     let message = server.quiet_for(wait)?;
-    assert!(message.get("id").is_none(), "an unexpected response: {message}");
+    assert!(
+        message.get("id").is_none(),
+        "an unexpected response: {message}"
+    );
     Some(message)
 }
 

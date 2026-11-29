@@ -214,8 +214,7 @@ pub fn done(app: &App, mux: &dyn Multiplexer, project: &Project, task: &Task) ->
 
     // what the task's own notes said goes into today's note of the project, and the wiki may be
     // asked to learn from it; neither stops the task from being done
-    let bridged =
-        ingest_job::bridge_task_notes(app, project, &task).map_err(|e| e.to_string());
+    let bridged = ingest_job::bridge_task_notes(app, project, &task).map_err(|e| e.to_string());
     let ingest = ingest_job::auto(app, project, &task, Trigger::TaskDone);
 
     if let Some(session_config) = session_config {
@@ -252,15 +251,41 @@ mod tests {
         let (app, project) = seed();
         let tags = vec!["a".to_string(), "b".to_string()];
         let task = create(&app, &project, " Name ", "text\n", &tags, TaskStatus::Wip).unwrap();
-        assert_eq!((task.name.as_str(), task.description.as_str()), ("Name", "text"));
+        assert_eq!(
+            (task.name.as_str(), task.description.as_str()),
+            ("Name", "text")
+        );
         assert_eq!(app.db.tags_for_task(task.id()).unwrap().len(), 2);
 
-        let refused = create(&app, &project, "  ", "", &["ghost".to_string()], TaskStatus::Queue);
+        let refused = create(
+            &app,
+            &project,
+            "  ",
+            "",
+            &["ghost".to_string()],
+            TaskStatus::Queue,
+        );
         assert!(refused.is_err());
-        let refused = create(&app, &project, "ok", "", &["x,y".to_string()], TaskStatus::Queue);
+        let refused = create(
+            &app,
+            &project,
+            "ok",
+            "",
+            &["x,y".to_string()],
+            TaskStatus::Queue,
+        );
         assert!(refused.is_err());
-        let names: Vec<String> = app.db.list::<Tag>().unwrap().into_iter().map(|t| t.name).collect();
-        assert!(names.contains(&"a".to_string()) && !names.contains(&"ghost".to_string()), "{names:?}");
+        let names: Vec<String> = app
+            .db
+            .list::<Tag>()
+            .unwrap()
+            .into_iter()
+            .map(|t| t.name)
+            .collect();
+        assert!(
+            names.contains(&"a".to_string()) && !names.contains(&"ghost".to_string()),
+            "{names:?}"
+        );
     }
 
     #[test]
@@ -269,7 +294,13 @@ mod tests {
         let tags = vec!["a".to_string(), "b".to_string()];
         let task = create(&app, &project, "t", "", &tags, TaskStatus::Queue).unwrap();
         retag(&app.db, &task, &["c".to_string()], &["a".to_string()]).unwrap();
-        let mut now: Vec<String> = app.db.tags_for_task(task.id()).unwrap().into_iter().map(|t| t.name).collect();
+        let mut now: Vec<String> = app
+            .db
+            .tags_for_task(task.id())
+            .unwrap()
+            .into_iter()
+            .map(|t| t.name)
+            .collect();
         now.sort();
         assert_eq!(now, ["b", "c"]);
     }
@@ -277,9 +308,20 @@ mod tests {
     #[test]
     fn editing_the_fields_leaves_the_rest() {
         let (app, project) = seed();
-        let task = create(&app, &project, "t", "d", &["a".to_string()], TaskStatus::Queue).unwrap();
+        let task = create(
+            &app,
+            &project,
+            "t",
+            "d",
+            &["a".to_string()],
+            TaskStatus::Queue,
+        )
+        .unwrap();
         let edited = edit_fields(&app.db, &task, Some("new"), None).unwrap();
-        assert_eq!((edited.name.as_str(), edited.description.as_str()), ("new", "d"));
+        assert_eq!(
+            (edited.name.as_str(), edited.description.as_str()),
+            ("new", "d")
+        );
         assert!(edit_fields(&app.db, &task, Some(" "), None).is_err());
         assert_eq!(app.db.tags_for_task(task.id()).unwrap().len(), 1);
     }

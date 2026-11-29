@@ -258,7 +258,8 @@ fn the_awaiting_marker_publishes_the_task_id() {
     let site = site("awaiting");
     let id = site.task.id();
     let dir = taskdir::of(&site.db, &site.project, &site.task).expect("the task's folder");
-    dir.set_awaiting(Some(&asked())).expect("the marker is made");
+    dir.set_awaiting(Some(&asked()))
+        .expect("the marker is made");
     assert_eq!(drain(&site.listener), [id], "made");
     dir.set_awaiting(Some(&asked())).expect("again");
     assert_eq!(drain(&site.listener), Vec::<i64>::new(), "no change");
@@ -294,7 +295,8 @@ fn a_task_dir_that_knows_no_database_publishes_nothing() {
     dir.write_plan("## Goal\nx\n").expect("the plan is written");
     dir.write_run(&record(1, Status::Queued))
         .expect("the record is written");
-    dir.set_awaiting(Some(&asked())).expect("the marker is made");
+    dir.set_awaiting(Some(&asked()))
+        .expect("the marker is made");
     assert_eq!(drain(&site.listener), Vec::<i64>::new());
 }
 

@@ -976,7 +976,8 @@ fn the_bus_and_the_observer_are_core_modules_of_the_design() {
     let sources = sources();
     let found = imported_by(&sources, "bus");
     assert!(found.is_empty(), "bus imports {found:?}");
-    let outside = Regex::new(r"\b(rusqlite|serde|serde_json|serde_yaml|chrono|regex)::").expect("regex");
+    let outside =
+        Regex::new(r"\b(rusqlite|serde|serde_json|serde_yaml|chrono|regex)::").expect("regex");
     let bad: Vec<String> = sources
         .iter()
         .filter(|s| s.module() == Some("bus") && outside.is_match(&s.scan.blank))
@@ -990,8 +991,9 @@ fn the_bus_and_the_observer_are_core_modules_of_the_design() {
 /// either on the paths a server walks (the existing rule is the CLI's alone to print).
 #[test]
 fn the_mcp_crate_prints_nothing() {
-    let printing = Regex::new(r"\b(print|println|eprint|eprintln|dbg)!|io::stdout|io::stderr|process::exit")
-        .expect("regex");
+    let printing =
+        Regex::new(r"\b(print|println|eprint|eprintln|dbg)!|io::stdout|io::stderr|process::exit")
+            .expect("regex");
     let found: Vec<String> = sources_of("iter-mcp", "mcp")
         .into_iter()
         .filter(|s| printing.is_match(&s.scan.blank))
@@ -1006,7 +1008,12 @@ fn the_core_names_no_mcp_type() {
     let named = Regex::new(r"iter_mcp|\bjsonrpc\b|JsonRpc|notifications/").expect("regex");
     let found: Vec<String> = raw_files()
         .into_iter()
-        .filter(|(file, _)| !file.starts_with("cli/") && !file.starts_with("web/") && !file.starts_with("voice/") && !file.starts_with("mcp/"))
+        .filter(|(file, _)| {
+            !file.starts_with("cli/")
+                && !file.starts_with("web/")
+                && !file.starts_with("voice/")
+                && !file.starts_with("mcp/")
+        })
         .filter(|(_, text)| named.is_match(text))
         .map(|(file, _)| file)
         .collect();

@@ -229,9 +229,7 @@ pub fn of(db: &Db, project: &Project, task: &Task) -> Result<TaskDir> {
         Some(dir) => notes::task_dir(&dir, task.id()),
         None => notes::task_dir(&crate::config::config_dir()?, task.id()),
     });
-    dir.bus = db
-        .path()
-        .map(|file| (crate::bus::dir_of(&file), task.id()));
+    dir.bus = db.path().map(|file| (crate::bus::dir_of(&file), task.id()));
     Ok(dir)
 }
 

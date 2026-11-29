@@ -174,19 +174,33 @@ fn handle(cx: &Cx, out: &Out, line: &str) {
     let message: Value = match serde_json::from_str(line) {
         Ok(message) => message,
         Err(e) => {
-            out.send(&error_message(Value::Null, PARSE_ERROR, &format!("parse error: {e}")));
+            out.send(&error_message(
+                Value::Null,
+                PARSE_ERROR,
+                &format!("parse error: {e}"),
+            ));
             return;
         }
     };
     let Some(object) = message.as_object() else {
-        out.send(&error_message(Value::Null, INVALID_REQUEST, "a request is a JSON object"));
+        out.send(&error_message(
+            Value::Null,
+            INVALID_REQUEST,
+            "a request is a JSON object",
+        ));
         return;
     };
     let id = object.get("id").cloned();
     let Some(method) = object.get("method").and_then(Value::as_str) else {
         // an answer to a request of ours (there are none), or no method at all
-        if let Some(id) = id.filter(|_| !object.contains_key("result") && !object.contains_key("error")) {
-            out.send(&error_message(id, INVALID_REQUEST, "a request names its method"));
+        if let Some(id) =
+            id.filter(|_| !object.contains_key("result") && !object.contains_key("error"))
+        {
+            out.send(&error_message(
+                id,
+                INVALID_REQUEST,
+                "a request names its method",
+            ));
         }
         return;
     };
@@ -212,10 +226,7 @@ fn dispatch(cx: &Cx, method: &str, params: &Value) -> Result<Value, RpcError> {
         "resources/read" => resources::read(cx, params),
         "resources/subscribe" => resources::subscribe(cx, params),
         "resources/unsubscribe" => resources::unsubscribe(cx, params),
-        _ => Err(RpcError(
-            METHOD_NOT_FOUND,
-            format!("no method '{method}'"),
-        )),
+        _ => Err(RpcError(METHOD_NOT_FOUND, format!("no method '{method}'"))),
     }
 }
 

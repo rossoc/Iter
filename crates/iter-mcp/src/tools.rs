@@ -60,11 +60,7 @@ struct Tool {
     run: fn(&Cx, &Value) -> Done,
 }
 
-const TASK: Arg = Arg(
-    "task",
-    "string",
-    "The task: `#12`, `12` or `project/title`",
-);
+const TASK: Arg = Arg("task", "string", "The task: `#12`, `12` or `project/title`");
 const RUN: Arg = Arg("run", "integer", "The run's number");
 
 const TOOLS: &[Tool] = &[
@@ -105,7 +101,11 @@ const TOOLS: &[Tool] = &[
         args: &[
             Arg("project", "string", "The project whose wiki is read"),
             Arg("query", "string", "What to look for"),
-            Arg("budget", "integer", "Stop after about this many tokens (800)"),
+            Arg(
+                "budget",
+                "integer",
+                "Stop after about this many tokens (800)",
+            ),
         ],
         required: &["project", "query"],
         run: wiki_find,
@@ -126,7 +126,11 @@ const TOOLS: &[Tool] = &[
         description: "The instructions an agent can be given, from a task's or a project's layers, like `iter instruction list`.",
         args: &[
             Arg("task", "string", "The task whose layers are looked in"),
-            Arg("project", "string", "The project whose layers are looked in"),
+            Arg(
+                "project",
+                "string",
+                "The project whose layers are looked in",
+            ),
         ],
         required: &[],
         run: instruction_list,
@@ -137,7 +141,11 @@ const TOOLS: &[Tool] = &[
         args: &[
             Arg("name", "string", "The instruction's name"),
             Arg("task", "string", "The task whose layers are looked in"),
-            Arg("project", "string", "The project whose layers are looked in"),
+            Arg(
+                "project",
+                "string",
+                "The project whose layers are looked in",
+            ),
         ],
         required: &["name"],
         run: instruction_show,
@@ -189,11 +197,19 @@ const TOOLS: &[Tool] = &[
         description: "Writes down a run of an instruction on a task without starting it (queued), like `iter task solve` before it begins. Returns its number.",
         args: &[
             TASK,
-            Arg("instruction", "string", "The instruction (plan, develop, check...)"),
+            Arg(
+                "instruction",
+                "string",
+                "The instruction (plan, develop, check...)",
+            ),
             Arg("model", "string", "The model (haiku)"),
             Arg("effort", "string", "The effort (medium)"),
             Arg("agent", "string", "The harness (claude)"),
-            Arg("prompt", "string", "The prompt, in place of the instruction's"),
+            Arg(
+                "prompt",
+                "string",
+                "The prompt, in place of the instruction's",
+            ),
         ],
         required: &["task", "instruction"],
         run: run_queue,
@@ -308,8 +324,7 @@ pub(crate) fn call(cx: &Cx, params: &Value) -> Result<Value, RpcError> {
 
 /// The arguments as a struct: a missing required one, or one of the wrong kind, is a failed call.
 fn args<T: DeserializeOwned>(arguments: &Value) -> Result<T, Failed> {
-    serde_json::from_value(arguments.clone())
-        .map_err(|e| Failed(format!("bad arguments: {e}")))
+    serde_json::from_value(arguments.clone()).map_err(|e| Failed(format!("bad arguments: {e}")))
 }
 
 #[derive(Deserialize)]
@@ -370,7 +385,12 @@ fn task_list(cx: &Cx, arguments: &Value) -> Done {
         None => Vec::new(),
     };
     let app = cx.ctx.app()?;
-    json_of(tasks::list(&app.db, &*cx.ctx.mux(), project.as_deref(), &states)?)
+    json_of(tasks::list(
+        &app.db,
+        &*cx.ctx.mux(),
+        project.as_deref(),
+        &states,
+    )?)
 }
 
 fn task_info(cx: &Cx, arguments: &Value) -> Done {
@@ -429,7 +449,9 @@ fn run_log(cx: &Cx, arguments: &Value) -> Done {
     let OnRun { task, run } = args(arguments)?;
     let app = cx.ctx.app()?;
     let (project, task) = task_of(&app, &task)?;
-    Ok(Reply::Text(taskdir::of(&app.db, &project, &task)?.read_log(run)?))
+    Ok(Reply::Text(
+        taskdir::of(&app.db, &project, &task)?.read_log(run)?,
+    ))
 }
 
 /// The graph of a project's wiki, its tasks holding the state they are in now.
@@ -502,7 +524,11 @@ fn layers(app: &App, a: &Layers) -> Result<instruction::Layers, Failed> {
     match (&a.task, &a.project) {
         (Some(task), _) => {
             let (project, task) = task_of(app, task)?;
-            Ok(instruction::layers_for(&app.db, Some((&project, &task)), None)?)
+            Ok(instruction::layers_for(
+                &app.db,
+                Some((&project, &task)),
+                None,
+            )?)
         }
         (None, Some(project)) => {
             let project = project_of(app, project)?;
@@ -539,7 +565,10 @@ fn instruction_list(cx: &Cx, arguments: &Value) -> Done {
 
 fn instruction_show(cx: &Cx, arguments: &Value) -> Done {
     let a: Layers = args(arguments)?;
-    let name = a.name.clone().ok_or_else(|| Failed("bad arguments: missing field `name`".into()))?;
+    let name = a
+        .name
+        .clone()
+        .ok_or_else(|| Failed("bad arguments: missing field `name`".into()))?;
     let app = cx.ctx.app()?;
     let found = instruction::find(&name, &layers(&app, &a)?)
         .ok_or_else(|| IterError::CommandFailed(format!("no instruction '{name}'")))?;
@@ -599,7 +628,9 @@ fn task_edit(cx: &Cx, arguments: &Value) -> Done {
     let app = cx.ctx.app()?;
     let (project, task) = task_of(&app, &task)?;
     let edited = tasks::edit_fields(&app.db, &task, name.as_deref(), description.as_deref())?;
-    Ok(Reply::Json(json!({"task": edited.label(&project).to_string()})))
+    Ok(Reply::Json(
+        json!({"task": edited.label(&project).to_string()}),
+    ))
 }
 
 #[derive(Deserialize)]
@@ -642,7 +673,9 @@ fn plan_write(cx: &Cx, arguments: &Value) -> Done {
     let (project, task) = task_of(&app, &task)?;
     let dir: TaskDir = taskdir::of(&app.db, &project, &task)?;
     let saved = taskdir::save_plan(&dir, &text)?;
-    Ok(Reply::Json(json!({"steps": saved.steps, "problems": saved.problems})))
+    Ok(Reply::Json(
+        json!({"steps": saved.steps, "problems": saved.problems}),
+    ))
 }
 
 /// The name a core run call takes for a task: its id, which is always unambiguous.
@@ -718,7 +751,14 @@ fn run_amend(cx: &Cx, arguments: &Value) -> Done {
         model: a.model,
         effort: a.effort,
     };
-    solve::amend(&app, &name_of(&task), a.run, &a.instruction, &spec, &a.prompt)?;
+    solve::amend(
+        &app,
+        &name_of(&task),
+        a.run,
+        &a.instruction,
+        &spec,
+        &a.prompt,
+    )?;
     Ok(Reply::Json(json!({"run": a.run})))
 }
 
@@ -737,7 +777,12 @@ fn task_done(cx: &Cx, arguments: &Value) -> Done {
     let done = tasks::done(&app, &*cx.ctx.mux(), &project, &task)?;
     let (notes, warning) = match &done.bridged {
         Ok(n) => (*n, None),
-        Err(e) => (0, Some(format!("the task's notes were not added to today's note: {e}"))),
+        Err(e) => (
+            0,
+            Some(format!(
+                "the task's notes were not added to today's note: {e}"
+            )),
+        ),
     };
     let ingest = match &done.ingest {
         Auto::Started => "started".to_string(),
@@ -766,7 +811,8 @@ const LONGEST_WATCH: f64 = 3600.0;
 
 fn watch(cx: &Cx, arguments: &Value) -> Done {
     let Watch { scope, timeout_s } = args(arguments)?;
-    let scope = scope_of(&scope).ok_or_else(|| Failed(format!("'{scope}' is not a scope of iter")))?;
+    let scope =
+        scope_of(&scope).ok_or_else(|| Failed(format!("'{scope}' is not a scope of iter")))?;
     let wait = Duration::from_secs_f64(timeout_s.unwrap_or(30.0).clamp(0.0, LONGEST_WATCH));
     let changes = cx.observer.watch(scope, wait).map_err(Failed)?;
     Ok(Reply::Json(json!({

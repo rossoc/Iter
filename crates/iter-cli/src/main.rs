@@ -45,7 +45,11 @@ fn serve_mcp() -> iter_core::error::Result<()> {
     let ctx = iter_mcp::Ctx::new(App::open, || {
         Box::new(iter_core::tmux::TmuxClient::system()) as Box<dyn iter_core::tmux::Multiplexer>
     });
-    iter_mcp::serve(std::io::BufReader::new(std::io::stdin()), std::io::stdout(), ctx)?;
+    iter_mcp::serve(
+        std::io::BufReader::new(std::io::stdin()),
+        std::io::stdout(),
+        ctx,
+    )?;
     Ok(())
 }
 

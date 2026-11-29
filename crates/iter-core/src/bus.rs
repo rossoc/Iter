@@ -75,7 +75,9 @@ impl Listener {
         #[cfg(unix)]
         {
             // a zero timeout is an error for the socket
-            let _ = self.socket.set_read_timeout(Some(wait.max(Duration::from_millis(1))));
+            let _ = self
+                .socket
+                .set_read_timeout(Some(wait.max(Duration::from_millis(1))));
             self.read()
         }
         #[cfg(not(unix))]

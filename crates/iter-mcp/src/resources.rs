@@ -102,10 +102,17 @@ fn resource(scope: &Scope, name: String, description: &str) -> Value {
 }
 
 pub(crate) fn list(cx: &Cx) -> Result<Value, RpcError> {
-    let app = cx.ctx.app().map_err(|e| RpcError(INTERNAL_ERROR, e.to_string()))?;
+    let app = cx
+        .ctx
+        .app()
+        .map_err(|e| RpcError(INTERNAL_ERROR, e.to_string()))?;
     let db = &app.db;
     let internal = |e: iter_core::error::IterError| RpcError(INTERNAL_ERROR, e.to_string());
-    let mut found = vec![resource(&Scope::All, "everything".into(), "Every task of every project")];
+    let mut found = vec![resource(
+        &Scope::All,
+        "everything".into(),
+        "Every task of every project",
+    )];
     for name in db.names::<Organization>().map_err(internal)? {
         found.push(resource(
             &Scope::Org(name.clone()),
@@ -133,7 +140,10 @@ pub(crate) fn list(cx: &Cx) -> Result<Value, RpcError> {
 /// The tasks of the scope the uri names, as `task_list` gives them.
 pub(crate) fn read(cx: &Cx, params: &Value) -> Result<Value, RpcError> {
     let (uri, scope) = uri_param(params)?;
-    let app = cx.ctx.app().map_err(|e| RpcError(INTERNAL_ERROR, e.to_string()))?;
+    let app = cx
+        .ctx
+        .app()
+        .map_err(|e| RpcError(INTERNAL_ERROR, e.to_string()))?;
     let mux = cx.ctx.mux();
     // a scope that names nothing is the caller's mistake
     let held: HashSet<i64> = observe::snapshot(&app.db, &*mux, &scope)

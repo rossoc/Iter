@@ -3,10 +3,10 @@
 //!
 //! API these tests expect of `iter_mcp`:
 //!
-//! - `Ctx::new(open, mux) -> Ctx`: `open` is `Fn() -> iter_core::error::Result<App> + Send + Sync
-//!   + 'static`, called once per tool call (R7); `mux` is `Fn() -> Box<dyn Multiplexer> + Send +
-//!   Sync + 'static`, called where a call needs tmux (the fake runner is not `Sync`, so a call
-//!   makes its own);
+//! - `Ctx::new(open, mux) -> Ctx`: `open` is `Fn() -> iter_core::error::Result<App>`, `Send`,
+//!   `Sync` and `'static`, called once per tool call (R7); `mux` is `Fn() -> Box<dyn Multiplexer>`,
+//!   `Send`, `Sync` and `'static`, called where a call needs tmux (the fake runner is not `Sync`,
+//!   so a call makes its own);
 //! - `serve(input, output, ctx) -> Result<()>` for `input: impl BufRead + Send + 'static` and
 //!   `output: impl Write + Send + 'static`: reads one JSON-RPC message per line until the end of
 //!   the input, answers each request on a thread of its own (one writer behind a mutex), waits
@@ -343,11 +343,7 @@ impl Server {
     /// A tool that must succeed: its text, read as JSON.
     pub fn data(&mut self, tool: &str, arguments: Value) -> Value {
         let result = self.call(tool, arguments);
-        assert!(
-            !is_error(&result),
-            "{tool} failed: {}",
-            text_of(&result)
-        );
+        assert!(!is_error(&result), "{tool} failed: {}", text_of(&result));
         data_of(&result)
     }
 

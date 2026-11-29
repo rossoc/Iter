@@ -890,7 +890,11 @@ fn iter_mcp_speaks_json_rpc_on_stdout_and_only_that() {
         .map(|l| serde_json::from_str(l).unwrap_or_else(|e| panic!("{e}: not JSON-RPC: {l:?}")))
         .collect();
     assert!(answers.iter().all(|a| a["jsonrpc"] == "2.0"), "{stdout}");
-    assert_eq!(answers.len(), 7, "one answer per request, none for the notification: {stdout}");
+    assert_eq!(
+        answers.len(),
+        7,
+        "one answer per request, none for the notification: {stdout}"
+    );
     let by_id = |id: i64| {
         answers
             .iter()
@@ -898,16 +902,42 @@ fn iter_mcp_speaks_json_rpc_on_stdout_and_only_that() {
             .unwrap_or_else(|| panic!("no answer {id}: {stdout}"))
     };
     assert!(by_id(1)["result"]["capabilities"]["tools"].is_object());
-    assert!(by_id(2)["result"]["tools"].as_array().is_some_and(|t| !t.is_empty()));
+    assert!(
+        by_id(2)["result"]["tools"]
+            .as_array()
+            .is_some_and(|t| !t.is_empty())
+    );
     let listed = by_id(3)["result"]["content"][0]["text"].as_str().unwrap();
     assert!(listed.contains("Fix it"), "{listed}");
-    assert_ne!(by_id(4)["result"]["isError"], serde_json::json!(true), "{}", by_id(4));
-    assert!(by_id(5)["result"]["content"][0]["text"].as_str().unwrap().contains("From MCP"));
-    assert_ne!(by_id(6)["result"]["isError"], serde_json::json!(true), "{}", by_id(6));
-    assert_eq!(by_id(7)["result"]["isError"], serde_json::json!(true), "no current task to fall back to");
+    assert_ne!(
+        by_id(4)["result"]["isError"],
+        serde_json::json!(true),
+        "{}",
+        by_id(4)
+    );
+    assert!(
+        by_id(5)["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("From MCP")
+    );
+    assert_ne!(
+        by_id(6)["result"]["isError"],
+        serde_json::json!(true),
+        "{}",
+        by_id(6)
+    );
+    assert_eq!(
+        by_id(7)["result"]["isError"],
+        serde_json::json!(true),
+        "no current task to fall back to"
+    );
     // what the tool wrote is what the CLI reads
     let made = home.task("From MCP");
     assert_eq!(made.status, TaskStatus::Done);
     let listed = ok(&home.run(&["task", "list"]), "iter task list");
-    assert!(listed.contains("app/From MCP") && listed.contains("done"), "{listed}");
+    assert!(
+        listed.contains("app/From MCP") && listed.contains("done"),
+        "{listed}"
+    );
 }
