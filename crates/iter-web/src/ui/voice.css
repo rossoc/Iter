@@ -13,12 +13,14 @@
    there with a FLIP; on a page change the early restore's .voice-open on <html> places it there
    from the first paint, voice_early.js). Scrolled back it takes half the page, its history fading
    out at the top. */
-/* at rest the button is as tall as Search beside it (32px, search.css), centred in the bar;
-   48px off the bar, over the page and the toasts (40): in the open chat, at the Q pie's centre and
-   on /voice. Under a pop-up it stays with the bar, below it. */
+/* at rest the button is as tall as Search beside it (32px, search.css), centred in the bar; in
+   the open chat and on /voice as tall as the input's one line (40px, R59); 48px at the Q pie's
+   centre. Off the bar it stacks over the page and the toasts (40). Under a pop-up it stays with
+   the bar, below it. */
 .voice{position:fixed;top:10px;right:20px;z-index:10;width:var(--voice-size);height:var(--voice-size);--voice-size:32px;
   --chat-w:min(46rem,calc(100% - 24px));--chat-pad:20px}
-.voice[data-open],.voice[data-place="cursor"],.voice[data-page="voice"],.voice-open .voice:not([inert],[data-page]){--voice-size:48px}
+.voice[data-open],.voice[data-page="voice"],.voice-open .voice:not([inert],[data-page]){--voice-size:40px}
+.voice[data-place="cursor"],.voice-open .voice[data-place="cursor"]{--voice-size:48px}
 .voice:is([data-open],[data-place="cursor"],[data-page="voice"]),.voice-open .voice:not([inert],[data-page]){z-index:45}
 .voice[inert]{z-index:10}
 .in-preview .voice{display:none}
@@ -30,19 +32,19 @@
    or at Q's pie, so nothing in the bar moves */
 .voice-slot{position:relative;display:flex;flex:none;width:32px;height:32px;margin-left:-12px;--voice-size:32px}
 .voice-slot .voice-button{position:relative}
-/* the open chat takes the button to its bottom right, on the composer's row, its centre level
-   with the one-line composer's (the core's 14px under a 40px field: 34px up), its right edge the
-   user's messages' (the core's 4px and the list's 18px inside the chat); from the top (not
-   top:auto, as before the FLIP: R53's fixed place); the same under the early .voice-open */
-.voice[data-open],.voice-open .voice:not([inert],[data-page]){top:calc(100% - var(--voice-size) - 10px);bottom:10px;right:calc((100% - var(--chat-w)) / 2 + 22px)}
+/* the open chat takes the button to its bottom right, on the composer's row in the band, its
+   centre level with the one-line composer's (the band's 14px under a 40px field: 34px up, R54),
+   its right edge the user's messages' (the list's 22px inside the chat). Fixed lengths only: it
+   never moves with the chat's content (R53); the same under the early .voice-open */
+.voice[data-open],.voice-open .voice:not([inert],[data-page]){top:calc(100% - var(--voice-size) - 14px);bottom:14px;right:calc((100% - var(--chat-w)) / 2 + 22px)}
 .voice[data-open] .voice-button,.voice-open .voice:not([inert],[data-page]) .voice-button{position:relative}
 /* Q's pie has the button itself in its middle, at the mouse (voice.js sets --voice-x/--voice-y);
    it jumps there and back (data-jump), it does not slide */
 .voice[data-place="cursor"]{top:calc(var(--voice-y) - 24px);left:calc(var(--voice-x) - 24px);right:auto}
-/* /voice is the chat: the button stays at the bottom right, on the page's composer's row (its
-   16px under a 44px field: 38px up), its right edge the page's column's (main's, frame.css), where
-   the user's messages end */
-.voice[data-page="voice"]{top:auto;bottom:14px;right:calc((100% - min(var(--main-w),100%)) / 2 + var(--main-pad))}
+/* /voice is the chat: the button stays at the bottom right, on the page's composer's row (the
+   band's 16px under a 40px field: 36px up), its right edge the page's column's (main's,
+   frame.css), where the user's messages end */
+.voice[data-page="voice"]{top:auto;bottom:16px;right:calc((100% - min(var(--main-w),100%)) / 2 + var(--main-pad))}
 /* under a pop-up (frame.rs makes #voice inert) the chat is not shown at all; voice.js keeps its
    saved state for the next page */
 .voice[inert] .voice-chat{display:none}
@@ -142,7 +144,10 @@
 .voice-chat:has(.voice-list:empty){padding-top:44px}
 .voice-chat[hidden]{display:none}
 .voice-chat[data-expanded]{height:50vh;height:50dvh;max-height:none}
-.voice-core{display:flex;flex-direction:column;gap:10px;flex:1 1 auto;min-height:0;padding:0 4px 14px}
+/* the core holds the messages, then (over their bottom, R56) the band with the composer; it is
+   at least the band's height, and the status's above it when it shows */
+.voice-core{position:relative;display:flex;flex-direction:column;flex:1 1 auto;min-height:64px;padding:0}
+.voice-core:has(> .voice-status:not([hidden])){min-height:96px}
 .voice-chat[data-expanded] .voice-list{pointer-events:auto;
   -webkit-mask-image:linear-gradient(transparent,#000 3rem);mask-image:linear-gradient(transparent,#000 3rem)}
 
@@ -153,21 +158,21 @@
 .voice-tools{position:absolute;z-index:1;top:8px;left:var(--chat-pad);display:flex;gap:4px}
 .voice-tool{display:flex;align-items:center;justify-content:center;width:30px;height:30px;padding:0;
   border:1px solid var(--control-line);border-radius:50%;
-  background:color-mix(in srgb,var(--bg-2) 94%,transparent);
-  backdrop-filter:saturate(1.4) blur(12px);-webkit-backdrop-filter:saturate(1.4) blur(12px);
+  background:color-mix(in srgb,var(--bg-2) 86%,transparent);
+  backdrop-filter:saturate(1.4) blur(20px);-webkit-backdrop-filter:saturate(1.4) blur(20px);
   color:var(--muted);font:inherit;cursor:pointer;
   transition:color var(--fast) var(--ease-out),border-color var(--fast) var(--ease-out)}
 .voice-tool:hover,.voice-tool:focus-visible{color:var(--accent);border-color:var(--accent)}
 .voice-tool[hidden]{display:none}
 .voice-chat button,.voice-tool{pointer-events:auto}
 
-.voice-list{display:grid;align-content:safe end;gap:10px;flex:1 1 auto;min-height:0;margin:0;padding:8px 18px;list-style:none;
+.voice-list{display:grid;align-content:safe end;gap:10px;flex:1 1 auto;min-height:0;margin:0;padding:8px 22px;list-style:none;
   overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;isolation:isolate}
 .voice-bubble{position:relative;max-width:85%;padding:8px 12px;border-radius:16px;font-size:.9375rem;line-height:1.45;
   white-space:pre-line;overflow-wrap:anywhere;pointer-events:auto;
-  backdrop-filter:saturate(1.4) blur(12px);-webkit-backdrop-filter:saturate(1.4) blur(12px)}
-.voice-bubble.iter{justify-self:start;border-bottom-left-radius:4px;background:color-mix(in srgb,var(--bg-2) 94%,transparent);border:1px solid var(--line)}
-.voice-bubble.user{justify-self:end;border-bottom-right-radius:4px;background:color-mix(in srgb,var(--accent) 94%,transparent);color:var(--on-accent)}
+  backdrop-filter:saturate(1.4) blur(20px);-webkit-backdrop-filter:saturate(1.4) blur(20px)}
+.voice-bubble.iter{justify-self:start;border-bottom-left-radius:4px;background:color-mix(in srgb,var(--bg-2) 86%,transparent);border:1px solid var(--line)}
+.voice-bubble.user{justify-self:end;border-bottom-right-radius:4px;background:color-mix(in srgb,var(--accent) 86%,transparent);color:var(--on-accent)}
 /* the user's bubble leaves the row's left to the tools (voice.js puts them on its row): their
    two 30px, their gap and one more (a finger's two --touch on a coarse pointer, below) */
 .voice-chat .voice-bubble.user{max-width:min(85%,calc(100% - 72px))}
@@ -180,20 +185,36 @@
 /* the chat's small lines are frosted too, so they read over the page */
 .voice-chat .voice-list > :is(.voice-started,.voice-error,.voice-quiet),.voice-status{padding:2px 10px}
 .voice-chat .voice-list > :is(.voice-started,.voice-thinking,.voice-error,.voice-quiet),.voice-status{border-radius:var(--r-pill);
-  background:color-mix(in srgb,var(--bg) 94%,transparent);
-  backdrop-filter:saturate(1.4) blur(12px);-webkit-backdrop-filter:saturate(1.4) blur(12px)}
+  background:color-mix(in srgb,var(--bg) 86%,transparent);
+  backdrop-filter:saturate(1.4) blur(20px);-webkit-backdrop-filter:saturate(1.4) blur(20px)}
 
-/* the one composer, left of the button (which sends it), and in talk mode listen's status, a
-   small line under it. It starts where the agent's messages do (the list's 18px) and ends 8px
-   before the button (its 18px, its 48px and the gap); one line is exactly its 40px (8 + 22 + 8
-   and the border), so the button's centre is the line's */
-.voice-compose{position:relative;isolation:isolate;margin-left:18px;display:flex;align-items:flex-end;gap:8px;margin-right:74px;pointer-events:auto}
+/* the band (R56): the bottom of the message area, over the list's end, which runs under it. It
+   holds the composer and the button's place (the button is #voice's, fixed on its row): no line,
+   a translucent --bg blurred so the messages passing behind wash out, its top and sides fading in
+   over 16px. The list's last item keeps the band's height (10, the 40px line and the composer's
+   14px under it) below it, and the
+   status's line too when it shows, so the newest message scrolls fully above them. */
+.voice-dock{position:absolute;left:0;right:0;bottom:0;z-index:1;padding:10px 0 0;border:0;box-shadow:none;
+  background:color-mix(in srgb,var(--bg) 80%,transparent);
+  backdrop-filter:saturate(1.4) blur(20px);-webkit-backdrop-filter:saturate(1.4) blur(20px);
+  -webkit-mask-image:linear-gradient(transparent,#000 16px),linear-gradient(90deg,transparent,#000 16px,#000 calc(100% - 16px),transparent);
+  mask-image:linear-gradient(transparent,#000 16px),linear-gradient(90deg,transparent,#000 16px,#000 calc(100% - 16px),transparent);
+  -webkit-mask-composite:source-in;mask-composite:intersect;pointer-events:none}
+.voice-core .voice-list > :last-child{margin-bottom:64px}
+.voice-core:has(> .voice-status:not([hidden])) .voice-list > :last-child{margin-bottom:96px}
+/* the one composer, left of the button (which sends it). It starts where the agent's messages do
+   (the list's 22px) and ends 8px before the button (its 22px, its 40px and the gap); one line is
+   exactly its 40px (8 + 22 + 8 and the border), the button's height, so the button's centre is
+   the line's (R49, R59) */
+.voice-compose{position:relative;isolation:isolate;display:flex;align-items:flex-end;gap:8px;margin:0 70px 14px 22px;pointer-events:auto}
 .voice-compose[hidden]{display:none}
 .voice-compose textarea{flex:1;min-height:40px;max-height:8rem;padding:8px 14px;line-height:22px;border-radius:20px;resize:none;field-sizing:content}
-#voice-text{background:color-mix(in srgb,var(--bg-2) 94%,transparent);
-  backdrop-filter:saturate(1.4) blur(12px);-webkit-backdrop-filter:saturate(1.4) blur(12px)}
-.voice-status{position:relative;isolation:isolate;align-self:flex-start;margin:-4px 74px 0 32px;
-  color:var(--muted);font-size:.75rem;overflow-wrap:anywhere;pointer-events:auto}
+#voice-text{background:color-mix(in srgb,var(--bg-2) 86%,transparent);
+  backdrop-filter:saturate(1.4) blur(20px);-webkit-backdrop-filter:saturate(1.4) blur(20px)}
+/* in talk mode listen's status, one word (R57), above the band, never under the input (R54): the
+   input's bottom stays where the button is */
+.voice-status{position:absolute;z-index:1;left:22px;bottom:68px;max-width:calc(100% - 92px);margin:0;isolation:isolate;
+  color:var(--muted);font-size:.75rem;line-height:1.5;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:auto}
 .voice-status[hidden]{display:none}
 @media (pointer:coarse){
   .voice-tool{width:var(--touch);height:var(--touch)}
@@ -216,11 +237,15 @@ main:has(.voice-page){padding-bottom:0}
    right edge, the agent's starting at the composer's left */
 .voice-page .voice-log{padding-left:0;padding-right:0}
 .voice-page .voice-bubble{max-width:min(85%,40rem)}
-.voice-page-send{position:sticky;bottom:0;display:flex;align-items:flex-end;gap:8px;background:var(--bg);
-  /* right of it the AI button (48px, at the column's edge) and an 8px gap */
-  padding:12px 56px 16px 0}
+/* the page's composer is its band (R56): it sticks to the window's bottom, the log scrolling
+   under it, washed out; it reaches 16px out of the column each side, where its sides fade, so the
+   field keeps its edges. Right of the field the AI button (40px, at the column's edge) and an 8px
+   gap: 16 + 40 + 8 */
+.voice-page-send{position:sticky;bottom:0;display:flex;align-items:flex-end;gap:8px;padding:0 64px 16px 0}
+.voice-page .voice-dock{position:sticky;left:auto;right:auto;margin:0 -16px;padding-top:12px;padding-left:16px;pointer-events:auto}
 .voice-page-send > :first-child{flex:1;margin:0}
-.voice-page-send textarea{min-height:44px;max-height:12rem;resize:none;field-sizing:content}
+/* one line is the button's 40px (8 + 22 + 8 and the border, R59) */
+.voice-page-send textarea{min-height:40px;max-height:12rem;line-height:22px;resize:none;field-sizing:content}
 
 /* the bar is two rows (82px, base.css): the pie round the resting button drops below them */
 @media (max-width:700px){

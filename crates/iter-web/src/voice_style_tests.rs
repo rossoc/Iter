@@ -1544,13 +1544,13 @@ fn the_resting_button_is_the_size_of_the_mark() {
 /// the `/voice` page (`.voice[data-page="voice"]`); and the slide of R21 animates the size too
 /// (inside `prefers-reduced-motion:no-preference` the button's transition names `width`,
 /// `height`, `scale`, `transform` or `all`). Fails today: it is 40px everywhere.
+///
+/// Adapted by R59 (round 6): in the open chat and on `/voice` the button is as tall as the input's
+/// one line, 40px (`the_button_is_as_tall_as_the_input_line`); the 48px is kept at the Q pie's
+/// centre only.
 #[test]
 fn the_button_keeps_its_full_size_off_the_bar() {
-    for state in [
-        ".voice[data-open]",
-        ".voice[data-place=\"cursor\"]",
-        ".voice[data-page=\"voice\"]",
-    ] {
+    for state in [".voice[data-place=\"cursor\"]"] {
         let (w, h, scale) = button_size(state);
         for (what, side) in [("width", w), ("height", h)] {
             assert!(
@@ -4467,6 +4467,34 @@ fn the_band_is_the_bottom_of_the_message_area() {
         wrong.push(format!(
             "the list ends {list_bottom}px above the chat's bottom: its scroll box does not reach under the band"
         ));
+    }
+    assert!(wrong.is_empty(), "{SHEET}:\n{}", wrong.join("\n"));
+}
+
+/// R59 (round 6): in the bottom chat and on `/voice` the AI button is a circle as tall as the
+/// input bar's one line (the composer's one-line height: `min-height` or padding, line and border;
+/// 40px), not 48px: its width and height (times any scale) equal that height, within half a pixel.
+/// R49, R50 and R54 keep holding (their own tests). The Q pie's 48px and the resting 32px are
+/// kept (`the_button_keeps_its_full_size_off_the_bar`, `at_rest_the_button_is_as_tall_as_search`).
+#[test]
+fn the_button_is_as_tall_as_the_input_line() {
+    let css = sheet_at(WIDE, false);
+    let mut wrong = Vec::new();
+    for (state, place, field) in [
+        (".voice[data-open]", OPEN, &CHAT_FIELD[..]),
+        (".voice[data-page=\"voice\"]", PAGE, &PAGE_FIELD[..]),
+    ] {
+        let vars = vars_of(&css, &voice_scopes(place), false);
+        let line = one_line(&css, field, WIDE, &vars);
+        let (w, h, scale) = button_size(state);
+        for (what, side) in [("width", w), ("height", h)] {
+            if (side * scale - line).abs() > 0.5 {
+                wrong.push(format!(
+                    "in `{state}` the button's {what} is {}px, the input's one line {line}px",
+                    side * scale
+                ));
+            }
+        }
     }
     assert!(wrong.is_empty(), "{SHEET}:\n{}", wrong.join("\n"));
 }

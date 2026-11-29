@@ -57,7 +57,8 @@ pub(super) async fn voice_page(cx: &Cx) -> Result<impl View> {
                         <a class="u" href=(newer) rel="next">"Newer"</a>
                     </nav>
                 }
-                <form class="voice-page-send" data-voice-page-send="" method="post" action="/voice/send">
+                // the composer is the page's band (voice-dock, R56) and the section's last element
+                <form class="voice-page-send voice-dock" data-voice-page-send="" method="post" action="/voice/send">
                     textarea(name: "text", label: "Message", value: "", required: true, hide_label: true)
                     <noscript><button type="submit" class="button primary">(icon(SEND)) "Send"</button></noscript>
                 </form>
