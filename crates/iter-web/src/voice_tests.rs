@@ -133,8 +133,10 @@ fn executable(path: &Path, text: &str) {
 /// `/voice.js`, which is served, and the stylesheet has the button's rules. Task 351 (R1, R4, R10,
 /// R11): the pie's dots are chat, talk and open; the button holds a `.voice-badge`; the chat
 /// (`#voice-chat`, not a `<dialog>`, closed at load) has its list, composer (posting to
-/// `/voice/send`, its field with no `name`), talk status, close and collapse controls; 347's
-/// History/Send dots, panel and tabs are gone. Fails today: the markup is 347's.
+/// `/voice/send`, its field with no `name`), talk status and close control; 347's
+/// History/Send dots, panel and tabs are gone. Round 3 (R23) adapted it: the collapse (−) control
+/// is gone too (a click outside the chat collapses it), the close (×) stays. Fails today: the
+/// collapse control is still rendered.
 #[test]
 fn every_page_has_the_voice_button_outside_main() {
     if isolated_in(
@@ -169,7 +171,6 @@ fn every_page_has_the_voice_button_outside_main() {
             "data-voice-compose",
             "data-voice-status",
             "data-voice-close",
-            "data-voice-collapse",
         ] {
             assert!(frame.contains(marker), "{path}: {marker} outside <main>");
         }
@@ -178,8 +179,12 @@ fn every_page_has_the_voice_button_outside_main() {
             r#"data-voice-feature="send""#,
             r#"id="voice-panel""#,
             "data-voice-show",
+            "data-voice-collapse",
         ] {
-            assert!(!frame.contains(gone), "{path}: 347's {gone} is still there");
+            assert!(
+                !frame.contains(gone),
+                "{path}: {gone} is still there (347's markup, or the collapse control R23 removed)"
+            );
         }
         assert!(
             page.body.contains(r#"<script src="/voice.js""#),
@@ -243,6 +248,12 @@ fn the_voice_button_is_inert_under_a_dialog() {
     assert!(
         tag.contains("inert"),
         "the button is inert under the pop-up: {tag}"
+    );
+    // R25 (round 3): the chat is still in the page under the pop-up (the sheet hides it under
+    // `.voice[inert]`), so voice.js finds it and keeps its saved state for the next page
+    assert!(
+        covered.body.contains(r#"id="voice-chat""#),
+        "the chat is not rendered under the pop-up"
     );
 
     let plain = get("/task/1?tab=notes");
@@ -536,10 +547,11 @@ fn the_chat_core_holds_the_list_the_composer_and_the_status() {
     }
 }
 
-/// R14 (round 2): on `/voice` nothing of the page comes after the sticky composer but the site
-/// footer: the composer is the last thing of the chat section, and the footer (when there is
-/// one) follows it, so the scroll that lands on the newest bubble shows the composer, not the
-/// footer. Passes today; the scroll is held by the harness's /voice scenarios.
+/// R14 (round 2): on `/voice` nothing of the chat section comes after the sticky composer: it is
+/// the last thing of the section, so the scroll that lands on the newest bubble shows the
+/// composer. Passes today; the scroll is held by the harness's /voice scenarios. Round 3 (R19)
+/// adapted it: its "the footer, if any, comes after the composer" part is replaced by
+/// `the_voice_page_has_no_site_footer_and_its_button_stays_below` (no footer at all).
 #[test]
 fn the_voice_page_ends_with_its_composer() {
     if isolated_in(
@@ -558,13 +570,42 @@ fn the_voice_page_ends_with_its_composer() {
         after, "</section>",
         "something follows the composer in the chat: {after}"
     );
-    let composer = page.body.find("data-voice-page-send").expect("composer");
-    if let Some(footer) = page.body.find(r#"class="site-foot""#) {
-        assert!(
-            footer > composer,
-            "the site footer comes before the composer"
-        );
+}
+
+/// R19 (round 3): `/voice` shows no site footer (only that page: `/settings` keeps it), and its
+/// AI button says it is on the chat page (`data-page="voice"` on `#voice`), so the sheet keeps it
+/// at the bottom right; elsewhere `#voice` has no `data-page`. Fails today: the root layout adds
+/// the footer to every page and the button is the same everywhere.
+#[test]
+fn the_voice_page_has_no_site_footer_and_its_button_stays_below() {
+    if isolated_in(
+        module_path!(),
+        "the_voice_page_has_no_site_footer_and_its_button_stays_below",
+        None,
+    ) {
+        return;
     }
+    let voice = get("/voice");
+    assert_eq!(voice.status, StatusCode::OK, "{}", voice.body);
+    assert!(
+        !voice.body.contains(r#"class="site-foot""#),
+        "/voice shows the site footer"
+    );
+    let tag = tag_with(&voice.body, r#"id="voice""#);
+    assert!(
+        tag.contains(r#"data-page="voice""#),
+        "/voice: #voice does not say it is on the chat page: {tag}"
+    );
+    let other = get("/settings");
+    assert!(
+        other.body.contains(r#"class="site-foot""#),
+        "/settings lost the site footer"
+    );
+    let tag = tag_with(&other.body, r#"id="voice""#);
+    assert!(
+        !tag.contains("data-page="),
+        "/settings: #voice says it is on another page: {tag}"
+    );
 }
 
 // ---- R9: send --------------------------------------------------------------------------------
