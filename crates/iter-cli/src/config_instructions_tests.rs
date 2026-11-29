@@ -15,9 +15,10 @@ use iter_core::models::Project;
 use serde_yaml::Value;
 use std::path::{Path, PathBuf};
 
-/// The seven instructions the repo ships.
-const SHIPPED: [&str; 7] = [
-    "plan", "develop", "test", "check", "fix", "complete", "ingest",
+/// The instructions the repo ships: the seven a task's agent follows, and `voice`, the one
+/// `iter listen` starts its Claude session with (task 344).
+const SHIPPED: [&str; 8] = [
+    "plan", "develop", "test", "check", "fix", "complete", "ingest", "voice",
 ];
 
 /// The repo's root, where `instructions/` lives (read at run time, not `include_str!`).
@@ -132,7 +133,7 @@ fn files(dir: &Path, ext: &str, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// No agent instruction is compiled in; the seven live in the repo's `instructions/`.
+/// No agent instruction is compiled in; the shipped ones live in the repo's `instructions/`.
 #[test]
 fn no_instruction_is_compiled_into_the_binary() {
     assert!(
@@ -409,4 +410,56 @@ fn the_readme_tells_how_to_install_the_instructions() {
     ] {
         assert!(readme.contains(wanted), "README does not say `{wanted}`");
     }
+}
+
+/// V3, V4 of task 344: `instructions/voice.md` is what the voice agent is told before the user's
+/// first words. It knows iter's commands (it has no memory of its own), asks before it creates a
+/// task or starts a session, names the task itself and reads the name back, hands a new task to
+/// the `plan` instruction for the details, writes a note only when asked, cannot close or delete,
+/// and answers in a few spoken sentences.
+#[test]
+fn the_voice_instruction_names_its_commands_and_its_rules() {
+    let path = shipped_dir().join("voice.md");
+    let raw = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    let front = front_of(&raw);
+    let description = front
+        .get("description")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    assert!(!description.is_empty(), "voice.md has no description");
+    iter_core::agent::instruction::check("voice", &raw).unwrap_or_else(|e| panic!("voice: {e}"));
+    let body = iter_core::agent::instruction::split(&raw).1;
+    // no task placeholder: the voice agent works for no one task
+    assert!(!body.contains("{{"), "voice.md has a placeholder: {body}");
+    for command in [
+        "iter task list --format json",
+        "iter task info",
+        "iter task plan",
+        "iter task new",
+        "--name",
+        "iter session new",
+        "iter task solve",
+        "--instruction plan",
+        "iter note",
+    ] {
+        assert!(body.contains(command), "voice.md does not name `{command}`");
+    }
+    let lower = body.to_lowercase();
+    for rule in [
+        // ask first, and read the name back
+        "confirm",
+        "read the name back",
+        // notes only on request
+        "only when",
+        // what it cannot do, said so it tells the user instead of trying
+        "done",
+        "delete",
+        // spoken, so short and without markdown
+        "short",
+        "markdown",
+    ] {
+        assert!(lower.contains(rule), "voice.md does not say `{rule}`");
+    }
+    // `session new`, not `session start` (which only times an existing session)
+    assert!(!body.contains("iter session start"), "voice.md says `iter session start`");
 }

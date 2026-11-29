@@ -13,8 +13,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// The two crates a person drives, with the prefix their files carry in a finding.
-const INTERFACE: [(&str, &str); 2] = [("iter-cli", "cli"), ("iter-web", "web")];
+/// The crates a person drives, with the prefix their files carry in a finding: the command
+/// line, the browser, and the voice (`iter listen`, task 344).
+const INTERFACE: [(&str, &str); 3] = [
+    ("iter-cli", "cli"),
+    ("iter-web", "web"),
+    ("iter-voice", "voice"),
+];
 
 /// The core modules and their rank: a module imports only modules of a lower rank (sketch
 /// `architecture`, section 1). `agent` is the top of what the others may not reach.
@@ -235,7 +240,7 @@ fn sources() -> Vec<Source> {
     sources_of("iter-core", "")
 }
 
-/// Every production source file of `iter-cli` and `iter-web`, named `cli/..` and `web/..`.
+/// Every production source file of the interface crates, named `cli/..`, `web/..`, `voice/..`.
 fn interface_sources() -> Vec<Source> {
     INTERFACE
         .iter()
@@ -748,9 +753,9 @@ fn the_rebuild_step_has_no_hand_kept_index() {
 
 // ---- `agent::ingest_job` and the `cli` module ----
 
-/// Every `.rs` file of the three crates as `(path, raw text)`, test files included: the rules
+/// Every `.rs` file of the core and the interfaces as `(path, raw text)`, test files included: the rules
 /// below are about where code that drives the command line may sit, and its tests count. A path is
-/// under the core's `src/`, or starts with `cli/` or `web/`.
+/// under the core's `src/`, or starts with `cli/`, `web/` or `voice/`.
 fn raw_files() -> Vec<(String, String)> {
     fn go(dir: &Path, out: &mut Vec<PathBuf>) {
         for e in fs::read_dir(dir).expect("a readable folder").flatten() {
@@ -767,6 +772,7 @@ fn raw_files() -> Vec<(String, String)> {
         ("iter-core", ""),
         ("iter-cli", "cli/"),
         ("iter-web", "web/"),
+        ("iter-voice", "voice/"),
     ] {
         let root = crate_src(name);
         let mut paths = Vec::new();
@@ -842,7 +848,12 @@ fn nothing_but_the_interface_names_the_command_line() {
         .filter(|(file, _)| file.starts_with("cli/"))
         .map(|(_, text)| text)
         .collect();
-    for argv in ["worker_args", "ingest_args", "hook_args"] {
+    for argv in [
+        "worker_args",
+        "ingest_args",
+        "hook_args",
+        "ingest_transcript_args",
+    ] {
         assert!(
             cli.contains(argv) && cli.contains("try_parse_from"),
             "no test in cli/ parses `{argv}`"

@@ -5,7 +5,7 @@
 use super::Run;
 use super::args::{Args, Command, HookEvent, InternalCommand, TaskCommand, WikiCommand};
 use clap::Parser;
-use iter_core::agent::ingest_job::{HarnessChoice, ingest_args};
+use iter_core::agent::ingest_job::{HarnessChoice, ingest_args, ingest_transcript_args};
 use iter_core::agent::solve::worker_args;
 use iter_core::app::App;
 use iter_core::fixtures::{last_subject, wiki_repo as repo};
@@ -98,18 +98,113 @@ fn the_ingest_command_line_parses_as_wiki_ingest() {
                         harness,
                         dry_run,
                         detach,
+                        transcript,
                     },
             } = parsed.command
             else {
                 panic!("{argv:?} is not `wiki ingest`");
             };
             assert_eq!((dry_run, detach), (false, false));
+            assert!(transcript.is_none(), "{argv:?}");
             assert_eq!(t, task.map(|t| t.id.unwrap().to_string()));
             assert_eq!(p, task.is_none().then(|| "-odd project".to_string()));
             assert_eq!(harness.model, opts.model);
             assert_eq!(harness.extra, opts.extra);
             assert_eq!(harness.agent.is_some(), opts.agent.is_some());
         }
+    }
+}
+
+/// V7 of task 344: the ingest `iter listen` starts for a closed conversation parses as
+/// `iter wiki ingest --project P --transcript <file>`, with the path whole (a space, a leading
+/// dash) and the project as given.
+#[test]
+fn the_transcript_ingest_command_line_parses_as_wiki_ingest() {
+    use std::path::{Path, PathBuf};
+    let project = iter_core::fixtures::project("-odd project");
+    for file in ["/c/iter/transcripts/2026-11-29/1405.md", "/my talk/-x.md"] {
+        let mut argv = vec!["iter".to_string()];
+        argv.extend(ingest_transcript_args(
+            &project,
+            Path::new(file),
+            &HarnessChoice::default(),
+        ));
+        let parsed = Args::try_parse_from(&argv).unwrap_or_else(|e| panic!("{argv:?}: {e}"));
+        let Command::Wiki {
+            action:
+                WikiCommand::Ingest {
+                    project: p,
+                    task,
+                    transcript,
+                    ..
+                },
+        } = parsed.command
+        else {
+            panic!("{argv:?} is not `wiki ingest`");
+        };
+        assert_eq!(p.as_deref(), Some("-odd project"));
+        assert_eq!(task, None);
+        assert_eq!(transcript.map(PathBuf::from), Some(PathBuf::from(file)));
+    }
+    // a transcript is a project's: it does not go with --task
+    assert!(
+        Args::try_parse_from(["iter", "wiki", "ingest", "--task", "3", "--transcript", "/t.md"])
+            .is_err()
+    );
+}
+
+/// V1, V3, V5 of task 344: with the feature `voice`, `iter listen` takes `--no-agent`,
+/// `--quiet`, `--agent-model` (haiku when not given) and the hidden `--wav <file>`.
+#[cfg(feature = "voice")]
+#[test]
+fn listen_parses_its_flags() {
+    use clap::CommandFactory;
+    let parsed = Args::try_parse_from(["iter", "listen"]).expect("iter listen");
+    let Command::Listen {
+        no_agent,
+        quiet,
+        agent_model,
+        wav,
+    } = parsed.command
+    else {
+        panic!("not listen");
+    };
+    assert_eq!((no_agent, quiet, agent_model.as_str()), (false, false, "haiku"));
+    assert_eq!(wav, None);
+    let parsed = Args::try_parse_from([
+        "iter",
+        "listen",
+        "--no-agent",
+        "--quiet",
+        "--agent-model",
+        "sonnet",
+        "--wav",
+        "/tmp/two sentences.wav",
+    ])
+    .expect("every flag");
+    let Command::Listen {
+        no_agent,
+        quiet,
+        agent_model,
+        wav,
+    } = parsed.command
+    else {
+        panic!("not listen");
+    };
+    assert_eq!((no_agent, quiet, agent_model.as_str()), (true, true, "sonnet"));
+    assert_eq!(
+        wav.map(std::path::PathBuf::from),
+        Some(std::path::PathBuf::from("/tmp/two sentences.wav"))
+    );
+    let mut command = Args::command();
+    let help = command
+        .find_subcommand_mut("listen")
+        .expect("listen")
+        .render_long_help()
+        .to_string();
+    assert!(!help.contains("--wav"), "--wav is hidden: {help}");
+    for flag in ["--no-agent", "--quiet", "--agent-model"] {
+        assert!(help.contains(flag), "{flag}: {help}");
     }
 }
 

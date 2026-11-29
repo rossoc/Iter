@@ -1,6 +1,6 @@
 //! The architecture of the crates: the manifests, the names each crate may use, and, in
 //! [`layers`], the ranks of the core modules and the placement
-//! rules of the isolation steps. It reads the three manifests and `crates/*/src/**/*.rs` as text
+//! rules of the isolation steps. It reads the manifests and `crates/*/src/**/*.rs` as text
 //! and runs no iter code, so it touches no tmux, config or database.
 
 #[path = "arch/layers.rs"]
@@ -89,8 +89,8 @@ fn files_naming<'a>(files: &'a [(PathBuf, String)], word: &str) -> Vec<&'a Path>
 }
 
 #[test]
-fn the_workspace_is_the_three_crates_and_the_macros() {
-    for name in ["iter-macros", "iter-core", "iter-cli", "iter-web"] {
+fn the_workspace_is_the_four_crates_and_the_macros() {
+    for name in ["iter-macros", "iter-core", "iter-cli", "iter-web", "iter-voice"] {
         assert!(
             crate_dir(name).join("Cargo.toml").is_file(),
             "crates/{name}/Cargo.toml is missing"
@@ -238,6 +238,93 @@ fn the_cli_is_the_iter_binary_and_reaches_the_server_only_through_its_feature() 
         bin.iter().any(|l| l.replace(' ', "") == r#"name="iter""#),
         "the binary is `iter`: {bin:?}"
     );
+}
+
+/// V8 of task 344: `iter-voice` is an interface like the web: it reaches iter through the core
+/// only (no CLI, no web, no storage crate, no clap), and the CLI starts it only through the
+/// feature `voice`, which is off by default (whisper.cpp is a C++ build the tests should not pay).
+#[test]
+fn the_voice_crate_is_an_interface_over_the_core_behind_the_voice_feature() {
+    let toml = manifest("iter-voice");
+    let deps = table(&toml, "dependencies");
+    assert!(
+        dependency(&deps, "iter-core").is_some(),
+        "iter-voice needs iter-core"
+    );
+    for banned in [
+        "iter-cli",
+        "iter-web",
+        "rusqlite",
+        "oxigraph",
+        "ureq",
+        "clap",
+        "clap_complete",
+        "topcoat",
+        "tokio",
+    ] {
+        assert!(
+            dependency(&deps, banned).is_none(),
+            "iter-voice depends on {banned}"
+        );
+    }
+    let cli = manifest("iter-cli");
+    let voice = dependency(&table(&cli, "dependencies"), "iter-voice")
+        .cloned()
+        .expect("iter-cli names iter-voice");
+    assert!(
+        voice.contains("optional = true"),
+        "iter-voice is optional: {voice}"
+    );
+    let features = table(&cli, "features");
+    assert!(
+        features
+            .iter()
+            .any(|l| key(l) == "voice" && l.contains("dep:iter-voice")),
+        "feature voice: {features:?}"
+    );
+    let default = features
+        .iter()
+        .find(|l| key(l) == "default")
+        .expect("a default feature list");
+    assert!(!default.contains("voice"), "voice is off by default: {default}");
+    let root = read(&root().join("Cargo.toml"));
+    assert!(
+        table(&root, "workspace.dependencies")
+            .iter()
+            .any(|l| key(l) == "iter-voice"),
+        "the workspace names iter-voice beside iter-web"
+    );
+}
+
+/// V8 of task 344: `listen` is wired like `serve`: only `main.rs` names `iter_voice`, under the
+/// feature; no other crate names it, and it names no sibling interface.
+#[test]
+fn only_main_names_the_voice_crate_under_its_feature() {
+    let cli = sources("iter-cli");
+    let named: Vec<_> = files_naming(&cli, "iter_voice");
+    assert_eq!(
+        named
+            .iter()
+            .map(|p| p.file_name().unwrap().to_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["main.rs"],
+        "iter_voice is named only in cli/main.rs: {named:?}"
+    );
+    let main = read(&crate_dir("iter-cli").join("src/main.rs"));
+    assert!(
+        main.contains(r#"cfg(feature = "voice")"#),
+        "main.rs starts listen under the feature"
+    );
+    let voice = sources("iter-voice");
+    for (word, files) in [
+        ("iter_voice", &sources("iter-core")),
+        ("iter_voice", &sources("iter-web")),
+        ("iter_cli", &voice),
+        ("iter_web", &voice),
+    ] {
+        let found = files_naming(files, word);
+        assert!(found.is_empty(), "{word} named in {found:?}");
+    }
 }
 
 /// The lines of the first `[[header]]` array table.

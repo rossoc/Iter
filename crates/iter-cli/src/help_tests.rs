@@ -3,7 +3,8 @@
 //! what a person reads. The snapshot is `crates/iter-cli/src/help_snapshot.txt`; after a change to the help on
 //! purpose, `ITER_UPDATE_HELP=1 cargo test help_tests` rewrites it.
 //!
-//! `serve` exists only with the `web` feature, so it is left out of the snapshot.
+//! `serve` exists only with the `web` feature and `listen` only with the `voice` feature, so
+//! both are left out of the snapshot: it is the same with and without them.
 
 use clap::Command;
 
@@ -12,14 +13,14 @@ fn render(command: &mut Command, path: &str, out: &mut String) {
     out.push_str(&format!("===== {path}\n"));
     for line in help
         .lines()
-        .filter(|l| !l.trim_start().starts_with("serve "))
+        .filter(|l| !l.trim_start().starts_with("serve ") && !l.trim_start().starts_with("listen "))
     {
         out.push_str(line.trim_end());
         out.push('\n');
     }
     for sub in command.get_subcommands_mut() {
         let name = sub.get_name().to_string();
-        if name != "serve" && name != "help" {
+        if name != "serve" && name != "listen" && name != "help" {
             render(sub, &format!("{path} {name}"), out);
         }
     }
@@ -151,6 +152,41 @@ fn the_snapshot_has_the_states_of_task_340() {
         assert!(
             agent.contains(words),
             "`iter internal agent` --help has no {words}:\n{agent}"
+        );
+    }
+}
+
+/// V7 of task 344: the snapshot is regenerated with `iter wiki ingest --transcript`, and the
+/// README has an `iter listen` section that says how to install it (the feature), what the agent
+/// may do and how to open its session. Fails today: none of it is there.
+#[test]
+fn the_snapshot_and_the_readme_have_the_voice_of_task_344() {
+    let snapshot = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/src/help_snapshot.txt"
+    ))
+    .expect("crates/iter-cli/src/help_snapshot.txt");
+    let ingest = section(&snapshot, "iter wiki ingest");
+    assert!(
+        ingest.contains("--transcript"),
+        "`iter wiki ingest` --help has no --transcript:\n{ingest}"
+    );
+    assert!(
+        !snapshot.contains("===== iter listen"),
+        "listen is a feature's, left out of the snapshot"
+    );
+    let readme = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../README.md"))
+        .expect("README.md");
+    for words in [
+        "iter listen",
+        "--features voice",
+        "--no-agent",
+        "transcripts_dir",
+        "claude --resume",
+    ] {
+        assert!(
+            readme.contains(words),
+            "the README does not mention `{words}`"
         );
     }
 }
