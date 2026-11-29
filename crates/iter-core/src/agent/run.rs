@@ -468,11 +468,9 @@ impl TaskDir {
         std::fs::create_dir_all(self.runs_dir())?;
         let text = serde_yaml::to_string(run)
             .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
-        Ok(crate::files::write_whole(
-            &self.runs_dir(),
-            &self.run_path(run.n),
-            &text,
-        )?)
+        crate::files::write_whole(&self.runs_dir(), &self.run_path(run.n), &text)?;
+        self.changed();
+        Ok(())
     }
 
     /// Every run, first first; unreadable records are skipped.

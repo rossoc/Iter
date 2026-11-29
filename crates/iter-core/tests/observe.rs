@@ -23,7 +23,7 @@
 use iter_core::agent::plan::{Progress, State};
 use iter_core::agent::run::{Harness, RunRecord, Status};
 use iter_core::agent::solve::{self, Spec};
-use iter_core::agent::taskdir;
+use iter_core::agent::taskdir::{self, Asked, AskedKind};
 use iter_core::app::App;
 use iter_core::db::Db;
 use iter_core::fixtures;
@@ -203,7 +203,11 @@ fn the_state_follows_the_multiplexer() {
         .unwrap();
     let (project, row) = land.db.task_with_project(task).unwrap().unwrap();
     let dir = taskdir::of(&land.db, &project, &row).unwrap();
-    dir.set_awaiting(true).unwrap();
+    dir.set_awaiting(Some(&Asked {
+        kind: AskedKind::Question,
+        text: "Which?".into(),
+    }))
+    .unwrap();
     let scope = Scope::Task(format!("#{task}"));
 
     let without = FakeRunner::default();

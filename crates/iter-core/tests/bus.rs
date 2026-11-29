@@ -19,7 +19,7 @@
 
 use iter_core::agent::run::{Harness, RunRecord, Status};
 use iter_core::agent::solve::{self, Spec};
-use iter_core::agent::taskdir::{self, TaskDir};
+use iter_core::agent::taskdir::{self, Asked, AskedKind, TaskDir};
 use iter_core::app::App;
 use iter_core::bus::{self, Listener};
 use iter_core::db::Db;
@@ -77,6 +77,14 @@ fn drain(listener: &Listener) -> Vec<i64> {
         ids.push(id);
     }
     ids
+}
+
+/// What a waiting claude left in the marker (task 344: the marker holds what was asked).
+fn asked() -> Asked {
+    Asked {
+        kind: AskedKind::Question,
+        text: "Which?".into(),
+    }
 }
 
 fn record(n: u32, status: Status) -> RunRecord {
@@ -250,11 +258,11 @@ fn the_awaiting_marker_publishes_the_task_id() {
     let site = site("awaiting");
     let id = site.task.id();
     let dir = taskdir::of(&site.db, &site.project, &site.task).expect("the task's folder");
-    dir.set_awaiting(true).expect("the marker is made");
+    dir.set_awaiting(Some(&asked())).expect("the marker is made");
     assert_eq!(drain(&site.listener), [id], "made");
-    dir.set_awaiting(true).expect("again");
+    dir.set_awaiting(Some(&asked())).expect("again");
     assert_eq!(drain(&site.listener), Vec::<i64>::new(), "no change");
-    dir.set_awaiting(false).expect("the marker goes");
+    dir.set_awaiting(None).expect("the marker goes");
     assert_eq!(drain(&site.listener), [id], "removed");
 }
 
@@ -286,7 +294,7 @@ fn a_task_dir_that_knows_no_database_publishes_nothing() {
     dir.write_plan("## Goal\nx\n").expect("the plan is written");
     dir.write_run(&record(1, Status::Queued))
         .expect("the record is written");
-    dir.set_awaiting(true).expect("the marker is made");
+    dir.set_awaiting(Some(&asked())).expect("the marker is made");
     assert_eq!(drain(&site.listener), Vec::<i64>::new());
 }
 

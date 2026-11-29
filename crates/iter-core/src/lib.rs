@@ -4,6 +4,7 @@
 
 pub mod agent;
 pub mod app;
+pub mod bus;
 pub mod config;
 pub mod db;
 pub mod error;

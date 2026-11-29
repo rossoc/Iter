@@ -60,6 +60,10 @@ impl Asked {
 #[derive(Clone, Debug)]
 pub struct TaskDir {
     root: PathBuf,
+    /// Where a write that can change the task's state says so: the bus folder beside the
+    /// database the folder was found through, and the task's id. A folder made with
+    /// [`TaskDir::new`] knows no database and says nothing.
+    bus: Option<(PathBuf, i64)>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -71,7 +75,14 @@ pub struct File {
 
 impl TaskDir {
     pub fn new(root: PathBuf) -> TaskDir {
-        TaskDir { root }
+        TaskDir { root, bus: None }
+    }
+
+    /// Tells the bus the task's state may have changed (never fails the write that asks).
+    pub(super) fn changed(&self) {
+        if let Some((dir, task)) = &self.bus {
+            crate::bus::publish(dir, *task);
+        }
     }
 
     pub fn root(&self) -> &Path {
@@ -129,11 +140,17 @@ impl TaskDir {
                 }
                 std::fs::create_dir_all(&self.root)?;
                 let text = format!("{}\n{}", asked.kind.word(), asked.text);
-                write_whole(&self.root, &path, &text)
+                write_whole(&self.root, &path, &text)?;
+                self.changed();
+                Ok(())
             }
             None => match std::fs::remove_file(path) {
                 Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
-                _ => Ok(()),
+                Err(_) => Ok(()),
+                Ok(()) => {
+                    self.changed();
+                    Ok(())
+                }
             },
         }
     }
@@ -150,7 +167,9 @@ impl TaskDir {
     /// Replaces the plan atomically: a reader never sees half of it.
     pub fn write_plan(&self, text: &str) -> AgentResult<()> {
         self.ensure()?;
-        Ok(write_whole(&self.root, &self.plan_path(), text)?)
+        write_whole(&self.root, &self.plan_path(), text)?;
+        self.changed();
+        Ok(())
     }
 
     /// Read-modify-write of the plan under its lock, so concurrent writers (agent, page) do not lose changes; `change` returns `None` to leave it.
@@ -206,10 +225,14 @@ pub(super) fn read_optional(path: &Path) -> std::io::Result<Option<String>> {
 /// The folder of `task`: in the project's notes, else (no notes anywhere) iter's config directory `tasks/<id>/`.
 pub fn of(db: &Db, project: &Project, task: &Task) -> Result<TaskDir> {
     let org = db.org_of(project)?;
-    Ok(TaskDir::new(match notes::project_dir(project, &org) {
+    let mut dir = TaskDir::new(match notes::project_dir(project, &org) {
         Some(dir) => notes::task_dir(&dir, task.id()),
         None => notes::task_dir(&crate::config::config_dir()?, task.id()),
-    }))
+    });
+    dir.bus = db
+        .path()
+        .map(|file| (crate::bus::dir_of(&file), task.id()));
+    Ok(dir)
 }
 
 /// Whether the task's folder is in the project's notes (part of its wiki), not the config fallback.

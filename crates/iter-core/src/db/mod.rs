@@ -13,6 +13,7 @@ use rusqlite::{
     Connection, OptionalExtension, Params, Row, Transaction, TransactionBehavior, params,
     params_from_iter,
 };
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
@@ -126,6 +127,12 @@ fn delete_sql<T: Table>() -> String {
 
 pub struct Db {
     conn: Connection,
+    /// The tasks whose rows a transaction in progress has written: published on the bus once it
+    /// commits (a reader woken before the commit would read the old rows); none outside one.
+    pending: RefCell<Option<Vec<i64>>>,
+    /// The file as it was opened (SQLite reports it resolved, and a path of a socket beside it
+    /// must stay short).
+    file: Option<PathBuf>,
 }
 
 /// Switches to WAL (stored in the file). On a brand-new file two processes can race and SQLite
@@ -146,6 +153,15 @@ fn enable_wal(conn: &Connection) -> Result<()> {
 }
 
 impl Db {
+    /// A connection as it is, not migrated.
+    fn over(conn: Connection) -> Self {
+        Db {
+            conn,
+            pending: RefCell::new(None),
+            file: None,
+        }
+    }
+
     /// Opens the file, creating it and its directory (which may not exist yet).
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
         let path = path.as_ref();
@@ -160,7 +176,10 @@ impl Db {
              PRAGMA foreign_keys = ON;",
         )?;
         enable_wal(&conn)?;
-        let db = Db { conn };
+        let db = Db {
+            file: std::path::absolute(path).ok(),
+            ..Db::over(conn)
+        };
         db.migrate()?;
         Ok(db)
     }
@@ -170,7 +189,7 @@ impl Db {
         self.conn
             .path()
             .filter(|p| !p.is_empty())
-            .map(PathBuf::from)
+            .and_then(|resolved| self.file.clone().or_else(|| Some(PathBuf::from(resolved))))
     }
 
     /// SQLite's `data_version`: it moves when another connection commits, never for this one's
@@ -258,17 +277,32 @@ impl Db {
     /// One transaction; an error rolls everything back. `writes` must not open its own.
     pub fn atomically<R>(&self, writes: impl FnOnce() -> Result<R>) -> Result<R> {
         let tx = self.conn.unchecked_transaction()?;
-        let done = writes()?;
-        tx.commit()?;
-        Ok(done)
+        self.pending.replace(Some(Vec::new()));
+        let done = writes();
+        let committed = match &done {
+            Ok(_) => tx.commit().map_err(IterError::from),
+            Err(_) => Ok(()),
+        };
+        match (&done, committed.is_ok()) {
+            (Ok(_), true) => self.publish_pending(),
+            _ => drop(self.pending.take()),
+        }
+        committed?;
+        done
     }
 
     /// One transaction to batch commits (one fsync). Work done is committed even if `writes` then
     /// fails. `writes` must not open its own.
     pub fn batched<R>(&self, writes: impl FnOnce() -> Result<R>) -> Result<R> {
         let tx = self.conn.unchecked_transaction()?;
+        self.pending.replace(Some(Vec::new()));
         let result = writes();
-        tx.commit()?;
+        let committed = tx.commit();
+        match committed.is_ok() {
+            true => self.publish_pending(),
+            false => drop(self.pending.take()),
+        }
+        committed?;
         result
     }
 
@@ -277,7 +311,9 @@ impl Db {
             .prepare_cached(&insert_sql::<T>())?
             .execute(params_from_iter(item.values()?))
             .map_err(|e| write_error(e, T::NAME))?;
-        Ok(self.conn.last_insert_rowid())
+        let id = self.conn.last_insert_rowid();
+        self.announce(T::NAME, id);
+        Ok(id)
     }
 
     pub fn update<T: Table>(&self, id: i64, item: &T) -> Result<()> {
@@ -287,14 +323,71 @@ impl Db {
             .prepare_cached(&update_sql::<T>())?
             .execute(params_from_iter(values))
             .map_err(|e| write_error(e, T::NAME))?;
+        self.announce(T::NAME, id);
         Ok(())
     }
 
     pub fn delete<T: Table>(&self, id: i64) -> Result<()> {
+        // the row says whose task it was, and is gone after the delete
+        let task = self.task_of_row(T::NAME, id);
         self.conn
             .prepare_cached(&delete_sql::<T>())?
             .execute(params![id])?;
+        self.publish_task(task);
         Ok(())
+    }
+
+    /// The task a row of `table` (`tasks`, `sessions`, `session_configs`: what a task's state is
+    /// made of) belongs to; none for any other table, or a row that is not there.
+    fn task_of_row(&self, table: &str, id: i64) -> Option<i64> {
+        match table {
+            "tasks" => Some(id),
+            "sessions" | "session_configs" => self
+                .conn
+                .query_row(
+                    &format!("SELECT task_id FROM {table} WHERE id = ?1"),
+                    params![id],
+                    |row| row.get(0),
+                )
+                .ok(),
+            _ => None,
+        }
+    }
+
+    /// Tells the bus the row `id` of `table` changed, if it is part of a task's state.
+    fn announce(&self, table: &str, id: i64) {
+        let task = self.task_of_row(table, id);
+        self.publish_task(task);
+    }
+
+    /// Publishes `task` on the bus beside this database (a file, with listeners): at once, or
+    /// when the transaction that holds the write commits.
+    fn publish_task(&self, task: Option<i64>) {
+        let Some(task) = task else { return };
+        if let Some(pending) = self.pending.borrow_mut().as_mut() {
+            if !pending.contains(&task) {
+                pending.push(task);
+            }
+            return;
+        }
+        if let Some(dir) = self.bus_dir() {
+            crate::bus::publish(&dir, task);
+        }
+    }
+
+    fn publish_pending(&self) {
+        let tasks = self.pending.take().unwrap_or_default();
+        if let Some(dir) = self.bus_dir() {
+            for task in tasks {
+                crate::bus::publish(&dir, task);
+            }
+        }
+    }
+
+    /// The bus folder of this database, when it exists: nobody has listened otherwise.
+    fn bus_dir(&self) -> Option<PathBuf> {
+        let dir = crate::bus::dir_of(&self.path()?);
+        dir.is_dir().then_some(dir)
     }
 
     pub fn get<T: Table>(&self, id: i64) -> Result<Option<T>> {

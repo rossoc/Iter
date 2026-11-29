@@ -378,7 +378,7 @@ fn a_failing_rebuild_keeps_the_old_database_and_foreign_keys_on() {
     steps.push(step(failing_step, true));
     let conn = Connection::open(&path).expect("opens");
     conn.execute_batch("PRAGMA foreign_keys = ON").unwrap();
-    let db = Db { conn };
+    let db = Db::over(conn);
     db.migrate_with(&steps).expect_err("the rebuild fails");
     assert_eq!(db.user_version().unwrap(), 6);
     assert!(foreign_keys_on(&db));
@@ -401,7 +401,7 @@ fn the_copy_is_taken_right_before_the_rebuild_wherever_it_sits() {
     steps.push(step(noop_step, false));
     steps.push(step(Db::task_titles_repeat, true));
     let conn = Connection::open(&path).expect("opens");
-    let db = Db { conn };
+    let db = Db::over(conn);
     db.migrate_with(&steps).expect("migrates");
     assert_eq!(db.user_version().unwrap(), 8);
     let copy = Connection::open(backup_of(&path)).expect("a copy was made");
@@ -422,7 +422,7 @@ fn open_old(dir: &std::path::Path) -> (PathBuf, Db) {
     let path = old_database(dir, 6, true);
     let conn = Connection::open(&path).expect("opens");
     conn.execute_batch("PRAGMA foreign_keys = ON").unwrap();
-    (path, Db { conn })
+    (path, Db::over(conn))
 }
 
 /// A step takes a copy because it says `copy_first`, not because it is the
