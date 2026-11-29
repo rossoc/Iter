@@ -723,8 +723,7 @@ Each turn then goes to one `claude -p` session per conversation (resumed turn
 after turn, `haiku` unless `--agent-model` says otherwise), told the `voice`
 instruction first: install it with the others (`instructions/voice.md` into
 `<config dir>/instructions/`; `iter listen` says so if it is missing). Its
-answer is printed and spoken with `say`; the microphone is ignored while `say`
-speaks. The agent knows iter only
+answer is printed and spoken with `say`, a sentence at a time. The agent knows iter only
 through its commands, and may run only these: list tasks and their state, read
 a task, its plan, notes and the wiki, create a task (it names it, reads the
 name back and asks first), start a session (`iter session new`, after asking),
@@ -738,6 +737,18 @@ login still does), an allow list of the commands above and a deny list of every
 `iter` command that closes, deletes, stops, edits or pushes, which wins over
 any allow rule. When a task's agent starts waiting for you, `iter listen` says
 so.
+
+It always listens, also while the agent thinks and speaks, so you can think
+aloud and talk over it. **Use headphones** (or `--quiet`): through loudspeakers
+the microphone hears the agent, which then interrupts itself. When you speak
+while it thinks, or in the first 5 seconds of its spoken reply, it falls silent
+at once, the reply is thrown away, and everything you said before and after
+goes to it as one request after your next 1.5 s of quiet. When you speak later
+than that, the reply stands: it stops, and is told which sentences you heard and
+which not, so it can repeat the rest if it still matters. A cough or the
+keyboard loses nothing: the reply goes on from the first sentence you did not
+hear. A command the agent already ran stays run; it is told so, and looks
+before creating a task or starting a session.
 
 The first reply prints the line that opens the same session by hand, to see
 every command it ran:

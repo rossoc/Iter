@@ -538,7 +538,19 @@ Built:
   login still works) and a deny list of every destructive `iter` subcommand, which wins
   over any allow rule. The user opens the same session with `claude --resume <id>` from the transcripts
   folder.
-- **Mouth.** macOS `say` rather than KittenTTS. The microphone is ignored while it speaks.
+- **Mouth.** macOS `say` rather than KittenTTS, one run per sentence, so what the user
+  heard is known to the sentence.
+- **Barge-in** (round 4). The microphone is heard all the time; headphones are assumed
+  (with loudspeakers, `--quiet`). The loop is one thread that never blocks: the brain and
+  the mouth are started, polled at least every 0.1 s and stopped. Speech (the gate's 0.15 s
+  of loud audio) while claude thinks kills the run (SIGKILL: a trial showed the session
+  then resumes and the agent knows what it ran, which SIGINT hides); in the first 5 s of
+  the spoken reply it stops `say` and throws the reply away; either way everything the
+  user said goes as one message, after an `[iter: ...]` note that what ran is done. Later
+  than 5 s the reply stands and the note says which sentences were heard. A turn with no
+  words resumes the reply where it was cut. The session is kept (no `--fork-session`; a
+  headless `/undo` does not exist), so the agent remembers its commands; it looks before
+  creating, and commands already run stay run.
 - **Awaiting.** A poll every 10 s of `agent::state::task_states`; a task newly awaiting
   is said once.
 - **Closing.** Ctrl-C or 10 minutes of silence closes a conversation, and its transcript
@@ -552,7 +564,9 @@ small.en only), 2 (`iter mcp`), 3 (`iter session say/last`: answering an awaitin
 voice), 4 (`iter events`: push instead of the poll), 5, 6 (the `define` run on a stronger
 model before the task exists: today the agent offers the `plan` instruction after creating
 it) and 8. Also: KittenTTS or any neural voice, a long-lived stream-json agent instead of
-one `claude` process per turn (lower latency), push-to-talk or a wake word, and languages
+one `claude` process per turn (lower latency, and a reply spoken while it is written),
+echo cancellation (barge-in through loudspeakers), a neural VAD for the interruption
+instead of the energy gate (typing interrupts today), undoing a command already run, push-to-talk or a wake word, and languages
 other than English.
 
 ## 9. Sources (R8)
