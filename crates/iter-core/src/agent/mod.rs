@@ -11,5 +11,6 @@ pub mod solve;
 pub mod state;
 #[cfg(test)]
 mod state_tests;
+pub mod task;
 pub mod task_prompt;
 pub mod taskdir;

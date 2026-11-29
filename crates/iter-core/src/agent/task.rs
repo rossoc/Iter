@@ -1,0 +1,312 @@
+//! What `iter task new --name`, `edit --tag`, `list` and `done` do, as calls that return values
+//! and print nothing: the command line prints what they return, and so does any other interface
+//! (the MCP server). `done --save` is not here: it merges branches, which only the command line
+//! asks for.
+
+use crate::agent::ingest_job::{self, Auto, Trigger};
+use crate::agent::state::task_states;
+use crate::agent::taskdir;
+use crate::app::App;
+use crate::db::{Db, Table};
+use crate::error::{IterError, Result};
+use crate::git;
+use crate::models::{
+    Named, Project, SessionConfig, Tag, Task, TaskState, TaskStatus, require_name,
+};
+use crate::tmux::Multiplexer;
+use crate::workspace::clock::close_open_session;
+use crate::workspace::teardown_and_kill;
+use serde::Serialize;
+use std::collections::HashSet;
+
+/// The ids of the tags named `names`, making each one that does not exist, checked as `iter tag
+/// new` checks one (a name, no comma). Every name is checked before any tag is made; call it
+/// inside [`Db::atomically`].
+pub fn ensure_tags(db: &Db, names: &[String]) -> Result<Vec<i64>> {
+    let mut wanted = Vec::with_capacity(names.len());
+    for name in names {
+        let mut tag = Tag {
+            name: name.trim().to_string(),
+            ..Tag::template()
+        };
+        tag.validate()?;
+        wanted.push(tag);
+    }
+    let mut ids = Vec::with_capacity(wanted.len());
+    for tag in wanted {
+        let id = match db.find_by_name::<Tag>(&tag.name)? {
+            Some(found) => found.id(),
+            None => db.insert(&tag)?,
+        };
+        if !ids.contains(&id) {
+            ids.push(id);
+        }
+    }
+    Ok(ids)
+}
+
+/// A task made at once, no editor. The name is checked before anything is written, and the tags
+/// that do not exist are made in the same transaction as the task, so a refused task leaves no tag
+/// behind. The returned task has its id.
+pub fn create(
+    app: &App,
+    project: &Project,
+    name: &str,
+    description: &str,
+    tags: &[String],
+    status: TaskStatus,
+) -> Result<Task> {
+    let db = &app.db;
+    require_name("task", name)?;
+    let mut task = Task::template(
+        project.id(),
+        git::branch_prefix(&project.branch_template),
+        status,
+    );
+    task.name = name.trim().to_string();
+    task.description = description.trim_end().to_string();
+    let id = db.atomically(|| {
+        let tag_ids = ensure_tags(db, tags)?;
+        let id = db.insert(&task)?;
+        db.replace_task_tags(id, &tag_ids)?;
+        Ok(id)
+    })?;
+    task.id = Some(id);
+    Ok(task)
+}
+
+/// Adds the tags `tags` (made when new) and removes those named in `untags`; the rest stay.
+pub fn retag(db: &Db, task: &Task, tags: &[String], untags: &[String]) -> Result<()> {
+    let id = task.id();
+    let untags: Vec<&str> = untags.iter().map(|n| n.trim()).collect();
+    db.atomically(|| {
+        let added = ensure_tags(db, tags)?;
+        let mut ids: Vec<i64> = db
+            .tags_for_task(id)?
+            .into_iter()
+            .filter(|t| !untags.contains(&t.name.as_str()))
+            .map(|t| t.id())
+            .collect();
+        for tag in added {
+            if !ids.contains(&tag) {
+                ids.push(tag);
+            }
+        }
+        db.replace_task_tags(id, &ids)
+    })
+}
+
+/// Changes a task's name and description (those given); its tags and project stay.
+pub fn edit_fields(
+    db: &Db,
+    task: &Task,
+    name: Option<&str>,
+    description: Option<&str>,
+) -> Result<Task> {
+    let mut edited = task.clone();
+    if let Some(name) = name {
+        require_name("task", name)?;
+        edited.name = name.trim().to_string();
+    }
+    if let Some(description) = description {
+        edited.description = description.trim_end().to_string();
+    }
+    db.update(task.id(), &edited)?;
+    Ok(edited)
+}
+
+/// One task of `iter task list`, with what it is doing now.
+#[derive(Serialize)]
+pub struct Listed {
+    pub task: String,
+    pub id: i64,
+    pub project: String,
+    pub title: String,
+    pub status: TaskState,
+}
+
+/// The tasks (of `project_filter`, in `states` when any is given), each with its state. The
+/// states are computed (tmux asked once), so the filter runs after the query: a queued task an
+/// agent works on is `running`, not `queue`.
+pub fn list(
+    db: &Db,
+    mux: &dyn Multiplexer,
+    project_filter: Option<&str>,
+    states: &[TaskState],
+) -> Result<Vec<Listed>> {
+    // done is only ever stored: the query can leave done tasks out, or keep only them
+    let stored: Vec<TaskStatus> = match states {
+        [] => Vec::new(),
+        s if s == [TaskState::Done] => vec![TaskStatus::Done],
+        s if !s.contains(&TaskState::Done) => vec![TaskStatus::Queue, TaskStatus::Wip],
+        _ => Vec::new(),
+    };
+    let labels = db.task_labels(project_filter, &stored)?;
+    let wanted: HashSet<i64> = labels.iter().map(|l| l.id).collect();
+    let tasks: Vec<Task> = db
+        .list::<Task>()?
+        .into_iter()
+        .filter(|t| wanted.contains(&t.id()))
+        .collect();
+    let now = task_states(db, mux, &tasks)?;
+    Ok(labels
+        .into_iter()
+        .filter_map(|label| {
+            let status = *now.get(&label.id)?;
+            (states.is_empty() || states.contains(&status)).then(|| Listed {
+                task: label.to_string(),
+                id: label.id,
+                project: label.project,
+                title: label.title,
+                status,
+            })
+        })
+        .collect())
+}
+
+/// Refuses while a run of the task works: tearing the worktree down under an agent that is
+/// working in it would take its commits with it.
+pub fn refuse_if_running(db: &Db, project: &Project, task: &Task) -> Result<()> {
+    let display = task.label(project).to_string();
+    if let Ok(dir) = taskdir::of(db, project, task)
+        && let Some(run) = dir.runs().into_iter().find(|r| r.is_running())
+    {
+        return Err(IterError::CommandFailed(format!(
+            "run {} of '{display}' is still working (pid {}): wait for it to finish, or stop it, and try again",
+            run.n,
+            run.pid.map_or("?".to_string(), |p| p.to_string())
+        )));
+    }
+    Ok(())
+}
+
+/// What marking a task done did, for the caller to say.
+pub struct Done {
+    /// The task's label.
+    pub label: String,
+    /// How many notes of the task went into today's note of the project, or why none did.
+    pub bridged: std::result::Result<usize, String>,
+    /// What the project's `ingest` setting did.
+    pub ingest: Auto,
+}
+
+/// The session config of the task, if it has one: what `--save` and the teardown work on.
+pub fn session_config_of(db: &Db, task: &Task) -> Result<Option<SessionConfig>> {
+    db.find_session_config_by_task(task.id())
+}
+
+/// Marks `task` done: refused while a run works; closes its open session, stores the status,
+/// bridges its notes into today's note, may start the wiki ingest, and tears the workspace down.
+/// A failed bridge or ingest never stops the task from being done.
+pub fn done(app: &App, mux: &dyn Multiplexer, project: &Project, task: &Task) -> Result<Done> {
+    let db = &app.db;
+    let mut task = task.clone();
+    let task_id = task.id();
+    let label = task.label(project).to_string();
+    refuse_if_running(db, project, &task)?;
+    let session_config = db.find_session_config_by_task(task_id)?;
+
+    close_open_session(db, task_id, None)?;
+
+    // persist the status before tearing down the session-config: `kill-session` from inside the task's own session takes this pane too
+    task.status = TaskStatus::Done;
+    db.update(task_id, &task)?;
+
+    // what the task's own notes said goes into today's note of the project, and the wiki may be
+    // asked to learn from it; neither stops the task from being done
+    let bridged =
+        ingest_job::bridge_task_notes(app, project, &task).map_err(|e| e.to_string());
+    let ingest = ingest_job::auto(app, project, &task, Trigger::TaskDone);
+
+    if let Some(session_config) = session_config {
+        teardown_and_kill(db, mux, project, &session_config);
+    }
+    Ok(Done {
+        label,
+        bridged,
+        ingest,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fixtures;
+    use crate::process::fake::FakeRunner;
+    use crate::tmux::TmuxClient;
+
+    fn seed() -> (App, Project) {
+        let app = App::with_db(fixtures::db());
+        let project = Project {
+            tmux: false,
+            auto_branch: false,
+            ..fixtures::project("proj")
+        };
+        let id = app.db.insert(&project).expect("project inserts");
+        let project = app.db.get(id).unwrap().unwrap();
+        (app, project)
+    }
+
+    #[test]
+    fn a_task_is_made_with_its_tags_and_a_refused_one_leaves_no_tag() {
+        let (app, project) = seed();
+        let tags = vec!["a".to_string(), "b".to_string()];
+        let task = create(&app, &project, " Name ", "text\n", &tags, TaskStatus::Wip).unwrap();
+        assert_eq!((task.name.as_str(), task.description.as_str()), ("Name", "text"));
+        assert_eq!(app.db.tags_for_task(task.id()).unwrap().len(), 2);
+
+        let refused = create(&app, &project, "  ", "", &["ghost".to_string()], TaskStatus::Queue);
+        assert!(refused.is_err());
+        let refused = create(&app, &project, "ok", "", &["x,y".to_string()], TaskStatus::Queue);
+        assert!(refused.is_err());
+        let names: Vec<String> = app.db.list::<Tag>().unwrap().into_iter().map(|t| t.name).collect();
+        assert!(names.contains(&"a".to_string()) && !names.contains(&"ghost".to_string()), "{names:?}");
+    }
+
+    #[test]
+    fn retagging_adds_and_removes_and_keeps_the_rest() {
+        let (app, project) = seed();
+        let tags = vec!["a".to_string(), "b".to_string()];
+        let task = create(&app, &project, "t", "", &tags, TaskStatus::Queue).unwrap();
+        retag(&app.db, &task, &["c".to_string()], &["a".to_string()]).unwrap();
+        let mut now: Vec<String> = app.db.tags_for_task(task.id()).unwrap().into_iter().map(|t| t.name).collect();
+        now.sort();
+        assert_eq!(now, ["b", "c"]);
+    }
+
+    #[test]
+    fn editing_the_fields_leaves_the_rest() {
+        let (app, project) = seed();
+        let task = create(&app, &project, "t", "d", &["a".to_string()], TaskStatus::Queue).unwrap();
+        let edited = edit_fields(&app.db, &task, Some("new"), None).unwrap();
+        assert_eq!((edited.name.as_str(), edited.description.as_str()), ("new", "d"));
+        assert!(edit_fields(&app.db, &task, Some(" "), None).is_err());
+        assert_eq!(app.db.tags_for_task(task.id()).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn the_list_is_narrowed_by_project_and_state() {
+        let (app, project) = seed();
+        create(&app, &project, "one", "", &[], TaskStatus::Queue).unwrap();
+        create(&app, &project, "two", "", &[], TaskStatus::Done).unwrap();
+        let runner = FakeRunner::default();
+        let mux = TmuxClient::new(&runner, false);
+        assert_eq!(list(&app.db, &mux, None, &[]).unwrap().len(), 2);
+        let done = list(&app.db, &mux, Some("proj"), &[TaskState::Done]).unwrap();
+        assert_eq!(done.len(), 1);
+        assert_eq!(done[0].title, "two");
+        assert!(list(&app.db, &mux, Some("nosuch"), &[]).unwrap().is_empty());
+    }
+
+    #[test]
+    fn done_stores_the_status_and_says_what_it_did() {
+        let (app, project) = seed();
+        let task = create(&app, &project, "t", "", &[], TaskStatus::Wip).unwrap();
+        let runner = FakeRunner::default();
+        let mux = TmuxClient::new(&runner, false);
+        let done = done(&app, &mux, &project, &task).unwrap();
+        assert_eq!(done.label, task.label(&project).to_string());
+        let stored: Task = app.db.get(task.id()).unwrap().unwrap();
+        assert_eq!(stored.status, TaskStatus::Done);
+    }
+}
