@@ -67,7 +67,7 @@ fn every_scenario_of_the_voice_harness_has_a_test() {
     assert_eq!(listed, tested);
 }
 
-const SCENARIOS: [&str; 49] = [
+const SCENARIOS: [&str; 54] = [
     "a_click_shows_the_dots_and_does_not_leave_the_page",
     "a_click_on_chat_opens_the_chat",
     "a_release_picks_the_nearest_dot",
@@ -117,6 +117,11 @@ const SCENARIOS: [&str; 49] = [
     "the_script_paints_no_halo",
     "a_restore_after_a_navigation_does_not_slide",
     "opening_the_chat_by_a_click_still_slides",
+    "the_palette_hides_the_chat_and_keeps_it",
+    "the_early_restore_marks_the_page_before_voice_js",
+    "the_script_never_moves_the_open_button",
+    "the_button_rests_in_the_bar_and_flips_only_for_the_user",
+    "the_status_says_one_short_word",
 ];
 
 /// R1 (347 R2, kept): a click on the resting button shows the three dots (chat, talk, open) round
@@ -490,4 +495,45 @@ fn a_restore_after_a_navigation_does_not_slide() {
 #[test]
 fn opening_the_chat_by_a_click_still_slides() {
     scenario("opening_the_chat_by_a_click_still_slides");
+}
+
+/// R52 (round 6): the search palette (the real `search.js`, opened with `/`) folds the pie, Q
+/// opens nothing while it is open, the saved chat is untouched, and Esc brings the chat back as it
+/// was (the sheet hides the chat meanwhile). Fails today: `/` leaves Q's pie open over the palette.
+#[test]
+fn the_palette_hides_the_chat_and_keeps_it() {
+    scenario("the_palette_hides_the_chat_and_keeps_it");
+}
+
+/// R53 (round 6): a script next to `voice.js` that reads `iter.voice`, run synchronously before
+/// `#voice` is parsed, puts `voice-open` on `<html>` when the chat was open (nothing otherwise, no
+/// throw on a broken value); a click open never sets it; Close and a pop-up drop it. Fails today:
+/// there is no such script.
+#[test]
+fn the_early_restore_marks_the_page_before_voice_js() {
+    scenario("the_early_restore_marks_the_page_before_voice_js");
+}
+
+/// R53 (round 6): with the chat open the script writes no place on `#voice` or the button through
+/// a three-line draft, a scroll back, a new message and the talk status. Passes today; a guard.
+#[test]
+fn the_script_never_moves_the_open_button() {
+    scenario("the_script_never_moves_the_open_button");
+}
+
+/// R58 (round 6): at rest the button sits in `header.bar [data-voice-slot]` after Search; the open
+/// chat takes it to `#voice`; the move is a FLIP (animate or transform) only on the user's open or
+/// close, never on a restore, never under reduced motion. Fails today: the button never leaves
+/// `#voice`.
+#[test]
+fn the_button_rests_in_the_bar_and_flips_only_for_the_user() {
+    scenario("the_button_rests_in_the_bar_and_flips_only_for_the_user");
+}
+
+/// R57 (round 6): the status is one word ("Listening", "Paused", "Thinking…", "Talking", "Not
+/// listening", "Ingesting" with the ingest's line in `title`); an `error:` log line shows in full
+/// as `.voice-error`. Fails today: "Listening." and the log line appended to the status.
+#[test]
+fn the_status_says_one_short_word() {
+    scenario("the_status_says_one_short_word");
 }

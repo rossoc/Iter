@@ -82,6 +82,7 @@
 // no pointerup and no click (347, R12 round 2). `nativeDrag` plays that.
 "use strict";
 const fs = require("fs");
+const path = require("path");
 const vm = require("vm");
 const live = require("../live_js/harness.js");
 const { advance, flush, EventStub, CustomEventStub, Listening, DocumentStub, h, world, check, describe } = live;
@@ -190,12 +191,21 @@ function dotRect(pie, feature) {
 }
 
 // A style that also answers setProperty/getPropertyValue/removeProperty, as a browser's does.
-function styleStub() {
+// Round 6 (R53, R58): every write of a property is logged in `world.styleWrites` with its element,
+// so a scenario can tell whether the script moved the button (a FLIP transform, a top or bottom).
+function styleStub(owner) {
   const s = {};
-  Object.defineProperty(s, "setProperty", { value: (k, v) => (s[k] = String(v)), enumerable: false });
+  const log = (k, v) => world.styleWrites && world.styleWrites.push({ el: owner, prop: k, value: String(v) });
+  Object.defineProperty(s, "setProperty", { value: (k, v) => (log(k, v), (s[k] = String(v))), enumerable: false });
   Object.defineProperty(s, "getPropertyValue", { value: (k) => (s[k] == null ? "" : String(s[k])), enumerable: false });
   Object.defineProperty(s, "removeProperty", { value: (k) => delete s[k], enumerable: false });
-  return s;
+  return new Proxy(s, {
+    set(t, k, v) {
+      if (typeof k === "string") log(k, v);
+      t[k] = typeof v === "string" ? v : String(v);
+      return true;
+    },
+  });
 }
 
 function page(doc) {
@@ -254,7 +264,7 @@ function page(doc) {
     e(
       "body",
       null,
-      e("header.bar", covered({}), e("a#home", { href: "/" }, "Home"), e("input#search", { type: "search" })),
+      e("header.bar", covered({}), e("a#home", { href: "/" }, "Home"), e("input#search", { type: "search" }), ...barEnd(e)),
       e(
         "main#main",
         covered({ "data-live": "", tabindex: "-1" }),
@@ -262,6 +272,7 @@ function page(doc) {
         e("textarea#note", { name: "text" }),
         e("div#editor", { contenteditable: "true" }, "words")
       ),
+      ...paletteDom(e),
       e("div#voice.voice", covered({ "data-activity": "idle" }), button, pie, chat),
       e("div#toasts.toasts", { "aria-live": "polite" }),
       ...(world.inert ? [e("div.modal-box", { role: "dialog", "aria-modal": "true" }, e("input#note-title", { type: "text" }))] : [])
@@ -269,6 +280,38 @@ function page(doc) {
   );
   doc.appendChild(html);
   return doc;
+}
+
+// Round 6: the end of the bar as frame.rs renders it: the search button (search.js unhides it),
+// then (R58) the AI button's slot, `[data-voice-slot]`, where the resting button sits in the bar's
+// own row. The button is rendered in #voice (without script it is a fixed link at the top right);
+// voice.js puts it in the slot while the chat is closed and takes it to #voice when it opens.
+function barEnd(e) {
+  return [
+    e("button.search-btn", { type: "button", "data-palette-open": "", "aria-keyshortcuts": "/", hidden: "" }, "Search"),
+    e("span.voice-slot", { "data-voice-slot": "" }),
+  ];
+}
+
+// Round 6 (R52): the search palette (ui/search.rs), which the real search.js drives: `/` or the
+// search button opens it, Esc closes it; it puts `palette-open` on <html> and makes the bar and
+// <main> inert.
+function paletteDom(e) {
+  return [
+    e(
+      "div#palette.palette",
+      { hidden: "" },
+      e("div.palette-backdrop", { "data-palette-close": "" }),
+      e(
+        "div.palette-box",
+        { role: "dialog", "aria-modal": "true", "aria-label": "Search" },
+        e("input.palette-input", { type: "text", role: "combobox" }),
+        e("ul#palette-list.palette-list", { role: "listbox" }),
+        e("iframe.palette-frame", { title: "Preview" }),
+        e("p#palette-status.sr", { "aria-live": "polite" })
+      )
+    ),
+  ];
 }
 
 // The /voice page (pages/voice/page.rs; R7, R14): the full chat in <main>, an Older link, the log
@@ -293,7 +336,7 @@ function voicePageDom(doc, e, button, pie) {
     e(
       "body",
       null,
-      e("header.bar", null, e("a#home", { href: "/" }, "Home"), e("input#search", { type: "search" })),
+      e("header.bar", null, e("a#home", { href: "/" }, "Home"), e("input#search", { type: "search" }), ...barEnd(e)),
       e(
         "main#main",
         { "data-live": "", tabindex: "-1" },
@@ -311,6 +354,7 @@ function voicePageDom(doc, e, button, pie) {
           )
         )
       ),
+      ...paletteDom(e),
       e("div#voice.voice", { "data-activity": "idle", "data-page": "voice" }, button, pie),
       e("div#toasts.toasts", { "aria-live": "polite" })
     )
@@ -384,7 +428,7 @@ function build() {
   const document = new DocumentStub();
   document.createElement = function (tag) {
     const el = DocumentStub.prototype.createElement.call(this, tag);
-    el.style = styleStub();
+    el.style = styleStub(el);
     return el;
   };
   page(document);
@@ -412,6 +456,9 @@ function build() {
   world.now = world.now || quiet();
   world.session = world.session || new Map();
   world.animated = [];
+  world.styleWrites = [];
+  world.reducedMotion = world.reducedMotion || false;
+  live.ElementStub.prototype.select = function () {};
 
   live.ElementStub.prototype.setPointerCapture = function () {
     world.captured = this;
@@ -453,6 +500,8 @@ function build() {
       return answer(200, HISTORY[url.searchParams.get("before") || ""] || { conversations: [], before: null });
     }
     if (method === "GET" && url.pathname === "/voice/now") return answer(200, world.now);
+    // the palette's query (search.js): no page matches
+    if (method === "GET" && url.pathname === "/search") return answer(200, []);
     if (method === "POST" && url.pathname === "/voice/send") return answer(202, { ok: true });
     if (method === "POST" && url.pathname === "/voice/listen/start") {
       world.now = { ...world.now, listening: true, activity: "listening" };
@@ -530,7 +579,16 @@ function build() {
     scrollBy: (x, y) => world.windowScrolls.push({ by: x && typeof x === "object" ? x.top : y }),
     sessionStorage: new StorageStub(world.session),
     localStorage: new StorageStub(new Map()),
-    matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} }),
+    // R58: `world.reducedMotion` makes (prefers-reduced-motion: reduce) match
+    matchMedia: (q) => ({
+      matches: !!world.reducedMotion && /prefers-reduced-motion\s*:\s*reduce/.test(String(q)),
+      media: String(q),
+      addEventListener() {},
+      removeEventListener() {},
+      addListener() {},
+      removeListener() {},
+    }),
+    MutationObserver: MutationObserverStub,
     getComputedStyle: () => ({ getPropertyValue: () => "" }),
     CSS: { escape: (s) => String(s).replace(/["\\#.:\[\]()]/g, "\\$&") },
     setTimeout: (fn, ms) => live.setTimer(fn, ms, false),
@@ -549,12 +607,108 @@ function build() {
   return window;
 }
 
-// Builds the page and runs the script in it as a deferred script, up to DOMContentLoaded; then
-// lets only promises settle (no timer runs: what shows now shows at the first paint).
+// ---- round 6: a MutationObserver that hears attribute changes (R52) ------------------------------
+//
+// What a script may watch to learn that the palette opened (`palette-open` on <html>, `inert` on
+// the bar and <main>): attribute records, as a browser gives them, delivered in a microtask. Child
+// list changes are not recorded.
+const OBSERVERS = [];
+class MutationObserverStub {
+  constructor(fn) {
+    this.fn = fn;
+    this.targets = [];
+    this.queue = [];
+  }
+  observe(target, options) {
+    this.targets.push({ target, options: options || {} });
+    if (!OBSERVERS.includes(this)) OBSERVERS.push(this);
+  }
+  disconnect() {
+    this.targets = [];
+    this.queue = [];
+    const i = OBSERVERS.indexOf(this);
+    if (i >= 0) OBSERVERS.splice(i, 1);
+  }
+  takeRecords() {
+    const q = this.queue;
+    this.queue = [];
+    return q;
+  }
+}
+function attributeChanged(node, name, oldValue) {
+  OBSERVERS.forEach((o) => {
+    const hears = o.targets.some(({ target, options }) => {
+      const watches = options.attributes || options.attributeFilter || options.attributeOldValue;
+      if (!watches) return false;
+      if (options.attributeFilter && !options.attributeFilter.includes(name)) return false;
+      return target === node || (options.subtree && target.contains && target.contains(node));
+    });
+    if (!hears) return;
+    o.queue.push({ type: "attributes", target: node, attributeName: name, oldValue });
+    if (o.queue.length === 1) {
+      queueMicrotask(() => {
+        const records = o.takeRecords();
+        if (records.length && OBSERVERS.includes(o)) o.fn(records, o);
+      });
+    }
+  });
+}
+(function hearAttributes() {
+  const proto = live.ElementStub.prototype;
+  const set = proto.setAttribute;
+  const remove = proto.removeAttribute;
+  proto.setAttribute = function (n, v) {
+    const old = this.getAttribute(n);
+    const r = set.call(this, n, v);
+    if (old !== String(v)) attributeChanged(this, n, old);
+    return r;
+  };
+  proto.removeAttribute = function (n) {
+    const had = this.hasAttribute(n);
+    const old = this.getAttribute(n);
+    const r = remove.call(this, n);
+    if (had) attributeChanged(this, n, old);
+    return r;
+  };
+})();
+
+// Round 6 (R53): the early restore. Every page loads it synchronously at the top of <body>, before
+// #voice exists, and it marks <html> from sessionStorage `iter.voice` before the first paint. The
+// harness finds it as the scripts next to voice.js that read `iter.voice` (voice.js itself aside):
+// its file name is the develop run's choice.
+function earlyScripts() {
+  const dir = path.dirname(SCRIPT);
+  return fs
+    .readdirSync(dir)
+    .filter((f) => f.endsWith(".js") && f !== path.basename(SCRIPT) && f !== "search.js")
+    .map((f) => path.join(dir, f))
+    .filter((f) => /iter\.voice/.test(fs.readFileSync(f, "utf8")))
+    .sort();
+}
+
+// Builds the page and runs its scripts in the order a browser does: search.js (loaded at the top of
+// <body>, synchronously) and the early restore (R53), both while #voice is not parsed yet; then
+// voice.js as a deferred script, up to DOMContentLoaded; then lets only promises settle (no timer
+// runs: what shows now shows at the first paint). `world.early` records what <html> carried once
+// the synchronous scripts ran, before voice.js.
 let SCRIPT = null;
 async function boot() {
+  OBSERVERS.length = 0;
   const window = build();
   const context = vm.createContext(window);
+  world.document.readyState = "loading";
+  const v = world.document.getElementById("voice");
+  const parent = v.parentNode;
+  const after = parent.childNodes[parent.childNodes.indexOf(v) + 1] || null;
+  parent.removeChild(v);
+  const search = path.join(path.dirname(SCRIPT), "search.js");
+  if (fs.existsSync(search)) vm.runInContext(fs.readFileSync(search, "utf8"), context, { filename: search });
+  const early = earlyScripts();
+  early.forEach((f) => vm.runInContext(fs.readFileSync(f, "utf8"), context, { filename: f }));
+  const html = world.document.documentElement;
+  world.early = { scripts: early, classes: html.className, attributes: [...html.attrs.keys()] };
+  if (after) parent.insertBefore(v, after);
+  else parent.appendChild(v);
   world.document.readyState = "interactive";
   vm.runInContext(fs.readFileSync(SCRIPT, "utf8"), context, { filename: SCRIPT });
   world.document.readyState = "complete";
@@ -1833,6 +1987,191 @@ const scenarios = {
     await advance(100);
     const jumps = log.filter((e) => e.name === "data-jump");
     check(jumps.length === 0, "opening the chat by a click set data-jump (no slide): " + JSON.stringify(jumps));
+  },
+
+  // ---- round 6 -------------------------------------------------------------------------------------
+
+  // R52 (round 6): the search palette (the real search.js, opened with `/`) hides the chat: the pie
+  // folds; Q held on the page while the palette is open opens nothing; the saved chat (open, mode,
+  // draft) is untouched, polls or not; Esc closes the palette and the chat shows again as it was.
+  // The chat itself is hidden by the sheet under `.palette-open` (voice_style_tests'
+  // `the_palette_hides_the_chat`): the script may also hide it, as long as it comes back. Fails
+  // today: `/` leaves Q's pie open over the palette.
+  async the_palette_hides_the_chat_and_keeps_it() {
+    world.now = { ...quiet(), conversation: OPEN };
+    await openChat();
+    await typeInto("half a thou");
+    world.document.body.focus();
+    hover(600, 400);
+    await holdQ(50);
+    pieOpen("Q tapped before the palette opens");
+    const before = saved();
+    world.document.body.focus();
+    await press("/");
+    const html = world.document.documentElement;
+    check(html.classList.contains("palette-open"), "the harness: search.js did not open the palette on `/`");
+    pieClosed("with the palette open");
+    world.document.body.focus();
+    hover(600, 400);
+    const [dx, dy] = FAN.cursor.talk;
+    await holdQ(300, async () => hover(600 + dx * 0.9, 400 + dy * 0.9));
+    pieClosed("Q held while the palette is open");
+    check(fetchesOf("/voice/listen/start").length === 0, "Q picked Talk under the palette: " + JSON.stringify(world.fetches));
+    await advance(3000);
+    const kept = saved();
+    const same = (k) => kept && before && JSON.stringify(kept[k]) === JSON.stringify(before[k]);
+    check(["open", "mode", "expanded", "draft"].every(same), "the palette changed the saved chat: " + JSON.stringify(before) + " -> " + JSON.stringify(kept));
+    world.document.body.focus();
+    await press("Escape");
+    check(!html.classList.contains("palette-open"), "the harness: Esc did not close the palette");
+    await advance(100);
+    chatOn("chat", "the palette closed");
+    check(field().value === "half a thou", "the draft came back after the palette: " + JSON.stringify(field().value));
+  },
+
+  // R53 (round 6): the early restore. A script next to voice.js, loaded synchronously at the top of
+  // <body> (voice_tests' `every_page_restores_the_open_chat_before_voice`), reads sessionStorage
+  // `iter.voice` and, when the chat was open, puts the class `voice-open` on <html> before voice.js
+  // runs, so the sheet places the button in the chat from the first paint. Without a saved open
+  // chat, or with a broken one, it sets nothing and throws nothing. Opening the chat by a click
+  // never sets it (Search and the button still slide then, R21); once the chat is closed it is
+  // gone; under a pop-up voice.js drops it (the button stays with the bar, R25). Fails today: no
+  // such script.
+  async the_early_restore_marks_the_page_before_voice_js() {
+    const html = () => world.document.documentElement;
+    const marked = () => html().classList.contains("voice-open");
+    check(world.early.scripts.length > 0, "no early restore next to voice.js: no other script there reads sessionStorage `iter.voice`");
+    check(!/\bvoice-open\b/.test(world.early.classes), "with no saved chat the early restore marked <html>: " + world.early.classes);
+    world.now = { ...quiet(), conversation: OPEN };
+    await openChat();
+    await advance(100);
+    check(!marked(), "opening the chat by a click put voice-open on <html> (Search and the button would not slide)");
+    await navigate();
+    check(/\bvoice-open\b/.test(world.early.classes), "the early restore did not put voice-open on <html> before voice.js ran: <html class=\"" + world.early.classes + "\">");
+    chatOn("chat", "the next page");
+    await advance(100);
+    await clickOn($("[data-voice-close]"));
+    await advance(100);
+    chatClosed("after Close");
+    check(!marked(), "<html> still says voice-open with the chat closed (the button would stay in the chat's place)");
+    await navigate();
+    check(!/\bvoice-open\b/.test(world.early.classes), "a closed chat was marked open on the next page: " + world.early.classes);
+    world.session.set("iter.voice", "{not json");
+    await navigate();
+    check(!/\bvoice-open\b/.test(world.early.classes), "a broken saved chat marked <html>: " + world.early.classes);
+    world.session.delete("iter.voice");
+    await openChat();
+    world.inert = true;
+    await navigate();
+    await advance(100);
+    check(!marked(), "under a pop-up <html> still says voice-open: the button leaves the bar under the pop-up");
+    world.inert = false;
+  },
+
+  // R53 (round 6): while the chat is open the script never moves the button: through a three-line
+  // draft, a scroll back and a collapse, a new message and the status line in talk mode, it writes
+  // no place (top, bottom, left, right, inset, margin, position, transform, translate, a custom
+  // property but Q's --voice-x/--voice-y) on #voice or the button; the sheet's fixed place holds.
+  // Passes today; a guard.
+  async the_script_never_moves_the_open_button() {
+    world.now = { ...quiet(), conversation: OPEN };
+    await openChat();
+    const from = world.styleWrites.length;
+    await typeInto("one\ntwo\nthree");
+    layout(1000, 400);
+    await scrollBack();
+    await pressOutside();
+    world.now = {
+      ...world.now,
+      conversation: { ...OPEN, lines: OPEN.lines.concat([{ at: "14:07:00", who: "iter", text: "A new message." }]) },
+    };
+    await advance(2000);
+    await qPick("talk");
+    await advance(2000);
+    const moved = world.styleWrites
+      .slice(from)
+      .filter((w) => w.el === voice() || w.el === button())
+      // Q's pie (picking Talk) puts the button at the mouse by --voice-x/--voice-y (R20): not a move of the open place
+      .filter((w) => /^(top|bottom|left|right|inset|position|transform|translate|margin.*|--.*)$/.test(w.prop) && !/^--voice-[xy]$/.test(w.prop));
+    check(moved.length === 0, "the script moved the open button: " + JSON.stringify(moved.map((w) => describe(w.el) + " " + w.prop + ":" + w.value)));
+  },
+
+  // R58 (round 6): at rest the button sits in the bar's own row, in its slot after Search
+  // (`header.bar [data-voice-slot]`), so it scrolls and overscrolls with the bar; opening the chat
+  // takes it to #voice (the chat's place) and closing brings it back. The move between the two is
+  // a FLIP: the script animates a transform (`animate()` on the button or #voice, or a transform or
+  // translate written on them) when the user opens or closes the chat, never on a restore after a
+  // navigation (the button is in the chat from the first paint, R48, R53), and not for a reader who
+  // asked for less motion. Fails today: the button never leaves #voice.
+  async the_button_rests_in_the_bar_and_flips_only_for_the_user() {
+    const inSlot = () => !!button().closest("header.bar [data-voice-slot]");
+    const flips = (from, animatedFrom) =>
+      world.animated.slice(animatedFrom).some((e) => e === button() || e === voice()) ||
+      world.styleWrites.slice(from).some((w) => (w.el === button() || w.el === voice()) && /^(transform|translate)$/.test(w.prop) && w.value && w.value !== "none");
+    await advance(100);
+    check(inSlot(), "at rest the button is not in the bar's slot after Search: it sits in " + describe(button().parentNode));
+    world.now = { ...quiet(), conversation: OPEN };
+    let w = world.styleWrites.length;
+    let a = world.animated.length;
+    await openChat();
+    check(!inSlot() && voice().contains(button()), "the open chat did not take the button out of the bar into #voice");
+    check(flips(w, a), "opening the chat moved the button without a FLIP (no animate(), no transform)");
+    w = world.styleWrites.length;
+    a = world.animated.length;
+    await clickOn($("[data-voice-close]"));
+    await advance(1000);
+    check(inSlot(), "closing the chat did not bring the button back to the bar's slot");
+    check(flips(w, a), "closing the chat moved the button without a FLIP");
+    await openChat();
+    await navigate();
+    check(!inSlot() && voice().contains(button()), "after a navigation with the chat open the button is not in the chat from the first paint");
+    await advance(1000);
+    check(!flips(0, 0), "a restore after a navigation flipped the button (it must be in place from the first paint)");
+    world.reducedMotion = true;
+    await clickOn($("[data-voice-close]"));
+    w = world.styleWrites.length;
+    a = world.animated.length;
+    await openChat();
+    await advance(1000);
+    check(!flips(w, a), "with prefers-reduced-motion:reduce opening the chat still animated the button");
+    world.reducedMotion = false;
+  },
+
+  // R57 (round 6): the status line is one short word: "Listening", "Paused", "Thinking…",
+  // "Talking", "Not listening"; a closing ingest's log line ("ingesting it into the wiki of Iter
+  // (`iter wiki pending --project Iter` to review)") shows as "Ingesting", the full line in the
+  // status's `title`; a real error (a log line `error: …`) still shows in full in the chat as
+  // `.voice-error`, the status saying "Not listening". Fails today: "Listening." with its dot, and
+  // the log's line appended to "Not listening.".
+  async the_status_says_one_short_word() {
+    const word = () => textOf(status()).trim();
+    await clickOn(button());
+    await clickOn(dot("talk"));
+    await advance(2000);
+    chatOn("talk", "after Talk");
+    const cases = [
+      [{ ...quiet(), listening: true, activity: "listening" }, "Listening"],
+      [{ ...quiet(), listening: true, activity: "paused" }, "Paused"],
+      [{ ...quiet(), listening: true, thinking: true, activity: "thinking" }, "Thinking…"],
+      [{ ...quiet(), listening: true, activity: "talking" }, "Talking"],
+    ];
+    for (const [now, said] of cases) {
+      world.now = now;
+      await advance(2000);
+      check(word() === said, "the status while " + now.activity + " says " + JSON.stringify(word()) + ", not " + JSON.stringify(said));
+    }
+    const INGEST = "ingesting it into the wiki of Iter (`iter wiki pending --project Iter` to review)";
+    world.now = { ...quiet(), log: INGEST };
+    await advance(2000);
+    check(word() === "Ingesting", "the closing ingest's status says " + JSON.stringify(word()) + ", not \"Ingesting\"");
+    check(status().getAttribute("title") === INGEST, "the status's title is not the full log line: " + JSON.stringify(status().getAttribute("title")));
+    check(!textOf(list()).includes("ingesting it into"), "the ingest's line shows in the chat as well: " + textOf(list()));
+    const ERROR = "error: this iter was built without the voice feature";
+    world.now = { ...quiet(), log: ERROR };
+    await advance(2000);
+    check(word() === "Not listening", "with listen stopped by an error the status says " + JSON.stringify(word()) + ", not \"Not listening\"");
+    const errors = [...list().querySelectorAll(".voice-error")].map(textOf);
+    check(errors.some((t) => t.includes(ERROR)), "the error does not show in full as .voice-error: " + JSON.stringify(errors));
   },
 };
 
