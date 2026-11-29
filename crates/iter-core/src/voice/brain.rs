@@ -5,7 +5,7 @@
 //! permissions of the run: `dontAsk` (what no rule allows is refused), only the shell and the
 //! readers as tools, none of the user's settings or hooks, [`ALLOWED`] and [`DENIED`] (deny wins).
 
-use iter_core::error::IterError;
+use crate::error::IterError;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
@@ -74,14 +74,14 @@ pub const DENIED: &[&str] = &[
 pub trait Brain {
     /// Starts a turn on what the user said and returns at once. The loop never asks while a
     /// turn is in flight.
-    fn ask(&mut self, said: &str) -> crate::Result<()>;
+    fn ask(&mut self, said: &str) -> crate::error::Result<()>;
     /// The reply, once, when the turn in flight ended.
-    fn poll(&mut self) -> Option<crate::Result<String>>;
+    fn poll(&mut self) -> Option<crate::error::Result<String>>;
     /// Stops the turn in flight (nothing without one): its reply is never given and the session
     /// stays the same (a first turn's too).
     fn cancel(&mut self);
     /// Blocks until the turn in flight ended and gives its reply.
-    fn wait(&mut self) -> crate::Result<String>;
+    fn wait(&mut self) -> crate::error::Result<String>;
     /// Drops the session: the next turn starts a new one.
     fn forget(&mut self);
     /// The id of the session, from its first turn on.
@@ -129,7 +129,7 @@ pub fn args(model: &str, session: Session) -> Vec<String> {
 
 /// A new session id, a random (v4) UUID made from 16 bytes of `/dev/urandom` (std has no
 /// random numbers, and a crate for this one line is not worth it).
-pub fn new_session_id() -> crate::Result<String> {
+pub fn new_session_id() -> crate::error::Result<String> {
     let mut b = [0u8; 16];
     std::fs::File::open("/dev/urandom")?.read_exact(&mut b)?;
     Ok(uuid_v4(b))
@@ -155,7 +155,7 @@ pub fn uuid_v4(mut b: [u8; 16]) -> String {
 pub const NO_SESSION: &str = "No conversation found";
 
 /// The reply and the session id of `claude -p --output-format json`'s answer.
-pub fn parse_reply(json: &str) -> crate::Result<(String, String)> {
+pub fn parse_reply(json: &str) -> crate::error::Result<(String, String)> {
     let value: serde_json::Value = serde_json::from_str(json.trim())
         .map_err(|_| IterError::CommandFailed(format!("claude answered: {}", json.trim())))?;
     let text = value["result"].as_str().unwrap_or_default().to_string();
@@ -181,8 +181,8 @@ pub fn first_message(instruction: &str, said: &str) -> String {
 pub fn inspect_line(dir: &Path, id: &str) -> String {
     format!(
         "cd {} && claude --resume {}",
-        iter_core::process::shell_word(&dir.display().to_string()),
-        iter_core::process::shell_word(id)
+        crate::process::shell_word(&dir.display().to_string()),
+        crate::process::shell_word(id)
     )
 }
 
@@ -239,7 +239,7 @@ impl Claude {
         session: Session,
         prompt: &str,
         retry: Option<String>,
-    ) -> crate::Result<()> {
+    ) -> crate::error::Result<()> {
         std::fs::create_dir_all(&self.cwd)?;
         let mut command = Command::new(&self.program);
         command
@@ -274,7 +274,7 @@ impl Claude {
 
     /// A failed resume of a session claude never wrote (its first turn was killed at once) starts
     /// that session anew, with the instruction and the words; `true` when it did.
-    fn retried(&mut self, retry: Option<String>, stderr: &[u8]) -> crate::Result<bool> {
+    fn retried(&mut self, retry: Option<String>, stderr: &[u8]) -> crate::error::Result<bool> {
         let (Some(said), Some(id)) = (retry, self.session.clone()) else {
             return Ok(false);
         };
@@ -292,7 +292,7 @@ impl Claude {
         status: ExitStatus,
         stdout: Vec<u8>,
         stderr: Vec<u8>,
-    ) -> crate::Result<String> {
+    ) -> crate::error::Result<String> {
         let stdout = String::from_utf8_lossy(&stdout);
         if !status.success() && stdout.trim().is_empty() {
             let stderr = String::from_utf8_lossy(&stderr);
@@ -313,7 +313,7 @@ fn no_turn() -> IterError {
 }
 
 impl Brain for Claude {
-    fn ask(&mut self, said: &str) -> crate::Result<()> {
+    fn ask(&mut self, said: &str) -> crate::error::Result<()> {
         self.cancel();
         match self.session.clone() {
             None => {
@@ -329,7 +329,7 @@ impl Brain for Claude {
         }
     }
 
-    fn poll(&mut self) -> Option<crate::Result<String>> {
+    fn poll(&mut self) -> Option<crate::error::Result<String>> {
         let turn = self.turn.as_mut()?;
         let status = match turn.child.try_wait() {
             Ok(None) => return None,
@@ -363,7 +363,7 @@ impl Brain for Claude {
         }
     }
 
-    fn wait(&mut self) -> crate::Result<String> {
+    fn wait(&mut self) -> crate::error::Result<String> {
         let mut turn = self.turn.take().ok_or_else(no_turn)?;
         let status = turn.child.wait()?;
         let stdout = turn.stdout.join().unwrap_or_default();
