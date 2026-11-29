@@ -21,8 +21,10 @@
 .voice-button[aria-expanded="true"]{box-shadow:0 0 0 4px var(--accent-tint),var(--shadow-lift)}
 .voice-button:focus-visible{outline-offset:3px;border-radius:50%}
 
-/* the agents waiting for an answer (hidden at 0 and while the chat is open) */
-.voice-badge{position:absolute;top:-5px;right:-5px;min-width:18px;height:18px;padding:0 5px;border-radius:var(--r-pill);
+/* the agents waiting for an answer (hidden at 0 and while the chat is open): left of the button,
+   clear of the activity ring (26px from its centre at most: the 6px breath), never on it; a
+   wider count grows leftwards, away from the ring */
+.voice-badge{position:absolute;top:11px;right:50px;min-width:18px;height:18px;padding:0 5px;border-radius:var(--r-pill);
   background:var(--danger);color:var(--bg);box-shadow:0 0 0 2px var(--bg);
   font-size:.6875rem;font-weight:700;line-height:18px;text-align:center;font-variant-numeric:tabular-nums}
 .voice-badge[hidden]{display:none}
@@ -33,7 +35,7 @@
 .voice[data-activity="thinking"] .voice-button::after{border-color:var(--accent) transparent transparent transparent}
 .voice[data-activity="talking"] .voice-button{box-shadow:0 0 0 3px var(--bg),0 0 0 5px var(--accent),var(--shadow-lift)}
 
-/* the pie: centres 80px from the button's centre (20,20); dots are 36px */
+/* the pie: dots are 36px, round the button's centre (20,20) */
 .voice-pie{position:absolute;left:0;top:0;z-index:3;width:40px;height:40px;pointer-events:none}
 .voice-pie[hidden]{display:none}
 .voice-pie[data-place="cursor"]{position:fixed;left:calc(var(--voice-x) - 20px);top:calc(var(--voice-y) - 20px)}
@@ -42,14 +44,17 @@
   font:inherit;font-size:1rem;cursor:pointer;pointer-events:auto;transition:background var(--fast) var(--ease-out)}
 .voice-dot:hover,.voice-dot:focus-visible{background:var(--accent-tint);color:var(--accent)}
 .voice-dot:focus-visible{border-radius:50%}
-/* "top" (the default): Chat left, Talk down-left, Open below */
-.voice-dot[data-voice-feature="chat"]{left:-78px;top:2px}
-.voice-dot[data-voice-feature="talk"]{left:-54.6px;top:58.6px}
-.voice-dot[data-voice-feature="open"]{left:2px;top:82px}
-/* "bottom": Chat left, Talk up-left, Open above */
-.voice-pie[data-place="bottom"] .voice-dot[data-voice-feature="talk"]{top:-54.6px}
-.voice-pie[data-place="bottom"] .voice-dot[data-voice-feature="open"]{top:-78px}
-/* "cursor": Chat left, Talk above, Open right */
+/* "top" (the default, round the resting button): an arc of 96px below the bar, so no dot covers
+   Search; Chat 62 degrees left of straight down, Talk 31, Open straight down */
+.voice-dot[data-voice-feature="chat"]{left:-82.8px;top:47.1px}
+.voice-dot[data-voice-feature="talk"]{left:-47.4px;top:84.3px}
+.voice-dot[data-voice-feature="open"]{left:2px;top:98px}
+/* "bottom" (the button in the open chat), 80px: Chat left, Talk up-left, Open above */
+.voice-pie[data-place="bottom"] .voice-dot[data-voice-feature="chat"]{left:-78px;top:2px}
+.voice-pie[data-place="bottom"] .voice-dot[data-voice-feature="talk"]{left:-54.6px;top:-54.6px}
+.voice-pie[data-place="bottom"] .voice-dot[data-voice-feature="open"]{left:2px;top:-78px}
+/* "cursor" (Q at the mouse), 80px: Chat left, Talk above, Open right */
+.voice-pie[data-place="cursor"] .voice-dot[data-voice-feature="chat"]{left:-78px;top:2px}
 .voice-pie[data-place="cursor"] .voice-dot[data-voice-feature="talk"]{left:2px;top:-78px}
 .voice-pie[data-place="cursor"] .voice-dot[data-voice-feature="open"]{left:82px;top:2px}
 
@@ -115,6 +120,8 @@
 .voice-page-send > :first-child{flex:1;margin:0}
 .voice-page-send textarea{min-height:44px;max-height:12rem;resize:none;field-sizing:content}
 
+/* the bar is two rows (82px, base.css): the pie round the resting button drops below them */
+@media (max-width:700px){.voice-pie[data-place="top"]{top:30px}}
 @media (max-width:600px){
   .voice{--chat-w:calc(100% - 8px);--chat-pad:12px}
   .voice-chat{--fade-x:24px;--fade-y:56px}
@@ -130,7 +137,7 @@
 @keyframes voice-fan{from{opacity:0;transform:scale(.6)}}
 @keyframes voice-breathe{
   0%,100%{box-shadow:0 0 0 2px var(--accent-tint),var(--shadow-lift)}
-  50%{box-shadow:0 0 0 9px var(--accent-tint),var(--shadow-lift)}}
+  50%{box-shadow:0 0 0 6px var(--accent-tint),var(--shadow-lift)}}
 @keyframes voice-orbit{to{transform:rotate(1turn)}}
 @keyframes voice-talk{0%,100%{transform:scale(1)}25%{transform:scale(1.1)}50%{transform:scale(.95)}75%{transform:scale(1.06)}}
 
