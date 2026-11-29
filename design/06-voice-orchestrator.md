@@ -556,7 +556,9 @@ Built:
 - **Closing.** Ctrl-C or 10 minutes of silence closes a conversation, and its transcript
   is ingested (`iter wiki ingest --transcript`) into the wiki of each project the agent
   names when asked at close (one more turn in the same session, kept out of the
-  transcript; else the current project), where the notes win. A word match over the
+  transcript), where the notes win. With no project named (chit-chat, `--no-agent`) no
+  ingest runs and the command is printed: falling back to the current project ingested
+  a microphone test. A word match over the
   transcript was dropped: a project named after a common word got every conversation.
 
 Still follow-ups: items 1 (measure the larger stack; the check of task 344 measures

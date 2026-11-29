@@ -198,14 +198,13 @@ impl listen::Watch for Tasks<'_> {
 }
 
 /// Starts an ingest of a closed conversation into the wiki of each project the agent named
-/// (`said`, its answer's lines), else the current project's; a refusal is a warning, never a
-/// failure of `listen`.
+/// (`said`, its answer's lines); with none (chit-chat, `--no-agent`) it only prints the command.
+/// A refusal is a warning, never a failure of `listen`.
 fn ingest_conversation(db: &Db, path: &Path, said: &[String]) {
     println!("conversation closed: {}", path.display());
     let projects: Vec<Project> = db.list::<Project>().unwrap_or_default();
     let names: Vec<String> = projects.iter().map(|p| p.name.clone()).collect();
-    let current = iter_core::locate::current_project(db).ok().map(|p| p.name);
-    let targets = ingest::chosen(said, &names, current.as_deref());
+    let targets = ingest::chosen(said, &names);
     if targets.is_empty() {
         println!(
             "no project chosen for it; to ingest it: iter wiki ingest --project <project> --transcript {} --detach",

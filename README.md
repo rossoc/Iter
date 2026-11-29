@@ -761,10 +761,11 @@ A conversation closes on Ctrl-C or after 10 minutes of silence; the next turn
 starts a new file and a new session. At close the agent is asked, in the same
 session, which projects the conversation was about (one more turn, a few
 seconds; on Ctrl-C a line says it is closing, and a second Ctrl-C leaves at
-once). The conversation is ingested into the wiki of each project it names
-(else the current project's, else the command is printed) with
+once). The conversation is ingested into the wiki of each project it names with
 `iter wiki ingest --project <p> --transcript <file>`, where the notes win over
-what was said. That question and its answer never reach the transcript.
+what was said. A conversation it names no project for (a test, chit-chat), and
+every conversation with `--no-agent`, starts no ingest: the command is printed
+for you to run if it was worth it. That question and its answer never reach the transcript.
 
 The first run downloads the two models into `<config dir>/models/` with `curl`
 (about 190 MB). whisper small q5_1 is expected to keep `iter listen` under
