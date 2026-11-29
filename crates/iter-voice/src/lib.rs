@@ -26,6 +26,8 @@ mod listen_tests;
 #[cfg(test)]
 mod models_tests;
 #[cfg(test)]
+mod mouth_tests;
+#[cfg(test)]
 mod transcript_tests;
 
 use iter_core::agent::ingest_job::ingest_transcript_in_background;

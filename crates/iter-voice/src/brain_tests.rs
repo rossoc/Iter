@@ -1,15 +1,14 @@
 //! V3, V4 and V5 of task 344: the brain is one `claude -p` session per conversation (the first
 //! turn gives its id in the JSON, the next ones `--resume` it), allowed only the commands of
-//! [`ALLOWED`]; the mouth is `say`, with the microphone told to ignore what it hears meanwhile.
-//! No test runs the real `claude` or `say`: a shell script in a temp folder stands in.
+//! [`ALLOWED`] and never those of [`DENIED`]. Round 4 (barge-in): the brain is asked, polled,
+//! cancelled and waited for, so the loop never blocks on it. The mouth's tests are in
+//! `mouth_tests.rs`. No test runs the real `claude`: a shell script in a temp folder stands in.
 
 use crate::brain::{
     ALLOWED, Brain, Claude, DENIED, args, first_message, inspect_line, parse_reply,
 };
-use crate::mouth::{Mouth, Say};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
 fn scratch(tag: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("iter-voice-{tag}-{}", std::process::id()));
@@ -435,12 +434,15 @@ fn the_claude_brain_starts_then_resumes_one_session_per_conversation() {
     );
     assert_eq!(brain.session(), None);
 
-    assert_eq!(brain.reply("list my tasks").unwrap(), "ok, done");
+    brain.ask("list my tasks").unwrap();
+    assert_eq!(brain.wait().unwrap(), "ok, done");
     assert_eq!(brain.session().as_deref(), Some("abc-123"));
-    brain.reply("start the first one").unwrap();
+    brain.ask("start the first one").unwrap();
+    brain.wait().unwrap();
     brain.forget();
     assert_eq!(brain.session(), None, "forget drops the session");
-    brain.reply("a new conversation").unwrap();
+    brain.ask("a new conversation").unwrap();
+    brain.wait().unwrap();
 
     let text = std::fs::read_to_string(&log).unwrap();
     let calls: Vec<&str> = text.split("ARGS: ").skip(1).collect();
@@ -492,62 +494,151 @@ fn a_failing_claude_is_an_error() {
     .unwrap();
     std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
     let mut brain = Claude::new(program, dir.clone(), "haiku".into(), "I".into());
-    assert!(brain.reply("hello").is_err());
+    let failed = brain.ask("hello").and_then(|()| brain.wait());
+    assert!(failed.is_err(), "{failed:?}");
     assert_eq!(brain.session(), None);
 }
 
-// ---- V5: the mouth ----
+// ---- Round 4 (barge-in), decision 8: the brain is asked, polled and stopped ----
 
-/// `say` gets the text on standard input (a text starting with `-` is no flag) and no argument;
-/// while it speaks the shared flag is up, so the ears drop what the microphone hears; after,
-/// it is down.
+/// Writes an executable stand-in for `claude` to `dir`: logs its arguments (`ARGS: ...`) to
+/// `log`, reads standard input into it, then runs `body`.
 #[cfg(unix)]
-#[test]
-fn say_speaks_from_standard_input_and_raises_the_speaking_flag_meanwhile() {
+fn stand_in(dir: &Path, log: &Path, body: &str) -> PathBuf {
     use std::os::unix::fs::PermissionsExt;
-    let dir = scratch("mouth-say");
-    let out = dir.join("spoken.txt");
-    let args_file = dir.join("args.txt");
-    let program = dir.join("say");
+    let script = dir.join("claude");
     std::fs::write(
-        &program,
+        &script,
         format!(
-            "#!/bin/sh\necho \"$#\" > '{}'\ncat > '{}'\nsleep 0.4\n",
-            args_file.display(),
-            out.display()
+            "#!/bin/sh\n\
+             echo \"ARGS: $*\" >> '{log}'\n\
+             cat >> '{log}'\n\
+             echo >> '{log}'\n\
+             {body}\n",
+            log = log.display()
         ),
     )
     .unwrap();
-    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    script
+}
 
-    let speaking = Arc::new(AtomicBool::new(false));
-    let seen = Arc::new(AtomicBool::new(false));
-    let watcher = {
-        let (speaking, seen) = (speaking.clone(), seen.clone());
-        std::thread::spawn(move || {
-            for _ in 0..200 {
-                if speaking.load(Ordering::SeqCst) {
-                    seen.store(true, Ordering::SeqCst);
-                    return;
-                }
-                std::thread::sleep(std::time::Duration::from_millis(5));
-            }
-        })
-    };
-    let mut mouth = Say::new(program, speaking.clone());
-    mouth.say("-n Two tasks are waiting.");
-    watcher.join().unwrap();
+const ANSWER: &str =
+    r#"echo '{"type":"result","is_error":false,"result":"ok, done","session_id":"abc-123"}'"#;
+
+/// Polls every 10 ms for up to `limit`; the reply, if one came.
+fn poll_for(brain: &mut dyn Brain, limit: Duration) -> Option<crate::Result<String>> {
+    let start = Instant::now();
+    while start.elapsed() < limit {
+        if let Some(reply) = brain.poll() {
+            return Some(reply);
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    None
+}
+
+/// `ask` starts claude and returns at once; `poll` gives nothing while it thinks, then the reply
+/// once it exited (and the session id is known then), then nothing again.
+#[cfg(unix)]
+#[test]
+fn ask_returns_at_once_and_poll_gives_the_reply_when_claude_exited() {
+    let dir = scratch("brain-poll");
+    let log = dir.join("log.txt");
+    let program = stand_in(&dir, &log, &format!("sleep 0.5\n{ANSWER}"));
+    let mut brain = Claude::new(program, dir.clone(), "haiku".into(), "I".into());
+    let started = Instant::now();
+    brain.ask("list my tasks").unwrap();
     assert!(
-        seen.load(Ordering::SeqCst),
-        "the flag never went up while say ran"
+        started.elapsed() < Duration::from_millis(300),
+        "ask waited for claude ({:?})",
+        started.elapsed()
+    );
+    assert!(brain.poll().is_none(), "a reply before claude exited");
+    let reply = poll_for(&mut brain, Duration::from_secs(5)).expect("a reply in time");
+    assert_eq!(reply.unwrap(), "ok, done");
+    assert!(
+        started.elapsed() >= Duration::from_millis(450),
+        "the reply came before claude slept"
+    );
+    assert_eq!(brain.session().as_deref(), Some("abc-123"));
+    assert!(brain.poll().is_none(), "the reply is given once");
+}
+
+/// A claude that writes a lot (a long reply, a chatty standard error) must not stall on a full
+/// pipe: the brain reads while it waits, so the reply still comes.
+#[cfg(unix)]
+#[test]
+fn a_long_answer_does_not_stall_on_a_full_pipe() {
+    let dir = scratch("brain-pipe");
+    let log = dir.join("log.txt");
+    let body = "i=0\n\
+                while [ $i -lt 4000 ]; do echo 'noise noise noise noise noise noise noise noise' >&2; i=$((i+1)); done\n\
+                printf '{\"type\":\"result\",\"is_error\":false,\"session_id\":\"abc-123\",\"result\":\"'\n\
+                i=0\n\
+                while [ $i -lt 4000 ]; do printf 'word word word word word word word word word word '; i=$((i+1)); done\n\
+                printf 'end\"}\\n'";
+    let program = stand_in(&dir, &log, body);
+    let mut brain = Claude::new(program, dir.clone(), "haiku".into(), "I".into());
+    brain.ask("tell me everything").unwrap();
+    let reply = poll_for(&mut brain, Duration::from_secs(10))
+        .expect("no reply: the pipe filled up and claude stalled")
+        .unwrap();
+    assert!(reply.len() > 150_000, "{} bytes", reply.len());
+    assert!(reply.ends_with("end"));
+}
+
+/// `cancel` stops claude at once (it must not run on and answer later); its reply is never
+/// given; the session is the one before (here: the first turn's), so the next turn resumes it
+/// with the note. Which signal stops it is the trial's choice (s27); the stand-in sleeps as its
+/// own process, so either reaches it.
+#[cfg(unix)]
+#[test]
+fn cancel_stops_claude_at_once_and_its_reply_is_never_given() {
+    let dir = scratch("brain-cancel");
+    let log = dir.join("log.txt");
+    let program = stand_in(
+        &dir,
+        &log,
+        &format!("case \"$*\" in *--resume*) exec sleep 30 ;; esac\n{ANSWER}"),
+    );
+    let mut brain = Claude::new(program, dir.clone(), "haiku".into(), "I".into());
+    brain.ask("first").unwrap();
+    assert_eq!(brain.wait().unwrap(), "ok, done");
+    assert_eq!(brain.session().as_deref(), Some("abc-123"));
+
+    brain.ask("second, which thinks for long").unwrap();
+    std::thread::sleep(Duration::from_millis(200));
+    let asked = Instant::now();
+    brain.cancel();
+    assert!(
+        asked.elapsed() < Duration::from_secs(1),
+        "cancel took {:?}",
+        asked.elapsed()
     );
     assert!(
-        !speaking.load(Ordering::SeqCst),
-        "the flag is down after say"
+        poll_for(&mut brain, Duration::from_millis(300)).is_none(),
+        "a cancelled turn gave a reply"
     );
     assert_eq!(
-        std::fs::read_to_string(&out).unwrap().trim(),
-        "-n Two tasks are waiting."
+        brain.session().as_deref(),
+        Some("abc-123"),
+        "the session before the cancelled turn"
     );
-    assert_eq!(std::fs::read_to_string(&args_file).unwrap().trim(), "0");
+    brain.cancel(); // nothing in flight: no effect, no panic
+}
+
+/// `wait` blocks until claude exited and gives its reply: the closing question and the end of the
+/// input use it.
+#[cfg(unix)]
+#[test]
+fn wait_blocks_until_the_reply() {
+    let dir = scratch("brain-wait");
+    let log = dir.join("log.txt");
+    let program = stand_in(&dir, &log, &format!("sleep 0.3\n{ANSWER}"));
+    let mut brain = Claude::new(program, dir.clone(), "haiku".into(), "I".into());
+    brain.ask("hello").unwrap();
+    let started = Instant::now();
+    assert_eq!(brain.wait().unwrap(), "ok, done");
+    assert!(started.elapsed() >= Duration::from_millis(200));
 }
