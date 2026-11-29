@@ -699,6 +699,55 @@ a web page you happen to have open can't edit your data. topcoat is a
 server-side framework (it does not use wasm) and needs Rust 1.98 or newer to
 build; `cargo build --no-default-features` leaves it out.
 
+## Talking to iter: `iter listen`
+
+```sh
+cargo install --path crates/iter-cli --features voice   # once: builds whisper.cpp (cmake, a minute or more)
+iter listen                     # talk; Ctrl-C to stop
+iter listen --no-agent          # only write down what you say
+iter listen --quiet             # print the replies, don't speak them
+iter listen --agent-model sonnet
+```
+
+A voice assistant over iter, for the Mac. The microphone is cut into turns (a
+turn ends after about 0.8 s of silence) and transcribed locally by whisper
+**small.en** (5-bit, on Metal), with whisper.cpp's Silero voice detector
+dropping what isn't speech. Each turn is appended, timestamped, to
+`<config dir>/transcripts/YYYY-MM-DD/HHMM.md` (`transcripts_dir` in iter.yaml
+moves it). Only your words go there, never the replies.
+
+Each turn then goes to one `claude -p` session per conversation (resumed turn
+after turn, `haiku` unless `--agent-model` says otherwise), told the `voice`
+instruction first: install it with the others (`instructions/voice.md` into
+`<config dir>/instructions/`). Its answer is printed and spoken with `say`;
+the microphone is ignored while `say` speaks. The agent knows iter only
+through its commands, and may run only these: list tasks and their state, read
+a task, its plan, notes and the wiki, create a task (it names it, reads the
+name back and asks first), start a session (`iter session new`, after asking),
+hand a task to the planner (`iter task solve --instruction plan`), and write a
+task note when you ask for one. It cannot mark anything done, delete, stop a
+session or push: those commands are not on its allow list, so they are
+refused. When a task's agent starts waiting for you, `iter listen` says so.
+
+The first reply prints the line that opens the same session by hand, to see
+every command it ran:
+
+```sh
+cd ~/.config/iter/transcripts && claude --resume <session id>
+```
+
+A conversation closes on Ctrl-C or after 10 minutes of silence; the next turn
+starts a new file and a new session. A closed conversation is ingested into
+the wiki of each project it names (else the current project's) with
+`iter wiki ingest --project <p> --transcript <file>`, where the notes win over
+what was said.
+
+The first run downloads the two models into `<config dir>/models/` with `curl`
+(about 190 MB). whisper small q5_1 is expected to keep `iter listen` under
+about 1 GB of memory, so it fits beside the rest on an 8 GB M1. The terminal app (the one tmux runs in) needs
+the microphone permission: if the microphone gives only silence, `iter listen`
+says where to allow it.
+
 ## Storage
 
 Everything lives in one SQLite file, `iter.db`, kept in `iter`'s config
@@ -719,6 +768,10 @@ unix).
 # Where the SQLite file lives. Default: iter.db beside this file. A leading
 # `~` is expanded; a relative path is resolved from wherever you run `iter`.
 db_path: ~/.config/iter/iter.db
+
+# Where `iter listen` writes what you said, one file per conversation
+# (YYYY-MM-DD/HHMM.md). Default: transcripts/ beside this file; `~` expanded.
+transcripts_dir: ~/.config/iter/transcripts
 
 # A gap between one session's end and the next one's start of this many
 # minutes or less is treated as a pause inside one stretch of work (and counted
@@ -812,8 +865,8 @@ cargo install --path crates/iter-cli
 ```
 
 The code is a Cargo workspace: `iter-core` (the library every front end sits
-on), `iter-cli` (the `iter` binary), `iter-web` (`iter serve`) and
-`iter-macros`. `cargo build` builds the binary. The `iter serve` web UI is the
+on), `iter-cli` (the `iter` binary), `iter-web` (`iter serve`), `iter-voice`
+(`iter listen`, behind the `voice` feature, off by default) and `iter-macros`. `cargo build` builds the binary. The `iter serve` web UI is the
 default `web` feature of `iter-cli` and needs Rust 1.98+;
 `cargo build --release --no-default-features` builds the CLI alone. The tests
 are `cargo test --workspace` and `cargo test -p iter-cli --no-default-features`.

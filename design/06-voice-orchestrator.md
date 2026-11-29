@@ -509,6 +509,43 @@ What iter needs for this design, each worded as a task that `iter task new
    Qwen3-0.6B with MLX, report exact-match on held-out utterances; replace
    brain (a) for command mapping only if it passes the section 5 targets.
 
+## What was built, what is still a follow-up
+
+Task 344 built a smaller cut of item 7, inside the workspace: `iter listen`, the crate
+`iter-voice` behind the cargo feature `voice` of `iter-cli` (off by default; README,
+"Talking to iter").
+
+Built:
+
+- **Ears.** cpal capture, mono 16 kHz, an energy gate that ends a turn after 0.8 s of
+  silence (no push-to-talk), then whisper **small.en q5_1** on Metal through whisper-rs,
+  with whisper.cpp's Silero VAD dropping what is not speech. Smaller than the
+  large-v3-turbo of section 3: the user's values were the smaller model and less memory.
+  Both models are fetched with `curl` into `<config dir>/models/` on the first run.
+- **Transcripts.** Each turn is appended to `<config dir>/transcripts/YYYY-MM-DD/HHMM.md`
+  (`transcripts_dir` in iter.yaml), with only the user's words.
+- **Brain.** Option (b) of section 5 without MCP: one `claude -p` session per conversation
+  (`haiku` by default), resumed turn after turn, running iter's own commands through
+  its Bash tool under an allow list (reads, `iter task new`, `iter session new`,
+  `iter task solve --instruction plan`, task notes). No done, delete, stop or push. The
+  confirmations are rules of `instructions/voice.md`, and the allow list is what makes it
+  safe. The user opens the same session with `claude --resume <id>` from the transcripts
+  folder.
+- **Mouth.** macOS `say` rather than KittenTTS. The microphone is ignored while it speaks.
+- **Awaiting.** A poll every 10 s of `agent::state::task_states`; a task newly awaiting
+  is said once.
+- **Closing.** Ctrl-C or 10 minutes of silence closes a conversation, and its transcript
+  is ingested (`iter wiki ingest --transcript`) into the wiki of each project it names,
+  where the notes win.
+
+Still follow-ups: items 1 (measure the larger stack; the check of task 344 measures
+small.en only), 2 (`iter mcp`), 3 (`iter session say/last`: answering an awaiting session by
+voice), 4 (`iter events`: push instead of the poll), 5, 6 (the `define` run on a stronger
+model before the task exists: today the agent offers the `plan` instruction after creating
+it) and 8. Also: KittenTTS or any neural voice, a long-lived stream-json agent instead of
+one `claude` process per turn (lower latency), push-to-talk or a wake word, and languages
+other than English.
+
 ## 9. Sources (R8)
 
 Every external figure in this doc is **cited** — a footnote or inline link

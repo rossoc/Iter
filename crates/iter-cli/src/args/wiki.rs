@@ -1,7 +1,6 @@
 //! Wiki subcommands, the scope they read and the harness options of the agent ones.
 
 use super::*;
-use std::path::PathBuf;
 
 /// Which wiki a `wiki` command sees: a task's (its own folder, its project's
 /// wiki, its organization's), a project's or an organization's. With none of
@@ -161,7 +160,7 @@ pub enum WikiCommand {
         /// A conversation of `iter listen` (its transcript file): ingested
         /// too, as a second source where the notes win
         #[clap(long, conflicts_with = "task")]
-        transcript: Option<PathBuf>,
+        transcript: Option<String>,
 
         /// Only list what is waiting and when it would run on its own
         #[clap(long)]

@@ -252,7 +252,7 @@ pub enum Command {
 
         /// A WAV file instead of the microphone (to try it without one)
         #[clap(long, hide = true)]
-        wav: Option<std::path::PathBuf>,
+        wav: Option<String>,
     },
 
     /// Commands invoked by tmux hooks -- not meant to be run by hand

@@ -184,7 +184,7 @@ impl Run for WikiCommand {
                 app,
                 project.as_deref(),
                 task.as_deref(),
-                transcript.as_deref(),
+                transcript.as_deref().map(std::path::Path::new),
                 *dry_run,
                 *detach,
                 harness,

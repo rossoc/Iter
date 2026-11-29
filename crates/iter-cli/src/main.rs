@@ -68,7 +68,7 @@ fn main() -> ExitCode {
                 no_agent: *no_agent,
                 quiet: *quiet,
                 agent_model: agent_model.clone(),
-                wav: wav.clone(),
+                wav: wav.as_ref().map(std::path::PathBuf::from),
             },
         ),
         _ => run::run(&args, app),
