@@ -716,12 +716,17 @@ It is the `mcp` feature of `iter-cli`, on by default. See `doc/mcp_server.md`.
 ## Talking to iter: `iter listen`
 
 ```sh
-cargo install --path crates/iter-cli --features voice   # once: builds whisper.cpp (cmake, a minute or more)
+cargo install --path crates/iter-cli   # voice is a default feature: the first build compiles whisper.cpp (cmake, a minute or more)
 iter listen                     # talk; Ctrl-C to stop
 iter listen --no-agent          # only write down what you say
 iter listen --quiet             # print the replies, don't speak them
 iter listen --agent-model sonnet
 ```
+
+`iter listen` is the `voice` feature of `iter-cli`, on by default (it used to
+need `--features voice`); the web's Talk starts it. A build without it, and
+without whisper.cpp and cmake:
+`cargo install --path crates/iter-cli --no-default-features --features web,mcp`.
 
 A voice assistant over iter, for the Mac. The microphone is cut into turns and
 transcribed locally by whisper **small.en** (5-bit, on Metal), with
@@ -773,7 +778,7 @@ options, when a dialog opens). `session say` sends only to a task waiting on a
 question, only into the window running `claude`, and never when that window is
 back at its shell; it sends once, so a second `say` is refused. The hooks call
 the installed `iter`, so after updating iter, open sessions record questions
-only once it is reinstalled (`cargo install --path crates/iter-cli --features voice`).
+only once it is reinstalled (`cargo install --path crates/iter-cli`).
 
 It always listens, also while the agent thinks and speaks, so you can think
 aloud and talk over it. **Use headphones** (or `--quiet`): through loudspeakers
@@ -928,8 +933,10 @@ cargo install --path crates/iter-cli
 
 The code is a Cargo workspace: `iter-core` (the library every front end sits
 on), `iter-cli` (the `iter` binary), `iter-web` (`iter serve`), `iter-mcp` (`iter mcp`), `iter-voice`
-(`iter listen`, behind the `voice` feature, off by default) and `iter-macros`. `cargo build` builds the binary. The `iter serve` web UI is the
-default `web` feature of `iter-cli` and needs Rust 1.98+;
+(`iter listen`, behind the `voice` feature, on by default) and `iter-macros`. `cargo build` builds the binary. The `iter serve` web UI is the
+default `web` feature of `iter-cli` and needs Rust 1.98+; the default `voice`
+feature compiles whisper.cpp on the first build (cmake needed, a minute or
+more), and `--no-default-features --features web,mcp` leaves it out;
 `cargo build --release --no-default-features` builds the CLI alone. The tests
 are `cargo test --workspace` and `cargo test -p iter-cli --no-default-features`.
 

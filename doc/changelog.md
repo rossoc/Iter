@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Changed
+- **Voice is built by default** (task 351): `voice` joins `web` and `mcp` in `iter-cli`'s default features, so a plain `cargo install --path crates/iter-cli` has `iter listen` and the web's Talk works out of the box. The first build compiles whisper.cpp (cmake needed, a minute or more); `--no-default-features --features web,mcp` leaves it out. `--features voice` is no longer needed.
+
 ### Added
 - **`iter mcp`, an MCP server** (`crates/iter-mcp`, the cargo feature `mcp` of `iter-cli`, on by default): a Model Context Protocol server over standard input and output, so an agent can read the projects, tasks (with their computed state), plans, runs, run logs, wiki and instructions; create, edit and tag tasks, write plans, queue, start, amend and cancel runs and mark a task done (without `--save`); and observe, with no polling, through the tool `watch` and `resources/subscribe` on a scope (everything, an organization, a board, a project or a task). Each tool calls the core function its CLI command calls, on an `App` of its own, and none falls back to a "current" task or project. Events come from iter's own writes over a new local bus in the core (datagram unix sockets in `bus/` beside `iter.db`); changes made outside iter are not pushed. No network transport yet. See `doc/mcp_server.md`.
 - Core: `agent::task` (`create`, `retag`, `edit_fields`, `list`, `done`: the CLI's task operations as calls that return values; the CLI prints exactly what it printed), `TaskDir::read_log`, `instruction::layers_for`, `bus` and `observe` (`Scope`, `snapshot`, `refresh`, `diff`).

@@ -9,13 +9,14 @@ name = "iter"
 path = "src/main.rs"
 
 [features]
-default = ["web", "mcp"]
+default = ["web", "mcp", "voice"]
 # `iter serve`: the local browser UI. Off for a CLI-only build.
 web = ["dep:iter-web"]
 # `iter mcp`: a Model Context Protocol server over stdio, for an agent that manages the tasks.
 mcp = ["dep:iter-mcp"]
-# `iter listen`: talk to iter (microphone, whisper, a Claude session, `say`). Off by default:
-# whisper.cpp is a C++ build of some minutes. `cargo install --path crates/iter-cli --features voice`.
+# `iter listen`: talk to iter (microphone, whisper, a Claude session, `say`), and the web's Talk.
+# On by default (task 351): the first build compiles whisper.cpp, a C++ build of some minutes that
+# needs cmake. Without it: `cargo install --path crates/iter-cli --no-default-features --features web,mcp`.
 voice = ["dep:iter-voice"]
 
 [dependencies]
