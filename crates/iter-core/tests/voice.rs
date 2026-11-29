@@ -12,7 +12,8 @@
 use chrono::{Duration as Span, NaiveDate, NaiveDateTime, NaiveTime};
 use iter_core::voice::brain::{ALLOWED, DENIED, Session, args};
 use iter_core::voice::transcript::{
-    Conversation, Said, Transcript, Who, history, latest, line, parse, path_for, reply_line,
+    Conversation, Said, Transcript, Who, history, latest, line, newer, parse, path_for,
+    reply_line,
 };
 use iter_core::voice::{CLOSE_AFTER, ask::Ask, inbox, listen_state};
 use std::path::{Path, PathBuf};
@@ -231,6 +232,37 @@ fn conversation(dir: &Path, start: NaiveDateTime, words: &str) -> PathBuf {
 
 fn ids(conversations: &[Conversation]) -> Vec<String> {
     conversations.iter().map(|c| c.id.clone()).collect()
+}
+
+/// Task 351, R7: the /voice page's Newer link: `newer` gives the cursor of the page just newer
+/// than the one `history` gives for a cursor, `None` when that page is the newest one.
+#[test]
+fn newer_steps_back_one_page() {
+    let dir = scratch("newer");
+    for h in 1..=7 {
+        let start = NaiveDate::from_ymd_opt(2026, 11, 2)
+            .unwrap()
+            .and_hms_opt(h, 0, 0)
+            .unwrap();
+        conversation(&dir, start, &format!("w{h}"));
+    }
+    // pages of 2, newest first: [7 6] [5 4] [3 2] [1]
+    let mut cursors = vec![None];
+    let mut page = history(&dir, None, 2).unwrap();
+    while let Some(c) = page.before.clone() {
+        cursors.push(Some(c.clone()));
+        page = history(&dir, Some(&c), 2).unwrap();
+    }
+    assert_eq!(cursors.len(), 4, "{cursors:?}");
+    for i in 1..cursors.len() {
+        let at = cursors[i].as_deref().unwrap();
+        assert_eq!(
+            newer(&dir, at, 2).unwrap(),
+            cursors[i - 1],
+            "the page before {at}"
+        );
+    }
+    assert_eq!(newer(&dir, "not a cursor", 2).unwrap(), None);
 }
 
 /// R5: the conversations newest first, across days, a later file of the same minute (`-2`) before
