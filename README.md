@@ -727,7 +727,9 @@ answer is printed and spoken with `say`, a sentence at a time. The agent knows i
 through its commands, and may run only these: list tasks and their state, read
 a task, its plan, notes and the wiki, create a task (it names it, reads the
 name back and asks first), start a session (`iter session new`, after asking),
-hand a task to the planner (`iter task solve --instruction plan`), and write a
+hand a task to the planner (`iter task solve --instruction plan`), read and
+answer what a waiting task asks (`iter session last`, `iter session say`, after
+reading the answer back), show you a session (`iter session open`), and write a
 task note when you ask for one. It cannot mark anything done, delete, edit,
 stop a session, push or overwrite a note. That does not depend on your own
 Claude Code settings: the agent runs with `--permission-mode dontAsk` (what no
@@ -737,6 +739,25 @@ login still does), an allow list of the commands above and a deny list of every
 `iter` command that closes, deletes, stops, edits or pushes, which wins over
 any allow rule. When a task's agent starts waiting for you, `iter listen` says
 so.
+
+Ask it what the task wants and it reads the question out, in a sentence or
+two, and talks the answer over with you. It reads your answer back and, on your
+yes, sends it into the task's claude, which goes on. A permission prompt or a
+menu is never answered by voice: it reads the question and the options to you,
+then on your yes brings the session on screen so you choose there. The three
+commands it uses are yours too:
+
+```sh
+iter session last myproj/mytask            # what its claude waits for
+iter session say myproj/mytask -m "Use SQLite."   # answer it: pasted, then Enter
+iter session open myproj/mytask            # show the session (switch inside tmux, else a Terminal window)
+```
+
+What claude asked is recorded by the hooks `iter session new` installs (its
+last message when it stops; the pending command, or a menu's questions and
+options, when a dialog opens). `session say` sends only to a task waiting on a
+question, only into the window running `claude`, and never when that window is
+back at its shell; it sends once, so a second `say` is refused.
 
 It always listens, also while the agent thinks and speaks, so you can think
 aloud and talk over it. **Use headphones** (or `--quiet`): through loudspeakers
