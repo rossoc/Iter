@@ -135,17 +135,38 @@ impl Run for InternalCommand {
                 instruction,
             } => crate::session::paste(app, &TmuxClient::system(), session, window, instruction),
             Self::Agent { task, state } => {
-                agent_cmd(app, *task, *state);
+                agent_cmd(app, *task, *state, &hook_payload());
                 Ok(())
             }
         }
     }
 }
 
-/// Makes (`awaiting`) or removes (`working`) task `task_id`'s `awaiting` marker. A hook must
-/// never break claude: an unknown task, or a folder that cannot be written, is said on stderr
-/// and is not an error.
-fn agent_cmd(app: &App, task_id: i64, state: AgentState) {
+/// How long a hook waits for its payload: Claude Code writes it and closes the pipe at once,
+/// so this is only reached when standard input is a pipe nobody closes (a hook must not hang).
+const PAYLOAD_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// What Claude Code hands a hook on standard input; empty when standard input is a terminal,
+/// cannot be read, or stays open past [`PAYLOAD_WAIT`].
+fn hook_payload() -> String {
+    use std::io::{IsTerminal, Read};
+    if std::io::stdin().is_terminal() {
+        return String::new();
+    }
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        let _ = std::io::stdin().read_to_end(&mut bytes);
+        let _ = tx.send(String::from_utf8_lossy(&bytes).into_owned());
+    });
+    rx.recv_timeout(PAYLOAD_WAIT).unwrap_or_default()
+}
+
+/// Makes (`awaiting`, holding what the hook's `payload` says was asked) or removes (`working`)
+/// task `task_id`'s `awaiting` marker. A hook must never break claude: an unknown task, or a
+/// folder that cannot be written, is said on stderr and is not an error; any payload (none,
+/// garbage) still marks the task.
+fn agent_cmd(app: &App, task_id: i64, state: AgentState, payload: &str) {
     let set = || -> Result<bool> {
         let Some(task) = app.db.get::<Task>(task_id)? else {
             return Ok(false);
@@ -154,7 +175,14 @@ fn agent_cmd(app: &App, task_id: i64, state: AgentState) {
             return Ok(false);
         };
         let dir = iter_core::agent::taskdir::of(&app.db, &project, &task)?;
-        dir.set_awaiting(state == AgentState::Awaiting)?;
+        match state {
+            AgentState::Working => dir.set_awaiting(None)?,
+            AgentState::Awaiting => {
+                if let Some(asked) = crate::claude_hooks::asked(payload, dir.asked().as_ref()) {
+                    dir.set_awaiting(Some(&asked))?;
+                }
+            }
+        }
         Ok(true)
     };
     if let Err(e) = set() {
@@ -252,7 +280,10 @@ mod tests {
         agent_cmd(&app, task, AgentState::Awaiting, payload);
         assert_eq!(
             dir.asked(),
-            asked(AskedKind::Notice, "Claude needs your permission to use Bash")
+            asked(
+                AskedKind::Notice,
+                "Claude needs your permission to use Bash"
+            )
         );
     }
 
@@ -286,11 +317,17 @@ mod tests {
         agent_cmd(&app, task, AgentState::Awaiting, second);
         assert_eq!(
             dir.asked(),
-            asked(AskedKind::Notice, "Claude needs your permission to use Read")
+            asked(
+                AskedKind::Notice,
+                "Claude needs your permission to use Read"
+            )
         );
         let stop = r#"{"hook_event_name":"Stop","last_assistant_message":"Done. Shall I push?"}"#;
         agent_cmd(&app, task, AgentState::Awaiting, stop);
-        assert_eq!(dir.asked(), asked(AskedKind::Question, "Done. Shall I push?"));
+        assert_eq!(
+            dir.asked(),
+            asked(AskedKind::Question, "Done. Shall I push?")
+        );
     }
 
     /// Garbage, an empty payload or an unknown event: the task is still marked, nothing
@@ -332,6 +369,128 @@ mod tests {
         assert!(!dir.awaiting_path().exists());
         agent_cmd(&app, task, AgentState::Working, "garbage");
         assert!(!dir.awaiting_path().exists());
+    }
+
+    // ---- round 5 addition, decision 7: a notice carries its content ----
+
+    /// A scratch transcript of `entries` (JSONL) and a Notification payload naming it.
+    fn notice_payload(tag: &str, entries: &[serde_json::Value], message: &str) -> String {
+        let folder = fixtures::scratch(tag);
+        std::fs::create_dir_all(&folder).unwrap();
+        let path = folder.join("session.jsonl");
+        let text: Vec<String> = entries.iter().map(|e| e.to_string()).collect();
+        std::fs::write(&path, text.join("\n") + "\n").unwrap();
+        serde_json::json!({
+            "session_id": "abc",
+            "transcript_path": path,
+            "hook_event_name": "Notification",
+            "message": message,
+        })
+        .to_string()
+    }
+
+    fn user(text: &str) -> serde_json::Value {
+        serde_json::json!({"type":"user","message":{"role":"user","content":text}})
+    }
+
+    /// The last assistant entry: some text, then a call of `tool` with `input`, no result yet.
+    fn pending(tool: &str, input: serde_json::Value) -> serde_json::Value {
+        serde_json::json!({"type":"assistant","message":{"role":"assistant","content":[
+            {"type":"text","text":"One thing first."},
+            {"type":"tool_use","id":"toolu_1","name":tool,"input":input}
+        ]}})
+    }
+
+    /// A pending `AskUserQuestion`: the notice holds each question and its options' labels.
+    #[test]
+    fn a_notice_records_the_pending_questions_and_their_options() {
+        let (app, task, dir) = world("hook-ask");
+        let ask = pending(
+            "AskUserQuestion",
+            serde_json::json!({"questions":[
+                {"question":"Which database should the login use?","header":"Database","multiSelect":false,
+                 "options":[
+                    {"label":"Postgres","description":"The server the app already runs"},
+                    {"label":"SQLite","description":"A file beside the binary"}]},
+                {"question":"Keep the old sessions?","header":"Sessions","multiSelect":false,
+                 "options":[{"label":"Keep them","description":""},{"label":"Drop them","description":""}]}
+            ]}),
+        );
+        let payload = notice_payload(
+            "hook-ask-file",
+            &[user("Add a login."), ask],
+            "Claude needs your input",
+        );
+        agent_cmd(&app, task, AgentState::Awaiting, &payload);
+        let got = dir.asked().expect("waiting");
+        assert_eq!(got.kind, AskedKind::Notice);
+        for wanted in [
+            "Which database should the login use?",
+            "Postgres",
+            "SQLite",
+            "Keep the old sessions?",
+            "Keep them",
+            "Drop them",
+        ] {
+            assert!(got.text.contains(wanted), "{wanted} in {:?}", got.text);
+        }
+        let at = |s: &str| got.text.find(s).unwrap();
+        assert!(
+            at("Which database") < at("Postgres") && at("Postgres") < at("Keep the old"),
+            "each question before its options: {:?}",
+            got.text
+        );
+    }
+
+    /// A pending Bash call held for permission: the notice names the tool and the command.
+    #[test]
+    fn a_permission_notice_records_the_pending_command() {
+        let (app, task, dir) = world("hook-perm-bash");
+        let bash = pending(
+            "Bash",
+            serde_json::json!({"command":"rm -rf target/debug","description":"Clean the build"}),
+        );
+        let payload = notice_payload(
+            "hook-perm-bash-file",
+            &[user("Clean up."), bash],
+            "Claude needs your permission to use Bash",
+        );
+        agent_cmd(&app, task, AgentState::Awaiting, &payload);
+        let got = dir.asked().expect("waiting");
+        assert_eq!(got.kind, AskedKind::Notice);
+        assert!(got.text.contains("Bash"), "{:?}", got.text);
+        assert!(got.text.contains("rm -rf target/debug"), "{:?}", got.text);
+    }
+
+    /// Nothing pending to read (no transcript, or the last call already has its result): the
+    /// plain notification message, as before.
+    #[test]
+    fn an_unreadable_transcript_keeps_the_plain_message() {
+        let message = "Claude needs your permission to use Bash";
+        let (app, task, dir) = world("hook-perm-none");
+        let payload = serde_json::json!({
+            "hook_event_name": "Notification",
+            "transcript_path": "/no/such/transcript.jsonl",
+            "message": message,
+        })
+        .to_string();
+        agent_cmd(&app, task, AgentState::Awaiting, &payload);
+        assert_eq!(dir.asked(), asked(AskedKind::Notice, message));
+
+        let (app, task, dir) = world("hook-perm-answered");
+        let done = serde_json::json!({"type":"user","message":{"role":"user","content":[
+            {"type":"tool_result","tool_use_id":"toolu_1","content":"removed"}]}});
+        let payload = notice_payload(
+            "hook-perm-answered-file",
+            &[
+                user("Clean up."),
+                pending("Bash", serde_json::json!({"command":"rm -rf target/debug"})),
+                done,
+            ],
+            message,
+        );
+        agent_cmd(&app, task, AgentState::Awaiting, &payload);
+        assert_eq!(dir.asked(), asked(AskedKind::Notice, message));
     }
 
     /// An unknown task with a payload: nothing written anywhere, no panic.

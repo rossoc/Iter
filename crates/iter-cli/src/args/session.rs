@@ -44,4 +44,32 @@ pub enum SessionCommand {
     /// Time spent so far on the currently open session of the task of the
     /// tmux session you're in
     Elapse,
+
+    /// What the claude in the task's session is waiting for: its last
+    /// question, or the dialog (a permission, a menu) open in it
+    Last {
+        #[clap(flatten)]
+        task: TaskRef,
+    },
+
+    /// Answer the question the claude in the task's session is waiting on:
+    /// the text is pasted into its window and sent. Refused when it is not
+    /// waiting on a question (a dialog is answered in the session) or claude
+    /// no longer runs there
+    Say {
+        #[clap(flatten)]
+        task: TaskRef,
+
+        /// The answer, sent as one message
+        #[clap(short = 'm', long = "message")]
+        message: String,
+    },
+
+    /// Bring the task's tmux session in front of you: switches to it inside
+    /// tmux, else opens a terminal window attached to it (macOS), else prints
+    /// the command that attaches
+    Open {
+        #[clap(flatten)]
+        task: TaskRef,
+    },
 }

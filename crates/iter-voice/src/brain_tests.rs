@@ -401,6 +401,51 @@ fn the_deny_list_leaves_the_agents_job_alone() {
     }
 }
 
+/// Round 5, decision 5: the agent may read what a waiting session asks and send the user's
+/// answer; it still may not stop a session. Fails today: neither rule is in `ALLOWED`.
+#[test]
+fn the_agent_may_read_and_answer_a_waiting_session() {
+    for rule in ["Bash(iter session last *)", "Bash(iter session say * -m *)"] {
+        assert!(ALLOWED.contains(&rule), "ALLOWED lacks {rule}: {ALLOWED:?}");
+    }
+    for command in [
+        "iter session last app/fix-it",
+        "iter session last \"app/Fix it\"",
+        "iter session say app/fix-it -m Use SQLite.",
+        "iter session say \"app/Fix it\" -m \"Use SQLite, and keep the tests.\"",
+    ] {
+        assert!(permitted(command), "refused: {command}");
+    }
+    assert!(
+        DENIED
+            .iter()
+            .any(|d| d.starts_with("Bash(iter session stop")),
+        "DENIED lost iter session stop: {DENIED:?}"
+    );
+    for command in [
+        "iter session stop app/fix-it",
+        "iter session stop app/fix-it -m done",
+    ] {
+        assert!(!permitted(command), "permitted: {command}");
+    }
+}
+
+/// Round 5 addition, decision 8: the agent may bring a session in front of the user (it only
+/// shows a window), so the user picks in a menu themselves. Fails today: no such rule.
+#[test]
+fn the_agent_may_open_a_session_for_the_user() {
+    assert!(
+        ALLOWED.contains(&"Bash(iter session open *)"),
+        "ALLOWED lacks Bash(iter session open *): {ALLOWED:?}"
+    );
+    for command in [
+        "iter session open app/fix-it",
+        "iter session open \"app/Fix it\"",
+    ] {
+        assert!(permitted(command), "refused: {command}");
+    }
+}
+
 /// Without `--name`, `iter task new` opens nvim, which has no terminal under `claude -p`.
 #[test]
 fn task_new_needs_a_name() {
