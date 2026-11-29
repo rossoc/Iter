@@ -537,3 +537,22 @@ fn the_voice_instruction_reads_and_answers_a_waiting_session() {
         "voice.md tells the agent to stop a session"
     );
 }
+
+/// Task 344, round 5 addition, decisions 7 and 8: a notice (a menu, a permission prompt) is read
+/// aloud with its question and options and discussed, but the agent never picks an option: it
+/// offers to open the session (`iter session open`) so the user chooses. Fails today: voice.md
+/// says none of it.
+#[test]
+fn the_voice_instruction_reads_a_menu_and_offers_to_open_the_session() {
+    let path = shipped_dir().join("voice.md");
+    let raw = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    let body = iter_core::agent::instruction::split(&raw).1;
+    assert!(
+        body.contains("iter session open"),
+        "voice.md does not name `iter session open`"
+    );
+    let lower = body.to_lowercase();
+    for rule in ["never pick an option", "open the session", "options"] {
+        assert!(lower.contains(rule), "voice.md does not say `{rule}`");
+    }
+}

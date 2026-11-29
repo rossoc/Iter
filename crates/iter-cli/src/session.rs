@@ -1036,6 +1036,115 @@ mod tests {
         assert!(a.dir.is_awaiting());
     }
 
+    // ---- round 5 addition, decision 8: `iter session open` puts the session in front of the user ----
+
+    /// An opener that must not be called.
+    fn no_opener(command: &str) -> Result<()> {
+        panic!("a terminal was opened with {command:?}")
+    }
+
+    /// Inside tmux (the voice agent inherits `TMUX` from `iter listen`): the client switches to
+    /// exactly that session; no terminal is opened.
+    #[test]
+    fn session_open_inside_tmux_switches_the_client() {
+        let a = arrange_here("open-inside", Some("notice\nAllow Bash?"), "claude", true);
+        let tmux = TmuxClient::new(&a.runner, true);
+        session_open(&a.app, &tmux, true, Some(&no_opener), Some("app/Fix it")).unwrap();
+        let calls = a.runner.calls();
+        assert!(
+            calls.contains(&format!("tmux switch-client -t ={}", a.session)),
+            "{calls:?}"
+        );
+        assert!(typed(&calls).is_empty(), "nothing typed: {calls:?}");
+        assert!(a.dir.is_awaiting(), "opening answers nothing");
+    }
+
+    /// Outside tmux with no terminal opener: the attach command is printed, nothing attaches
+    /// (an attach would take over the voice agent's own output).
+    #[test]
+    fn session_open_outside_tmux_without_an_opener_prints_the_attach_command() {
+        let a = arrange_here("open-print", Some(QUESTION), "claude", true);
+        let tmux = TmuxClient::new(&a.runner, false);
+        let out = session_open(&a.app, &tmux, false, None, Some("app/Fix it")).unwrap();
+        assert!(out.contains("tmux attach"), "{out:?}");
+        assert!(out.contains(&a.session), "names the session: {out:?}");
+        let calls = a.runner.calls();
+        assert!(
+            !calls
+                .iter()
+                .any(|c| c.starts_with("tmux attach-session") || c.starts_with("tmux switch-client")),
+            "{calls:?}"
+        );
+    }
+
+    /// Outside tmux with an opener (macOS Terminal): one new window, running a command that
+    /// attaches to exactly that session.
+    #[test]
+    fn session_open_outside_tmux_opens_a_terminal_attached_to_the_session() {
+        let a = arrange_here("open-terminal", Some(QUESTION), "claude", true);
+        let tmux = TmuxClient::new(&a.runner, false);
+        let opened = std::cell::RefCell::new(Vec::<String>::new());
+        let opener = |command: &str| -> Result<()> {
+            opened.borrow_mut().push(command.to_string());
+            Ok(())
+        };
+        session_open(&a.app, &tmux, false, Some(&opener), Some("app/Fix it")).unwrap();
+        let opened = opened.into_inner();
+        assert_eq!(opened.len(), 1, "{opened:?}");
+        assert!(opened[0].contains("tmux attach"), "{opened:?}");
+        assert!(opened[0].contains("Fix"), "names the session: {opened:?}");
+        assert!(
+            !a.runner
+                .calls()
+                .iter()
+                .any(|c| c.starts_with("tmux attach-session") || c.starts_with("tmux switch-client")),
+            "{:?}",
+            a.runner.calls()
+        );
+    }
+
+    /// No tmux session (none named, or gone): refused, nothing switched or opened.
+    #[test]
+    fn session_open_refuses_a_missing_session() {
+        for (tag, named) in [("open-no-name", false), ("open-gone", true)] {
+            let a = arrange_here(tag, Some(QUESTION), "claude", named);
+            a.runner.fail("tmux has-session");
+            a.runner.fail("tmux list-sessions");
+            let tmux = TmuxClient::new(&a.runner, true);
+            let e = session_open(&a.app, &tmux, true, Some(&no_opener), Some("app/Fix it"))
+                .expect_err(tag);
+            one_line(&e);
+            assert!(
+                !a.runner
+                    .calls()
+                    .iter()
+                    .any(|c| c.starts_with("tmux switch-client")),
+                "{tag}: {:?}",
+                a.runner.calls()
+            );
+        }
+    }
+
+    /// clap: `session open [task]`.
+    #[test]
+    fn clap_parses_session_open() {
+        use crate::args::{Args, Command};
+        use clap::Parser;
+        for (argv, wanted) in [
+            (&["iter", "session", "open", "app/Fix it"][..], Some("app/Fix it")),
+            (&["iter", "session", "open"], None),
+        ] {
+            let args = Args::try_parse_from(argv).unwrap_or_else(|e| panic!("{argv:?}: {e}"));
+            let Command::Session {
+                action: SessionCommand::Open { task },
+            } = args.command
+            else {
+                panic!("{argv:?}")
+            };
+            assert_eq!(task.name(), wanted);
+        }
+    }
+
     /// clap: `session say [task] -m <text>` and `session last [task]`.
     #[test]
     fn clap_parses_session_say_and_session_last() {

@@ -425,6 +425,22 @@ fn the_agent_may_read_and_answer_a_waiting_session() {
     }
 }
 
+/// Round 5 addition, decision 8: the agent may bring a session in front of the user (it only
+/// shows a window), so the user picks in a menu themselves. Fails today: no such rule.
+#[test]
+fn the_agent_may_open_a_session_for_the_user() {
+    assert!(
+        ALLOWED.contains(&"Bash(iter session open *)"),
+        "ALLOWED lacks Bash(iter session open *): {ALLOWED:?}"
+    );
+    for command in [
+        "iter session open app/fix-it",
+        "iter session open \"app/Fix it\"",
+    ] {
+        assert!(permitted(command), "refused: {command}");
+    }
+}
+
 /// Without `--name`, `iter task new` opens nvim, which has no terminal under `claude -p`.
 #[test]
 fn task_new_needs_a_name() {
