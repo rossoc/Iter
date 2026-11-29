@@ -812,3 +812,54 @@ fn the_wiki_graph_of_a_project_holds_its_tasks_states() {
         );
     }
 }
+
+/// Task 346 (R6, R8): `iter mcp` as an MCP client runs it, in a scratch home. Standard output is
+/// the protocol: every line of it is JSON-RPC, whatever the tools did (a tool that printed would
+/// break the client). A task made through the tool is in the database the CLI reads. Fails today:
+/// there is no `mcp` command.
+#[test]
+fn iter_mcp_speaks_json_rpc_on_stdout_and_only_that() {
+    let home = Home::new("mcp", None);
+    let requests = [
+        r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"0"}}}"#,
+        r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
+        r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#,
+        r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"task_list","arguments":{}}}"#,
+        r#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"task_create","arguments":{"project":"app","name":"From MCP","tags":["mcp"]}}}"#,
+        r#"{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"task_info","arguments":{"task":"app/From MCP"}}}"#,
+        r#"{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"task_done","arguments":{"task":"app/From MCP"}}}"#,
+        r#"{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"task_info","arguments":{}}}"#,
+    ];
+    let output = home.run_with_input(&["mcp"], &(requests.join("\n") + "\n"));
+    assert!(
+        output.status.success(),
+        "iter mcp ends with its input: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+    let answers: Vec<serde_json::Value> = stdout
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap_or_else(|e| panic!("{e}: not JSON-RPC: {l:?}")))
+        .collect();
+    assert!(answers.iter().all(|a| a["jsonrpc"] == "2.0"), "{stdout}");
+    assert_eq!(answers.len(), 7, "one answer per request, none for the notification: {stdout}");
+    let by_id = |id: i64| {
+        answers
+            .iter()
+            .find(|a| a["id"] == id)
+            .unwrap_or_else(|| panic!("no answer {id}: {stdout}"))
+    };
+    assert!(by_id(1)["result"]["capabilities"]["tools"].is_object());
+    assert!(by_id(2)["result"]["tools"].as_array().is_some_and(|t| !t.is_empty()));
+    let listed = by_id(3)["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(listed.contains("Fix it"), "{listed}");
+    assert_ne!(by_id(4)["result"]["isError"], serde_json::json!(true), "{}", by_id(4));
+    assert!(by_id(5)["result"]["content"][0]["text"].as_str().unwrap().contains("From MCP"));
+    assert_ne!(by_id(6)["result"]["isError"], serde_json::json!(true), "{}", by_id(6));
+    assert_eq!(by_id(7)["result"]["isError"], serde_json::json!(true), "no current task to fall back to");
+    // what the tool wrote is what the CLI reads
+    let made = home.task("From MCP");
+    assert_eq!(made.status, TaskStatus::Done);
+    let listed = ok(&home.run(&["task", "list"]), "iter task list");
+    assert!(listed.contains("app/From MCP") && listed.contains("done"), "{listed}");
+}
