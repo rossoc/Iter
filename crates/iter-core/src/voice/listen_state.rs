@@ -43,11 +43,21 @@ pub struct Claim {
 
 impl Drop for Claim {
     fn drop(&mut self) {
-        let ours = std::fs::read_to_string(&self.path)
-            .is_ok_and(|t| t.trim() == std::process::id().to_string());
-        if ours {
-            let _ = std::fs::remove_file(&self.path);
-        }
+        release_file(&self.path);
+    }
+}
+
+/// Removes the pid file if it holds this process's pid: what a listen leaving at once (a Ctrl-C
+/// while it loads, or a second one) does instead of dropping its [`Claim`].
+pub fn release(transcripts: &Path) {
+    release_file(&pid_file(transcripts));
+}
+
+fn release_file(path: &Path) {
+    let ours =
+        std::fs::read_to_string(path).is_ok_and(|t| t.trim() == std::process::id().to_string());
+    if ours {
+        let _ = std::fs::remove_file(path);
     }
 }
 

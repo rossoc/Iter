@@ -60,6 +60,8 @@ pub fn listen(app: &App, options: Options) -> Result<()> {
     let transcripts = config.transcripts_dir()?;
     // the pid file first: a second listen is refused before anything is loaded
     let _claim = listen_state::claim(&transcripts)?;
+    // Ctrl-C (the web's Stop) right after: a stop while the models load leaves at once
+    let interrupts = interrupts(&transcripts);
     // the instruction next: a missing one is said before the models are downloaded
     let instruction = match options.no_agent {
         true => String::new(),
@@ -108,24 +110,49 @@ pub fn listen(app: &App, options: Options) -> Result<()> {
             ),
             parts,
         ),
+        // a WAV file never calls `loaded`: any Ctrl-C leaves at once
         None => {
-            let stop = Arc::new(AtomicBool::new(false));
-            let flag = stop.clone();
-            let _ = ctrlc::set_handler(move || {
-                // a second Ctrl-C does not wait for the conversation to close. `_exit`, not
-                // `process::exit`: exit's C++ static destructors free ggml's Metal device while
-                // the whisper model on another thread still holds its buffers, and ggml aborts.
-                if flag.swap(true, Ordering::SeqCst) {
-                    // SAFETY: `_exit` only ends the process; it touches no Rust state.
-                    unsafe { libc::_exit(130) };
-                }
-                eprintln!("\nclosing the conversation (Ctrl-C again to leave at once)");
-            });
+            let stop = interrupts.loaded();
             let (_stream, heard) = ears::from_microphone(whisper, stop)?;
             println!("listening (Ctrl-C to stop)");
             listen::run(listen::with_inbox(heard, &transcripts), parts)
         }
     }
+}
+
+/// The Ctrl-C handler of `iter listen`, installed right after the pid file is claimed.
+pub struct Interrupts {
+    loaded: Arc<AtomicBool>,
+    stop: Arc<AtomicBool>,
+}
+
+impl Interrupts {
+    /// The models are loaded and the loop starts: from now on a first Ctrl-C sets the returned
+    /// flag (the ears stop and the conversation closes politely), a second leaves at once.
+    pub fn loaded(&self) -> Arc<AtomicBool> {
+        self.loaded.store(true, Ordering::SeqCst);
+        self.stop.clone()
+    }
+}
+
+/// Installs the Ctrl-C handler: until [`Interrupts::loaded`], a Ctrl-C leaves at once (exit 130),
+/// removing `transcripts`' pid file when it is this process's, so the next listen can start.
+pub fn interrupts(transcripts: &Path) -> Interrupts {
+    let loaded = Arc::new(AtomicBool::new(false));
+    let stop = Arc::new(AtomicBool::new(false));
+    let (is_loaded, flag, dir) = (loaded.clone(), stop.clone(), transcripts.to_path_buf());
+    let _ = ctrlc::set_handler(move || {
+        // a Ctrl-C while loading, or a second one, does not wait for the conversation to close.
+        // `_exit`, not `process::exit`: exit's C++ static destructors free ggml's Metal device
+        // while the whisper model on another thread still holds its buffers, and ggml aborts.
+        if !is_loaded.load(Ordering::SeqCst) || flag.swap(true, Ordering::SeqCst) {
+            listen_state::release(&dir);
+            // SAFETY: `_exit` only ends the process; it touches no Rust state.
+            unsafe { libc::_exit(130) };
+        }
+        eprintln!("\nclosing the conversation (Ctrl-C again to leave at once)");
+    });
+    Interrupts { loaded, stop }
 }
 
 /// The real watch: the open tasks whose agent waits for the user, by label.
