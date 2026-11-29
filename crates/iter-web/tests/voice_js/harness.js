@@ -1,6 +1,8 @@
 // Runs ui/voice.js under node against the hand-made DOM, events and clock of ../live_js/harness.js,
-// with a fake fetch standing in for the voice routes, and checks one scenario of the voice button,
-// its pie and its panel (R2, R3, R10, R11 of task 347).
+// with a fake fetch standing in for the voice routes and a fake sessionStorage, and checks one
+// scenario of the AI button, its pie and its chat (R1-R3, R5, R6, R10, R12 of task 351; task
+// 347's scenarios are kept where they still hold, rewritten or replaced otherwise: see the note
+// above each scenario).
 //
 //   node harness.js <path of voice.js> <scenario>
 //   node harness.js <path of voice.js> --list
@@ -8,38 +10,51 @@
 // Prints "ok" and exits 0 when the scenario holds; otherwise prints why and exits 1. Driven by
 // crates/iter-web/src/voice_js_tests.rs, which skips when node is missing. No packages needed.
 //
-// The page is the frame's voice markup (ui/voice.rs) as the plan fixes it:
+// The page is the frame's voice markup (ui/voice.rs) as the plan of task 351 fixes it:
 //
-//   <div id="voice" class="voice">
+//   <div id="voice" class="voice" data-activity="idle">       data-open while the chat is open
 //     <a id="voice-button" class="voice-button" href="/voice" aria-haspopup="menu"
-//        aria-expanded="false" aria-controls="voice-pie"><svg class="i">Voice</a>
-//     <div id="voice-pie" class="voice-pie" role="menu" hidden>
-//       <button class="voice-dot" role="menuitem" type="button" data-voice-feature="history">
-//       ... "send", "talk"
+//        aria-expanded="false" aria-controls="voice-pie" draggable="false">
+//       <svg class="i"> <span class="voice-badge" hidden></span></a>
+//     <div id="voice-pie" class="voice-pie" role="menu" hidden>   data-place="top|bottom|cursor"
+//       <button class="voice-dot" role="menuitem" type="button" data-voice-feature="chat">
+//       ... "talk", "open"
 //     </div>
-//     <section id="voice-panel" class="voice-panel" aria-label="Voice" hidden>
-//       <nav> <button type="button" data-voice-show="history|send|talk"> ... <button data-voice-close>
-//       <div data-voice-view="history"><ol class="voice-history" data-voice-list></ol></div>
-//       <form data-voice-view="send" method="post" action="/voice/send"><textarea name="text">
-//       <div data-voice-view="talk"><button type="button" data-voice-listen>Start</button>
-//         <div data-voice-now></div></div>
+//     <section id="voice-chat" class="voice-chat" aria-label="Chat" hidden>   data-expanded
+//       <ol class="voice-list" data-voice-list></ol>      .voice-bubble.iter / .voice-bubble.user
+//       <form class="voice-compose" data-voice-compose method="post" action="/voice/send">
+//         <textarea id="voice-text" rows="1"></textarea> <button type="submit">Send</button></form>
+//       <p class="voice-status" data-voice-status hidden></p>
+//       <button type="button" data-voice-collapse>  <button type="button" data-voice-close>
 //     </section>
 //   </div>
 //
-// The button sits at the bottom right of a 1280x800 window and the dots are fanned round it at
-// 80 px: History to the left, Send up-left, Talk above. The DOM has no HTML parser: the script
-// builds what it shows with createElement/textContent from the routes' JSON. It hears pointer,
-// click, keydown and scroll events (no IntersectionObserver). The stub does no layout: a scenario
-// that cares whether the history overflows sets `scrollHeight`/`clientHeight` itself.
+// What the script is held to:
+// - `#voice[data-open]` while the chat is open; `#voice[data-activity]` is /voice/now's
+//   `activity`; `.voice-badge` shows /voice/now's `waiting` while the chat is closed.
+// - The pie says where it opened in `data-place`: "top" round the resting button (top right),
+//   "bottom" round the button inside the open chat, "cursor" at the mouse (Q). At the mouse the
+//   script places the pie with its `style.left`/`style.top` (px, in the window) or the custom
+//   properties `--voice-x`/`--voice-y` (style.setProperty).
+// - `#voice-chat[data-expanded]` while scrolled back to half the page.
+// - The chat's state is in sessionStorage `iter.voice` (JSON, with at least `open` and `mode`).
+//
+// The stub does no layout, so the harness plays the CSS: the button is at the top right of a
+// 1280x800 window while the chat is closed and at the bottom right inside it while open, and the
+// dots sit 80 px from the pie's centre: "top" fans down-left (Chat left, Talk down-left, Open
+// below), "bottom" fans up-left (Chat left, Talk up-left, Open above), "cursor" all round (Chat
+// left, Talk above, Open right). A scenario that cares whether the chat's list overflows sets
+// `scrollHeight`/`clientHeight` itself. The DOM has no HTML parser: the script builds what it
+// shows with createElement/textContent from the routes' JSON.
 //
 // A browser drags a link (and an image or icon in it) natively: after pointerdown and a move it
 // fires `dragstart`, and unless that is prevented it takes the pointer over: `pointercancel`, then
-// no pointerup and no click (R12, round 2). `nativeDrag` plays that.
+// no pointerup and no click (347, R12 round 2). `nativeDrag` plays that.
 "use strict";
 const fs = require("fs");
 const vm = require("vm");
 const live = require("../live_js/harness.js");
-const { advance, EventStub, CustomEventStub, Listening, DocumentStub, h, world, check, describe } = live;
+const { advance, flush, EventStub, CustomEventStub, Listening, DocumentStub, h, world, check, describe } = live;
 
 // ---- events --------------------------------------------------------------------------------------
 
@@ -55,46 +70,127 @@ class PointerEventStub extends EventStub {
     this.buttons = init.buttons || 0;
     this.isPrimary = true;
     this.detail = init.detail;
+    this.deltaY = init.deltaY || 0;
+    this.deltaX = 0;
+    this.deltaMode = 0;
+    this.touches = init.touches || [];
+    this.changedTouches = init.touches || [];
+  }
+}
+
+class KeyEventStub extends EventStub {
+  constructor(type, init) {
+    super(type, init);
+    init = init || {};
+    this.code = init.code || "";
+    this.repeat = !!init.repeat;
+    this.ctrlKey = !!init.ctrlKey;
+    this.metaKey = !!init.metaKey;
+    this.altKey = !!init.altKey;
+    this.shiftKey = !!init.shiftKey;
+    this.isComposing = false;
   }
 }
 
 // ---- the page --------------------------------------------------------------------------------------
 
-const BUTTON = { left: 1200, top: 740, width: 48, height: 48 }; // centre (1224, 764)
-const DOTS = {
-  history: { left: 1126, top: 746, width: 36, height: 36 }, // centre (1144, 764)
-  send: { left: 1149, top: 689, width: 36, height: 36 }, //    centre (1167, 707)
-  talk: { left: 1206, top: 666, width: 36, height: 36 }, //    centre (1224, 684)
+const RESTING = { left: 1224, top: 8, width: 40, height: 40 }; // centre (1244, 28): top right
+const IN_CHAT = { left: 1224, top: 744, width: 40, height: 40 }; // centre (1244, 764): in the chat
+const DOT = 36;
+const D = 80 / Math.SQRT2;
+// The dots' centres from the pie's centre, by data-place.
+const FAN = {
+  top: { chat: [-80, 0], talk: [-D, D], open: [0, 80] },
+  bottom: { chat: [-80, 0], talk: [-D, -D], open: [0, -80] },
+  cursor: { chat: [-80, 0], talk: [0, -80], open: [80, 0] },
 };
+
+function rect(cx, cy, w, hgt) {
+  const left = cx - w / 2;
+  const top = cy - hgt / 2;
+  return { left, top, width: w, height: hgt, right: left + w, bottom: top + hgt, x: left, y: top };
+}
+
+function chatOpen() {
+  return world.document.getElementById("voice").hasAttribute("data-open");
+}
+
+function buttonRect() {
+  const r = chatOpen() ? IN_CHAT : RESTING;
+  return rect(r.left + r.width / 2, r.top + r.height / 2, r.width, r.height);
+}
+
+// Where the script placed the pie at the mouse, if it did.
+function cursorAnchor(pie) {
+  const s = pie.style || {};
+  const num = (v) => (v == null || v === "" ? NaN : parseFloat(v));
+  let x = num(s.left);
+  let y = num(s.top);
+  if (isNaN(x) || isNaN(y)) {
+    x = num(s["--voice-x"]);
+    y = num(s["--voice-y"]);
+  }
+  return isNaN(x) || isNaN(y) ? null : { x, y };
+}
+
+function place(pie) {
+  return pie.getAttribute("data-place") || (chatOpen() ? "bottom" : "top");
+}
+
+function dotRect(pie, feature) {
+  const where = place(pie);
+  let centre;
+  if (where === "cursor") {
+    centre = cursorAnchor(pie);
+    if (!centre) return rect(-1000, -1000, 0, 0);
+  } else {
+    const b = buttonRect();
+    centre = { x: b.left + b.width / 2, y: b.top + b.height / 2 };
+  }
+  const [dx, dy] = (FAN[where] || FAN.top)[feature];
+  return rect(centre.x + dx, centre.y + dy, DOT, DOT);
+}
+
+// A style that also answers setProperty/getPropertyValue/removeProperty, as a browser's does.
+function styleStub() {
+  const s = {};
+  Object.defineProperty(s, "setProperty", { value: (k, v) => (s[k] = String(v)), enumerable: false });
+  Object.defineProperty(s, "getPropertyValue", { value: (k) => (s[k] == null ? "" : String(s[k])), enumerable: false });
+  Object.defineProperty(s, "removeProperty", { value: (k) => delete s[k], enumerable: false });
+  return s;
+}
 
 function page(doc) {
   const e = (...a) => h(doc, ...a);
   const button = e(
     "a#voice-button.voice-button",
-    { href: "/voice", "aria-haspopup": "menu", "aria-expanded": "false", "aria-controls": "voice-pie" },
-    e("svg.i", { "aria-hidden": "true" }),
-    "Voice"
+    { href: "/voice", "aria-haspopup": "menu", "aria-expanded": "false", "aria-controls": "voice-pie", draggable: "false" },
+    e("svg.i", { "aria-hidden": "true", draggable: "false" }),
+    e("span.voice-badge", { hidden: "" })
   );
-  button._rect = BUTTON;
+  button._placed = true;
+  button.getBoundingClientRect = buttonRect;
+  const pie = e("div#voice-pie.voice-pie", { role: "menu", "aria-label": "AI", hidden: "" });
   const dot = (feature, label) => {
-    const d = e("button.voice-dot", { type: "button", role: "menuitem", "data-voice-feature": feature }, label);
-    d._rect = DOTS[feature];
+    const d = e("button.voice-dot", { type: "button", role: "menuitem", "data-voice-feature": feature, "aria-label": label }, label);
+    d._placed = true;
+    d.getBoundingClientRect = () => dotRect(pie, feature);
     return d;
   };
-  const pie = e("div#voice-pie.voice-pie", { role: "menu", hidden: "" }, dot("history", "History"), dot("send", "Send"), dot("talk", "Talk"));
-  const show = (feature, label) => e("button", { type: "button", "data-voice-show": feature }, label);
-  const panel = e(
-    "section#voice-panel.voice-panel",
-    { "aria-label": "Voice", hidden: "" },
-    e("nav", null, show("history", "History"), show("send", "Send"), show("talk", "Talk"), e("button", { type: "button", "data-voice-close": "" }, "Close")),
-    e("div", { "data-voice-view": "history" }, e("ol.voice-history", { "data-voice-list": "" })),
+  pie.append(dot("chat", "Chat"), dot("talk", "Talk"), dot("open", "Open chat"));
+  const chat = e(
+    "section#voice-chat.voice-chat",
+    { "aria-label": "Chat", hidden: "" },
+    e("ol.voice-list", { "data-voice-list": "" }),
     e(
-      "form",
-      { "data-voice-view": "send", method: "post", action: "/voice/send" },
-      e("textarea", { name: "text" }),
+      "form.voice-compose",
+      { "data-voice-compose": "", method: "post", action: "/voice/send" },
+      e("textarea#voice-text", { rows: "1" }),
       e("button", { type: "submit" }, "Send")
     ),
-    e("div", { "data-voice-view": "talk" }, e("button", { type: "button", "data-voice-listen": "" }, "Start"), e("div", { "data-voice-now": "" }))
+    e("p.voice-status", { "data-voice-status": "", hidden: "" }),
+    e("button", { type: "button", "data-voice-collapse": "" }, "Collapse"),
+    e("button", { type: "button", "data-voice-close": "" }, "Close")
   );
   const html = e(
     "html",
@@ -103,9 +199,15 @@ function page(doc) {
     e(
       "body",
       null,
-      e("header.bar", null, e("a#home", { href: "/" }, "Home")),
-      e("main#main", { "data-live": "", tabindex: "-1" }, e("h1", null, "v1")),
-      e("div#voice.voice", null, button, pie, panel),
+      e("header.bar", null, e("a#home", { href: "/" }, "Home"), e("input#search", { type: "search" })),
+      e(
+        "main#main",
+        { "data-live": "", tabindex: "-1" },
+        e("h1", null, "v1"),
+        e("textarea#note", { name: "text" }),
+        e("div#editor", { contenteditable: "true" }, "words")
+      ),
+      e("div#voice.voice", { "data-activity": "idle" }, button, pie, chat),
       e("div#toasts.toasts", { "aria-live": "polite" })
     )
   );
@@ -132,17 +234,76 @@ const HISTORY = {
   c1: { conversations: [conversation("2026-11-28/1745", "c"), conversation("2026-11-28/0900", "b")], before: null },
 };
 
+// The open conversation: the newest of the history, gone on since.
+const OPEN = {
+  id: "2026-11-29/1405",
+  started: "2026-11-29 14:05",
+  lines: [
+    { at: "14:05:00", who: "user", text: "words e" },
+    { at: "14:05:03", who: "iter", text: "reply e" },
+    { at: "14:06:00", who: "user", text: "List my tasks." },
+    { at: "14:06:04", who: "iter", text: "You have three tasks." },
+  ],
+};
+
+function quiet() {
+  return { listening: false, starting: false, thinking: false, activity: "idle", waiting: 0, conversation: null, log: null, error: null };
+}
+
+class StorageStub {
+  constructor(map) {
+    this.map = map;
+  }
+  getItem(k) {
+    return this.map.has(k) ? this.map.get(k) : null;
+  }
+  setItem(k, v) {
+    this.map.set(k, String(v));
+  }
+  removeItem(k) {
+    this.map.delete(k);
+  }
+  clear() {
+    this.map.clear();
+  }
+  key(i) {
+    return [...this.map.keys()][i] ?? null;
+  }
+  get length() {
+    return this.map.size;
+  }
+}
+
 function build() {
   const document = new DocumentStub();
+  document.createElement = function (tag) {
+    const el = DocumentStub.prototype.createElement.call(this, tag);
+    el.style = styleStub();
+    return el;
+  };
   page(document);
   const window = new Listening();
   world.window = window;
   world.document = document;
-  world.location = { href: "http://127.0.0.1:3000/task/1", origin: "http://127.0.0.1:3000", pathname: "/task/1", assign() {}, reload() {} };
+  world.navigated = world.navigated || [];
+  const loc = { origin: "http://127.0.0.1:3000", pathname: "/task/1", search: "", hash: "" };
+  let href = "http://127.0.0.1:3000/task/1";
+  Object.defineProperty(loc, "href", {
+    get: () => href,
+    set: (v) => world.navigated.push(new URL(String(v), href).pathname),
+    enumerable: true,
+  });
+  loc.assign = (v) => world.navigated.push(new URL(String(v), href).pathname);
+  loc.replace = loc.assign;
+  loc.reload = () => {};
+  loc.toString = () => href;
+  world.location = loc;
   world.fetches = [];
   world.toasts = [];
   world.captured = null;
-  world.now = { listening: false, thinking: false, conversation: null, log: null };
+  world.now = world.now || quiet();
+  world.session = world.session || new Map();
+  world.animated = [];
 
   live.ElementStub.prototype.setPointerCapture = function () {
     world.captured = this;
@@ -154,6 +315,7 @@ function build() {
     return world.captured === this;
   };
   live.ElementStub.prototype.animate = function () {
+    world.animated.push(this);
     return { finished: Promise.resolve(), cancel() {}, onfinish: null };
   };
 
@@ -179,11 +341,11 @@ function build() {
     if (method === "GET" && url.pathname === "/voice/now") return answer(200, world.now);
     if (method === "POST" && url.pathname === "/voice/send") return answer(202, { ok: true });
     if (method === "POST" && url.pathname === "/voice/listen/start") {
-      world.now = { ...world.now, listening: true };
+      world.now = { ...world.now, listening: true, activity: "listening" };
       return answer(202, { ok: true });
     }
     if (method === "POST" && url.pathname === "/voice/listen/stop") {
-      world.now = { ...world.now, listening: false };
+      world.now = { ...world.now, listening: false, activity: "idle" };
       return answer(202, { ok: true });
     }
     return answer(404, "not found");
@@ -229,12 +391,15 @@ function build() {
     FormData: FormDataStub,
     Event: EventStub,
     CustomEvent: CustomEventStub,
-    KeyboardEvent: EventStub,
+    KeyboardEvent: KeyEventStub,
     MouseEvent: PointerEventStub,
     PointerEvent: PointerEventStub,
+    WheelEvent: PointerEventStub,
     FocusEvent: EventStub,
     innerWidth: 1280,
     innerHeight: 800,
+    sessionStorage: new StorageStub(world.session),
+    localStorage: new StorageStub(new Map()),
     matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} }),
     getComputedStyle: () => ({ getPropertyValue: () => "" }),
     CSS: { escape: (s) => String(s).replace(/["\\#.:\[\]()]/g, "\\$&") },
@@ -246,6 +411,7 @@ function build() {
     cancelAnimationFrame: live.clearTimer,
     queueMicrotask,
     console,
+    JSON,
     iterToast: (kind, text) => world.toasts.push({ kind, text }),
   });
   window.top = window;
@@ -253,12 +419,40 @@ function build() {
   return window;
 }
 
+// Builds the page and runs the script in it as a deferred script, up to DOMContentLoaded; then
+// lets only promises settle (no timer runs: what shows now shows at the first paint).
+let SCRIPT = null;
+async function boot() {
+  const window = build();
+  const context = vm.createContext(window);
+  world.document.readyState = "interactive";
+  vm.runInContext(fs.readFileSync(SCRIPT, "utf8"), context, { filename: SCRIPT });
+  world.document.readyState = "complete";
+  world.document.dispatchEvent(new EventStub("DOMContentLoaded", { bubbles: true }));
+  await flush();
+}
+
+// A navigation to another page: `pagehide` on this one, its timers gone, then the next page with
+// the same sessionStorage and the server as it is.
+async function navigate() {
+  world.window.dispatchEvent(new EventStub("pagehide"));
+  await flush();
+  live.clock.timers = [];
+  await boot();
+}
+
 // ---- driving it ----------------------------------------------------------------------------------
 
 const $ = (sel) => world.document.querySelector(sel);
+const voice = () => $("#voice");
 const button = () => $("#voice-button");
 const pie = () => $("#voice-pie");
-const panel = () => $("#voice-panel");
+const chat = () => $("#voice-chat");
+const list = () => $("[data-voice-list]");
+const compose = () => $("[data-voice-compose]");
+const field = () => $("[data-voice-compose] textarea, [data-voice-compose] input");
+const status = () => $("[data-voice-status]");
+const badge = () => $(".voice-badge");
 const dot = (feature) => $('.voice-dot[data-voice-feature="' + feature + '"]');
 
 function shown(el) {
@@ -286,6 +480,13 @@ function pointer(type, x, y, target) {
   const ev = new PointerEventStub(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, buttons: type === "pointerup" ? 0 : 1 });
   to.dispatchEvent(ev);
   return { to, ev };
+}
+
+// The mouse moved to (x, y) with no button down: pointermove and mousemove on what is under it.
+function hover(x, y) {
+  const to = at(x, y);
+  to.dispatchEvent(new PointerEventStub("pointermove", { bubbles: true, clientX: x, clientY: y }));
+  to.dispatchEvent(new PointerEventStub("mousemove", { bubbles: true, clientX: x, clientY: y }));
 }
 
 function commonAncestor(a, b) {
@@ -325,20 +526,29 @@ function nativeDrag(el) {
   return false;
 }
 
-// The history's scrollers (its view and its list) laid out as `scrollHeight` of content in a
-// `clientHeight` box, scrolled to the top.
-function layout(scrollHeight, clientHeight) {
-  for (const el of [view("history"), $("[data-voice-list]")]) {
+// The chat's scrollers (the chat and its list) laid out as `scrollHeight` of content in a
+// `clientHeight` box, scrolled to `scrollTop`.
+function layout(scrollHeight, clientHeight, scrollTop) {
+  for (const el of [chat(), list()]) {
     el.scrollHeight = scrollHeight;
     el.clientHeight = clientHeight;
-    el.scrollTop = 0;
+    el.scrollTop = scrollTop == null ? Math.max(0, scrollHeight - clientHeight) : scrollTop;
   }
 }
 
+// The chat's scrollers scrolled to `top`, with a scroll event on each.
+async function scrollTo(top) {
+  for (const el of [chat(), list()]) {
+    el.scrollTop = top;
+    el.dispatchEvent(new EventStub("scroll"));
+  }
+  await advance(300);
+}
+
 // A click on `el`: through the geometry for the button and the dots (placed), straight on it for
-// the panel's own controls (the stub does no layout).
+// the chat's own controls (the stub does no layout).
 async function clickOn(el) {
-  if (el._rect) return drag(centre(el));
+  if (el._placed) return drag(centre(el));
   pointer("pointerdown", 0, 0, el);
   pointer("pointerup", 0, 0, el);
   world.captured = null;
@@ -349,30 +559,38 @@ async function clickOn(el) {
 }
 
 // A key pressed on the focused element; Enter on a link or a button (and Space on a button) then
-// clicks it, as a browser does, unless the keydown was prevented.
+// clicks it, as a browser does, unless the keydown was prevented. Returns the keydown.
 async function press(key) {
   const el = world.document.activeElement;
-  const ev = new EventStub("keydown", { bubbles: true, cancelable: true, key });
+  const ev = new KeyEventStub("keydown", { bubbles: true, cancelable: true, key });
   el.dispatchEvent(ev);
   const activates = (key === "Enter" && (el.tagName === "A" || el.tagName === "BUTTON")) || (key === " " && el.tagName === "BUTTON");
   if (activates && !ev.defaultPrevented) {
     el.dispatchEvent(new PointerEventStub("click", { bubbles: true, cancelable: true, detail: 0 }));
   }
+  el.dispatchEvent(new KeyEventStub("keyup", { bubbles: true, cancelable: true, key }));
   await advance(50);
+  return ev;
 }
 
-function view(feature) {
-  return $('[data-voice-view="' + feature + '"]');
-}
-
-// The panel is open on `feature` and only on it.
-function openOn(feature, why) {
-  check(shown(panel()), why + ": the panel is open");
-  for (const f of ["history", "send", "talk"]) {
-    const v = view(f);
-    if (f === feature) check(shown(v), why + ": the " + f + " view shows");
-    else check(!shown(v), why + ": the " + f + " view is hidden while " + feature + " is open");
+// Q down on the focused element (with the repeats a held key fires while `hold` ms pass), then
+// Q up. `between` runs while it is down. Returns the first keydown.
+async function holdQ(hold, between) {
+  const el = () => world.document.activeElement;
+  const down = new KeyEventStub("keydown", { bubbles: true, cancelable: true, key: "q", code: "KeyQ" });
+  el().dispatchEvent(down);
+  await advance(16);
+  if (between) await between();
+  let waited = 16;
+  while (waited < hold) {
+    const step = Math.min(50, hold - waited);
+    await advance(step);
+    waited += step;
+    if (waited < hold) el().dispatchEvent(new KeyEventStub("keydown", { bubbles: true, cancelable: true, key: "q", code: "KeyQ", repeat: true }));
   }
+  el().dispatchEvent(new KeyEventStub("keyup", { bubbles: true, cancelable: true, key: "q", code: "KeyQ" }));
+  await advance(50);
+  return down;
 }
 
 function pieOpen(why) {
@@ -383,6 +601,28 @@ function pieOpen(why) {
 function pieClosed(why) {
   check(!shown(pie()), why + ": the dots are hidden");
   check(button().getAttribute("aria-expanded") !== "true", why + ": the button says it is collapsed");
+}
+
+// The chat is open (and `#voice` says so), in `mode`: chat shows the composer, talk the status.
+function chatOn(mode, why) {
+  check(shown(chat()), why + ": the chat is open");
+  check(voice().hasAttribute("data-open"), why + ": #voice has no data-open while the chat is open");
+  if (mode === "chat") {
+    check(shown(compose()), why + ": the composer shows in chat mode");
+    check(!shown(status()), why + ": the talk status is hidden in chat mode");
+  } else if (mode === "talk") {
+    check(shown(status()), why + ": the talk status shows in talk mode");
+    check(!shown(compose()), why + ": the composer is hidden in talk mode (the status is in its place)");
+  }
+}
+
+function chatClosed(why) {
+  check(!shown(chat()), why + ": the chat is closed");
+  check(!voice().hasAttribute("data-open"), why + ": #voice still says data-open");
+}
+
+function expanded() {
+  return chat().hasAttribute("data-expanded");
 }
 
 function fetchesOf(path) {
@@ -399,304 +639,530 @@ function textOf(el) {
   return el.textContent.replace(/\s+/g, " ");
 }
 
-async function openFeature(feature) {
+function bubbles(who) {
+  return list().querySelectorAll(".voice-bubble." + who);
+}
+
+function saved() {
+  const raw = world.session.get("iter.voice");
+  if (raw == null) return null;
+  try {
+    return JSON.parse(raw);
+  } catch (e) {
+    throw new Error("sessionStorage iter.voice is not JSON: " + raw);
+  }
+}
+
+async function openChat() {
   await clickOn(button());
-  await clickOn(dot(feature));
-  openOn(feature, "opened " + feature);
+  await clickOn(dot("chat"));
+  chatOn("chat", "opened the chat");
+  await advance(1600);
+}
+
+async function scrollBack() {
+  const ev = new PointerEventStub("wheel", { bubbles: true, cancelable: true, deltaY: -120, clientX: 640, clientY: 760 });
+  list().dispatchEvent(ev);
+  await advance(300);
+}
+
+function badgeLabel() {
+  return [badge().getAttribute("aria-label"), badge().getAttribute("title"), button().getAttribute("aria-label")].filter(Boolean).join(" | ");
 }
 
 // ---- scenarios -----------------------------------------------------------------------------------
 
 const scenarios = {
-  // R2: a click on the button shows the three dots and does not follow its /voice link.
+  // R1 (347 R2, kept): a click on the resting button shows the three dots (chat, talk, open) round
+  // it, placed "top", and does not follow its /voice link.
   async a_click_shows_the_dots_and_does_not_leave_the_page() {
     pieClosed("at load");
-    check(!shown(panel()), "at load the panel is closed");
+    chatClosed("at load");
+    const features = [...world.document.querySelectorAll(".voice-dot")].map((d) => d.getAttribute("data-voice-feature"));
+    check(JSON.stringify(features) === '["chat","talk","open"]', "the dots are chat, talk, open: " + JSON.stringify(features));
     const click = await clickOn(button());
     check(click.defaultPrevented, "the click on the button did not stay on the page (its /voice link was followed)");
     pieOpen("after a click on the button");
-    check(!shown(panel()), "a click on the button opens no feature yet");
+    check(pie().getAttribute("data-place") === "top", "the pie round the resting button is placed top, not " + pie().getAttribute("data-place"));
+    chatClosed("a click on the button opens nothing yet");
+    check(world.navigated.length === 0, "a click on the button navigated: " + world.navigated);
   },
 
-  // R2: a click on a dot opens its feature in the panel and folds the dots.
-  async a_click_on_a_dot_opens_its_feature() {
+  // R1, R3, R5 (replaces 347's a_click_on_a_dot_opens_its_feature): the chat dot opens the chat
+  // in chat mode with the composer focused; #voice says data-open; the dots fold.
+  async a_click_on_chat_opens_the_chat() {
     await clickOn(button());
-    await clickOn(dot("send"));
-    openOn("send", "after a click on Send");
-    pieClosed("once a feature is open");
+    await clickOn(dot("chat"));
+    chatOn("chat", "after a click on Chat");
+    pieClosed("once the chat is open");
+    check(world.document.activeElement === field(), "focus is in the composer, not " + describe(world.document.activeElement));
   },
 
-  // R2: press on the button, drag, release: the dot nearest the release point opens, even when the
-  // release is not on a dot.
+  // R1 (347 R2, kept with the new dots): press on the button, drag, release: the dot nearest the
+  // release point is picked, even off the dot. Left is Chat; down is Open, which goes to /voice.
   async a_release_picks_the_nearest_dot() {
-    await drag(centre(button()), { x: 1180, y: 770 }, { x: 1120, y: 775 });
-    openOn("history", "released left of the button, nearest History");
-    $("[data-voice-close]").dispatchEvent(new PointerEventStub("click", { bubbles: true, cancelable: true }));
-    await advance(50);
-    check(!shown(panel()), "the close button closes the panel");
-    await drag(centre(button()), { x: 1226, y: 700 }, { x: 1230, y: 650 });
-    openOn("talk", "released above the button, nearest Talk");
+    await drag(centre(button()), { x: 1220, y: 30 }, { x: 1150, y: 35 });
+    chatOn("chat", "released left of the button, nearest Chat");
+    await clickOn($("[data-voice-close]"));
+    chatClosed("after Close");
+    await drag(centre(button()), { x: 1244, y: 60 }, { x: 1240, y: 130 });
+    check(world.navigated.includes("/voice"), "released below the button, nearest Open: no navigation to /voice: " + JSON.stringify(world.navigated));
   },
 
-  // R2: a press dragged back onto the button and released there leaves the dots open, no feature.
+  // R1 (347 R2, kept): a press dragged back onto the button and released there leaves the dots
+  // open, nothing picked.
   async a_release_on_the_button_leaves_the_dots_open() {
-    await drag(centre(button()), { x: 1180, y: 740 }, { x: 1230, y: 770 });
+    await drag(centre(button()), { x: 1200, y: 30 }, { x: 1246, y: 26 });
     pieOpen("released on the button");
-    check(!shown(panel()), "no feature opens on a release on the button");
+    chatClosed("nothing opens on a release on the button");
   },
 
-  // R2: Esc folds the dots and gives focus back to the button.
+  // R1 (347 R2, kept): Esc on a dot folds the dots and gives focus back to the button.
   async escape_closes_the_dots() {
     await clickOn(button());
     pieOpen("after a click");
-    dot("history").focus();
+    dot("talk").focus();
     await press("Escape");
     pieClosed("after Esc");
     check(world.document.activeElement === button(), "focus is back on the button, not " + describe(world.document.activeElement));
   },
 
-  // R2: from the keyboard: Enter on the button opens the dots with focus on the first; the arrows
-  // move between them; Enter opens the focused one.
+  // R1 (new, #352): Esc folds the dots wherever the focus is: on the button after a click, and on
+  // the page after Q opened them. Fails with 347's script: only the pie hears Esc.
+  async escape_folds_the_dots_wherever_the_focus_is() {
+    button().focus();
+    await clickOn(button());
+    pieOpen("after a click");
+    await press("Escape");
+    pieClosed("after Esc with the focus on the button");
+    world.document.body.focus();
+    hover(600, 400);
+    await holdQ(60);
+    pieOpen("after a tap on Q");
+    await press("Escape");
+    pieClosed("after Esc with the focus on the page");
+  },
+
+  // R1 (347 R2, kept with the new dots): Enter on the button opens the dots with focus on the
+  // first; the arrows move between them; Enter picks the focused one.
   async the_dots_are_reached_with_the_keyboard() {
     button().focus();
     await press("Enter");
     pieOpen("after Enter on the button");
-    check(world.document.activeElement === dot("history"), "focus is on the first dot, not " + describe(world.document.activeElement));
+    check(world.document.activeElement === dot("chat"), "focus is on the first dot, not " + describe(world.document.activeElement));
     await press("ArrowRight");
-    check(world.document.activeElement === dot("send"), "ArrowRight moves to Send, not " + describe(world.document.activeElement));
+    check(world.document.activeElement === dot("talk"), "ArrowRight moves to Talk, not " + describe(world.document.activeElement));
     await press("ArrowLeft");
-    check(world.document.activeElement === dot("history"), "ArrowLeft moves back to History, not " + describe(world.document.activeElement));
+    check(world.document.activeElement === dot("chat"), "ArrowLeft moves back to Chat, not " + describe(world.document.activeElement));
     await press("ArrowDown");
     await press("ArrowDown");
-    check(world.document.activeElement === dot("talk"), "ArrowDown twice reaches Talk, not " + describe(world.document.activeElement));
+    check(world.document.activeElement === dot("open"), "ArrowDown twice reaches Open, not " + describe(world.document.activeElement));
     await press("ArrowUp");
-    check(world.document.activeElement === dot("send"), "ArrowUp moves back to Send, not " + describe(world.document.activeElement));
-    await press("ArrowDown");
+    check(world.document.activeElement === dot("talk"), "ArrowUp moves back to Talk, not " + describe(world.document.activeElement));
     await press("Enter");
-    openOn("talk", "after Enter on Talk");
+    chatOn("talk", "after Enter on Talk");
   },
 
-  // R3: the panel switches between the features and closes; focus goes back to the button.
-  async the_panel_switches_and_closes() {
-    await openFeature("history");
-    await clickOn($('[data-voice-show="talk"]'));
-    openOn("talk", "after switching to Talk");
-    await clickOn($('[data-voice-show="send"]'));
-    openOn("send", "after switching to Send");
-    await clickOn($("[data-voice-close]"));
-    check(!shown(panel()), "the close button closes the panel");
-    pieClosed("after closing");
-    check(world.document.activeElement === button(), "focus is back on the button, not " + describe(world.document.activeElement));
-  },
-
-  // R3: a live swap (live.js replaces <main> and fires iter:live) leaves the panel open on its
-  // feature, and Talk keeps polling.
-  async the_panel_survives_a_live_swap() {
-    await openFeature("talk");
-    await advance(2000);
-    const main = $("#main");
-    main.replaceChildren(h(world.document, "h1", null, "v2"));
-    world.document.dispatchEvent(new CustomEventStub("iter:live", { bubbles: true }));
-    await advance(50);
-    openOn("talk", "after a live swap");
-    const polled = fetchesOf("/voice/now").length;
-    await advance(4000);
-    check(fetchesOf("/voice/now").length > polled, "Talk still polls /voice/now after the swap");
-  },
-
-  // R5: History lists the conversations as the server orders them (newest first), both sides of
-  // each, and asks for the older page (?before=<cursor>) when the list is scrolled to its end, once,
-  // adding it below; with no cursor left it asks for nothing more.
-  async history_is_newest_first_and_loads_older_pages_on_scroll() {
-    // the first page overflows the panel: the older one waits for a scroll (see R16 below)
-    layout(1000, 400);
-    await openFeature("history");
-    await advance(100);
-    check(fetchesOf("/voice/history").length === 1, "the first page is asked for once: " + JSON.stringify(world.fetches));
-    const list = $("[data-voice-list]");
-    let text = textOf(list);
-    const order = (t, words) => words.map((w) => t.indexOf(w));
-    const first = order(text, ["words e", "reply e", "words d", "reply d"]);
-    check(first.every((i) => i >= 0), "the first page shows both sides of each conversation: " + text);
-    check(first.every((i, k) => k === 0 || i > first[k - 1]), "newest first, each reply after its words: " + text);
-    check(text.indexOf("words c") < 0, "the older page is not there before a scroll");
-
-    const scroller = [view("history"), list];
-    for (const el of scroller) {
-      el.scrollHeight = 1000;
-      el.clientHeight = 400;
-      el.scrollTop = 590;
-      el.dispatchEvent(new EventStub("scroll"));
-    }
-    await advance(300);
-    const older = fetchesOf("/voice/history").filter((f) => /before=c1/.test(f.query));
-    check(older.length === 1, "one ask for the older page (?before=c1): " + JSON.stringify(world.fetches));
-    text = textOf(list);
-    const all = order(text, ["words e", "words d", "words c", "words b"]);
-    check(all.every((i, k) => i >= 0 && (k === 0 || i > all[k - 1])), "the older page is added below, still newest first: " + text);
-
-    for (const el of scroller) {
-      el.scrollHeight = 1600;
-      el.scrollTop = 1190;
-      el.dispatchEvent(new EventStub("scroll"));
-    }
-    await advance(300);
-    check(fetchesOf("/voice/history").length === 2, "no ask past the last page: " + JSON.stringify(world.fetches));
-  },
-
-  // R10: /voice/now is polled about every 1.5 s, and only while Send or Talk is open.
-  async now_is_polled_only_while_send_or_talk_is_open() {
-    await advance(5000);
-    check(fetchesOf("/voice/now").length === 0, "no poll while the panel is closed");
-    await openFeature("talk");
-    let before = fetchesOf("/voice/now").length;
-    await advance(6000);
-    const inTalk = fetchesOf("/voice/now").length - before;
-    check(inTalk >= 3 && inTalk <= 6, "about every 1.5 s while Talk is open (" + inTalk + " polls in 6 s)");
-    await clickOn($('[data-voice-show="history"]'));
-    before = fetchesOf("/voice/now").length;
-    await advance(6000);
-    check(fetchesOf("/voice/now").length === before, "no poll while History is open");
-    await clickOn($('[data-voice-show="send"]'));
-    before = fetchesOf("/voice/now").length;
-    await advance(6000);
-    check(fetchesOf("/voice/now").length - before >= 3, "polls again while Send is open");
-    await clickOn($("[data-voice-close]"));
-    before = fetchesOf("/voice/now").length;
-    await advance(6000);
-    check(fetchesOf("/voice/now").length === before, "no poll once the panel is closed");
-  },
-
-  // R10: Talk shows the open conversation: "thinking..." while a reply is due, then the reply.
-  async talk_shows_thinking_then_the_reply() {
-    world.now = {
-      listening: true,
-      thinking: true,
-      conversation: { id: "2026-11-29/1405", lines: [{ at: "14:05:00", who: "user", text: "List my tasks." }] },
-      log: null,
-    };
-    await openFeature("talk");
-    await advance(2000);
-    let text = textOf(view("talk"));
-    check(text.includes("List my tasks."), "the user's line shows: " + text);
-    check(/thinking/i.test(text), "a reply is due: thinking shows: " + text);
-    world.now = {
-      ...world.now,
-      thinking: false,
-      conversation: {
-        id: "2026-11-29/1405",
-        lines: [
-          { at: "14:05:00", who: "user", text: "List my tasks." },
-          { at: "14:05:04", who: "iter", text: "You have three tasks." },
-        ],
-      },
-    };
-    await advance(2000);
-    text = textOf(view("talk"));
-    check(text.includes("You have three tasks."), "the reply shows: " + text);
-    check(!/thinking/i.test(text), "no thinking once it answered: " + text);
-  },
-
-  // R10: the Talk button starts the loop when it is off and stops it when it runs, as /voice/now
-  // says.
-  async talk_starts_and_stops_the_loop() {
-    await openFeature("talk");
-    await advance(2000);
-    const toggle = $("[data-voice-listen]");
-    await clickOn(toggle);
-    check(fetchesOf("/voice/listen/start").length === 1, "a click while off starts it: " + JSON.stringify(world.fetches));
-    await advance(2000);
-    check(/stop/i.test(toggle.textContent), "while it runs the button says Stop: " + toggle.textContent);
-    await clickOn(toggle);
-    check(fetchesOf("/voice/listen/stop").length === 1, "a click while on stops it: " + JSON.stringify(world.fetches));
-    await advance(2000);
-    check(/start/i.test(toggle.textContent), "once stopped the button says Start: " + toggle.textContent);
-  },
-
-  // R10: when the loop cannot run (an iter built without `voice`), Talk shows the log's last line.
-  async talk_shows_why_the_loop_did_not_start() {
-    world.now = { listening: false, thinking: false, conversation: null, log: "error: this iter was built without the voice feature" };
-    await openFeature("talk");
-    await advance(2000);
-    check(textOf(view("talk")).includes("built without the voice feature"), "the log's last line shows: " + textOf(view("talk")));
-  },
-
-  // R9: Send posts the text to /voice/send without leaving the page, and empties the field.
-  async send_posts_the_text_and_stays() {
-    await openFeature("send");
-    const field = $('[data-voice-view="send"] textarea');
-    field.focus();
-    field.value = "Remember the milk.";
-    field.dispatchEvent(new EventStub("input", { bubbles: true }));
-    const submit = new EventStub("submit", { bubbles: true, cancelable: true });
-    $('[data-voice-view="send"]').dispatchEvent(submit);
-    await advance(100);
-    check(submit.defaultPrevented, "the form was submitted as a navigation");
-    const sent = fetchesOf("/voice/send");
-    check(sent.length === 1 && sent[0].method === "POST", "one POST to /voice/send: " + JSON.stringify(world.fetches));
-    const body = bodyText(sent[0].body);
-    check(/text=Remember(\+|%20| )the(\+|%20| )milk\./.test(body), "the text is sent as `text`: " + body);
-    check(field.value === "", "the field is emptied: " + JSON.stringify(field.value));
-    openOn("send", "Send stays open");
-  },
-
-  // R12 (round 2): a press on the button dragged towards a dot is not a native drag of the /voice
-  // link: the `dragstart` a browser fires on the link's icon is prevented, so the press goes on and
-  // its release picks the nearest dot. Fails today: nothing prevents dragstart, and in Safari and
-  // Firefox the pointer is cancelled before the release.
+  // R1 (347 R12 round 2, kept): the dragstart a browser fires on the button's link or icon is
+  // prevented, so a press dragged towards a dot reaches its release and picks the nearest dot.
   async a_drag_from_the_button_is_not_a_native_link_drag() {
     const from = centre(button());
     pointer("pointerdown", from.x, from.y);
     world.document.dispatchEvent(new PointerEventStub("mousedown", { clientX: from.x, clientY: from.y }));
-    pointer("pointermove", 1205, 768);
+    pointer("pointermove", 1225, 32);
     await advance(16);
     const prevented = nativeDrag(button().querySelector("svg"));
     check(prevented, "the dragstart on the button's icon was not prevented: the browser drags the /voice link and the press never reaches its release");
     const link = new EventStub("dragstart", { bubbles: true, cancelable: true });
     button().dispatchEvent(link);
     check(link.defaultPrevented, "the dragstart on the button itself was not prevented");
-    pointer("pointermove", 1160, 772);
+    pointer("pointermove", 1180, 32);
     await advance(16);
-    const up = pointer("pointerup", 1120, 775);
+    const up = pointer("pointerup", 1150, 35);
     world.captured = null;
-    commonAncestor(button(), up.to).dispatchEvent(new PointerEventStub("click", { bubbles: true, cancelable: true, clientX: 1120, clientY: 775, detail: 1 }));
+    commonAncestor(button(), up.to).dispatchEvent(new PointerEventStub("click", { bubbles: true, cancelable: true, clientX: 1150, clientY: 35, detail: 1 }));
     await advance(50);
-    openOn("history", "pressed on the button, dragged left and released nearest History");
+    chatOn("chat", "pressed on the button, dragged left and released nearest Chat");
   },
 
-  // R12 (round 2): a press the browser cancels (pointercancel: a native drag or a scroll took the
-  // pointer) picks no dot, even when a stray pointerup comes later; the dots stay as the press
-  // left them and the next click still works. Passes today (pointercancel forgets the press); it
-  // guards the round-2 rework of the press.
+  // R1 (347 R12 round 2, kept): a press the browser cancels picks no dot, even when a stray
+  // pointerup comes later; a click on a dot still works after it.
   async a_cancelled_press_picks_nothing() {
     const from = centre(button());
     pointer("pointerdown", from.x, from.y);
-    pointer("pointermove", 1180, 770);
+    pointer("pointermove", 1200, 32);
     await advance(16);
     button().dispatchEvent(new PointerEventStub("pointercancel", { bubbles: true }));
     world.captured = null;
     await advance(50);
-    button().dispatchEvent(new PointerEventStub("pointerup", { bubbles: true, cancelable: true, clientX: 1120, clientY: 775 }));
+    button().dispatchEvent(new PointerEventStub("pointerup", { bubbles: true, cancelable: true, clientX: 1150, clientY: 35 }));
     await advance(50);
-    check(!shown(panel()), "a cancelled press opened a feature");
-    await clickOn(dot("talk"));
-    openOn("talk", "a click on a dot after a cancelled press");
+    chatClosed("a cancelled press opened the chat");
+    await clickOn(dot("chat"));
+    chatOn("chat", "a click on a dot after a cancelled press");
   },
 
-  // R16 (round 2): when the first page of the history does not fill the panel (the list does not
-  // overflow, so it cannot be scrolled), the older page is loaded without a scroll, and so on
-  // while an older page exists; past the last page nothing more is asked. Fails today: only a
-  // scroll asks for the older page, and a list that cannot scroll never does.
-  async history_fills_a_panel_that_does_not_overflow() {
-    layout(250, 400);
-    await openFeature("history");
+  // R2 (new): Q held on the page opens the pie at the mouse (data-place "cursor", placed at the
+  // mouse); moving up and letting Q go picks Talk, the dot nearest the mouse.
+  async holding_q_opens_the_pie_at_the_mouse_and_release_picks() {
+    world.document.body.focus();
+    hover(600, 400);
+    const down = await holdQ(300, async () => {
+      pieOpen("while Q is held");
+      check(pie().getAttribute("data-place") === "cursor", "the pie opened by Q is placed cursor, not " + pie().getAttribute("data-place"));
+      const anchor = cursorAnchor(pie());
+      check(anchor && Math.abs(anchor.x - 600) < 1 && Math.abs(anchor.y - 400) < 1, "the pie is centred on the mouse (600, 400): style " + JSON.stringify(pie().style));
+      hover(605, 330);
+    });
+    check(down.defaultPrevented, "the Q that opened the pie was not prevented (it would type into the page)");
+    pieClosed("after Q was let go");
+    chatOn("talk", "let go nearest Talk");
+    check(fetchesOf("/voice/listen/start").length === 1, "Talk starts iter listen: " + JSON.stringify(world.fetches));
+  },
+
+  // R2 (new): a quick tap on Q, without moving, leaves the pie open at the mouse for a click.
+  async a_tap_on_q_leaves_the_pie_open() {
+    world.document.body.focus();
+    hover(600, 400);
+    await holdQ(80);
+    pieOpen("after a tap on Q");
+    chatClosed("a tap picks nothing");
+    await advance(1000);
+    pieOpen("a second after the tap");
+    await clickOn(dot("chat"));
+    chatOn("chat", "a click on Chat after a tap on Q");
+  },
+
+  // R2 (new): Q inside a text field, a textarea (the page's and the chat's own composer) or a
+  // contenteditable types a q: no pie, the key not prevented.
+  async q_in_a_field_types_normally() {
+    for (const sel of ["#search", "#note", "#editor"]) {
+      $(sel).focus();
+      const down = await holdQ(300, async () => hover(600, 330));
+      pieClosed("Q in " + sel);
+      check(!down.defaultPrevented, "Q in " + sel + " was prevented: it would not type");
+      chatClosed("Q in " + sel);
+    }
+    await openChat();
+    field().focus();
+    const down = await holdQ(300);
+    pieClosed("Q in the composer");
+    check(!down.defaultPrevented, "Q in the composer was prevented");
+  },
+
+  // R3 (new): data-open moves the button into the chat: the pie opened from it is placed bottom;
+  // Close closes the chat, takes data-open off and gives focus back to the button.
+  async the_button_moves_into_the_open_chat_and_back() {
+    check(!voice().hasAttribute("data-open"), "no data-open at load");
+    await openChat();
+    await clickOn(button());
+    pieOpen("a click on the button inside the chat");
+    check(pie().getAttribute("data-place") === "bottom", "the pie round the button in the chat is placed bottom, not " + pie().getAttribute("data-place"));
+    await press("Escape");
+    pieClosed("Esc");
+    chatOn("chat", "Esc on the pie folds only the pie");
+    await clickOn($("[data-voice-close]"));
+    chatClosed("after Close");
+    check(world.document.activeElement === button(), "focus is back on the button, not " + describe(world.document.activeElement));
+  },
+
+  // R4 (new): the chat shows only the latest agent line and the latest user line, as bubbles
+  // (.voice-bubble.iter, .voice-bubble.user).
+  async the_chat_shows_only_the_latest_two_lines_as_bubbles() {
+    world.now = { ...quiet(), conversation: OPEN };
+    await openChat();
+    const iter = bubbles("iter");
+    const user = bubbles("user");
+    check(iter.length === 1, "one agent bubble, not " + iter.length + ": " + textOf(list()));
+    check(user.length === 1, "one user bubble, not " + user.length + ": " + textOf(list()));
+    check(textOf(iter[0]).includes("You have three tasks."), "the agent bubble is the latest reply: " + textOf(iter[0]));
+    check(textOf(user[0]).includes("List my tasks."), "the user bubble is the latest words: " + textOf(user[0]));
+    check(!textOf(list()).includes("reply e"), "an older line shows in the compact chat: " + textOf(list()));
+  },
+
+  // R5 (replaces 347's send_posts_the_text_and_stays): the composer posts the typed line to
+  // /voice/send without leaving the page, empties itself, and the chat stays open.
+  async chat_posts_the_typed_line_and_stays() {
+    await openChat();
+    field().focus();
+    field().value = "Remember the milk.";
+    field().dispatchEvent(new EventStub("input", { bubbles: true }));
+    const submit = new EventStub("submit", { bubbles: true, cancelable: true });
+    compose().dispatchEvent(submit);
+    await advance(100);
+    check(submit.defaultPrevented, "the composer was submitted as a navigation");
+    const sent = fetchesOf("/voice/send");
+    check(sent.length === 1 && sent[0].method === "POST", "one POST to /voice/send: " + JSON.stringify(world.fetches));
+    const body = bodyText(sent[0].body);
+    check(/text=Remember(\+|%20| )the(\+|%20| )milk\./.test(body), "the text is sent as `text`: " + body);
+    check(field().value === "", "the field is emptied: " + JSON.stringify(field().value));
+    chatOn("chat", "the chat stays open");
+  },
+
+  // R5 (replaces 347's talk_starts_and_stops_the_loop): Talk starts iter listen and shows its
+  // status where the composer was; Talk again stops it; Talk, then Close, stops it too.
+  async talk_starts_listen_and_talk_or_close_stops_it() {
+    await clickOn(button());
+    await clickOn(dot("talk"));
+    check(fetchesOf("/voice/listen/start").length === 1, "Talk starts iter listen: " + JSON.stringify(world.fetches));
+    await advance(2000);
+    chatOn("talk", "after Talk");
+    check(/listening/i.test(textOf(status())), "the status says it listens: " + textOf(status()));
+    await clickOn(button());
+    await clickOn(dot("talk"));
+    check(fetchesOf("/voice/listen/stop").length === 1, "Talk again stops it: " + JSON.stringify(world.fetches));
+    await advance(2000);
+    await clickOn(button());
+    await clickOn(dot("talk"));
+    check(fetchesOf("/voice/listen/start").length === 2, "Talk starts it again: " + JSON.stringify(world.fetches));
+    await advance(2000);
+    await clickOn($("[data-voice-close]"));
+    check(fetchesOf("/voice/listen/stop").length === 2, "Close stops it: " + JSON.stringify(world.fetches));
+    chatClosed("after Close");
+  },
+
+  // R5 (347 R10, kept): when the loop cannot run (an iter built without `voice`), the talk status
+  // shows the log's last line.
+  async talk_shows_why_the_loop_did_not_start() {
+    world.now = { ...quiet(), log: "error: this iter was built without the voice feature" };
+    await clickOn(button());
+    await clickOn(dot("talk"));
+    world.now = { ...quiet(), log: "error: this iter was built without the voice feature" };
+    await advance(2000);
+    check(textOf(chat()).includes("built without the voice feature"), "the log's last line shows: " + textOf(chat()));
+  },
+
+  // R4, R5 (347 R10, adapted to bubbles): while a reply is due the chat says thinking; then the
+  // reply shows as the agent's bubble and thinking goes.
+  async the_chat_shows_thinking_then_the_reply() {
+    world.now = {
+      ...quiet(),
+      listening: true,
+      thinking: true,
+      activity: "thinking",
+      conversation: { id: "2026-11-29/1405", lines: [{ at: "14:05:00", who: "user", text: "List my tasks." }] },
+    };
+    await openChat();
+    let text = textOf(chat());
+    check(text.includes("List my tasks."), "the user's line shows: " + text);
+    check(/thinking/i.test(text), "a reply is due: thinking shows: " + text);
+    world.now = { ...world.now, thinking: false, activity: "listening", conversation: OPEN };
+    await advance(2000);
+    text = textOf(chat());
+    check(textOf(bubbles("iter")[0] || chat()).includes("You have three tasks."), "the reply shows as the agent's bubble: " + text);
+    check(!/thinking/i.test(text), "no thinking once it answered: " + text);
+  },
+
+  // R6 (new; replaces 347's history_is_newest_first_and_loads_older_pages_on_scroll): a wheel up
+  // on the compact chat expands it (data-expanded) and shows the open conversation's older lines;
+  // scrolled to the top it loads /voice/history and then ?before=c1, once each, older above
+  // newer, the open conversation not twice; past the last page it asks for nothing.
+  async scrolling_back_expands_the_chat_and_loads_older_conversations() {
+    world.now = { ...quiet(), conversation: OPEN };
+    await openChat();
+    check(!expanded(), "the chat starts compact");
+    layout(1000, 400);
+    await scrollBack();
+    check(expanded(), "a wheel up on the compact chat did not expand it (no data-expanded on #voice-chat)");
+    let text = textOf(list());
+    check(text.includes("reply e") && text.includes("List my tasks."), "expanded, the open conversation's older lines show: " + text);
+    layout(1000, 400);
+    await scrollTo(0);
+    const first = fetchesOf("/voice/history").filter((f) => !/before=/.test(f.query));
+    check(first.length === 1, "the first history page is asked for once: " + JSON.stringify(world.fetches));
+    text = textOf(list());
+    check(text.includes("words d"), "the older conversation shows: " + text);
+    check(text.indexOf("words d") < text.indexOf("You have three tasks."), "older above newer: " + text);
+    check(text.split("words e").length === 2, "the open conversation shows once, not again from the history: " + text);
+    layout(1600, 400, 600);
+    await scrollTo(0);
+    const older = fetchesOf("/voice/history").filter((f) => /before=c1/.test(f.query));
+    check(older.length === 1, "one ask for the older page (?before=c1): " + JSON.stringify(world.fetches));
+    text = textOf(list());
+    const order = ["words b", "words c", "words d", "You have three tasks."].map((w) => text.indexOf(w));
+    check(order.every((i, k) => i >= 0 && (k === 0 || i > order[k - 1])), "oldest at the top, newest at the bottom: " + text);
+    layout(2200, 400, 600);
+    await scrollTo(0);
+    check(fetchesOf("/voice/history").length === 2, "no ask past the last page: " + JSON.stringify(world.fetches));
+  },
+
+  // R6 (new): a touch drag down on the compact chat expands it too.
+  async a_touch_drag_down_expands_the_chat() {
+    world.now = { ...quiet(), conversation: OPEN };
+    await openChat();
+    const target = list();
+    const touch = (type, y) => {
+      const t = [{ clientX: 640, clientY: y, identifier: 1 }];
+      const pointerType = { touchstart: "pointerdown", touchmove: "pointermove", touchend: "pointerup" }[type];
+      target.dispatchEvent(new PointerEventStub(pointerType, { bubbles: true, cancelable: true, clientX: 640, clientY: y, pointerType: "touch", touches: t }));
+      target.dispatchEvent(new PointerEventStub(type, { bubbles: true, cancelable: true, clientX: 640, clientY: y, touches: type === "touchend" ? [] : t }));
+    };
+    touch("touchstart", 700);
+    await advance(16);
+    touch("touchmove", 740);
+    await advance(16);
+    touch("touchmove", 790);
+    await advance(16);
+    touch("touchend", 790);
+    await advance(300);
+    check(expanded(), "a touch drag down on the compact chat did not expand it");
+  },
+
+  // R6 (new; replaces 347's history_fills_a_panel_that_does_not_overflow): expanded, a list that
+  // does not fill the half page loads the older pages without a scroll, and stops at the last.
+  async an_expanded_chat_fills_itself_when_it_does_not_overflow() {
+    world.now = { ...quiet(), conversation: OPEN };
+    await openChat();
+    layout(250, 400, 0);
+    await scrollBack();
     await advance(500);
+    check(expanded(), "the chat expanded");
     const asked = fetchesOf("/voice/history");
     check(asked.filter((f) => /before=c1/.test(f.query)).length === 1, "the older page (?before=c1) is asked for once without a scroll: " + JSON.stringify(world.fetches));
     check(asked.length === 2, "nothing asked past the last page: " + JSON.stringify(world.fetches));
-    const text = textOf($("[data-voice-list]"));
-    const all = ["words e", "words d", "words c", "words b"].map((w) => text.indexOf(w));
-    check(all.every((i, k) => i >= 0 && (k === 0 || i > all[k - 1])), "both pages, newest first: " + text);
+    const text = textOf(list());
+    check(["words b", "words c", "words d"].every((w) => text.includes(w)), "both pages show: " + text);
+  },
+
+  // R6 (new): Esc in the expanded chat brings it back to compact (still open); Esc in the compact
+  // chat closes it. The collapse control collapses too.
+  async escape_collapses_then_closes_the_chat() {
+    world.now = { ...quiet(), conversation: OPEN };
+    await openChat();
+    layout(1000, 400);
+    await scrollBack();
+    check(expanded(), "expanded");
+    field().focus();
+    await press("Escape");
+    check(!expanded(), "Esc in the expanded chat did not collapse it");
+    chatOn("chat", "Esc in the expanded chat leaves it open");
+    await press("Escape");
+    chatClosed("Esc in the compact chat");
+    await openChat();
+    layout(1000, 400);
+    await scrollBack();
+    check(expanded(), "expanded again");
+    await clickOn($("[data-voice-collapse]"));
+    check(!expanded(), "the collapse control did not collapse it");
+    chatOn("chat", "collapsed, still open");
+  },
+
+  // R10 (new): while the chat is closed the button shows /voice/now's `waiting` in its badge, with
+  // an aria-label that says it; at 0 the badge hides; while the chat is open it hides.
+  async the_badge_counts_the_agents_waiting() {
+    world.now = { ...quiet(), waiting: 3 };
+    await advance(6000);
+    check(shown(badge()), "3 agents waiting: the badge is hidden");
+    check(textOf(badge()).trim() === "3", "the badge says 3: " + JSON.stringify(textOf(badge())));
+    check(/3 agents waiting/i.test(badgeLabel()), "the badge's label says 3 agents waiting: " + badgeLabel());
+    world.now = { ...quiet(), waiting: 0 };
+    await advance(6000);
+    check(!shown(badge()), "0 waiting: the badge shows " + textOf(badge()));
+    world.now = { ...quiet(), waiting: 2 };
+    await advance(6000);
+    check(shown(badge()) && textOf(badge()).trim() === "2", "2 waiting: " + textOf(badge()));
+    await openChat();
+    check(!shown(badge()), "the badge shows while the chat is open");
+  },
+
+  // R10 (replaces 347's now_is_polled_only_while_send_or_talk_is_open): /voice/now is polled
+  // always: about every 5 s while the chat is closed, about every 1.5 s while it is open or iter
+  // listen runs.
+  async now_is_polled_every_5s_closed_and_1_5s_open_or_listening() {
+    await advance(100);
+    let before = fetchesOf("/voice/now").length;
+    await advance(20000);
+    const closed = fetchesOf("/voice/now").length - before;
+    check(closed >= 3 && closed <= 5, "about every 5 s while closed (" + closed + " polls in 20 s)");
+    await openChat();
+    before = fetchesOf("/voice/now").length;
+    await advance(6000);
+    const open = fetchesOf("/voice/now").length - before;
+    check(open >= 3 && open <= 5, "about every 1.5 s while open (" + open + " polls in 6 s)");
+    await clickOn($("[data-voice-close]"));
+    world.now = { ...quiet(), listening: true, activity: "listening" };
+    await advance(6000);
+    before = fetchesOf("/voice/now").length;
+    await advance(6000);
+    const listening = fetchesOf("/voice/now").length - before;
+    check(listening >= 3 && listening <= 5, "about every 1.5 s while listen runs, chat closed (" + listening + " polls in 6 s)");
+  },
+
+  // R9, R10 (new): #voice carries /voice/now's activity in data-activity, as it changes.
+  async the_button_follows_the_activity() {
+    for (const activity of ["listening", "thinking", "talking", "idle"]) {
+      world.now = { ...quiet(), listening: activity !== "idle", activity };
+      await advance(6000);
+      check(voice().getAttribute("data-activity") === activity, "activity " + activity + ": #voice says " + voice().getAttribute("data-activity"));
+    }
+  },
+
+  // R11 (347 R3, adapted): a live swap (live.js replaces <main> and fires iter:live) leaves the
+  // chat open in its mode, and the poll goes on.
+  async the_chat_survives_a_live_swap() {
+    await clickOn(button());
+    await clickOn(dot("talk"));
+    await advance(2000);
+    $("#main").replaceChildren(h(world.document, "h1", null, "v2"));
+    world.document.dispatchEvent(new CustomEventStub("iter:live", { bubbles: true }));
+    await advance(50);
+    chatOn("talk", "after a live swap");
+    const polled = fetchesOf("/voice/now").length;
+    await advance(4000);
+    check(fetchesOf("/voice/now").length > polled, "the chat still polls /voice/now after the swap");
+  },
+
+  // R12 (new): the chat's state is saved in sessionStorage `iter.voice` as it changes; after a
+  // navigation the next page shows the chat open, expanded, with the unsent draft and the focus in
+  // the composer (it had it), before any timer runs (the first paint), and without starting listen.
+  async the_chat_comes_back_after_a_navigation() {
+    world.now = { ...quiet(), conversation: OPEN };
+    await openChat();
+    const state = saved();
+    check(state && state.open === true && state.mode === "chat", "opening the chat saved {open:true, mode:'chat'} in sessionStorage iter.voice: " + JSON.stringify(state));
+    layout(1000, 400);
+    await scrollBack();
+    field().focus();
+    field().value = "half a thou";
+    field().dispatchEvent(new EventStub("input", { bubbles: true }));
+    await advance(50);
+    await navigate();
+    chatOn("chat", "on the next page, before the first paint");
+    check(expanded(), "on the next page the chat is still expanded");
+    check(field().value === "half a thou", "the draft came back: " + JSON.stringify(field().value));
+    check(world.document.activeElement === field(), "the composer had the focus and has it again, not " + describe(world.document.activeElement));
+    check(!world.animated.includes(chat()), "the restored chat animated open");
+    await advance(2000);
+    check(fetchesOf("/voice/listen/start").length === 0, "a restored chat started listen");
+  },
+
+  // R12 (new): talk mode comes back after a navigation without starting listen again (it is its
+  // own process), and the focus is not taken (the composer did not have it).
+  async talk_comes_back_after_a_navigation_without_a_new_listen() {
+    await clickOn(button());
+    await clickOn(dot("talk"));
+    await advance(2000);
+    world.document.body.focus();
+    const starts = fetchesOf("/voice/listen/start").length;
+    check(starts === 1, "Talk started listen once: " + JSON.stringify(world.fetches));
+    await navigate();
+    chatOn("talk", "on the next page");
+    check(world.document.activeElement === world.document.body, "the restored chat took the focus: " + describe(world.document.activeElement));
+    await advance(3000);
+    check(fetchesOf("/voice/listen/start").length === 0, "the next page started listen again: " + JSON.stringify(world.fetches));
+    check(fetchesOf("/voice/listen/stop").length === 0, "the next page stopped listen: " + JSON.stringify(world.fetches));
+    check(/listening/i.test(textOf(status())), "the status says it listens: " + textOf(status()));
+  },
+
+  // R12 (new): Close clears the saved state: the next page shows the chat closed.
+  async close_clears_the_saved_chat() {
+    await openChat();
+    check(saved() && saved().open === true, "the open chat is saved: " + JSON.stringify(saved()));
+    await clickOn($("[data-voice-close]"));
+    const state = saved();
+    check(state === null || state.open === false, "Close left the chat saved as open: " + JSON.stringify(state));
+    await navigate();
+    chatClosed("on the next page after Close");
   },
 };
 
@@ -711,13 +1177,8 @@ async function main() {
     console.error("usage: node harness.js <voice.js> <scenario>; scenarios: " + Object.keys(scenarios).join(", "));
     process.exit(2);
   }
-  const window = build();
-  const context = vm.createContext(window);
-  // a deferred script runs while the document is interactive, before DOMContentLoaded
-  world.document.readyState = "interactive";
-  vm.runInContext(fs.readFileSync(script, "utf8"), context, { filename: script });
-  world.document.readyState = "complete";
-  world.document.dispatchEvent(new EventStub("DOMContentLoaded", { bubbles: true }));
+  SCRIPT = script;
+  await boot();
   await advance(10);
   await scenario();
   console.log("ok");
