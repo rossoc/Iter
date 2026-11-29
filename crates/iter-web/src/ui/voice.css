@@ -1,7 +1,8 @@
 /* The AI button (voice.rs, voice.js; tasks 347, 351). At rest it is fixed at the top right, in
    the bar's corner (frame.css leaves it room), above the toasts (40). A click, or Q held at the
    mouse, fans out three dots round its centre: "top" below the bar, down-left of the resting
-   button; "bottom" up-left of the button in the open chat; "cursor" all round the mouse.
+   button; "cursor" all round the mouse, the button in their middle. In the open chat a click on
+   the button does what its icon says (voice.js); it never opens the pie there.
    The chat is a layer fixed at the bottom, centred, that lets the pointer through: only its
    messages, composer and controls take it. Each of them carries a halo of --chat-bg (white in
    light, a surface lifted above --bg in dark) fading out left and right; nothing else is painted,
@@ -48,11 +49,31 @@ body:has(.voice:is([data-open],[data-page="voice"])) .bar{padding-right:20px}
 .voice-badge[hidden]{display:none}
 .voice:is([data-place="cursor"],[data-page="voice"]) .voice-badge{top:15px;right:56px}
 
-/* what iter listen does: a still ring, animated below for those who did not ask for less */
+/* what iter listen does: a still ring (the icon below carries the motion) */
 .voice-button::after{content:"";position:absolute;inset:-5px;border:2px solid transparent;border-radius:50%;pointer-events:none}
 .voice[data-activity="listening"] .voice-button{box-shadow:0 0 0 4px var(--accent-tint),var(--shadow-lift)}
-.voice[data-activity="thinking"] .voice-button::after{border-color:var(--accent) transparent transparent transparent}
+.voice[data-activity="thinking"] .voice-button::after{border-color:var(--accent-tint)}
 .voice[data-activity="talking"] .voice-button{box-shadow:0 0 0 3px var(--bg),0 0 0 5px var(--accent),var(--shadow-lift)}
+.voice[data-activity="paused"] .voice-button{box-shadow:0 0 0 3px var(--line-2),var(--shadow-lift)}
+
+/* one icon per state, stacked in the button; the first that applies shows (R28): a draft → send;
+   paused → play; talking or listening in the open chat, hovered or focused → pause (what a click
+   does there); else the activity's own */
+.voice-icon{display:none;align-items:center;justify-content:center}
+.voice:not([data-draft])[data-activity="idle"] [data-voice-icon="idle"],
+.voice:not([data-draft])[data-activity="thinking"] [data-voice-icon="thinking"],
+.voice:not([data-draft])[data-activity="talking"] [data-voice-icon="talking"],
+.voice:not([data-draft])[data-activity="listening"] [data-voice-icon="listening"],
+.voice:not([data-draft])[data-activity="paused"] [data-voice-icon="play"],
+.voice[data-draft] [data-voice-icon="send"]{display:flex}
+.voice[data-open]:not([data-draft]):is([data-activity="talking"],[data-activity="listening"]) .voice-button:focus-visible [data-voice-icon="pause"]{display:flex}
+.voice[data-open]:not([data-draft]):is([data-activity="talking"],[data-activity="listening"]) .voice-button:focus-visible :is([data-voice-icon="talking"],[data-voice-icon="listening"]){display:none}
+@media (hover:hover){
+  .voice[data-open]:not([data-draft]):is([data-activity="talking"],[data-activity="listening"]) .voice-button:hover [data-voice-icon="pause"]{display:flex}
+  .voice[data-open]:not([data-draft]):is([data-activity="talking"],[data-activity="listening"]) .voice-button:hover :is([data-voice-icon="talking"],[data-voice-icon="listening"]){display:none}
+}
+/* the moving lines scale round their own centre, their caps kept round */
+.voice :is(.wave,.lv){transform-box:fill-box;transform-origin:center;vector-effect:non-scaling-stroke}
 
 /* the pie: dots are 36px, round the button's centre (12,12 at rest; 24,24 at the cursor) */
 .voice-pie{position:absolute;left:0;top:0;z-index:3;width:100%;height:100%;pointer-events:none}
@@ -67,10 +88,6 @@ body:has(.voice:is([data-open],[data-page="voice"])) .bar{padding-right:20px}
 .voice-dot[data-voice-feature="chat"]{left:-90.8px;top:39.1px}
 .voice-dot[data-voice-feature="talk"]{left:-55.4px;top:76.3px}
 .voice-dot[data-voice-feature="open"]{left:-6px;top:90px}
-/* "bottom" (the button in the open chat), 80px: Chat left, Talk up-left, Open above */
-.voice-pie[data-place="bottom"] .voice-dot[data-voice-feature="chat"]{left:-74px;top:6px}
-.voice-pie[data-place="bottom"] .voice-dot[data-voice-feature="talk"]{left:-50.6px;top:-50.6px}
-.voice-pie[data-place="bottom"] .voice-dot[data-voice-feature="open"]{left:6px;top:-74px}
 /* "cursor" (Q at the mouse), 80px: Chat left, Talk above, Open right */
 .voice-pie[data-place="cursor"] .voice-dot[data-voice-feature="chat"]{left:-74px;top:6px}
 .voice-pie[data-place="cursor"] .voice-dot[data-voice-feature="talk"]{left:6px;top:-74px}
@@ -91,12 +108,13 @@ body:has(.voice:is([data-open],[data-page="voice"])) .bar{padding-right:20px}
 .voice-list > :is(.voice-started,.voice-thinking,.voice-error,.voice-quiet)::before{content:"";position:absolute;z-index:-1;inset:-6px -16px;
   border-radius:24px;background:linear-gradient(to right,transparent,var(--chat-bg) 16px,var(--chat-bg) calc(100% - 16px),transparent)}
 
-.voice-tools{position:absolute;top:8px;right:var(--chat-pad);display:flex;gap:4px}
+/* the chat's two tools at its top left: close, then maximize (to /voice) */
+.voice-tools{position:absolute;top:8px;left:var(--chat-pad);display:flex;gap:4px}
 .voice-tool{display:flex;align-items:center;justify-content:center;width:30px;height:30px;padding:0;border:0;border-radius:50%;
   background:var(--bg-2);color:var(--muted);font:inherit;cursor:pointer;transition:color var(--fast) var(--ease-out)}
-.voice-tool:hover{color:var(--fg)}
+.voice-tool:hover,.voice-tool:focus-visible{color:var(--fg)}
 .voice-tool[hidden]{display:none}
-.voice-chat button{pointer-events:auto}
+.voice-chat button,.voice-tool{pointer-events:auto}
 
 .voice-list{display:grid;align-content:end;gap:10px;flex:1 1 auto;min-height:0;margin:0;padding:8px 18px;list-style:none;
   overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;isolation:isolate}
@@ -111,14 +129,13 @@ body:has(.voice:is([data-open],[data-page="voice"])) .bar{padding-right:20px}
 .voice-error{justify-self:center;color:var(--danger);font-size:.875rem;pointer-events:auto}
 .voice-quiet{justify-self:center;color:var(--muted);font-size:.875rem}
 
-/* the composer (chat) or listen's status (talk), left of the button */
+/* the one composer, left of the button (which sends it), and in talk mode listen's status, a
+   small line under it */
 .voice-compose{position:relative;isolation:isolate;margin-left:16px;display:flex;align-items:flex-end;gap:8px;margin-right:52px;pointer-events:auto}
 .voice-compose[hidden]{display:none}
 .voice-compose textarea{flex:1;min-height:40px;max-height:8rem;padding:9px 14px;border-radius:20px;resize:none;field-sizing:content}
-.voice-send{display:flex;flex:none;align-items:center;justify-content:center;width:40px;height:40px;padding:0;border:0;border-radius:50%;
-  background:var(--accent);color:var(--on-accent);font:inherit;cursor:pointer}
-.voice-status{position:relative;isolation:isolate;display:flex;align-items:center;justify-content:center;min-height:40px;margin:0 52px 0 0;
-  color:var(--muted);font-size:.875rem;text-align:center;overflow-wrap:anywhere;pointer-events:auto}
+.voice-status{position:relative;isolation:isolate;align-self:flex-start;margin:-4px 52px 0 30px;
+  color:var(--muted);font-size:.75rem;overflow-wrap:anywhere;pointer-events:auto}
 .voice-status[hidden]{display:none}
 @media (pointer:coarse){
   .voice-tool{width:var(--touch);height:var(--touch)}
@@ -149,7 +166,6 @@ body:has(.voice:is([data-open],[data-page="voice"])) .bar{padding-right:20px}
 }
 @media (max-width:600px){
   .voice{--chat-w:calc(100% - 8px);--chat-pad:12px}
-  .voice-chat{--fade-x:24px;--fade-y:56px}
   .voice-bubble{max-width:92%}
 }
 
@@ -162,20 +178,50 @@ body:has(.voice:is([data-open],[data-page="voice"])) .bar{padding-right:20px}
   .voice:is([data-place="cursor"],[data-jump]),.voice:is([data-place="cursor"],[data-jump]) .voice-button{transition:none}
   .bar{transition:padding-right var(--slow) var(--ease-out)}
   .voice-dot{animation:voice-fan var(--fast) var(--ease-out)}
+  .voice-maximize .i{transition:scale var(--fast) var(--ease-out)}
+  .voice-maximize:is(:hover,:focus-visible) .i{scale:1.12}
+  /* the incoming icon fades and grows in */
+  .voice-icon{animation:voice-swap var(--fast) var(--ease-out)}
+  /* listening: the background breathes and the level lines jump, out of step */
   .voice[data-activity="listening"] .voice-button{animation:voice-breathe 2.4s ease-in-out infinite}
-  .voice[data-activity="thinking"] .voice-button::after{animation:voice-orbit 1s linear infinite}
-  .voice[data-activity="talking"] .voice-button{animation:voice-talk .9s ease-in-out infinite}
+  .voice [data-voice-icon="listening"] .lv{animation:voice-level 1.2s ease-in-out infinite}
+  .voice [data-voice-icon="listening"] .l1{animation:voice-level-s 1.4s ease-in-out -.2s infinite}
+  .voice [data-voice-icon="listening"] .l2{animation-duration:1.1s;animation-delay:-.6s}
+  .voice [data-voice-icon="listening"] .l3{animation-duration:1.3s;animation-delay:-.9s}
+  .voice [data-voice-icon="listening"] .l4{animation:voice-level-s 1.5s ease-in-out -.4s infinite}
+  /* thinking: the spokes fade one after the other, clockwise */
+  .voice [data-voice-icon="thinking"] path{animation:voice-spoke .8s linear infinite}
+  .voice [data-voice-icon="thinking"] path:nth-child(1){animation-delay:-.8s}
+  .voice [data-voice-icon="thinking"] path:nth-child(2){animation-delay:-.7s}
+  .voice [data-voice-icon="thinking"] path:nth-child(3){animation-delay:-.6s}
+  .voice [data-voice-icon="thinking"] path:nth-child(4){animation-delay:-.5s}
+  .voice [data-voice-icon="thinking"] path:nth-child(5){animation-delay:-.4s}
+  .voice [data-voice-icon="thinking"] path:nth-child(6){animation-delay:-.3s}
+  .voice [data-voice-icon="thinking"] path:nth-child(7){animation-delay:-.2s}
+  .voice [data-voice-icon="thinking"] path:nth-child(8){animation-delay:-.1s}
+  /* talking: six bars rise and fall, each at its own pace */
+  .voice [data-voice-icon="talking"] .wave{animation:voice-wave .9s ease-in-out infinite}
+  .voice [data-voice-icon="talking"] .w1{animation:voice-wave-s .9s ease-in-out -.1s infinite}
+  .voice [data-voice-icon="talking"] .w2{animation-duration:.7s;animation-delay:-.45s}
+  .voice [data-voice-icon="talking"] .w3{animation-duration:1s;animation-delay:-.8s}
+  .voice [data-voice-icon="talking"] .w4{animation-duration:.8s;animation-delay:-.25s}
+  .voice [data-voice-icon="talking"] .w5{animation-duration:1.1s;animation-delay:-.6s}
+  .voice [data-voice-icon="talking"] .w6{animation:voice-wave-s .9s ease-in-out -.95s infinite}
 }
 @keyframes voice-fan{from{opacity:0;transform:scale(.6)}}
 @keyframes voice-breathe{
   0%,100%{box-shadow:0 0 0 2px var(--accent-tint),var(--shadow-lift)}
   50%{box-shadow:0 0 0 6px var(--accent-tint),var(--shadow-lift)}}
-@keyframes voice-orbit{to{transform:rotate(1turn)}}
-@keyframes voice-talk{0%,100%{transform:scale(1)}25%{transform:scale(1.1)}50%{transform:scale(.95)}75%{transform:scale(1.06)}}
+@keyframes voice-swap{from{opacity:0;scale:.8}}
+@keyframes voice-spoke{0%{opacity:1}100%{opacity:.2}}
+@keyframes voice-wave{0%,100%{transform:scaleY(.35)}30%{transform:scaleY(1)}55%{transform:scaleY(.6)}80%{transform:scaleY(.9)}}
+@keyframes voice-wave-s{0%,100%{transform:scaleY(.7)}30%{transform:scaleY(1.6)}55%{transform:scaleY(1)}80%{transform:scaleY(1.4)}}
+@keyframes voice-level{0%,100%{transform:scaleY(.5)}20%{transform:scaleY(1)}35%{transform:scaleY(.65)}55%{transform:scaleY(.9)}75%{transform:scaleY(.4)}}
+@keyframes voice-level-s{0%,100%{transform:scaleY(1.1)}20%{transform:scaleY(1.8)}35%{transform:scaleY(1.2)}55%{transform:scaleY(1.6)}75%{transform:scaleY(.8)}}
 
 @media (forced-colors:active){
-  .voice-button,.voice-dot,.voice-tool,.voice-send{border:1px solid ButtonText}
+  .voice-button,.voice-dot,.voice-tool{border:1px solid ButtonText}
   .voice-bubble{border:1px solid CanvasText}
   .voice-badge{outline:1px solid CanvasText}
-  .voice[data-activity="listening"] .voice-button,.voice[data-activity="talking"] .voice-button{outline:2px solid Highlight;outline-offset:2px}
+  .voice:is([data-activity="listening"],[data-activity="talking"]) .voice-button{outline:2px solid Highlight;outline-offset:2px}
 }

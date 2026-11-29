@@ -6,8 +6,12 @@
 //   letting Q go picks the dot nearest the mouse, a quick tap leaves them open for a click. Esc
 //   folds them wherever the focus is.
 // - Chat and Talk open the bottom chat (#voice[data-open]): the latest line of each side as
-//   bubbles, then a composer (Chat, posting to /voice/send) or iter listen's status (Talk, which
-//   starts the loop; Talk again or Close stops it). A wheel up or a touch drag down expands it to
+//   bubbles, then one composer (posting to /voice/send), with iter listen's status under it in
+//   talk mode (Talk starts the loop; Talk again or Close stops it). In the open chat the button
+//   does what its icon says (R28, R29): send the draft (#voice[data-draft]), pause the loop while
+//   it listens or talks, resume it while paused, else focus the composer; it never opens the pie
+//   there (Q does). The first keystroke in the composer while the loop listens pauses it; sending
+//   the draft, or clearing it, resumes it (R31). A wheel up or a touch drag down expands it to
 //   half the page (data-expanded) with the open conversation's older lines, and older
 //   conversations from /voice/history as it is scrolled back (natively, the place kept as they
 //   come in). Esc, or a press anywhere outside the chat, collapses it; Esc then closes.
@@ -112,8 +116,12 @@
     var status = chat && chat.querySelector("[data-voice-status]");
     var closer = chat && chat.querySelector("[data-voice-close]");
     var label = button.getAttribute("aria-label") || "AI";
+    var title = button.getAttribute("title") || label;
+    var maximizer = chat && chat.querySelector("[data-voice-maximize]");
 
     var open = false; // the chat is open
+    var drafting = false; // the composer holds a draft (#voice[data-draft])
+    var pausedByTyping = false; // the first keystroke paused the loop: sending or clearing resumes it
     var mode = "chat"; // "chat" (the composer) or "talk" (listen's status)
     var expanded = false; // scrolled back to half the page
     var now = null; // the last answer of /voice/now
@@ -240,7 +248,8 @@
     }
 
     button.addEventListener("pointerdown", function (ev) {
-      if (ev.button !== 0) return;
+      // in the open chat a press is only the click that acts (below), never the pie
+      if (ev.button !== 0 || open) return;
       press = { x: ev.clientX, y: ev.clientY, wasOpen: pieOpen() && pie.getAttribute("data-place") !== "cursor" };
       pressHandled = false;
       showPie(true);
@@ -280,6 +289,10 @@
       ev.preventDefault();
       var afterPress = pressHandled && ev.detail !== 0;
       pressHandled = false;
+      if (open) {
+        act();
+        return;
+      }
       if (afterPress) return;
       // the keyboard (Enter) or a click with no press before it
       if (pieOpen()) {
@@ -430,7 +443,7 @@
 
     function setMode(m) {
       mode = m;
-      if (compose) compose.hidden = m !== "chat";
+      if (compose) compose.hidden = false;
       if (status) status.hidden = m !== "talk";
       drawStatus();
       save();
@@ -449,10 +462,75 @@
       chat.hidden = false;
       setMode(m);
       drawBadge();
+      drawButton();
       draw();
       if (how.focus && field && m === "chat") field.focus();
       if (!how.restore) kick();
       save();
+    }
+
+    // ---- the button in the open chat, the draft and the pause ------------------------------------
+
+    function activity() {
+      return (now && now.activity) || "idle";
+    }
+
+    // The loop listens or talks, not paused: a click (or a keystroke) can pause it.
+    function pausable() {
+      var a = activity();
+      return !!(now && now.listening) && (a === "listening" || a === "talking" || a === "thinking");
+    }
+
+    function hold(on) {
+      return post(on ? "/voice/listen/pause" : "/voice/listen/resume", new URLSearchParams())
+        .catch(function (e) {
+          failed(e.message);
+        })
+        .then(kick);
+    }
+
+    // What the button does in the open chat: what its icon says.
+    function act() {
+      if (drafting && compose) {
+        submit(compose);
+      } else if (activity() === "paused") {
+        hold(false);
+      } else if (activity() === "listening" || activity() === "talking") {
+        hold(true);
+      } else if (field) {
+        field.focus();
+      }
+    }
+
+    // The composer's text changed: #voice[data-draft] follows it (the button shows send); the first
+    // keystroke while the loop listens pauses it, clearing the draft resumes it.
+    function drafted() {
+      var was = drafting;
+      drafting = !!field && field.value.trim() !== "";
+      root.toggleAttribute("data-draft", drafting);
+      if (drafting && !was && pausable()) {
+        pausedByTyping = true;
+        hold(true);
+      } else if (!drafting && was && pausedByTyping) {
+        pausedByTyping = false;
+        hold(false);
+      }
+      drawButton();
+    }
+
+    // What the button says it does (its label), in the open chat.
+    function drawButton() {
+      if (!open) return drawBadge();
+      var a = activity();
+      var words = drafting
+        ? "Send the message"
+        : a === "paused"
+          ? "Resume listening"
+          : a === "listening" || a === "talking"
+            ? "Pause listening"
+            : "Write to the agent";
+      button.setAttribute("aria-label", words);
+      button.setAttribute("title", words);
     }
 
     function close() {
@@ -463,6 +541,7 @@
       chat.hidden = true;
       root.removeAttribute("data-open");
       showPie(false);
+      button.setAttribute("title", title);
       drawBadge();
       save();
       button.focus();
@@ -470,6 +549,8 @@
     }
 
     if (closer) closer.addEventListener("click", close);
+    // the full chat page keeps the chat as it is, draft and all (R32); the link goes on
+    if (maximizer) maximizer.addEventListener("click", save);
 
     // ---- scrolling back ---------------------------------------------------------------------------
 
@@ -627,7 +708,8 @@
       if (!status) return;
       var n = now || {};
       var text;
-      if (n.listening) text = "Listening.";
+      if (n.listening && n.activity === "paused") text = "Paused.";
+      else if (n.listening) text = "Listening.";
       else if (listening || n.starting) text = "Starting…";
       else if (n.exited) text = "Not listening: " + n.exited + ".";
       else text = "Not listening.";
@@ -652,6 +734,7 @@
       listening = !!now.listening || !!now.starting;
       root.setAttribute("data-activity", now.activity || "idle");
       drawBadge();
+      drawButton();
       drawStatus();
       draw();
       if (page) page.render(now);
@@ -704,15 +787,19 @@
 
     // ---- the composer ---------------------------------------------------------------------------
 
-    function sender(form, text) {
+    // Sends a form's text without leaving the page; `sent` (if any) runs once the text is posted,
+    // and `cleared` as soon as the field is emptied.
+    function sender(form, text, cleared, sent) {
       return function (ev) {
         ev.preventDefault();
         var f = text();
         var value = f ? f.value.trim() : "";
         if (!value) return;
         f.value = "";
+        if (cleared) cleared();
         save();
         post(form.getAttribute("action") || "/voice/send", new URLSearchParams({ text: value }))
+          .then(sent)
           .then(kick)
           .catch(function (e) {
             if (f && !f.value) f.value = value;
@@ -721,27 +808,49 @@
       };
     }
 
+    function submit(form) {
+      if (form.requestSubmit) form.requestSubmit();
+      else form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    }
+
     // Enter sends, Shift+Enter is a new line.
     function enterSends(form, f) {
       f.addEventListener("keydown", function (ev) {
         if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing) {
           ev.preventDefault();
-          if (form.requestSubmit) form.requestSubmit();
-          else form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+          submit(form);
         }
       });
     }
 
     if (compose) {
+      var resumeAfter = false; // the loop typing paused resumes once the text reached it
       compose.addEventListener(
         "submit",
-        sender(compose, function () {
-          return field;
-        })
+        sender(
+          compose,
+          function () {
+            return field;
+          },
+          function () {
+            resumeAfter = pausedByTyping;
+            pausedByTyping = false;
+            drafted();
+          },
+          function () {
+            if (resumeAfter) {
+              resumeAfter = false;
+              return hold(false);
+            }
+          }
+        )
       );
       if (field) {
         enterSends(compose, field);
-        field.addEventListener("input", save);
+        field.addEventListener("input", function () {
+          drafted();
+          save();
+        });
       }
     }
 
@@ -763,13 +872,29 @@
       var busy = false;
       var drawn = null; // what the open conversation showed last
       if (form) {
+        var t = form.querySelector("textarea");
+        // the bottom chat's unsent draft comes along (its maximize, R32), and goes once sent here
+        var kept = saved();
+        if (t && !t.value && kept && kept.draft) t.value = kept.draft;
         form.addEventListener(
           "submit",
-          sender(form, function () {
-            return form.querySelector("textarea");
-          })
+          sender(
+            form,
+            function () {
+              return t;
+            },
+            function () {
+              var k = saved();
+              if (!k || !k.draft) return;
+              k.draft = "";
+              try {
+                window.sessionStorage.setItem(KEY, JSON.stringify(k));
+              } catch (e) {
+                // no storage: nothing was kept
+              }
+            }
+          )
         );
-        var t = form.querySelector("textarea");
         if (t) enterSends(form, t);
       }
       function nearTop() {
@@ -862,7 +987,11 @@
 
     var state = chat && !covered() ? saved() : null;
     if (state && state.open) {
-      if (field && typeof state.draft === "string") field.value = state.draft;
+      if (field && typeof state.draft === "string") {
+        field.value = state.draft;
+        drafting = field.value.trim() !== "";
+        root.toggleAttribute("data-draft", drafting);
+      }
       if (typeof state.fromBottom === "number") fromBottom = state.fromBottom;
       openChat(state.mode === "talk" ? "talk" : "chat", { restore: true, focus: !!state.focus });
       if (state.expanded) expand(true);

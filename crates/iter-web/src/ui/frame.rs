@@ -5,7 +5,7 @@ use super::{all::*, kit::*};
 /// The main nav `(label, href, icon)`; hrefs equal `url::BOARDS`/`SETTINGS` (tested in `url.rs`).
 pub const NAV: [(&str, &str, &str); 4] = [
     ("Board", "/boards", KANBAN),
-    ("Agents", "/agents", BOT),
+    ("Agents", "/agents", ICON_AGENTS),
     ("Instructions", "/instructions", FILE_TEXT),
     ("Settings", "/settings", SLIDERS),
 ];

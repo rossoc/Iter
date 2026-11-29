@@ -1,12 +1,13 @@
 //! The AI button (tasks 347, 351): outside `<main>` on every page, so a live swap never replaces
 //! it. It rests at the top right; without script it is a link to `/voice`. `voice.js` makes a
 //! click (or Q held at the mouse) fan out three dots: Chat, Talk and Open chat. Chat and Talk
-//! open the chat, a layer fixed at the bottom of the page: an opaque core (`.voice-core`: the
-//! list, the composer, the status) that takes the pointer, in a rim that fades out and lets it
-//! through; the button then moves to its bottom right. Open chat goes to
-//! `/voice`, the full chat page, which carries the button but not the bottom chat (it is the
-//! chat). The badge counts the agents waiting for an answer while the chat is closed; `#voice`'s
-//! `data-activity` follows what `iter listen` does.
+//! open the chat, a layer fixed at the bottom of the page that lets the pointer through but on
+//! its messages, its one composer and its two tools (close, then maximize to `/voice`, top left);
+//! the button then moves to its bottom right and does what its icon says (send, pause, resume).
+//! Open chat goes to `/voice`, the full chat page, which carries the button (`data-page="voice"`)
+//! but not the bottom chat (it is the chat). The badge counts the agents waiting for an answer
+//! while the chat is closed; `#voice`'s `data-activity` follows what `iter listen` does, and the
+//! button holds one icon per state.
 
 use super::{all::*, kit::*};
 use iter_core::voice::transcript::{Conversation, Said, Who};
@@ -14,9 +15,21 @@ use iter_core::voice::transcript::{Conversation, Said, Who};
 /// The pie's features: `(data-voice-feature, label, icon)`, in the order the dots fan out and the
 /// arrow keys walk them.
 pub const FEATURES: [(&str, &str, &str); 3] = [
-    ("chat", "Chat", MESSAGE),
-    ("talk", "Talk", MIC),
-    ("open", "Open chat", ARROW),
+    ("chat", "Chat", ICON_DOT_CHAT),
+    ("talk", "Talk", ICON_DOT_TALK),
+    ("open", "Open chat", ICON_DOT_OPEN),
+];
+
+/// The button's icons, one per state (`data-voice-icon`); `voice.css` shows the one `#voice`'s
+/// `data-activity`, `data-draft` and a hover name (R28).
+pub const BUTTON_ICONS: [(&str, &str); 7] = [
+    ("idle", ICON_IDLE),
+    ("thinking", ICON_THINKING),
+    ("talking", ICON_TALKING),
+    ("pause", ICON_PAUSE),
+    ("play", ICON_PLAY),
+    ("listening", ICON_LISTENING),
+    ("send", ICON_SEND),
 ];
 
 /// The button, its pie and (unless `chat` is false: the `/voice` page) the bottom chat;
@@ -29,7 +42,9 @@ pub async fn voice(covered: bool, chat: bool) -> Result<impl View> {
         <div id="voice" class="voice" data-activity="idle" if !chat { data-page="voice" } if covered { inert="" }>
             <a id="voice-button" class="voice-button" href="/voice" aria-label="AI" title="AI (hold Q)" draggable="false"
                 aria-haspopup="menu" aria-expanded="false" aria-controls="voice-pie">
-                (icon(SPARKLES))
+                for (state, svg) in BUTTON_ICONS.iter() {
+                    <span class="voice-icon" data-voice-icon=(*state)>(icon(svg))</span>
+                }
                 <span class="voice-badge" hidden=""></span>
             </a>
             <div id="voice-pie" class="voice-pie" role="menu" aria-label="AI" hidden="">
@@ -42,7 +57,9 @@ pub async fn voice(covered: bool, chat: bool) -> Result<impl View> {
                 <section id="voice-chat" class="voice-chat" aria-label="Chat with the agent" hidden="">
                     <div class="voice-tools">
                         <button type="button" class="voice-tool voice-close" data-voice-close=""
-                            aria-label="Close the chat" title="Close">(icon(X))</button>
+                            aria-label="Close the chat" title="Close">(icon(ICON_CLOSE))</button>
+                        <a class="voice-tool voice-maximize" href="/voice" data-voice-maximize=""
+                            aria-label="Open the full chat" title="Open the full chat">(icon(ICON_MAXIMIZE))</a>
                     </div>
                     <div class="voice-core">
                         <ol class="voice-list" data-voice-list="" aria-label="Conversation"></ol>
@@ -50,7 +67,6 @@ pub async fn voice(covered: bool, chat: bool) -> Result<impl View> {
                             <label class="sr" for="voice-text">"Message"</label>
                             <textarea class="control" id="voice-text" rows="1"
                                 placeholder="Message the agent…"></textarea>
-                            <button type="submit" class="voice-send" aria-label="Send" title="Send">(icon(SEND))</button>
                         </form>
                         <p class="voice-status" data-voice-status="" role="status" hidden=""></p>
                     </div>
