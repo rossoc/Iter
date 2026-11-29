@@ -3092,6 +3092,78 @@ fn the_voice_page_ends_at_its_composer() {
     }
 }
 
+/// R47 (round 4; extends R37): the AI button has no ring, shadow or halo in any state or place
+/// (resting, `[data-activity]`, paused, `[aria-expanded]`, `[data-open]`, Q's cursor, /voice):
+/// outside forced-colors no rule whose last compound is the button (`.voice-button`, its
+/// `::before`/`::after` too) sets a `box-shadow` other than `none`, or an `outline` unless the
+/// selector is `:focus-visible`; its pseudo-elements paint no `border`, `border-color`,
+/// `background` or `outline`; and no animation on the button runs a `@keyframes` that changes
+/// `box-shadow`. Fails today: the button lifts (`--shadow-lift`), `[aria-expanded]` and the
+/// activities draw rings, `::after` is a ring, listening breathes a shadow.
+#[test]
+fn the_button_has_no_ring_shadow_or_halo_anywhere() {
+    let css = without_media(&uncommented(&source(SHEET)), "forced-colors");
+    let shadowed: Vec<String> = keyframes(&css)
+        .into_iter()
+        .filter(|k| {
+            let at = css.find(&format!("@keyframes {k}")).unwrap_or(0);
+            let body = &css[at..];
+            let end = body.find("}}").map_or(body.len(), |e| e + 2);
+            body[..end].contains("box-shadow")
+        })
+        .collect();
+    let mut wrong = Vec::new();
+    for (list, d) in rules(&css) {
+        for s in selectors(&list) {
+            let last = last_compound(&s);
+            if !simple_selectors(last).iter().any(|x| x == ".voice-button") {
+                continue;
+            }
+            let pseudo = last.ends_with("::after") || last.ends_with("::before");
+            if let Some(v) = value(&d, "box-shadow")
+                && v != "none"
+            {
+                wrong.push(format!("`{s}`: box-shadow:{v}"));
+            }
+            if let Some(v) = value(&d, "outline")
+                && !s.contains(":focus-visible")
+                && !matches!(v, "none" | "0")
+            {
+                wrong.push(format!("`{s}`: outline:{v} outside :focus-visible"));
+            }
+            if pseudo {
+                for p in [
+                    "border",
+                    "border-color",
+                    "background",
+                    "background-color",
+                    "outline",
+                ] {
+                    if let Some(v) = value(&d, p)
+                        && !matches!(v, "0" | "none" | "transparent")
+                    {
+                        wrong.push(format!("`{s}`: {p}:{v}"));
+                    }
+                }
+            }
+            for p in ["animation", "animation-name"] {
+                if let Some(v) = value(&d, p)
+                    && let Some(k) = shadowed
+                        .iter()
+                        .find(|k| v.split([' ', ',']).any(|w| w == k.as_str()))
+                {
+                    wrong.push(format!("`{s}`: animates the shadow ({k})"));
+                }
+            }
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "{SHEET}: a ring, shadow or halo round the AI button:\n{}",
+        wrong.join("\n")
+    );
+}
+
 /// R37 (round 4): no ring or halo round the button in any state, since the icon itself moves: no
 /// rule for the button in an activity (`[data-activity=...]`) sets a `box-shadow`, `outline`,
 /// `border`, `border-color` or an animation (outside forced-colors, which keeps its still
