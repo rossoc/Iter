@@ -1,0 +1,14 @@
+[package]
+name = "iter-voice"
+version.workspace = true
+edition.workspace = true
+description = "`iter listen`: a voice loop over iter (microphone, whisper, a Claude session, `say`)."
+
+# The tests of task 344 came first: cpal and whisper-rs come with the code (step s10).
+[dependencies]
+iter-core.workspace = true
+chrono.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+iter-core = { workspace = true, features = ["test-support"] }

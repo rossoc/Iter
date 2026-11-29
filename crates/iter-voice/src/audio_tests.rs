@@ -1,0 +1,178 @@
+//! V1 of task 344, the pure half of the ears: what the device gives (44.1/48 kHz, often stereo)
+//! becomes mono 16 kHz for whisper, and an energy gate cuts it into turns at about 0.8 s of
+//! silence. No microphone: the samples are made here.
+
+use crate::audio::{SAMPLE_RATE, to_mono_16k};
+use crate::gate::{END_AFTER, Gate, rms};
+use std::time::Duration;
+
+/// `seconds` of a 440 Hz tone at `amplitude`, mono 16 kHz.
+fn tone(seconds: f32, amplitude: f32) -> Vec<f32> {
+    let n = (seconds * SAMPLE_RATE as f32) as usize;
+    (0..n)
+        .map(|i| {
+            let t = i as f32 / SAMPLE_RATE as f32;
+            amplitude * (2.0 * std::f32::consts::PI * 440.0 * t).sin()
+        })
+        .collect()
+}
+
+/// `seconds` of near-silence (a faint hiss, as a real room gives, well under the threshold).
+fn hush(seconds: f32) -> Vec<f32> {
+    let n = (seconds * SAMPLE_RATE as f32) as usize;
+    (0..n)
+        .map(|i| if i % 2 == 0 { 0.001 } else { -0.001 })
+        .collect()
+}
+
+/// The threshold the tests use: the tone is ~0.21 RMS, the hiss 0.001.
+const THRESHOLD: f32 = 0.02;
+
+/// Feeds `samples` to a fresh gate in chunks of `chunk`, then flushes; the turns it gave.
+fn turns(samples: &[f32], chunk: usize) -> Vec<Vec<f32>> {
+    let mut gate = Gate::new(THRESHOLD);
+    let mut out = Vec::new();
+    for piece in samples.chunks(chunk) {
+        out.extend(gate.push(piece));
+    }
+    out.extend(gate.flush());
+    out
+}
+
+fn seconds(turn: &[f32]) -> f32 {
+    turn.len() as f32 / SAMPLE_RATE as f32
+}
+
+#[test]
+fn whisper_wants_16_khz() {
+    assert_eq!(SAMPLE_RATE, 16_000);
+}
+
+#[test]
+fn the_rms_of_silence_is_zero_and_of_a_constant_its_size() {
+    assert_eq!(rms(&[0.0; 100]), 0.0);
+    assert!((rms(&[0.5; 100]) - 0.5).abs() < 1e-6);
+    assert!((rms(&[-0.5, 0.5, -0.5, 0.5]) - 0.5).abs() < 1e-6);
+    assert_eq!(rms(&[]), 0.0, "an empty window is silence, not NaN");
+}
+
+/// Stereo is averaged into one channel: opposite channels cancel, equal ones stay.
+#[test]
+fn stereo_is_averaged_to_mono() {
+    let interleaved = [1.0, -1.0, 0.5, 0.5, 0.2, 0.4];
+    let mono = to_mono_16k(&interleaved, 2, SAMPLE_RATE);
+    assert_eq!(mono.len(), 3, "{mono:?}");
+    assert!(mono[0].abs() < 1e-6, "{mono:?}");
+    assert!((mono[1] - 0.5).abs() < 1e-6, "{mono:?}");
+    assert!((mono[2] - 0.3).abs() < 1e-6, "{mono:?}");
+}
+
+/// Mono 16 kHz goes through as it is.
+#[test]
+fn mono_16_khz_is_left_alone() {
+    let samples = tone(0.1, 0.3);
+    assert_eq!(to_mono_16k(&samples, 1, SAMPLE_RATE), samples);
+}
+
+/// One second at the device's rate is one second at 16 kHz (within a sample), for the rates a
+/// Mac microphone gives.
+#[test]
+fn the_device_rate_is_resampled_to_16_khz() {
+    for rate in [48_000u32, 44_100, 22_050, 8_000] {
+        let one_second = vec![0.25f32; rate as usize];
+        let out = to_mono_16k(&one_second, 1, rate);
+        assert!(
+            (out.len() as i64 - 16_000).abs() <= 1,
+            "{rate} Hz gave {} samples",
+            out.len()
+        );
+        // a constant stays the constant: linear interpolation adds nothing
+        assert!(out.iter().all(|s| (s - 0.25).abs() < 1e-6), "{rate} Hz");
+    }
+    // stereo 48 kHz, the common case: half the samples per channel, a third of the rate
+    let stereo = vec![0.1f32; 2 * 48_000];
+    assert!((to_mono_16k(&stereo, 2, 48_000).len() as i64 - 16_000).abs() <= 1);
+}
+
+/// Linear resampling keeps a rising ramp rising (no reordering, no wrap at the ends).
+#[test]
+fn a_ramp_stays_a_ramp() {
+    let ramp: Vec<f32> = (0..4_800).map(|i| i as f32 / 4_800.0).collect();
+    let out = to_mono_16k(&ramp, 1, 48_000);
+    assert!(out.windows(2).all(|w| w[1] >= w[0]), "not monotonic");
+    assert!(out[0] < 0.01 && *out.last().unwrap() > 0.98, "{:?}", (out[0], out.last()));
+}
+
+#[test]
+fn a_turn_ends_after_about_0_8_seconds_of_silence() {
+    assert_eq!(END_AFTER, Duration::from_millis(800));
+}
+
+/// Nothing said, nothing given: the hiss of a quiet room is no turn.
+#[test]
+fn silence_is_no_turn() {
+    assert!(turns(&hush(5.0), 480).is_empty());
+    assert!(turns(&[], 480).is_empty());
+}
+
+/// One sentence then silence: one turn that holds the sentence, and not the seconds of silence
+/// after it (at most the 0.8 s that ended it, and a window).
+#[test]
+fn one_utterance_then_silence_is_one_turn() {
+    let audio = [hush(1.0), tone(1.5, 0.3), hush(3.0)].concat();
+    for chunk in [160, 480, 1_000] {
+        let got = turns(&audio, chunk);
+        assert_eq!(got.len(), 1, "chunk {chunk}: {} turns", got.len());
+        let len = seconds(&got[0]);
+        assert!(
+            (1.5..=1.5 + 0.8 + 0.1 + 0.3).contains(&len),
+            "chunk {chunk}: a turn of {len} s"
+        );
+        assert!(rms(&got[0]) > THRESHOLD, "the turn holds the speech");
+    }
+}
+
+/// The turn ends at the silence, not at the flush: given before the input runs out.
+#[test]
+fn the_turn_is_given_as_soon_as_the_silence_is_long_enough() {
+    let mut gate = Gate::new(THRESHOLD);
+    let mut given_at = None;
+    let audio = [tone(1.0, 0.3), hush(3.0)].concat();
+    for (i, piece) in audio.chunks(160).enumerate() {
+        if gate.push(piece).is_some() {
+            given_at = Some((i + 1) * 160);
+            break;
+        }
+    }
+    let at = given_at.expect("a turn before the end of the input") as f32 / SAMPLE_RATE as f32;
+    assert!((1.7..=2.0).contains(&at), "given at {at} s, expected about 1.8 s");
+}
+
+/// A pause shorter than 0.8 s (a breath between two clauses) does not split the turn.
+#[test]
+fn a_short_pause_does_not_split_a_turn() {
+    let audio = [tone(1.0, 0.3), hush(0.4), tone(1.0, 0.3), hush(2.0)].concat();
+    let got = turns(&audio, 480);
+    assert_eq!(got.len(), 1, "{} turns", got.len());
+    assert!(seconds(&got[0]) >= 2.4, "{} s", seconds(&got[0]));
+}
+
+/// Two sentences a second and a half apart are two turns, in order.
+#[test]
+fn a_long_pause_makes_two_turns() {
+    let audio = [tone(1.0, 0.3), hush(1.5), tone(0.5, 0.1), hush(2.0)].concat();
+    let got = turns(&audio, 480);
+    assert_eq!(got.len(), 2, "{} turns", got.len());
+    // the first was the loud one
+    assert!(rms(&got[0]) > rms(&got[1]), "out of order");
+}
+
+/// Speech still going when the input ends (Ctrl-C, end of the WAV) is flushed as a last turn.
+#[test]
+fn speech_at_the_end_of_the_input_is_flushed() {
+    let mut gate = Gate::new(THRESHOLD);
+    assert!(gate.push(&tone(1.0, 0.3)).is_none());
+    let last = gate.flush().expect("the speech in progress");
+    assert!(seconds(&last) >= 0.9);
+    assert!(gate.flush().is_none(), "flushed once");
+}
