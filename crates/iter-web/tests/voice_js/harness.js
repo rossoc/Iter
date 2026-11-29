@@ -1804,7 +1804,54 @@ const scenarios = {
     check(painted.length === 0, "voice.js set --halo on " + painted.map((x) => describe(x)).join(", "));
     check(!/--halo/.test(fs.readFileSync(SCRIPT, "utf8")), "voice.js still names --halo");
   },
+
+  // R48 (round 5): a navigation with the chat open never replays the slide: the restore sets
+  // data-jump on #voice before data-open (so the button is placed in the chat without a
+  // transition), and drops it after two animation frames, not before the first paint.
+  async a_restore_after_a_navigation_does_not_slide() {
+    world.now = { ...quiet(), conversation: OPEN };
+    await openChat();
+    const log = recordVoiceAttributes();
+    await navigate();
+    chatOn("chat", "on the next page, before the first paint");
+    const open = log.findIndex((e) => e.op === "set" && e.name === "data-open");
+    check(open >= 0, "the restore did not set data-open on #voice: " + JSON.stringify(log));
+    const jumped = log.slice(0, open).some((e) => e.op === "set" && e.name === "data-jump");
+    check(jumped, "the restore set data-open on #voice without data-jump before it (the button slides from the bar): " + JSON.stringify(log.slice(0, open + 1)));
+    check(voice().hasAttribute("data-jump"), "data-jump is gone before the first paint: the slide still plays");
+    await advance(100);
+    check(!voice().hasAttribute("data-jump"), "data-jump is still on #voice after two frames: the next open would not slide");
+  },
+
+  // R48 (round 5): opening the chat by a click still slides (R21): no data-jump on #voice on the
+  // way. Passes today; it guards the slide against the restore's fix.
+  async opening_the_chat_by_a_click_still_slides() {
+    const log = recordVoiceAttributes();
+    await clickOn(button());
+    await clickOn(dot("chat"));
+    chatOn("chat", "opened by a click");
+    await advance(100);
+    const jumps = log.filter((e) => e.name === "data-jump");
+    check(jumps.length === 0, "opening the chat by a click set data-jump (no slide): " + JSON.stringify(jumps));
+  },
 };
+
+// What is set and removed on #voice from now on (across navigations), in order.
+function recordVoiceAttributes() {
+  const log = [];
+  const proto = live.ElementStub.prototype;
+  const set = proto.setAttribute;
+  const remove = proto.removeAttribute;
+  proto.setAttribute = function (n, v) {
+    if (this.id === "voice" || (n === "id" && v === "voice")) log.push({ op: "set", name: n });
+    return set.call(this, n, v);
+  };
+  proto.removeAttribute = function (n) {
+    if (this.id === "voice" && this.hasAttribute(n)) log.push({ op: "remove", name: n });
+    return remove.call(this, n);
+  };
+  return log;
+}
 
 async function main() {
   const [script, name] = process.argv.slice(2);

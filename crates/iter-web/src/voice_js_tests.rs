@@ -67,7 +67,7 @@ fn every_scenario_of_the_voice_harness_has_a_test() {
     assert_eq!(listed, tested);
 }
 
-const SCENARIOS: [&str; 47] = [
+const SCENARIOS: [&str; 49] = [
     "a_click_shows_the_dots_and_does_not_leave_the_page",
     "a_click_on_chat_opens_the_chat",
     "a_release_picks_the_nearest_dot",
@@ -115,6 +115,8 @@ const SCENARIOS: [&str; 47] = [
     "on_the_voice_page_the_button_acts_and_never_opens_the_pie",
     "the_tools_sit_on_the_row_of_the_latest_user_message",
     "the_script_paints_no_halo",
+    "a_restore_after_a_navigation_does_not_slide",
+    "opening_the_chat_by_a_click_still_slides",
 ];
 
 /// R1 (347 R2, kept): a click on the resting button shows the three dots (chat, talk, open) round
@@ -472,4 +474,20 @@ fn the_tools_sit_on_the_row_of_the_latest_user_message() {
 #[test]
 fn the_script_paints_no_halo() {
     scenario("the_script_paints_no_halo");
+}
+
+/// R48 (round 5): a navigation with the chat open never replays the slide: the restore sets
+/// `data-jump` on `#voice` before `data-open`, keeps it for the first paint and drops it after
+/// two animation frames. Fails today: the restore sets `data-open` alone, so the button slides
+/// down from the bar on every page.
+#[test]
+fn a_restore_after_a_navigation_does_not_slide() {
+    scenario("a_restore_after_a_navigation_does_not_slide");
+}
+
+/// R48 (round 5): opening the chat by a click still slides (R21): no `data-jump` on the way.
+/// Passes today; a guard for the restore's fix.
+#[test]
+fn opening_the_chat_by_a_click_still_slides() {
+    scenario("opening_the_chat_by_a_click_still_slides");
 }
