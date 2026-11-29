@@ -1138,7 +1138,6 @@ fn now_says_thinking_while_a_typed_turn_is_in_flight() {
 /// tmux (`agent::state::awaiting_count`). Fails today: no `waiting`.
 #[test]
 fn now_counts_no_agent_waiting_without_a_tmux_session() {
-    use iter_core::db::Table;
     if isolated_in(
         module_path!(),
         "now_counts_no_agent_waiting_without_a_tmux_session",
