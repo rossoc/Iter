@@ -72,6 +72,9 @@ pub trait Multiplexer {
     /// What the pane `target` runs now (`#{pane_current_command}`); none when it cannot be asked.
     fn pane_command(&self, target: &str) -> Option<String>;
 
+    /// Presses Enter in the pane `target`, once: submits what was pasted there.
+    fn press_enter(&self, target: &str) -> Result<()>;
+
     /// Session plus hooks: the part of `session new` that can fail, so its unwind guards this call.
     fn start_tracked_session(&self, name: &str, cwd: &str) -> Result<()> {
         self.create_session(name, cwd)?;
@@ -290,6 +293,10 @@ impl Multiplexer for TmuxClient<'_> {
             target,
             "#{pane_current_command}",
         ])
+    }
+
+    fn press_enter(&self, target: &str) -> Result<()> {
+        self.run(&["send-keys", "-t", target, "Enter"])
     }
 }
 
