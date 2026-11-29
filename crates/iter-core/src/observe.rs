@@ -16,7 +16,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 /// What a snapshot covers. The names are the organization's, the board's and the project's;
 /// a task is named as a [`crate::models::TaskRef`] reads it (`#12`, `12`, `app/Fix it`).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Scope {
     All,
     Org(String),

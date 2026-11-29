@@ -195,6 +195,7 @@ fn a_refused_create_leaves_nothing_behind() {
         .list::<iter_core::models::Tag>()
         .unwrap()
         .into_iter()
+        .filter(|t| !t.is_builtin())
         .map(|t| t.name)
         .collect();
     assert!(tags.is_empty(), "tags left behind: {tags:?}");

@@ -1218,6 +1218,7 @@ name = "iter-mcp"
 version = "0.1.0"
 dependencies = [
  "iter-core",
+ "serde",
  "serde_json",
 ]
 
