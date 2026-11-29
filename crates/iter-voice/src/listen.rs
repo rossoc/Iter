@@ -1,11 +1,13 @@
 //! The loop: take what was heard, append a turn to the transcript, ask the brain, print and speak
-//! the reply; between turns, ask the watch every [`POLL_EVERY`] which tasks wait for the user and
-//! close the conversation after [`CLOSE_AFTER`] without a turn. Everything it touches is a seam,
-//! so the tests run it with fakes.
+//! the reply; when nothing is in flight, ask the watch every [`POLL_EVERY`] which tasks wait for
+//! the user; close the conversation after [`CLOSE_AFTER`] without a turn. One thread that never
+//! blocks: the brain and the mouth are started, polled at every item (at least every 0.1 s) and
+//! stopped when the user speaks over them (barge-in, decision 3 of round 4). Everything it
+//! touches is a seam, so the tests run it with fakes on the items' clock.
 
 use crate::awaiting::Announcer;
 use crate::brain::{Brain, inspect_line};
-use crate::mouth::Mouth;
+use crate::mouth::{Mouth, sentences};
 use crate::transcript::Transcript;
 use chrono::NaiveDateTime;
 use std::io::Write;
@@ -24,8 +26,28 @@ pub const PROJECTS_QUESTION: &str = "The conversation is closing. Which of iter'
      it about? Answer with only their names exactly as `iter project list` writes them, one per \
      line, and nothing else; if none, answer with nothing.";
 
-/// What the ears give: a turn of speech, or word that time passed with none.
+/// The reply spoken for less than this when the user speaks over it is thrown away (they did
+/// not let it start); later, it stands and the agent is told what was heard.
+pub const HEARD_AFTER: Duration = Duration::from_secs(5);
+
+/// The note before the user's words when a reply was thrown away or the run stopped.
+pub const THROWN_AWAY: &str = "[iter: the user went on speaking before hearing your reply. Below is \
+     everything they said. What you already ran is done: do not run it again.]";
+
+/// The note before the user's words when they interrupted a reply that stands.
+pub fn heard_in_part(heard: &[String], unheard: &[String]) -> String {
+    format!(
+        "[iter: the user interrupted your reply. They heard: \"{}\". They did not hear: \"{}\". \
+         Answer what they say now, then repeat what they did not hear if it still matters.]",
+        heard.join(" "),
+        unheard.join(" ")
+    )
+}
+
+/// What the ears give: speech began (once per turn of the gate, before its text), a turn of
+/// speech (stamped when it was said), or word that time passed with none (at least every 0.1 s).
 pub enum Heard {
+    Speech { at: NaiveDateTime },
     Turn { at: NaiveDateTime, text: String },
     Quiet { at: NaiveDateTime },
 }
@@ -33,7 +55,7 @@ pub enum Heard {
 impl Heard {
     fn at(&self) -> NaiveDateTime {
         match self {
-            Heard::Turn { at, .. } | Heard::Quiet { at } => *at,
+            Heard::Turn { at, .. } | Heard::Speech { at } | Heard::Quiet { at } => *at,
         }
     }
 }
@@ -62,6 +84,218 @@ struct Conversation {
     inspected: bool,
 }
 
+/// What the agent is doing for the user.
+enum Flight {
+    Idle,
+    /// The brain thinks about `message`.
+    Thinking {
+        message: String,
+    },
+    /// The reply's `sentences` are spoken since `since`.
+    Speaking {
+        sentences: Vec<String>,
+        since: NaiveDateTime,
+    },
+    /// `count` sentences that are no reply are spoken (an announcement, a failure): speech just
+    /// stops them.
+    Announcing {
+        count: usize,
+    },
+    /// The user spoke over the agent and their turn has not come yet.
+    Interrupted(Cut),
+}
+
+/// What an interruption cut, and so what the user's next turn does.
+enum Cut {
+    /// The brain was stopped while it thought about `message`.
+    Cancelled { message: String },
+    /// The reply was stopped in its first [`HEARD_AFTER`]: thrown away.
+    Thrown { sentences: Vec<String> },
+    /// The reply was stopped later: it stands, part of it heard.
+    Heard {
+        heard: Vec<String>,
+        unheard: Vec<String>,
+    },
+}
+
+/// The state of the loop between items.
+struct State {
+    flight: Flight,
+    /// The user's words the agent has not answered yet with a reply that stood.
+    pending: Vec<String>,
+    /// Speech began and its turn has not come yet.
+    speaking: bool,
+}
+
+/// The message to the agent: the note, if one is owed, then the words.
+fn message(note: Option<String>, words: &[String]) -> String {
+    let words = words.join(" ");
+    match note {
+        Some(note) => format!("{note}\n\n{words}"),
+        None => words,
+    }
+}
+
+impl State {
+    /// The user spoke over the agent (decision 3): stop what runs and keep what the next turn
+    /// needs.
+    fn interrupt(&mut self, at: NaiveDateTime, parts: &mut Parts) {
+        let heard_after = chrono::Duration::from_std(HEARD_AFTER).expect("five seconds");
+        self.flight = match std::mem::replace(&mut self.flight, Flight::Idle) {
+            Flight::Thinking { message } => {
+                if let Some(brain) = parts.brain.as_deref_mut() {
+                    brain.cancel();
+                }
+                Flight::Interrupted(Cut::Cancelled { message })
+            }
+            Flight::Speaking { sentences, since } => {
+                let done = parts.mouth.stop();
+                if at - since < heard_after {
+                    Flight::Interrupted(Cut::Thrown { sentences })
+                } else {
+                    self.pending.clear();
+                    if done >= sentences.len() {
+                        Flight::Idle
+                    } else {
+                        Flight::Interrupted(Cut::Heard {
+                            heard: sentences[..done].to_vec(),
+                            unheard: sentences[done..].to_vec(),
+                        })
+                    }
+                }
+            }
+            Flight::Announcing { .. } => {
+                parts.mouth.stop();
+                Flight::Idle
+            }
+            other => other,
+        };
+    }
+
+    /// Sends `message` to the brain; a failure to start is reported like a failed turn.
+    fn ask(&mut self, message: String, parts: &mut Parts) -> crate::Result<()> {
+        let Some(brain) = parts.brain.as_deref_mut() else {
+            return Ok(());
+        };
+        match brain.ask(&message) {
+            Ok(()) => self.flight = Flight::Thinking { message },
+            Err(e) => self.failed(&e, parts)?,
+        }
+        Ok(())
+    }
+
+    /// A turn that failed: printed, said, and its words dropped (the user says them again).
+    fn failed(&mut self, e: &dyn std::fmt::Display, parts: &mut Parts) -> crate::Result<()> {
+        writeln!(parts.out, "error: {e}")?;
+        self.pending.clear();
+        self.announce(
+            sentences("Sorry, that did not work. The error is printed."),
+            parts,
+        );
+        Ok(())
+    }
+
+    fn announce(&mut self, sentences: Vec<String>, parts: &mut Parts) {
+        parts.mouth.speak(&sentences);
+        self.flight = Flight::Announcing {
+            count: sentences.len(),
+        };
+    }
+
+    /// The user's turn, written already: what it does depends on what it cut (decision 3).
+    fn turn(&mut self, at: NaiveDateTime, text: &str, parts: &mut Parts) -> crate::Result<()> {
+        if matches!(
+            self.flight,
+            Flight::Thinking { .. } | Flight::Speaking { .. } | Flight::Announcing { .. }
+        ) {
+            self.interrupt(at, parts);
+        }
+        let cut = match std::mem::replace(&mut self.flight, Flight::Idle) {
+            Flight::Interrupted(cut) => Some(cut),
+            _ => None,
+        };
+        if text.is_empty() {
+            // a sound with no words loses nothing: go on from where it cut
+            match cut {
+                Some(Cut::Cancelled { message }) => self.ask(message, parts)?,
+                Some(Cut::Thrown { sentences }) => self.speak(sentences, at, parts),
+                Some(Cut::Heard { unheard, .. }) => self.speak(unheard, at, parts),
+                None => {}
+            }
+            return Ok(());
+        }
+        if parts.brain.is_none() {
+            return Ok(());
+        }
+        let note = match cut {
+            Some(Cut::Cancelled { .. } | Cut::Thrown { .. }) => Some(THROWN_AWAY.to_string()),
+            Some(Cut::Heard { heard, unheard }) => Some(heard_in_part(&heard, &unheard)),
+            None => None,
+        };
+        self.pending.push(text.to_string());
+        let message = message(note, &self.pending);
+        self.ask(message, parts)
+    }
+
+    fn speak(&mut self, sentences: Vec<String>, at: NaiveDateTime, parts: &mut Parts) {
+        parts.mouth.speak(&sentences);
+        self.flight = Flight::Speaking {
+            sentences,
+            since: at,
+        };
+    }
+
+    /// Moves what is in flight on: a reply that came is printed and spoken, a reply fully spoken
+    /// stands (its words are answered), an announcement that ended frees the loop.
+    fn advance(
+        &mut self,
+        now: NaiveDateTime,
+        conversation: &mut Option<Conversation>,
+        parts: &mut Parts,
+    ) -> crate::Result<()> {
+        if let Flight::Thinking { .. } = self.flight
+            && let Some(brain) = parts.brain.as_deref_mut()
+            && let Some(answer) = brain.poll()
+        {
+            match answer {
+                Ok(reply) => {
+                    inspect(conversation, parts)?;
+                    writeln!(parts.out, "iter: {reply}")?;
+                    self.speak(sentences(&reply), now, parts);
+                }
+                Err(e) => self.failed(&e, parts)?,
+            }
+        }
+        match &self.flight {
+            Flight::Speaking { sentences, .. } if parts.mouth.poll() >= sentences.len() => {
+                self.pending.clear();
+                self.flight = Flight::Idle;
+            }
+            Flight::Announcing { count } if parts.mouth.poll() >= *count => {
+                self.flight = Flight::Idle;
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+}
+
+/// Prints once per conversation how to open the agent's session by hand.
+fn inspect(conversation: &mut Option<Conversation>, parts: &mut Parts) -> crate::Result<()> {
+    if let Some(c) = conversation.as_mut()
+        && !c.inspected
+        && let Some(id) = parts.brain.as_deref().and_then(|b| b.session())
+    {
+        c.inspected = true;
+        writeln!(
+            parts.out,
+            "(open this conversation: {})",
+            inspect_line(parts.transcripts, &id)
+        )?;
+    }
+    Ok(())
+}
+
 /// Runs until `heard` ends, then closes the conversation in progress.
 pub fn run(heard: impl IntoIterator<Item = Heard>, mut parts: Parts) -> crate::Result<()> {
     let close_after = chrono::Duration::from_std(CLOSE_AFTER).expect("ten minutes");
@@ -69,68 +303,90 @@ pub fn run(heard: impl IntoIterator<Item = Heard>, mut parts: Parts) -> crate::R
     let mut conversation: Option<Conversation> = None;
     let mut polled: Option<NaiveDateTime> = None;
     let mut announcer = Announcer::default();
+    let mut state = State {
+        flight: Flight::Idle,
+        pending: Vec::new(),
+        speaking: false,
+    };
+    let mut now: Option<NaiveDateTime> = None;
     for item in heard {
         let at = item.at();
+        // a turn is stamped when its words were said, before the items around it
+        let current = now.map_or(at, |n| n.max(at));
+        now = Some(current);
         if conversation
             .as_ref()
             .is_some_and(|c| at - c.last >= close_after)
         {
             close(conversation.take(), &mut parts);
         }
-        if polled.is_none_or(|p| at - p >= poll_every) {
-            polled = Some(at);
-            for label in announcer.update(&parts.watch.awaiting()) {
-                let line = format!("{label} is waiting for you.");
-                writeln!(parts.out, "{line}")?;
-                parts.mouth.say(&line);
-            }
-        }
-        let Heard::Turn { at, text } = item else {
-            continue;
-        };
-        if text.trim().is_empty() {
-            continue;
-        }
-        let c = conversation.get_or_insert_with(|| {
-            if let Some(brain) = parts.brain.as_deref_mut()
-                && brain.session().is_some()
-            {
-                brain.forget();
-            }
-            Conversation {
-                transcript: Transcript::new(parts.transcripts, at),
-                last: at,
-                inspected: false,
-            }
-        });
-        c.transcript.append(at, &text)?;
-        c.last = at;
-        writeln!(parts.out, "you: {}", text.trim())?;
-        let Some(brain) = parts.brain.as_deref_mut() else {
-            continue;
-        };
-        match brain.reply(text.trim()) {
-            Ok(reply) => {
-                if !c.inspected
-                    && let Some(id) = brain.session()
-                {
-                    c.inspected = true;
-                    writeln!(
-                        parts.out,
-                        "(open this conversation: {})",
-                        inspect_line(parts.transcripts, &id)
-                    )?;
+        // only when nothing is in flight and nobody speaks: an announcement never talks over
+        // the user, and a task still waiting is found by the next poll
+        if matches!(state.flight, Flight::Idle)
+            && !state.speaking
+            && polled.is_none_or(|p| current - p >= poll_every)
+        {
+            polled = Some(current);
+            let lines: Vec<String> = announcer
+                .update(&parts.watch.awaiting())
+                .iter()
+                .map(|label| format!("{label} is waiting for you."))
+                .collect();
+            if !lines.is_empty() {
+                for line in &lines {
+                    writeln!(parts.out, "{line}")?;
                 }
-                writeln!(parts.out, "iter: {reply}")?;
-                parts.mouth.say(&reply);
-            }
-            Err(e) => {
-                writeln!(parts.out, "error: {e}")?;
-                parts
-                    .mouth
-                    .say("Sorry, that did not work. The error is printed.");
+                state.announce(lines, &mut parts);
             }
         }
+        match item {
+            Heard::Quiet { .. } => {}
+            Heard::Speech { at } => {
+                state.speaking = true;
+                state.interrupt(at, &mut parts);
+            }
+            Heard::Turn { at, text } => {
+                state.speaking = false;
+                let text = text.trim();
+                if !text.is_empty() {
+                    let c = conversation.get_or_insert_with(|| {
+                        if let Some(brain) = parts.brain.as_deref_mut()
+                            && brain.session().is_some()
+                        {
+                            brain.forget();
+                        }
+                        Conversation {
+                            transcript: Transcript::new(parts.transcripts, at),
+                            last: at,
+                            inspected: false,
+                        }
+                    });
+                    c.transcript.append(at, text)?;
+                    c.last = at;
+                    writeln!(parts.out, "you: {text}")?;
+                }
+                state.turn(at, text, &mut parts)?;
+            }
+        }
+        state.advance(current, &mut conversation, &mut parts)?;
+    }
+    // the end of the input: a reply being thought is waited for and printed, nothing more spoken
+    match state.flight {
+        Flight::Thinking { .. } => {
+            if let Some(brain) = parts.brain.as_deref_mut() {
+                match brain.wait() {
+                    Ok(reply) => {
+                        inspect(&mut conversation, &mut parts)?;
+                        writeln!(parts.out, "iter: {reply}")?;
+                    }
+                    Err(e) => writeln!(parts.out, "error: {e}")?,
+                }
+            }
+        }
+        Flight::Speaking { .. } | Flight::Announcing { .. } => {
+            parts.mouth.stop();
+        }
+        Flight::Idle | Flight::Interrupted(_) => {}
     }
     close(conversation, &mut parts);
     Ok(())
@@ -147,7 +403,8 @@ fn close(conversation: Option<Conversation>, parts: &mut Parts) {
     if let Some(brain) = parts.brain.as_deref_mut()
         && brain.session().is_some()
     {
-        match brain.reply(PROJECTS_QUESTION) {
+        brain.cancel();
+        match brain.ask(PROJECTS_QUESTION).and_then(|()| brain.wait()) {
             Ok(answer) => {
                 names = answer
                     .lines()

@@ -73,10 +73,9 @@ pub fn listen(app: &App, options: Options) -> Result<()> {
         &models.join(models::VAD.file),
     )?;
 
-    let speaking = Arc::new(AtomicBool::new(false));
     let mut mouth: Box<dyn mouth::Mouth> = match options.quiet {
         true => Box::new(mouth::Silent),
-        false => Box::new(mouth::Say::new(PathBuf::from("say"), speaking.clone())),
+        false => Box::new(mouth::Say::new(PathBuf::from("say"))),
     };
     let mut claude = brain::Claude::new(
         PathBuf::from("claude"),
@@ -101,7 +100,8 @@ pub fn listen(app: &App, options: Options) -> Result<()> {
     };
     println!("transcripts go to {}", transcripts.display());
     match &options.wav {
-        Some(file) => listen::run(ears::from_wav(file, whisper)?, parts),
+        // paced when an agent answers, so it has the time to answer and be interrupted
+        Some(file) => listen::run(ears::from_wav(file, whisper, !options.no_agent)?, parts),
         None => {
             let stop = Arc::new(AtomicBool::new(false));
             let flag = stop.clone();
@@ -115,7 +115,7 @@ pub fn listen(app: &App, options: Options) -> Result<()> {
                 }
                 eprintln!("\nclosing the conversation (Ctrl-C again to leave at once)");
             });
-            let (_stream, heard) = ears::from_microphone(whisper, speaking, stop)?;
+            let (_stream, heard) = ears::from_microphone(whisper, stop)?;
             println!("listening (Ctrl-C to stop)");
             listen::run(heard, parts)
         }
