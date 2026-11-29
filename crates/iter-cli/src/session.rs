@@ -142,6 +142,11 @@ fn session_new(
         }
     }
 
+    // a marker the last session left (claude stopped, then the session closed) would make the
+    // new one Awaiting before claude has said anything
+    if let Ok(dir) = iter_core::agent::taskdir::of(db, &project, &task) {
+        let _ = dir.set_awaiting(false);
+    }
     // before claude starts in its window: its hooks tell iter when it waits for the user
     if std::path::Path::new(&cwd).is_dir()
         && let Some(warning) = crate::claude_hooks::install(std::path::Path::new(&cwd), task_id)

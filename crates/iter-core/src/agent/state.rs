@@ -5,7 +5,7 @@
 use crate::agent::taskdir::{self, TaskDir};
 use crate::db::{Db, Table};
 use crate::error::Result;
-use crate::models::{Project, Task, TaskState};
+use crate::models::{Project, Task, TaskState, TaskStatus};
 use crate::tmux::Multiplexer;
 use std::collections::{HashMap, HashSet};
 
@@ -32,6 +32,11 @@ pub fn task_states(
     let mut projects: HashMap<i64, Option<Project>> = HashMap::new();
     let mut states = HashMap::with_capacity(tasks.len());
     for task in tasks {
+        // done wins whatever is open: no folder to read
+        if task.status == TaskStatus::Done {
+            states.insert(task.id(), TaskState::Done);
+            continue;
+        }
         let live = session_of.get(&task.id()).is_some_and(|s| open.contains(s));
         let project = match projects.get(&task.project_id) {
             Some(p) => p.clone(),

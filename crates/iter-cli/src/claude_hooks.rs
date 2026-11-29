@@ -23,12 +23,17 @@ fn settings_path(cwd: &Path) -> PathBuf {
     cwd.join(".claude").join("settings.local.json")
 }
 
-/// The command a hook runs: this binary, `internal agent <task> <word>`.
+/// What every hook command starts with: whatever iter does (a later build without `internal
+/// agent` exits 2, a missing binary 127), the shell exits 0, because Claude Code reads exit 2
+/// from PreToolUse, UserPromptSubmit or Stop as "block". Silenced, so it shows no hook error.
+const NEVER_BLOCK: &str = "trap 'exit 0' EXIT; exec >/dev/null 2>&1; ";
+
+/// The command a hook runs: this binary, `internal agent <task> <word>`, never blocking claude.
 fn command(task_id: i64, word: &str) -> String {
     let bin = iter_core::process::host()
         .map(|p| iter_core::process::shell_word(&p.display().to_string()))
         .unwrap_or_else(|_| "iter".to_string());
-    format!("{bin}{MARK}{task_id} {word}")
+    format!("{NEVER_BLOCK}{bin}{MARK}{task_id} {word}")
 }
 
 /// Whether `cmd` is a hook of iter's (any binary, any task).
