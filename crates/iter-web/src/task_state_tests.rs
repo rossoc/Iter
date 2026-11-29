@@ -388,3 +388,171 @@ fn a_pill_never_overflows_its_box() {
         "the word sits in .status-word"
     );
 }
+
+// ---- task 351, R46: the Live chip's dot breathes as the ongoing session's does ------------------
+
+/// The one bundled stylesheet (`/style.css`): the sheets `ui/mod.rs` concatenates into its `CSS`
+/// asset, in that order, comments removed.
+fn bundled_css() -> String {
+    let module = source("ui/mod.rs");
+    let at = module.find("static CSS").expect("ui/mod.rs: the CSS asset");
+    let end = at + module[at..].find("));").expect("the CSS asset ends");
+    let mut css = String::new();
+    for (i, _) in module[at..end].match_indices("include_str!(\"") {
+        let name = &module[at + i + "include_str!(\"".len()..];
+        let name = &name[..name.find('"').expect("a closed name")];
+        let path = name
+            .strip_prefix("../")
+            .map_or(format!("ui/{name}"), str::to_string);
+        css.push_str(&source(&path));
+        css.push('\n');
+    }
+    let mut out = String::new();
+    let mut rest = css.as_str();
+    while let Some(start) = rest.find("/*") {
+        out.push_str(&rest[..start]);
+        rest = rest[start..]
+            .find("*/")
+            .map_or("", |e| &rest[start + e + 2..]);
+    }
+    out.push_str(rest);
+    out
+}
+
+/// The `animation` the bundled sheet gives the `.live` dot in the context `context` (the
+/// classes its ancestors may carry), with whether it sits inside
+/// `prefers-reduced-motion:no-preference`: the rule with the most classes, then the later, among
+/// those whose last compound is `.live` and whose other classes are all in `context` (no other
+/// pseudo-class or attribute). Rules inside a `prefers-reduced-motion:reduce` or `forced-colors`
+/// block are left out.
+fn live_animation(css: &str, context: &[&str]) -> Option<(String, bool)> {
+    let mut best: Option<(usize, String, bool)> = None;
+    let mut depth_media: Vec<(usize, String)> = Vec::new();
+    let mut depth = 0usize;
+    let mut start = 0usize;
+    for (i, c) in css.char_indices() {
+        match c {
+            '{' => {
+                let head = css[start..i].trim().to_string();
+                depth += 1;
+                if head.starts_with('@') {
+                    depth_media.push((depth, head));
+                } else {
+                    let body_end = css[i..].find('}').map_or(css.len(), |e| i + e);
+                    let body = &css[i + 1..body_end];
+                    let medias: Vec<&str> = depth_media.iter().map(|(_, h)| h.as_str()).collect();
+                    let flat = medias.join(" ").replace(' ', "");
+                    let skipped = flat.contains("prefers-reduced-motion:reduce")
+                        || flat.contains("forced-colors")
+                        || flat.contains("@keyframes");
+                    let animation = body.split(';').find_map(|d| {
+                        let (n, v) = d.split_once(':')?;
+                        (n.trim() == "animation").then(|| v.trim().to_string())
+                    });
+                    if let (false, Some(animation)) = (skipped, animation) {
+                        for selector in head.split(',') {
+                            let selector = selector.trim();
+                            let parts: Vec<&str> = selector
+                                .split(|c: char| c.is_whitespace() || c == '>')
+                                .filter(|p| !p.is_empty())
+                                .collect();
+                            let Some(last) = parts.last() else { continue };
+                            if *last != ".live" {
+                                continue;
+                            }
+                            let fits = parts[..parts.len() - 1].iter().all(|p| {
+                                !p.contains([':', '[', '#'])
+                                    && p.split('.')
+                                        .filter(|c| !c.is_empty())
+                                        .all(|c| context.contains(&c))
+                                    && p.starts_with('.')
+                            });
+                            if !fits {
+                                continue;
+                            }
+                            let classes = selector.matches('.').count();
+                            let motion = flat.contains("prefers-reduced-motion:no-preference");
+                            if best.as_ref().is_none_or(|(b, _, _)| classes >= *b) {
+                                best = Some((classes, animation.clone(), motion));
+                            }
+                        }
+                    }
+                }
+                start = i + 1;
+            }
+            '}' => {
+                if depth_media.last().is_some_and(|(d, _)| *d == depth) {
+                    depth_media.pop();
+                }
+                depth = depth.saturating_sub(1);
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    best.map(|(_, a, m)| (a, m))
+}
+
+/// R46 (task 351): the Live chip's dot (`.status > .live`) breathes exactly as the ongoing
+/// session row's dot does: in the one bundled sheet every page loads, the animation that wins for
+/// a `.live` inside a `.status.recording` pill (on a card or the task page) is the one that wins
+/// for a `.live` in the sessions table, `breathe 2s ease-in-out 3`, set inside
+/// `prefers-reduced-motion:no-preference`, with a `@keyframes breathe`. Passes today by the
+/// sheet; it guards the rule while the develop run finds why the user sees no blink on the chip.
+#[test]
+fn the_live_chip_breathes_like_the_ongoing_session() {
+    let css = bundled_css();
+    assert!(
+        css.contains("@keyframes breathe"),
+        "no @keyframes breathe in the bundled sheet"
+    );
+    let chip = live_animation(&css, &["status", "recording", "tcard", "panel"])
+        .expect("no animation for the Live chip's dot (.status > .live)");
+    let row = live_animation(&css, &["sessions", "ongoing"])
+        .expect("no animation for the ongoing session's dot (.sessions .live)");
+    assert_eq!(
+        chip, row,
+        "the chip's dot and the session's dot do not breathe alike"
+    );
+    assert!(
+        chip.0.split_whitespace().collect::<Vec<_>>() == ["breathe", "2s", "ease-in-out", "3"],
+        "the Live chip's dot animates with `{}`, not `breathe 2s ease-in-out 3`",
+        chip.0
+    );
+    assert!(
+        chip.1,
+        "the Live chip's dot breathes outside prefers-reduced-motion:no-preference"
+    );
+}
+
+/// R46 (task 351): a Live task's chip on the board's card renders the `.live` dot (as the task
+/// page's does: `a_task_whose_time_is_recorded_shows_the_live_dot`). Passes today; a guard for
+/// the chip on cards.
+#[test]
+fn a_live_card_shows_the_live_dot() {
+    if isolated_in(module_path!(), "a_live_card_shows_the_live_dot", None) {
+        return;
+    }
+    let db = db();
+    let board = db.insert(&fixtures::board("Week")).expect("board inserts");
+    let project = db
+        .insert(&Project {
+            board_id: Some(board),
+            ..fixtures::project("app")
+        })
+        .expect("project inserts");
+    let task = add_task(&db, project, "Recorded task", TaskStatus::Wip);
+    let start = chrono::NaiveDate::from_ymd_opt(2026, 11, 29)
+        .and_then(|d| d.and_hms_opt(9, 0, 0))
+        .expect("a time");
+    fixtures::add_session(&db, task, start, None);
+    let page = ok(&format!("/board/{board}"));
+    let card = card(&page, task);
+    let at = card
+        .find(&chip(TaskState::Live))
+        .unwrap_or_else(|| panic!("the Live chip on the card: {card}"));
+    assert!(
+        card[at..].contains("<span class=\"live\" aria-hidden=\"true\"></span>"),
+        "the Live chip on the card has no breathing dot: {card}"
+    );
+}
