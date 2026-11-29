@@ -474,6 +474,99 @@ fn the_voice_page_has_no_bottom_chat() {
     );
 }
 
+/// The text of the element whose opening tag holds `marker`, up to its closing tag (same-name
+/// tags counted, so nested ones do not end it).
+fn element_with<'a>(html: &'a str, marker: &str) -> &'a str {
+    let tag = tag_with(html, marker);
+    let start = html.find(tag).expect("the tag");
+    let name: String = tag[1..]
+        .chars()
+        .take_while(|c| c.is_ascii_alphanumeric())
+        .collect();
+    let (open, close) = (format!("<{name}"), format!("</{name}>"));
+    let mut depth = 0;
+    let mut at = start;
+    loop {
+        let next_open = html[at + 1..].find(&open).map(|i| at + 1 + i);
+        let next_close = html[at..]
+            .find(&close)
+            .map(|i| at + i)
+            .unwrap_or_else(|| panic!("<{name}> with {marker} is never closed"));
+        match next_open {
+            Some(o) if o < next_close => {
+                depth += 1;
+                at = o;
+            }
+            _ => {
+                if depth == 0 {
+                    return &html[start..next_close + close.len()];
+                }
+                depth -= 1;
+                at = next_close + 1;
+            }
+        }
+    }
+}
+
+/// R13, R16 (round 2): the chat has an opaque core (`class="voice-core"`) inside `#voice-chat`
+/// that holds the list, the composer and the talk status, so it is white behind all of them and
+/// takes the wheel between the bubbles. Fails today: there is no core.
+#[test]
+fn the_chat_core_holds_the_list_the_composer_and_the_status() {
+    if isolated_in(
+        module_path!(),
+        "the_chat_core_holds_the_list_the_composer_and_the_status",
+        None,
+    ) {
+        return;
+    }
+    let page = get("/settings");
+    assert_eq!(page.status, StatusCode::OK, "{}", page.body);
+    let chat = element_with(&page.body, r#"id="voice-chat""#);
+    assert!(
+        chat.contains("voice-core"),
+        "#voice-chat has no .voice-core: {chat}"
+    );
+    let core = element_with(chat, "voice-core");
+    for marker in ["data-voice-list", "data-voice-compose", "data-voice-status"] {
+        assert!(
+            core.contains(marker),
+            "{marker} is outside the core: {core}"
+        );
+    }
+}
+
+/// R14 (round 2): on `/voice` nothing of the page comes after the sticky composer but the site
+/// footer: the composer is the last thing of the chat section, and the footer (when there is
+/// one) follows it, so the scroll that lands on the newest bubble shows the composer, not the
+/// footer. Passes today; the scroll is held by the harness's /voice scenarios.
+#[test]
+fn the_voice_page_ends_with_its_composer() {
+    if isolated_in(
+        module_path!(),
+        "the_voice_page_ends_with_its_composer",
+        None,
+    ) {
+        return;
+    }
+    let page = get("/voice");
+    assert_eq!(page.status, StatusCode::OK, "{}", page.body);
+    let section = element_with(&page.body, "data-voice-page");
+    let form = element_with(section, "data-voice-page-send");
+    let after = section[section.find(form).expect("the form") + form.len()..].trim();
+    assert_eq!(
+        after, "</section>",
+        "something follows the composer in the chat: {after}"
+    );
+    let composer = page.body.find("data-voice-page-send").expect("composer");
+    if let Some(footer) = page.body.find(r#"class="site-foot""#) {
+        assert!(
+            footer > composer,
+            "the site footer comes before the composer"
+        );
+    }
+}
+
 // ---- R9: send --------------------------------------------------------------------------------
 
 /// R9: a typed turn from another site is refused before anything is written (`local_only`).
