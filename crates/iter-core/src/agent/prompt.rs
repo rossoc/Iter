@@ -178,12 +178,12 @@ mod tests {
     fn complete_leads_subagents_through_iter_runs_and_sketches() {
         let dir = Path::new("/notes/app/tasks/7");
         let text = render(&body("complete"), "complete", &ctx(None, "", dir)).unwrap();
-        for name in ["test", "develop", "check"] {
-            assert!(
-                text.contains(&format!("iter task solve -i {name} --subagent")),
-                "{name}: {text}"
-            );
-        }
+        // every subagent is started by its instruction (`-i`), as a run that is closed
+        assert!(
+            text.contains("iter task solve -i <instruction> --subagent"),
+            "{text}"
+        );
+        assert!(text.contains("runs `test`, `develop`, `check`"), "{text}");
         assert!(text.contains("iter task runs --close"));
         for sketch in ["plan", "rounds", "result"] {
             assert!(
@@ -216,7 +216,7 @@ mod tests {
         for wanted in [
             "git merge {{branch.main}}",
             "git -C {{project.path}} merge",
-            "iter task solve -i ingest --subagent",
+            "the run `ingest`",
             "iter wiki pending --accept -m \"update:",
             "## Commits",
             "iter task done",
