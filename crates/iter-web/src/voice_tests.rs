@@ -1767,3 +1767,136 @@ fn a_stop_takes_the_pause_away() {
         !paused_flag().exists()
     });
 }
+
+// ---- task 351, round 6 -------------------------------------------------------------------------
+
+/// The `<script ...>` opening tags of a page, with where each starts.
+fn script_tags(html: &str) -> Vec<(usize, &str)> {
+    html.match_indices("<script")
+        .map(|(at, _)| {
+            (
+                at,
+                &html[at..=at + html[at..].find('>').expect("a closed tag")],
+            )
+        })
+        .collect()
+}
+
+/// R53 (round 6): every page restores an open chat before its first paint. The CSP forbids inline
+/// scripts (`layers/guard.rs`), so no page has one: every `<script>` has a `src`. Before
+/// `id="voice"` the page loads, synchronously (no `defer`, `async` or `type="module"`), a script
+/// that is served and reads sessionStorage `iter.voice` (voice_js_tests'
+/// `the_early_restore_marks_the_page_before_voice_js` runs it). Fails today: only `search.js`
+/// loads before `#voice`, and it does not read `iter.voice`.
+#[test]
+fn every_page_restores_the_open_chat_before_voice() {
+    if isolated_in(
+        module_path!(),
+        "every_page_restores_the_open_chat_before_voice",
+        None,
+    ) {
+        return;
+    }
+    for path in ["/", "/settings", "/agents", "/boards", "/voice"] {
+        let page = get(path);
+        assert_eq!(page.status, StatusCode::OK, "{path}: {}", page.body);
+        let voice = page.body.find(r#"id="voice""#).expect("the AI button");
+        let tags = script_tags(&page.body);
+        for (_, tag) in &tags {
+            assert!(
+                tag.contains("src="),
+                "{path}: an inline script, which the CSP refuses: {tag}"
+            );
+        }
+        let early: Vec<&str> = tags
+            .iter()
+            .filter(|(at, tag)| {
+                *at < voice
+                    && !tag.contains("defer")
+                    && !tag.contains("async")
+                    && !tag.contains("module")
+            })
+            .filter_map(|(_, tag)| {
+                let at = tag.find(r#"src=""#)? + 5;
+                Some(&tag[at..at + tag[at..].find('"')?])
+            })
+            .filter(|src| {
+                let script = get(src);
+                script.status == StatusCode::OK
+                    && script.body.contains("iter.voice")
+                    && script.body.contains("sessionStorage")
+            })
+            .collect();
+        assert!(
+            !early.is_empty(),
+            "{path}: no synchronous script before #voice reads sessionStorage iter.voice: {tags:?}"
+        );
+    }
+}
+
+/// R58 (round 6): at rest the AI button is an element of the bar's own row: `header.bar` holds,
+/// after the search button (`data-palette-open`), the button's slot (`data-voice-slot`) or the
+/// button itself (`id="voice-button"`), on every page. Fails today: the bar ends at Search; the
+/// button is fixed over its corner.
+#[test]
+fn the_resting_button_has_its_slot_in_the_bar_after_search() {
+    if isolated_in(
+        module_path!(),
+        "the_resting_button_has_its_slot_in_the_bar_after_search",
+        None,
+    ) {
+        return;
+    }
+    for path in ["/", "/settings", "/agents", "/boards", "/voice"] {
+        let page = get(path);
+        assert_eq!(page.status, StatusCode::OK, "{path}: {}", page.body);
+        let bar = element_with(&page.body, r#"class="bar""#);
+        let search = bar
+            .find("data-palette-open")
+            .expect("the search button in the bar");
+        let slot = bar
+            .find("data-voice-slot")
+            .or_else(|| bar.find(r#"id="voice-button""#));
+        assert!(
+            slot.is_some_and(|s| s > search),
+            "{path}: the bar has no slot for the AI button after Search: {bar}"
+        );
+    }
+}
+
+/// R56, revised (round 6): the input and the button sit in one band at the bottom of the message
+/// area: an element of class `voice-dock` holds the composer, in the bottom chat
+/// (`data-voice-compose`, on /settings) and on /voice (`data-voice-page-send`). The sheet's side
+/// is `voice_style_tests`' `the_band_is_the_bottom_of_the_message_area`. Fails today: no band.
+#[test]
+fn the_composer_row_sits_in_a_band() {
+    if isolated_in(module_path!(), "the_composer_row_sits_in_a_band", None) {
+        return;
+    }
+    for (path, composer) in [
+        ("/settings", "data-voice-compose"),
+        ("/voice", "data-voice-page-send"),
+    ] {
+        let page = get(path);
+        assert_eq!(page.status, StatusCode::OK, "{path}: {}", page.body);
+        let held = page.body.match_indices("voice-dock").any(|(at, _)| {
+            page.body[..at].rfind('<').is_some_and(|open| {
+                element_with(&page.body[open..], "voice-dock").contains(composer)
+            })
+        });
+        assert!(
+            held,
+            "{path}: no `.voice-dock` holds the composer ({composer})"
+        );
+    }
+}
+
+/// The round 6 reader reads right (passes today).
+#[test]
+fn the_round_6_page_reader_reads_right() {
+    let tags =
+        script_tags(r#"<script src="/a.js"></script><script src="/b.js" defer=""></script>"#);
+    assert_eq!(tags.len(), 2);
+    assert_eq!(tags[0].0, 0);
+    assert!(tags[1].1.contains("defer"));
+}
