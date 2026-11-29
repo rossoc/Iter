@@ -596,6 +596,67 @@ mod tests {
         assert!(std::panic::catch_unwind(config).is_err());
     }
 
+    /// V1 of task 344: `iter listen` writes its transcripts to `transcripts/` beside the config
+    /// when the file says nothing.
+    #[test]
+    fn transcripts_sit_beside_the_config_file_by_default() {
+        for config in [Config::default(), from_yaml(""), from_yaml("editor: vim\n")] {
+            assert_eq!(
+                config.transcripts_dir_within(
+                    Path::new("/home/u/.config/iter"),
+                    Some(Path::new("/home/u"))
+                ),
+                PathBuf::from("/home/u/.config/iter/transcripts")
+            );
+        }
+    }
+
+    /// V1: `transcripts_dir` in iter.yaml wins, with a leading `~` expanded like `db_path`.
+    #[test]
+    fn a_configured_transcripts_dir_wins_and_expands_a_leading_tilde() {
+        let home = Some(Path::new("/home/u"));
+        let dir = Path::new("/home/u/.config/iter");
+        assert_eq!(
+            from_yaml("transcripts_dir: ~/Notes/talk\n").transcripts_dir_within(dir, home),
+            PathBuf::from("/home/u/Notes/talk")
+        );
+        assert_eq!(
+            from_yaml("transcripts_dir: /srv/talk\n").transcripts_dir_within(dir, home),
+            PathBuf::from("/srv/talk")
+        );
+    }
+
+    /// V1: the settings page saves the config whole (unknown keys are refused), so the key must
+    /// survive a save; unset, it is not written, like `db_path`.
+    #[test]
+    fn transcripts_dir_survives_a_save() {
+        let config = from_yaml("transcripts_dir: ~/talk\neditor: vim\n");
+        let text = serde_yaml::to_string(&config).expect("writes");
+        assert!(text.contains("transcripts_dir"), "{text}");
+        let back = parse(&text).expect("reads back");
+        let (dir, home) = (Path::new("/c"), Some(Path::new("/home/u")));
+        assert_eq!(
+            back.transcripts_dir_within(dir, home),
+            PathBuf::from("/home/u/talk")
+        );
+        let unset = serde_yaml::to_string(&Config::default()).expect("writes");
+        assert!(!unset.contains("transcripts_dir"), "{unset}");
+        assert!(parse("transcript_dir: ~/talk\n").is_err(), "a typo is refused");
+    }
+
+    /// V1: the public path function reads the process's config dir, as `db_path` does.
+    #[test]
+    fn transcripts_dir_is_under_the_config_dir() {
+        let name = "transcripts_dir_is_under_the_config_dir";
+        if crate::fixtures::in_scratch_config(module_path!(), name, None) {
+            return;
+        }
+        assert_eq!(
+            Config::default().transcripts_dir().expect("a config dir"),
+            config_dir().unwrap().join("transcripts")
+        );
+    }
+
     /// R4 of task 303: an agent may create tasks (the ingest sorts bugs and new work into tasks)
     /// and list them (to look for duplicates first), with nothing to approve.
     #[test]

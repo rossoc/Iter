@@ -126,6 +126,30 @@ mod tests {
         );
     }
 
+    /// V7 of task 344: a closed conversation is ingested into a project's wiki by its file,
+    /// `--flag=value` like the rest, so a path with a space or a leading `-` stays one value.
+    #[test]
+    fn a_transcript_is_handed_to_the_ingest_of_a_project_by_its_path() {
+        let project = crate::fixtures::project("app");
+        let path = std::path::Path::new("/c/iter/my talk/2026-11-29/1405.md");
+        assert_eq!(
+            ingest_transcript_args(&project, path, &HarnessChoice::default()),
+            [
+                "wiki",
+                "ingest",
+                "--project=app",
+                "--transcript=/c/iter/my talk/2026-11-29/1405.md"
+            ]
+        );
+        let opts = HarnessChoice {
+            agent: None,
+            model: Some("haiku".into()),
+            extra: vec![],
+        };
+        let with = ingest_transcript_args(&project, path, &opts);
+        assert!(with.contains(&"--model=haiku".to_string()), "{with:?}");
+    }
+
     fn args_with(project: &Project, task: Option<&Task>, opts: &HarnessChoice) -> Vec<String> {
         ingest_command(PathBuf::from("iter"), project, task, opts)
             .get_args()

@@ -223,7 +223,7 @@ mod tests {
     #[test]
     fn the_prompts_name_the_notes_and_leave_no_placeholder() {
         let (job, notes) = (job(), new_note());
-        let text = ingest_prompt(&job, &notes, Some("app/Fix it"));
+        let text = ingest_prompt(&job, &notes, Some("app/Fix it"), None);
         assert!(text.contains("- `2026-10-27` (new): `iter note read 2026-10-27`"));
         assert!(text.contains("iter wiki check --project app"));
         assert!(
@@ -241,7 +241,7 @@ mod tests {
     /// and reads only through iter commands.
     #[test]
     fn the_ingest_instruction_has_the_claude_md_sections_and_reads_through_iter() {
-        let text = ingest_prompt(&job(), &new_note(), None);
+        let text = ingest_prompt(&job(), &new_note(), None, None);
         let mut at = 0;
         for section in ["## Purpose", "## Sources", "## Workflow", "## Rules"] {
             let found = text[at..]
@@ -275,7 +275,7 @@ mod tests {
     /// commands.
     #[test]
     fn the_ingest_sorts_a_daily_notes_ideas_into_pages_and_tasks() {
-        let text = ingest_prompt(&job(), &new_note(), None);
+        let text = ingest_prompt(&job(), &new_note(), None, None);
         let workflow = &text[text.find("## Workflow").expect("a Workflow")..];
         let workflow = &workflow[..workflow.find("## Rules").expect("Rules after the Workflow")];
         assert!(workflow.contains("**Sort"), "no Sort step: {workflow}");
@@ -307,6 +307,37 @@ mod tests {
             "{rules}"
         );
         assert!(!text.contains("{{"), "{text}");
+    }
+
+    /// V7 of task 344: a voice transcript is a second source. The prompt names its file (the
+    /// agent reads it with its own Read tool), says the notes win where the two disagree, and that
+    /// no page names it in `source` (the wiki cannot see it, as with a task's sketches).
+    #[test]
+    fn a_transcript_is_a_source_of_its_own_section_where_the_notes_win() {
+        let path = Path::new("/c/iter/transcripts/2026-11-29/1405.md");
+        let text = ingest_prompt(&job(), &new_note(), None, Some(path));
+        let at = text
+            .find("### The transcript")
+            .unwrap_or_else(|| panic!("no transcript section: {text}"));
+        let section = &text[at..];
+        let section = &section[..section[3..].find("\n## ").map_or(section.len(), |e| e + 3)];
+        assert!(section.contains(&path.display().to_string()), "{section}");
+        assert!(section.contains("the notes win"), "{section}");
+        assert!(section.contains("must not name it in `source`"), "{section}");
+        // the notes waiting are still listed: speech is a second source, not the only one
+        assert!(text.contains("- `2026-10-27` (new): `iter note read 2026-10-27`"));
+        assert!(!text.contains("{{"), "{text}");
+        // with neither notes nor a task, the transcript alone is something to ingest
+        let alone = ingest_prompt(&job(), &[], None, Some(path));
+        assert!(alone.contains("### The transcript"), "{alone}");
+        assert!(!alone.contains("(none: only the task below)"), "{alone}");
+    }
+
+    /// Without a transcript the prompt has no transcript section.
+    #[test]
+    fn no_transcript_no_section() {
+        let text = ingest_prompt(&job(), &new_note(), Some("app/Fix it"), None);
+        assert!(!text.contains("### The transcript"), "{text}");
     }
 
     /// R5 of task 303: the shipped ingest instruction says it makes tasks too.
