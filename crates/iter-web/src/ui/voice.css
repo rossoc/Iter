@@ -97,9 +97,14 @@
 .voice-slot:not([data-open])[data-draft] [data-voice-icon="send"]{display:flex}
 .voice[data-open]:not([data-draft]):is([data-activity="talking"],[data-activity="listening"]) .voice-button:focus-visible [data-voice-icon="pause"]{display:flex}
 .voice[data-open]:not([data-draft]):is([data-activity="talking"],[data-activity="listening"]) .voice-button:focus-visible :is([data-voice-icon="talking"],[data-voice-icon="listening"]){display:none}
+/* at rest in the bar, hover and the keyboard's focus hint at what a click does: play (R64) */
+.voice-slot .voice-button:focus-visible [data-voice-icon="play"]{display:flex}
+.voice-slot .voice-button:focus-visible .voice-icon:not([data-voice-icon="play"]){display:none}
 @media (hover:hover){
   .voice[data-open]:not([data-draft]):is([data-activity="talking"],[data-activity="listening"]) .voice-button:hover [data-voice-icon="pause"]{display:flex}
   .voice[data-open]:not([data-draft]):is([data-activity="talking"],[data-activity="listening"]) .voice-button:hover :is([data-voice-icon="talking"],[data-voice-icon="listening"]){display:none}
+  .voice-slot .voice-button:hover [data-voice-icon="play"]{display:flex}
+  .voice-slot .voice-button:hover .voice-icon:not([data-voice-icon="play"]){display:none}
 }
 /* listening and talking are mostly air: their box is an eighth bigger, with Lucide's own stroke
    of 2, so their line weighs as the others' (sketch `icons`, round 4) */
@@ -147,9 +152,8 @@
 .voice-chat[hidden]{display:none}
 .voice-chat[data-expanded]{height:50vh;height:50dvh;max-height:none}
 /* the core holds the messages, then (over their bottom, R56) the band with the composer; it is
-   at least the band's height, and the status's above it when it shows */
-.voice-core{position:relative;display:flex;flex-direction:column;flex:1 1 auto;min-height:64px;padding:0}
-.voice-core:has(> .voice-status:not([hidden])){min-height:96px}
+   at least the band's height */
+.voice-core{position:relative;display:flex;flex-direction:column;flex:1 1 auto;min-height:78px;padding:0}
 .voice-chat[data-expanded] .voice-list{pointer-events:auto;
   -webkit-mask-image:linear-gradient(transparent,#000 3rem);mask-image:linear-gradient(transparent,#000 3rem)}
 
@@ -160,8 +164,8 @@
 .voice-tools{position:absolute;z-index:1;top:8px;left:var(--chat-pad);display:flex;gap:4px}
 .voice-tool{display:flex;align-items:center;justify-content:center;width:30px;height:30px;padding:0;
   border:1px solid var(--control-line);border-radius:50%;
-  background:color-mix(in srgb,var(--bg-2) 86%,transparent);
-  backdrop-filter:saturate(1.4) blur(20px);-webkit-backdrop-filter:saturate(1.4) blur(20px);
+  background:color-mix(in srgb,var(--bg-2) 88%,transparent);
+  backdrop-filter:saturate(1.4) blur(32px);-webkit-backdrop-filter:saturate(1.4) blur(32px);
   color:var(--muted);font:inherit;cursor:pointer;
   transition:color var(--fast) var(--ease-out),border-color var(--fast) var(--ease-out)}
 .voice-tool:hover,.voice-tool:focus-visible{color:var(--accent);border-color:var(--accent)}
@@ -172,9 +176,9 @@
   overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;isolation:isolate}
 .voice-bubble{position:relative;max-width:85%;padding:8px 12px;border-radius:16px;font-size:.9375rem;line-height:1.45;
   white-space:pre-line;overflow-wrap:anywhere;pointer-events:auto;
-  backdrop-filter:saturate(1.4) blur(20px);-webkit-backdrop-filter:saturate(1.4) blur(20px)}
-.voice-bubble.iter{justify-self:start;border-bottom-left-radius:4px;background:color-mix(in srgb,var(--bg-2) 86%,transparent);border:1px solid var(--line)}
-.voice-bubble.user{justify-self:end;border-bottom-right-radius:4px;background:color-mix(in srgb,var(--accent) 86%,transparent);color:var(--on-accent)}
+  backdrop-filter:saturate(1.4) blur(32px);-webkit-backdrop-filter:saturate(1.4) blur(32px)}
+.voice-bubble.iter{justify-self:start;border-bottom-left-radius:4px;background:color-mix(in srgb,var(--bg-2) 88%,transparent);border:1px solid var(--line)}
+.voice-bubble.user{justify-self:end;border-bottom-right-radius:4px;background:color-mix(in srgb,var(--accent) 88%,transparent);color:var(--on-accent)}
 /* the user's bubble leaves the row's left to the tools (voice.js puts them on its row): their
    two 30px, their gap and one more (a finger's two --touch on a coarse pointer, below) */
 .voice-chat .voice-bubble.user{max-width:min(85%,calc(100% - 72px))}
@@ -182,28 +186,26 @@
 .voice-list > li{position:relative}
 .voice-started{justify-self:center;margin-top:12px;font-size:.75rem;font-weight:600;letter-spacing:.04em;color:var(--muted)}
 .voice-thinking{justify-self:start;padding:2px 12px;color:var(--muted);font-size:.875rem;font-style:italic}
-.voice-error{justify-self:center;color:var(--danger);font-size:.875rem;pointer-events:auto}
 .voice-quiet{justify-self:center;color:var(--muted);font-size:.875rem}
 /* the chat's small lines are frosted too, so they read over the page */
-.voice-chat .voice-list > :is(.voice-started,.voice-error,.voice-quiet),.voice-status{padding:2px 10px}
-.voice-chat .voice-list > :is(.voice-started,.voice-thinking,.voice-error,.voice-quiet),.voice-status{border-radius:var(--r-pill);
-  background:color-mix(in srgb,var(--bg) 86%,transparent);
-  backdrop-filter:saturate(1.4) blur(20px);-webkit-backdrop-filter:saturate(1.4) blur(20px)}
+.voice-chat .voice-list > :is(.voice-started,.voice-quiet){padding:2px 10px}
+.voice-chat .voice-list > :is(.voice-started,.voice-thinking,.voice-quiet){border-radius:var(--r-pill);
+  background:color-mix(in srgb,var(--bg) 88%,transparent);
+  backdrop-filter:saturate(1.4) blur(32px);-webkit-backdrop-filter:saturate(1.4) blur(32px)}
 
 /* the band (R56): the bottom of the message area, over the list's end, which runs under it. It
    holds the composer and the button's place (the button is #voice's, fixed on its row): no line,
    a translucent --bg blurred so the messages passing behind wash out, its top and sides fading in
-   over 16px. The list's last item keeps the band's height (10, the 40px line and the composer's
-   14px under it) below it, and the
-   status's line too when it shows, so the newest message scrolls fully above them. */
-.voice-dock{position:absolute;left:0;right:0;bottom:0;z-index:1;padding:10px 0 0;border:0;box-shadow:none;
+   over 16px, all of it above the input (R63: 24px of room over it, so behind the input and round
+   it the blur is full). The list's last item keeps the band's height (24, the 40px line and the
+   composer's 14px under it) below it, so the newest message scrolls fully above it. */
+.voice-dock{position:absolute;left:0;right:0;bottom:0;z-index:1;padding:24px 0 0;border:0;box-shadow:none;
   background:color-mix(in srgb,var(--bg) 80%,transparent);
-  backdrop-filter:saturate(1.4) blur(20px);-webkit-backdrop-filter:saturate(1.4) blur(20px);
+  backdrop-filter:saturate(1.4) blur(32px);-webkit-backdrop-filter:saturate(1.4) blur(32px);
   -webkit-mask-image:linear-gradient(transparent,#000 16px),linear-gradient(90deg,transparent,#000 16px,#000 calc(100% - 16px),transparent);
   mask-image:linear-gradient(transparent,#000 16px),linear-gradient(90deg,transparent,#000 16px,#000 calc(100% - 16px),transparent);
   -webkit-mask-composite:source-in;mask-composite:intersect;pointer-events:none}
-.voice-core .voice-list > :last-child{margin-bottom:64px}
-.voice-core:has(> .voice-status:not([hidden])) .voice-list > :last-child{margin-bottom:96px}
+.voice-core .voice-list > :last-child{margin-bottom:78px}
 /* the one composer, left of the button (which sends it). It starts where the agent's messages do
    (the list's 22px) and ends 8px before the button (its 22px, its 40px and the gap); one line is
    exactly its 40px (8 + 22 + 8 and the border), the button's height, so the button's centre is
@@ -211,13 +213,8 @@
 .voice-compose{position:relative;isolation:isolate;display:flex;align-items:flex-end;gap:8px;margin:0 70px 14px 22px;pointer-events:auto}
 .voice-compose[hidden]{display:none}
 .voice-compose textarea{flex:1;min-height:40px;max-height:8rem;padding:8px 14px;line-height:22px;border-radius:20px;resize:none;field-sizing:content}
-#voice-text{background:color-mix(in srgb,var(--bg-2) 86%,transparent);
-  backdrop-filter:saturate(1.4) blur(20px);-webkit-backdrop-filter:saturate(1.4) blur(20px)}
-/* in talk mode listen's status, one word (R57), above the band, never under the input (R54): the
-   input's bottom stays where the button is */
-.voice-status{position:absolute;z-index:1;left:22px;bottom:68px;max-width:calc(100% - 92px);margin:0;isolation:isolate;
-  color:var(--muted);font-size:.75rem;line-height:1.5;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:auto}
-.voice-status[hidden]{display:none}
+#voice-text{background:color-mix(in srgb,var(--bg-2) 88%,transparent);
+  backdrop-filter:saturate(1.4) blur(32px);-webkit-backdrop-filter:saturate(1.4) blur(32px)}
 @media (pointer:coarse){
   .voice-tool{width:var(--touch);height:var(--touch)}
   .voice-button::before{inset:calc((var(--voice-size) - var(--touch)) / 2)}
@@ -230,7 +227,6 @@
 .voice-page{display:flex;flex-direction:column;min-height:calc(100vh - var(--bar-h));min-height:calc(100dvh - var(--bar-h))}
 /* the page ends at its composer: no padding of <main> under it */
 main:has(.voice-page){padding-bottom:0}
-.voice-page-status{margin:0 0 8px;color:var(--muted)}
 .voice-pages{display:flex;justify-content:center;margin:16px 0}
 .voice-pages[hidden],.voice-pages [hidden]{display:none}
 .voice-log{flex:1 0 auto;margin:16px 0 24px;overflow:visible}
@@ -244,7 +240,7 @@ main:has(.voice-page){padding-bottom:0}
    field keeps its edges. Right of the field the AI button (40px, at the column's edge) and an 8px
    gap: 16 + 40 + 8 */
 .voice-page-send{position:sticky;bottom:0;display:flex;align-items:flex-end;gap:8px;padding:0 64px 16px 0}
-.voice-page .voice-dock{position:sticky;left:auto;right:auto;margin:0 -16px;padding-top:12px;padding-left:16px;pointer-events:auto}
+.voice-page .voice-dock{position:sticky;left:auto;right:auto;margin:0 -16px;padding-top:24px;padding-left:16px;pointer-events:auto}
 .voice-page-send > :first-child{flex:1;margin:0}
 /* one line is the button's 40px (8 + 22 + 8 and the border, R59) */
 .voice-page-send textarea{min-height:40px;max-height:12rem;line-height:22px;resize:none;field-sizing:content}
