@@ -1,17 +1,16 @@
 //! `iter listen`: the microphone cut into turns and transcribed (ears), a Claude session that
-//! drives iter (brain), and `say` (mouth), in a loop that writes only the user's words to the
-//! transcript. Started by `iter-cli`'s `main.rs` under the cargo feature `voice`.
+//! drives iter (brain, in `iter_core::voice`), and `say` (mouth), in a loop that writes both sides
+//! and the session to the transcript. While it runs it holds `<transcripts>/listen.pid`, and a turn
+//! typed on the web reaches it through `<transcripts>/inbox/`. Started by `iter-cli`'s `main.rs` under the cargo feature `voice`.
 
 mod audio;
 mod awaiting;
-mod brain;
 mod ears;
 mod gate;
 mod ingest;
 mod listen;
 mod models;
 mod mouth;
-mod transcript;
 
 #[cfg(test)]
 mod audio_tests;
@@ -22,22 +21,21 @@ mod ears_tests;
 #[cfg(test)]
 mod ingest_tests;
 #[cfg(test)]
+mod interrupt_tests;
+#[cfg(test)]
 mod listen_tests;
 #[cfg(test)]
 mod models_tests;
 #[cfg(test)]
 mod mouth_tests;
-#[cfg(test)]
-mod transcript_tests;
 
 use iter_core::agent::ingest_job::ingest_transcript_in_background;
-use iter_core::agent::instruction::{self, Source};
 use iter_core::agent::state::task_states;
 use iter_core::app::App;
 use iter_core::db::{Db, Table};
-use iter_core::error::{AgentError, IterError};
 use iter_core::models::{Project, Task, TaskState, TaskStatus};
 use iter_core::tmux::TmuxClient;
+use iter_core::voice::{brain, listen_state};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -60,10 +58,14 @@ pub struct Options {
 pub fn listen(app: &App, options: Options) -> Result<()> {
     let config = iter_core::config::config();
     let transcripts = config.transcripts_dir()?;
-    // the instruction first: a missing one is said before the models are downloaded
+    // the pid file first: a second listen is refused before anything is loaded
+    let _claim = listen_state::claim(&transcripts)?;
+    // Ctrl-C (the web's Stop) right after: a stop while the models load leaves at once
+    let interrupts = interrupts(&transcripts);
+    // the instruction next: a missing one is said before the models are downloaded
     let instruction = match options.no_agent {
         true => String::new(),
-        false => voice_instruction(&app.db)?,
+        false => iter_core::voice::instruction(&app.db)?,
     };
     let models = iter_core::config::config_dir()?.join("models");
     models::fetch(&models)?;
@@ -101,69 +103,56 @@ pub fn listen(app: &App, options: Options) -> Result<()> {
     println!("transcripts go to {}", transcripts.display());
     match &options.wav {
         // paced when an agent answers, so it has the time to answer and be interrupted
-        Some(file) => listen::run(ears::from_wav(file, whisper, !options.no_agent)?, parts),
+        Some(file) => listen::run(
+            listen::with_inbox(
+                ears::from_wav(file, whisper, !options.no_agent)?,
+                &transcripts,
+            ),
+            parts,
+        ),
+        // a WAV file never calls `loaded`: any Ctrl-C leaves at once
         None => {
-            let stop = Arc::new(AtomicBool::new(false));
-            let flag = stop.clone();
-            let _ = ctrlc::set_handler(move || {
-                // a second Ctrl-C does not wait for the conversation to close. `_exit`, not
-                // `process::exit`: exit's C++ static destructors free ggml's Metal device while
-                // the whisper model on another thread still holds its buffers, and ggml aborts.
-                if flag.swap(true, Ordering::SeqCst) {
-                    // SAFETY: `_exit` only ends the process; it touches no Rust state.
-                    unsafe { libc::_exit(130) };
-                }
-                eprintln!("\nclosing the conversation (Ctrl-C again to leave at once)");
-            });
+            let stop = interrupts.loaded();
             let (_stream, heard) = ears::from_microphone(whisper, stop)?;
             println!("listening (Ctrl-C to stop)");
-            listen::run(heard, parts)
+            listen::run(listen::with_inbox(heard, &transcripts), parts)
         }
     }
 }
 
-/// The `voice` instruction's prompt: the current project's layers if there is one, else iter's
-/// config folder (`<config>/instructions/voice.md`). Like the other instructions it is not
-/// compiled in: when it is not installed, the error says where it is expected and where iter's
-/// copy is.
-fn voice_instruction(db: &Db) -> Result<String> {
-    let layers = match iter_core::locate::current_project(db) {
-        Ok(project) => instruction::layers_of(db, &project)?,
-        Err(_) => instruction::global()
-            .map(|d| vec![(Source::Global, d)])
-            .unwrap_or_default(),
-    };
-    let found = match instruction::resolve("voice", &layers) {
-        Ok(found) => found,
-        Err(AgentError::InstructionNotFound { path, .. }) => {
-            return Err(IterError::CommandFailed(missing_instruction(&path)));
-        }
-        Err(e) => return Err(e.into()),
-    };
-    Ok(instruction::split(&found.raw).1.to_string())
+/// The Ctrl-C handler of `iter listen`, installed right after the pid file is claimed.
+pub struct Interrupts {
+    loaded: Arc<AtomicBool>,
+    stop: Arc<AtomicBool>,
 }
 
-/// What to do when `voice.md` is not installed: the file expected, and iter's copy (the repo this
-/// binary was built from, if it is still there).
-fn missing_instruction(expected: &Path) -> String {
-    let dir = expected.parent().unwrap_or(expected);
-    let shipped = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../instructions/voice.md");
-    let install = match shipped.canonicalize() {
-        Ok(shipped) => format!(
-            "iter ships it as {}: `mkdir -p {dir} && cp {from} {dir}/`",
-            shipped.display(),
-            dir = iter_core::process::shell_word(&dir.display().to_string()),
-            from = iter_core::process::shell_word(&shipped.display().to_string()),
-        ),
-        Err(_) => format!(
-            "iter ships it in its repository as instructions/voice.md: copy it into {}",
-            dir.display()
-        ),
-    };
-    format!(
-        "`iter listen` needs the instruction `voice`, and {} is missing. {install} (or run with --no-agent)",
-        expected.display()
-    )
+impl Interrupts {
+    /// The models are loaded and the loop starts: from now on a first Ctrl-C sets the returned
+    /// flag (the ears stop and the conversation closes politely), a second leaves at once.
+    pub fn loaded(&self) -> Arc<AtomicBool> {
+        self.loaded.store(true, Ordering::SeqCst);
+        self.stop.clone()
+    }
+}
+
+/// Installs the Ctrl-C handler: until [`Interrupts::loaded`], a Ctrl-C leaves at once (exit 130),
+/// removing `transcripts`' pid file when it is this process's, so the next listen can start.
+pub fn interrupts(transcripts: &Path) -> Interrupts {
+    let loaded = Arc::new(AtomicBool::new(false));
+    let stop = Arc::new(AtomicBool::new(false));
+    let (is_loaded, flag, dir) = (loaded.clone(), stop.clone(), transcripts.to_path_buf());
+    let _ = ctrlc::set_handler(move || {
+        // a Ctrl-C while loading, or a second one, does not wait for the conversation to close.
+        // `_exit`, not `process::exit`: exit's C++ static destructors free ggml's Metal device
+        // while the whisper model on another thread still holds its buffers, and ggml aborts.
+        if !is_loaded.load(Ordering::SeqCst) || flag.swap(true, Ordering::SeqCst) {
+            listen_state::release(&dir);
+            // SAFETY: `_exit` only ends the process; it touches no Rust state.
+            unsafe { libc::_exit(130) };
+        }
+        eprintln!("\nclosing the conversation (Ctrl-C again to leave at once)");
+    });
+    Interrupts { loaded, stop }
 }
 
 /// The real watch: the open tasks whose agent waits for the user, by label.

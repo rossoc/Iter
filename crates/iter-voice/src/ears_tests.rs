@@ -243,6 +243,7 @@ fn items(audio: Vec<f32>, chunk: f32) -> Vec<(Kind, NaiveDateTime, f64)> {
             Heard::Turn { at, text } => (Kind::Turn(text), at, when),
             Heard::Speech { at } => (Kind::Speech, at, when),
             Heard::Quiet { at } => (Kind::Quiet, at, when),
+            Heard::Typed { .. } => unreachable!("the ears never type"),
         }
     })
     .collect()

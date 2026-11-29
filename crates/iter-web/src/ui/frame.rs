@@ -30,7 +30,7 @@ pub(super) fn document_title(parts: &[&str], error: bool) -> String {
 /// `current` is the nav `href` that gets `aria-current`. `dialog` is a pop-up
 /// (`modal.rs`): the rest becomes `inert` and `modal.js` is loaded for Esc and the focus trap.
 /// `<main>` is a live region (`data-live`): `live.js` swaps it for a fresh copy of the page when
-/// the data behind it changes (`GET /live`).
+/// the data behind it changes (`GET /live`). The voice button (`voice.rs`) sits outside it.
 #[component]
 pub async fn frame(
     title: &[&str],
@@ -60,6 +60,7 @@ pub async fn frame(
             </header>
             <main id="main" tabindex="-1" data-live="" if covered { inert="" }>(child)</main>
             palette()
+            voice(covered: covered)
             toasts(error: error)
             if let Some(dialog) = dialog {
                 (dialog)

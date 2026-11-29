@@ -1194,6 +1194,7 @@ dependencies = [
  "clap",
  "iter-core",
  "iter-macros",
+ "libc",
  "oxigraph",
  "regex",
  "rusqlite",

@@ -93,7 +93,7 @@ fn marks_what_it_armed(text: &str) -> bool {
 
 /// The scripts that bind elements outside every live region, and why that holds; each reason is
 /// checked in `the_scripts_left_out_bind_only_outside_the_live_regions`.
-const OUTSIDE: [(&str, &str); 4] = [
+const OUTSIDE: [(&str, &str); 5] = [
     (
         "ui/live.js",
         "it is the swap itself; its listeners are on its own event stream",
@@ -107,6 +107,10 @@ const OUTSIDE: [(&str, &str); 4] = [
         "the palette and its open button are outside <main>",
     ),
     ("ui/toast.js", "the toast region is outside <main>"),
+    (
+        "ui/voice.js",
+        "the voice button, its pie and its panel are outside <main> (task 347, R11)",
+    ),
 ];
 
 /// R2d: every script that adds listeners to elements it looked up arms them again on `iter:live`,
@@ -159,9 +163,10 @@ fn every_page_script_that_binds_elements_rearms_on_live() {
 }
 
 /// R2d: the scripts left out of the rule above bind only to elements a swap never replaces: the
-/// palette, its button and the toast region are outside `<main>` on every page, and `live.js`
-/// holds the swap while a pop-up is open. Passes today; it fails when one of them moves into a
-/// live region, or a new script is left out without a reason.
+/// palette, its button, the toast region and (task 347) the voice button and panel are outside
+/// `<main>` on every page, and `live.js` holds the swap while a pop-up is open. It fails when one
+/// of them moves into a live region, or a new script is left out without a reason. Fails today
+/// on `ui/voice.js` and the voice markup, which do not exist yet.
 #[test]
 fn the_scripts_left_out_bind_only_outside_the_live_regions() {
     if isolated_in(
@@ -193,7 +198,13 @@ fn the_scripts_left_out_bind_only_outside_the_live_regions() {
         assert_eq!(page.status, StatusCode::OK, "{path}: {}", page.body);
         let open = page.body.find("<main").expect("a <main>");
         let close = page.body.find("</main>").expect("a </main>");
-        for marker in [r#"id="palette""#, "data-palette-open", r#"id="toasts""#] {
+        for marker in [
+            r#"id="palette""#,
+            "data-palette-open",
+            r#"id="toasts""#,
+            r#"id="voice""#,
+            r#"id="voice-panel""#,
+        ] {
             let at = page
                 .body
                 .find(marker)

@@ -29,6 +29,8 @@ mod prelude;
 #[cfg(test)]
 mod script_tests;
 #[cfg(test)]
+mod serve_tests;
+#[cfg(test)]
 mod task_note_tests;
 #[cfg(test)]
 mod task_state_tests;
@@ -36,6 +38,12 @@ mod task_state_tests;
 mod toast_tests;
 mod ui;
 mod url;
+#[cfg(test)]
+mod voice_js_tests;
+#[cfg(test)]
+mod voice_style_tests;
+#[cfg(test)]
+mod voice_tests;
 
 use iter_core::error::Result;
 use topcoat::router::{LayerFn, Router};
@@ -58,6 +66,7 @@ fn router() -> Router {
         pages::task::routes,
         pages::agent::routes,
         pages::board::routes,
+        pages::voice::routes,
     ]
     .into_iter()
     .fold(builder, |builder, routes| routes(builder))
@@ -81,7 +90,41 @@ pub fn serve(port: u16, open: bool) -> Result<()> {
             };
             let _ = std::process::Command::new(opener).arg(&url).spawn();
         }
-        topcoat::serve(listener, router()).await?;
+        // every open tab holds a `/live` stream that never ends: open requests get a short while
+        // after Ctrl-C, not topcoat's 30 s
+        let service = topcoat::router::RouterService::from(router()).shutdown_timeout(SHUTDOWN);
+        topcoat::serve_until(listener, service, stop_signal()).await?;
         Ok(())
     })
+}
+
+/// How long open requests get to finish once `iter serve` is asked to stop.
+const SHUTDOWN: std::time::Duration = std::time::Duration::from_millis(500);
+
+/// Resolves on Ctrl-C (or SIGTERM); from then on a second Ctrl-C leaves at once.
+async fn stop_signal() {
+    let ctrl_c = async {
+        let _ = tokio::signal::ctrl_c().await;
+    };
+    #[cfg(unix)]
+    let terminate = async {
+        match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+            Ok(mut signal) => {
+                signal.recv().await;
+            }
+            Err(_) => std::future::pending::<()>().await,
+        }
+    };
+    #[cfg(not(unix))]
+    let terminate = std::future::pending::<()>();
+    tokio::select! {
+        () = ctrl_c => {}
+        () = terminate => {}
+    }
+    println!("stopping (Ctrl-C again to leave at once)");
+    tokio::spawn(async {
+        if tokio::signal::ctrl_c().await.is_ok() {
+            std::process::exit(130);
+        }
+    });
 }

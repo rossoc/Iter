@@ -31,5 +31,6 @@ pub mod secret;
 pub mod sync;
 pub mod text;
 pub mod tmux;
+pub mod voice;
 pub mod wiki;
 pub mod workspace;

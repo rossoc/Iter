@@ -7,7 +7,7 @@ description = "`iter serve`: a browser UI over the database the CLI uses."
 [dependencies]
 iter-core.workspace = true
 topcoat = { workspace = true, features = ["sse"] }
-tokio = { workspace = true, features = ["time"] }
+tokio = { workspace = true, features = ["time", "signal", "macros"] }
 # The `/live` event stream: its type and the stream that checks the version every second.
 futures-core = "0.3"
 futures-util = { version = "0.3", default-features = false }

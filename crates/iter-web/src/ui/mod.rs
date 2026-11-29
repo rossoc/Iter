@@ -47,6 +47,7 @@ pub mod task_table;
 pub mod tasks_tab;
 pub mod toast;
 pub mod unplaced_list;
+pub mod voice;
 
 pub(crate) mod all {
     pub use super::breadcrumb::*;
@@ -93,6 +94,7 @@ pub(crate) mod all {
     pub use super::tasks_tab::*;
     pub use super::toast::*;
     pub use super::unplaced_list::*;
+    pub use super::voice::*;
 }
 
 use crate::assets::{Asset, serve};
@@ -143,6 +145,7 @@ static CSS: Asset = Asset::css(concat!(
     include_str!("search.css"),
     include_str!("combobox.css"),
     include_str!("toast.css"),
+    include_str!("voice.css"),
     include_str!("../org.css"),
 ));
 
@@ -154,6 +157,7 @@ static COMBOBOX_JS: Asset = Asset::js(include_str!("combobox.js"));
 static PATH_PICK_JS: Asset = Asset::js(include_str!("path_pick.js"));
 static TOAST_JS: Asset = Asset::js(include_str!("toast.js"));
 static LIVE_JS: Asset = Asset::js(include_str!("live.js"));
+static VOICE_JS: Asset = Asset::js(include_str!("voice.js"));
 
 pub fn register(builder: RouterBuilder) -> RouterBuilder {
     serve(
@@ -168,6 +172,7 @@ pub fn register(builder: RouterBuilder) -> RouterBuilder {
             ("/path_pick.js", &PATH_PICK_JS),
             ("/toast.js", &TOAST_JS),
             ("/live.js", &LIVE_JS),
+            ("/voice.js", &VOICE_JS),
         ],
     )
 }

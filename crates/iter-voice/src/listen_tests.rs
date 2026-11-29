@@ -1,7 +1,9 @@
 //! V2, V3, V5, V6 and V7 of task 344: the loop with fake ears (a list of what was heard), a fake
-//! brain, a fake mouth and a fake watch of the awaiting tasks. Only the user's words reach the
-//! transcript; a conversation closes after 10 minutes of silence or at the end of the input,
-//! and the next turn starts a new file and a new session; a task newly awaiting is said once.
+//! brain, a fake mouth and a fake watch of the awaiting tasks. The user's words and (task 347,
+//! R7) the agent's replies and session id reach the transcript; a conversation closes after 10
+//! minutes of silence or at the end of the input, and the next turn starts a new file and a new
+//! session; a task newly awaiting is said once. Task 347, R8: a turn typed on the web waits in
+//! the inbox and joins the loop as a turn of the user's.
 //!
 //! Round 4 (barge-in): the brain and the mouth are started, polled and stopped, never waited on,
 //! and the user may speak over them. Time is the items' `at`, never the wall clock: the fakes
@@ -10,13 +12,15 @@
 //! give an item every 0.1 s (decision 1), and so do the scripts here.
 
 use crate::awaiting::Announcer;
-use crate::brain::Brain;
 use crate::listen::{
     CLOSE_AFTER, HEARD_AFTER, Heard, POLL_EVERY, PROJECTS_QUESTION, Parts, THROWN_AWAY, Watch,
-    heard_in_part, run,
+    heard_in_part, run, with_inbox,
 };
 use crate::mouth::{Mouth, Silent, sentences};
 use chrono::{Duration as Span, NaiveDate, NaiveDateTime};
+use iter_core::voice::brain::Brain;
+use iter_core::voice::inbox;
+use iter_core::voice::transcript::{Who, parse};
 use std::cell::Cell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -52,7 +56,10 @@ fn quiet(at: i64) -> Heard {
 
 fn at_of(heard: &Heard) -> NaiveDateTime {
     match heard {
-        Heard::Turn { at, .. } | Heard::Speech { at } | Heard::Quiet { at } => *at,
+        Heard::Turn { at, .. }
+        | Heard::Typed { at, .. }
+        | Heard::Speech { at }
+        | Heard::Quiet { at } => *at,
     }
 }
 
@@ -365,12 +372,22 @@ fn read(path: &Path) -> String {
     std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
 }
 
-/// The turn lines of a transcript.
+/// The user's lines of a transcript (the agent's replies are `- HH:MM:SS **iter:** ...`).
 fn turn_lines(path: &Path) -> Vec<String> {
     read(path)
         .lines()
-        .filter(|l| l.starts_with("- "))
+        .filter(|l| l.starts_with("- ") && !l.contains("**iter:**"))
         .map(String::from)
+        .collect()
+}
+
+/// The words of the agent's lines of a transcript, as the transcript reader gives them.
+fn reply_texts(path: &Path) -> Vec<String> {
+    parse(&read(path))
+        .lines
+        .into_iter()
+        .filter(|l| l.who == Who::Iter)
+        .map(|l| l.text)
         .collect()
 }
 
@@ -393,10 +410,12 @@ fn the_clocks_are_ten_minutes_and_ten_seconds() {
 }
 
 /// V2: each turn goes to the brain as it was said (no note, nothing pending: the message is the
-/// words), its reply is printed and spoken a sentence at a time, but the file holds only what
-/// the user said.
+/// words), its reply is printed and spoken a sentence at a time. Task 347, R7: the file holds
+/// both sides, each reply on one `**iter:**` line after the words it answers, stamped when it
+/// came (the fake brain thinks 2 s), and the session id under the heading. Fails today: the
+/// replies and the session are never written.
 #[test]
-fn only_the_users_words_reach_the_transcript() {
+fn both_sides_and_the_session_reach_the_transcript() {
     let dir = scratch("listen-words");
     let out = go(
         &dir,
@@ -433,6 +452,66 @@ fn only_the_users_words_reach_the_transcript() {
     );
     assert!(out.printed.contains(&reply(1)), "{}", out.printed);
     assert!(out.printed.contains(&reply(2)), "{}", out.printed);
+    assert_eq!(
+        read(&out.closed[0]),
+        format!(
+            "# 2026-11-29 14:05\n\n<!-- session: fake-1 -->\n\n\
+             - 14:05:00 What are my tasks?\n\
+             - 14:05:03 **iter:** {}\n\
+             - 14:05:20 Start the first one.\n\
+             - 14:05:23 **iter:** {}\n",
+            reply(1),
+            reply(2)
+        )
+    );
+    assert_eq!(reply_texts(&out.closed[0]), [reply(1), reply(2)]);
+}
+
+/// R7: each conversation's file carries its own session (a new one after ten minutes of
+/// silence), and the closing question's answer is never written as a reply.
+#[test]
+fn each_conversation_writes_its_own_session() {
+    let dir = scratch("listen-sessions");
+    let brain = FakeBrain {
+        close_answer: Some("iter\n".into()),
+        ..FakeBrain::default()
+    };
+    let out = go(
+        &dir,
+        script(
+            vec![
+                (1500, turn(0, "Morning words.")),
+                (906_500, turn(905_000, "Afternoon words.")),
+            ],
+            930_000,
+        ),
+        Some(brain),
+        FakeWatch::new(&[&[]]),
+    );
+    assert_eq!(out.closed.len(), 2, "{:?}", out.closed);
+    let first = parse(&read(&out.closed[0]));
+    let second = parse(&read(&out.closed[1]));
+    assert_eq!(first.session.as_deref(), Some("fake-1"));
+    assert_eq!(second.session.as_deref(), Some("fake-2"));
+    assert_eq!(reply_texts(&out.closed[0]), [reply(1)]);
+    assert_eq!(reply_texts(&out.closed[1]), [reply(2)]);
+}
+
+/// R7: without an agent (`--no-agent`) there is no reply and no session: the file is the user's
+/// lines only, as before.
+#[test]
+fn without_a_brain_no_session_is_written() {
+    let dir = scratch("listen-no-agent-session");
+    let out = go(
+        &dir,
+        script(vec![(1500, turn(0, "Just taking notes."))], 6000),
+        None,
+        FakeWatch::new(&[&[]]),
+    );
+    assert_eq!(
+        read(&out.closed[0]),
+        "# 2026-11-29 14:05\n\n- 14:05:00 Just taking notes.\n"
+    );
 }
 
 /// V3: the line to open the session by hand is printed once per conversation, after the
@@ -1014,7 +1093,9 @@ fn speech_after_the_reply_ended_sends_no_note() {
     assert_eq!(out.brain.messages(), [FIRST, "Thanks."]);
 }
 
-/// The transcript has each speech once, as it was heard, with its own time; no note, no reply.
+/// The transcript has each speech once, as it was heard, with its own time; no note. Task 347,
+/// R7: a reply is written when it came, as it is printed, so the one cancelled while thinking is
+/// never written; every reply that is written is an `**iter:**` line.
 #[test]
 fn an_interrupted_conversation_writes_each_speech_once_and_nothing_else() {
     for (tag, interrupt) in [("think", 2500), ("early", 6600), ("late", 10_100)] {
@@ -1047,10 +1128,17 @@ fn an_interrupted_conversation_writes_each_speech_once_and_nothing_else() {
             !text.contains("[iter"),
             "{tag}: a note reached the file: {text}"
         );
-        assert!(
-            !text.contains("R1") && !text.contains("R2"),
-            "{tag}: {text}"
-        );
+        for l in text
+            .lines()
+            .filter(|l| l.contains("R1") || l.contains("R2"))
+        {
+            assert!(l.contains("**iter:**"), "{tag}: a reply not marked: {text}");
+        }
+        let replies = reply_texts(&out.closed[0]);
+        match tag {
+            "think" => assert_eq!(replies, [reply(2)], "{tag}: {text}"),
+            _ => assert_eq!(replies, [reply(1), reply(2)], "{tag}: {text}"),
+        }
     }
 }
 
@@ -1247,4 +1335,58 @@ fn at_the_end_of_the_input_the_running_reply_is_waited_for_and_printed() {
     );
     assert_eq!(out.brain.asked_in, [Some("fake-1".to_string())]);
     assert_eq!(out.named, [vec!["iter".to_string()]]);
+}
+
+// ---- Task 347, R8: a turn typed on the web joins the loop ----
+
+/// R8: while `iter listen` runs, the web leaves a typed turn in `<transcripts>/inbox/`. The ears'
+/// stream, merged with the inbox (`with_inbox`), hands it to the loop as a turn of the user's at
+/// the time it was found: it is written, sent to the same session and its reply spoken, and the
+/// file is taken once. Fails today: there is no inbox.
+#[test]
+fn a_typed_turn_in_the_inbox_is_a_turn_of_the_loop() {
+    let dir = scratch("listen-inbox");
+    let web = dir.clone();
+    let heard = script(vec![(1500, turn(0, "Hello."))], 30_000)
+        .into_iter()
+        .inspect(move |h| {
+            if matches!(h, Heard::Quiet { at } if *at == ms(10_000)) {
+                inbox::put(&web, "Typed words.").unwrap();
+            }
+        });
+    let merged: Vec<Heard> = with_inbox(heard, &dir).collect();
+    let out = go(
+        &dir,
+        merged,
+        Some(FakeBrain::default()),
+        FakeWatch::new(&[&[]]),
+    );
+    assert_eq!(out.brain.messages(), ["Hello.", "Typed words."]);
+    assert_eq!(
+        turn_lines(&out.closed[0]),
+        ["- 14:05:00 Hello.", "- 14:05:10 Typed words."]
+    );
+    assert_eq!(out.closed.len(), 1, "the same conversation");
+    assert!(
+        out.mouth.spoken.iter().any(|s| s.1 == reply_sentences(2)),
+        "the typed turn's reply is spoken: {:?}",
+        out.mouth.spoken
+    );
+    assert!(out.printed.contains("you: Typed words."), "{}", out.printed);
+    assert!(
+        inbox::take(&dir).is_empty(),
+        "the typed turn was taken once"
+    );
+}
+
+/// R8: the merge only adds the typed turns: with an empty inbox the stream is the ears' own,
+/// item for item.
+#[test]
+fn an_empty_inbox_leaves_the_stream_as_it_was() {
+    let dir = scratch("listen-inbox-empty");
+    let heard = script(vec![(1500, turn(0, "Hello."))], 3_000);
+    let count = heard.len();
+    let merged: Vec<Heard> = with_inbox(heard, &dir).collect();
+    assert_eq!(merged.len(), count);
+    assert!(matches!(&merged[15], Heard::Turn { text, .. } if text == "Hello."));
 }

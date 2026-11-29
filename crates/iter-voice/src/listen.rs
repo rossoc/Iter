@@ -1,21 +1,22 @@
-//! The loop: take what was heard, append a turn to the transcript, ask the brain, print and speak
-//! the reply; when nothing is in flight, ask the watch every [`POLL_EVERY`] which tasks wait for
+//! The loop: take what was heard, append a turn to the transcript, ask the brain, print, write and
+//! speak the reply; when nothing is in flight, ask the watch every [`POLL_EVERY`] which tasks wait for
 //! the user; close the conversation after [`CLOSE_AFTER`] without a turn. One thread that never
 //! blocks: the brain and the mouth are started, polled at every item (at least every 0.1 s) and
 //! stopped when the user speaks over them (barge-in, decision 3 of round 4). Everything it
 //! touches is a seam, so the tests run it with fakes on the items' clock.
 
 use crate::awaiting::Announcer;
-use crate::brain::{Brain, inspect_line};
 use crate::mouth::{Mouth, sentences};
-use crate::transcript::Transcript;
 use chrono::NaiveDateTime;
+use iter_core::voice::brain::{Brain, inspect_line};
+use iter_core::voice::inbox;
+use iter_core::voice::transcript::Transcript;
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-/// The silence that closes a conversation.
-pub const CLOSE_AFTER: Duration = Duration::from_secs(600);
+/// The silence that closes a conversation (shared with the web's typed turn).
+pub use iter_core::voice::CLOSE_AFTER;
 
 /// How often the awaiting tasks are asked for (a poll reaches tmux and the database).
 pub const POLL_EVERY: Duration = Duration::from_secs(10);
@@ -50,18 +51,51 @@ pub fn heard_in_part(heard: &[String], unheard: &[String]) -> String {
 
 /// What the ears give: speech began (once per turn of the gate, before its text), a turn of
 /// speech (stamped when it was said), or word that time passed with none (at least every 0.1 s).
+/// [`with_inbox`] adds the turns typed on the web.
 pub enum Heard {
-    Speech { at: NaiveDateTime },
-    Turn { at: NaiveDateTime, text: String },
-    Quiet { at: NaiveDateTime },
+    Speech {
+        at: NaiveDateTime,
+    },
+    Turn {
+        at: NaiveDateTime,
+        text: String,
+    },
+    Quiet {
+        at: NaiveDateTime,
+    },
+    /// A turn typed on the web (task 347): written at once, but it speaks over nobody: it is sent
+    /// to the agent when the agent is done thinking and speaking.
+    Typed {
+        at: NaiveDateTime,
+        text: String,
+    },
 }
 
 impl Heard {
     fn at(&self) -> NaiveDateTime {
         match self {
-            Heard::Turn { at, .. } | Heard::Speech { at } | Heard::Quiet { at } => *at,
+            Heard::Turn { at, .. }
+            | Heard::Typed { at, .. }
+            | Heard::Speech { at }
+            | Heard::Quiet { at } => *at,
         }
     }
+}
+
+/// The ears' stream with the turns typed on the web merged in: before each item it takes the
+/// inbox of `transcripts` and gives each text waiting as a typed turn at that item's time.
+pub fn with_inbox(
+    heard: impl IntoIterator<Item = Heard>,
+    transcripts: &Path,
+) -> impl Iterator<Item = Heard> {
+    let transcripts: PathBuf = transcripts.to_path_buf();
+    heard.into_iter().flat_map(move |item| {
+        let at = item.at();
+        inbox::take(&transcripts)
+            .into_iter()
+            .map(move |text| Heard::Typed { at, text })
+            .chain(std::iter::once(item))
+    })
 }
 
 /// The labels (`<project>/<task>`) of the tasks whose agent waits for the user.
@@ -129,6 +163,8 @@ struct State {
     pending: Vec<String>,
     /// Speech began and its turn has not come yet.
     speaking: bool,
+    /// Typed turns written and not sent yet: they wait for the agent to be idle.
+    typed: Vec<String>,
 }
 
 /// The message to the agent: the note, if one is owed, then the words.
@@ -265,6 +301,7 @@ impl State {
                 Ok(reply) => {
                     inspect(conversation, parts)?;
                     writeln!(parts.out, "iter: {reply}")?;
+                    written(conversation, now, &reply, parts)?;
                     self.speak(sentences(&reply), now, parts);
                 }
                 Err(e) => self.failed(&e, parts)?,
@@ -300,6 +337,52 @@ fn inspect(conversation: &mut Option<Conversation>, parts: &mut Parts) -> crate:
     Ok(())
 }
 
+/// Writes the user's words said (or typed) at `at`, opening a conversation if none is open.
+fn said(
+    conversation: &mut Option<Conversation>,
+    at: NaiveDateTime,
+    text: &str,
+    parts: &mut Parts,
+) -> crate::Result<()> {
+    if text.is_empty() {
+        return Ok(());
+    }
+    let c = conversation.get_or_insert_with(|| {
+        if let Some(brain) = parts.brain.as_deref_mut()
+            && brain.session().is_some()
+        {
+            brain.forget();
+        }
+        Conversation {
+            transcript: Transcript::new(parts.transcripts, at),
+            last: at,
+            inspected: false,
+        }
+    });
+    c.transcript.append(at, text)?;
+    c.last = at;
+    writeln!(parts.out, "you: {text}")?;
+    Ok(())
+}
+
+/// Writes a reply that came at `at` to the conversation's transcript, and its session under the
+/// heading (once).
+fn written(
+    conversation: &mut Option<Conversation>,
+    at: NaiveDateTime,
+    reply: &str,
+    parts: &mut Parts,
+) -> crate::Result<()> {
+    let Some(c) = conversation.as_mut() else {
+        return Ok(());
+    };
+    if let Some(id) = parts.brain.as_deref().and_then(|b| b.session()) {
+        c.transcript.set_session(&id)?;
+    }
+    c.transcript.reply(at, reply)?;
+    Ok(())
+}
+
 /// Runs until `heard` ends, then closes the conversation in progress.
 pub fn run(heard: impl IntoIterator<Item = Heard>, mut parts: Parts) -> crate::Result<()> {
     let close_after = chrono::Duration::from_std(CLOSE_AFTER).expect("ten minutes");
@@ -311,6 +394,7 @@ pub fn run(heard: impl IntoIterator<Item = Heard>, mut parts: Parts) -> crate::R
         flight: Flight::Idle,
         pending: Vec::new(),
         speaking: false,
+        typed: Vec::new(),
     };
     let mut now: Option<NaiveDateTime> = None;
     for item in heard {
@@ -352,27 +436,23 @@ pub fn run(heard: impl IntoIterator<Item = Heard>, mut parts: Parts) -> crate::R
             Heard::Turn { at, text } => {
                 state.speaking = false;
                 let text = text.trim();
-                if !text.is_empty() {
-                    let c = conversation.get_or_insert_with(|| {
-                        if let Some(brain) = parts.brain.as_deref_mut()
-                            && brain.session().is_some()
-                        {
-                            brain.forget();
-                        }
-                        Conversation {
-                            transcript: Transcript::new(parts.transcripts, at),
-                            last: at,
-                            inspected: false,
-                        }
-                    });
-                    c.transcript.append(at, text)?;
-                    c.last = at;
-                    writeln!(parts.out, "you: {text}")?;
-                }
+                said(&mut conversation, at, text, &mut parts)?;
                 state.turn(at, text, &mut parts)?;
+            }
+            Heard::Typed { at, text } => {
+                let text = text.trim();
+                if !text.is_empty() {
+                    said(&mut conversation, at, text, &mut parts)?;
+                    state.typed.push(text.to_string());
+                }
             }
         }
         state.advance(current, &mut conversation, &mut parts)?;
+        if matches!(state.flight, Flight::Idle) && !state.speaking && !state.typed.is_empty() {
+            let typed = std::mem::take(&mut state.typed).join(" ");
+            state.turn(current, &typed, &mut parts)?;
+            state.advance(current, &mut conversation, &mut parts)?;
+        }
     }
     // the end of the input: a reply being thought is waited for and printed, nothing more spoken
     match state.flight {
@@ -382,6 +462,8 @@ pub fn run(heard: impl IntoIterator<Item = Heard>, mut parts: Parts) -> crate::R
                     Ok(reply) => {
                         inspect(&mut conversation, &mut parts)?;
                         writeln!(parts.out, "iter: {reply}")?;
+                        let at = now.unwrap_or_default();
+                        written(&mut conversation, at, &reply, &mut parts)?;
                     }
                     Err(e) => writeln!(parts.out, "error: {e}")?,
                 }

@@ -25,7 +25,7 @@ const INTERFACE: [(&str, &str); 4] = [
 
 /// The core modules and their rank: a module imports only modules of a lower rank (sketch
 /// `architecture`, section 1). `agent` is the top of what the others may not reach.
-const RANKS: [(&str, u8); 28] = [
+const RANKS: [(&str, u8); 29] = [
     ("error", 0),
     ("text", 1),
     ("files", 1),
@@ -55,6 +55,9 @@ const RANKS: [(&str, u8); 28] = [
     ("note_ref", 8),
     // task 346: the observer reads the tasks' states, runs and plans: above `agent`
     ("observe", 8),
+    // what `iter listen` and the web's voice panel share (task 347): the transcript, the brain,
+    // the voice instruction (agent), the pid file and the inbox
+    ("voice", 8),
     // test support, outside the ranks: nothing imports it in production
     ("fixtures", 255),
 ];
