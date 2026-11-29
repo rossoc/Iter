@@ -3,8 +3,11 @@
 //! [`ALLOWED`] and never those of [`DENIED`]. Round 4 (barge-in): the brain is asked, polled,
 //! cancelled and waited for, so the loop never blocks on it. The mouth's tests are in
 //! `mouth_tests.rs`. No test runs the real `claude`: a shell script in a temp folder stands in.
+//!
+//! Task 347, R6: the brain moved to `iter_core::voice::brain` (the web asks the same agent
+//! without whisper); these tests are unchanged but for this import.
 
-use crate::brain::{
+use iter_core::voice::brain::{
     ALLOWED, Brain, Claude, DENIED, NO_SESSION, Session, args, first_message, inspect_line,
     new_session_id, parse_reply, uuid_v4,
 };
