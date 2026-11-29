@@ -3,7 +3,7 @@
 //! [`ALLOWED`]; the mouth is `say`, with the microphone told to ignore what it hears meanwhile.
 //! No test runs the real `claude` or `say`: a shell script in a temp folder stands in.
 
-use crate::brain::{ALLOWED, Brain, Claude, args, first_message, inspect_line, parse_reply};
+use crate::brain::{ALLOWED, Brain, Claude, DENIED, args, first_message, inspect_line, parse_reply};
 use crate::mouth::{Mouth, Say};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -195,6 +195,159 @@ fn the_allow_list_refuses_what_destroys_or_closes() {
         "rm -rf /",
     ] {
         assert!(!allowed(command), "allowed: {command}");
+    }
+}
+
+// ---- V4, round 3 finding 3: the permissions do not depend on the user's machine ----
+
+fn denied(command: &str) -> bool {
+    DENIED.iter().any(|p| bash_allows(p, command))
+}
+
+/// What Claude Code lets through: an allow rule matches and no deny rule does (deny wins).
+fn permitted(command: &str) -> bool {
+    allowed(command) && !denied(command)
+}
+
+/// `dontAsk`: what no rule allows is refused, never asked (in `-p` there is no one to answer),
+/// and it overrides a `defaultMode: plan` in the user's settings. On every turn.
+#[test]
+fn the_agent_runs_in_dont_ask_mode() {
+    for argv in [args("haiku", None), args("haiku", Some("abc-123"))] {
+        assert_eq!(after(&argv, "--permission-mode"), Some("dontAsk"), "{argv:?}");
+    }
+}
+
+/// The only built-in tools that exist for the agent are the shell and the readers: no Edit,
+/// Write, web or subagent tool, whatever a rule says.
+#[test]
+fn the_agent_has_only_the_shell_and_the_readers() {
+    for argv in [args("haiku", None), args("haiku", Some("abc-123"))] {
+        let value = after(&argv, "--tools").unwrap_or_else(|| panic!("no --tools: {argv:?}"));
+        let mut tools: Vec<&str> = value
+            .split([',', ' '])
+            .filter(|t| !t.is_empty())
+            .collect();
+        tools.sort();
+        assert_eq!(tools, ["Bash", "Glob", "Grep", "Read"], "{argv:?}");
+    }
+}
+
+/// No user, project or local settings: no hook rewrites or approves a command, no foreign allow
+/// rule applies. `--setting-sources ""`, or `--restricted` if the empty value is not accepted
+/// (the sketch `develop` says which).
+#[test]
+fn the_users_settings_and_hooks_do_not_apply() {
+    for argv in [args("haiku", None), args("haiku", Some("abc-123"))] {
+        let isolated = after(&argv, "--setting-sources") == Some("")
+            || argv.iter().any(|a| a == "--restricted");
+        assert!(isolated, "the user's settings still apply: {argv:?}");
+        assert!(!argv.iter().any(|a| a == "--bare"), "--bare drops the OAuth login: {argv:?}");
+    }
+}
+
+/// The deny list is passed whole, right after `--disallowedTools`, on every turn.
+#[test]
+fn the_deny_list_is_passed_on_every_turn() {
+    assert!(!DENIED.is_empty());
+    for argv in [args("haiku", None), args("haiku", Some("abc-123"))] {
+        let i = argv
+            .iter()
+            .position(|a| a == "--disallowedTools")
+            .unwrap_or_else(|| panic!("no --disallowedTools: {argv:?}"));
+        let given: Vec<&str> = argv[i + 1..].iter().take(DENIED.len()).map(String::as_str).collect();
+        assert_eq!(given, DENIED, "{argv:?}");
+    }
+}
+
+/// Every iter subcommand that closes, deletes, stops, edits or pushes (as `iter --help` lists
+/// them, the `org` alias too) is denied outright, so nothing Claude Code allows by itself or a
+/// wider allow rule can let it through.
+#[test]
+fn the_deny_list_covers_what_closes_deletes_stops_edits_or_pushes() {
+    for command in [
+        "iter task done 3",
+        "iter task delete 3",
+        "iter task edit 3",
+        "iter task push app",
+        "iter task run-worker 3 1",
+        "iter project delete app",
+        "iter project edit app",
+        "iter organization delete acme",
+        "iter organization edit acme",
+        "iter organization push acme",
+        "iter org delete acme",
+        "iter tag delete bug",
+        "iter tag edit bug",
+        "iter board delete week",
+        "iter board edit week",
+        "iter session stop app/fix-it",
+        "iter wiki mv a b",
+        "iter internal kill-server",
+        "iter comment --message hi app/fix-it",
+    ] {
+        assert!(denied(command), "not denied: {command}");
+        assert!(!permitted(command), "permitted: {command}");
+    }
+}
+
+/// `--replace` overwrites a note: denied wherever it stands, so `iter note task new` stays
+/// allowed for a new note only.
+#[test]
+fn replace_is_denied_anywhere() {
+    for command in [
+        "iter note task new findings --task 344 --replace -m x",
+        "iter note task new findings --replace --task 344 -m x",
+        "iter note sketch new plan --task 344 --replace",
+    ] {
+        assert!(denied(command), "not denied: {command}");
+        assert!(!permitted(command), "permitted: {command}");
+    }
+    assert!(permitted("iter note task new findings --task 344 -m \"call the plumber\""));
+}
+
+/// Deny wins over allow: no deny rule may take away what the agent is for.
+#[test]
+fn the_deny_list_leaves_the_agents_job_alone() {
+    for command in [
+        "iter task list --format json",
+        "iter task info app/fix-it",
+        "iter task plan 344 --show",
+        "iter project list",
+        "iter task new app --name Fix the login",
+        "iter session new app/fix-the-login",
+        "iter task solve app/fix-the-login --instruction plan --yes",
+        "iter note task new findings --task 344 -m x",
+        "iter note sketch read plan --task 344",
+        "iter wiki find voice",
+    ] {
+        assert!(permitted(command), "refused: {command}");
+    }
+}
+
+/// Without `--name`, `iter task new` opens nvim, which has no terminal under `claude -p`.
+#[test]
+fn task_new_needs_a_name() {
+    assert!(permitted("iter task new app --name Fix the login"));
+    assert!(permitted("iter task new app --name \"Fix the login\" --description \"the user's words\""));
+    for command in ["iter task new app", "iter task new app --description the login"] {
+        assert!(!permitted(command), "permitted without --name: {command}");
+    }
+}
+
+/// `task solve` only hands a task to the planner, and only with `--yes` (else it asks, and no
+/// one answers): `--instruction plan --yes` and nothing after it.
+#[test]
+fn task_solve_only_hands_a_task_to_the_planner() {
+    assert!(permitted("iter task solve app/fix-it --instruction plan --yes"));
+    for command in [
+        "iter task solve app/fix-it --instruction plan",
+        "iter task solve app/fix-it --instruction plan --yes --worktree",
+        "iter task solve app/fix-it --instruction plan --yes -- --dangerously-skip-permissions",
+        "iter task solve app/fix-it --instruction planner --yes",
+        "iter task solve app/fix-it --instruction develop --yes",
+    ] {
+        assert!(!permitted(command), "permitted: {command}");
     }
 }
 
