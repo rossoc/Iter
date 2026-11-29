@@ -1,0 +1,48 @@
+//! `GET /voice/now`: what the panel's Send and Talk show while open, polled about every 1.5 s.
+//! `listening` (an `iter listen` holds its pid file), the open conversation (the newest, its last
+//! line within `CLOSE_AFTER`), `thinking` (a reply is due: a typed turn is asked, or the loop runs
+//! and the user spoke last), the last line of `listen.log` (why a loop the web started stopped)
+//! and the error of the last typed turn, if it failed.
+
+use super::{conversation_json, send, transcripts};
+use crate::{assets::json, prelude::*};
+use iter_core::voice::transcript::{Conversation, Who, latest};
+use iter_core::voice::{CLOSE_AFTER, listen_state};
+use std::path::Path;
+
+/// The newest conversation, if its last line is recent enough for a turn to join it.
+pub(super) fn open_conversation(dir: &Path) -> Result<Option<Conversation>> {
+    let close_after = chrono::Duration::from_std(CLOSE_AFTER).expect("ten minutes");
+    let now = now();
+    Ok(latest(dir)?.filter(|c| now - c.last_at() < close_after))
+}
+
+/// The last line of `listen.log` with words in it.
+fn last_log_line(dir: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(listen_state::log_file(dir)).ok()?;
+    text.lines()
+        .rev()
+        .map(str::trim)
+        .find(|l| !l.is_empty())
+        .map(String::from)
+}
+
+#[route(GET "/voice/now")]
+pub(super) async fn now_json(cx: &Cx) -> Result<Response> {
+    let dir = transcripts()?;
+    let listening = listen_state::running(&dir).is_some();
+    let open = open_conversation(&dir)?;
+    let user_last = open
+        .as_ref()
+        .and_then(|c| c.lines.last())
+        .is_some_and(|l| l.who == Who::User);
+    let thinking = send::in_flight() || (listening && user_last);
+    let body = serde_json::json!({
+        "listening": listening,
+        "thinking": thinking,
+        "conversation": open.as_ref().map(conversation_json),
+        "log": last_log_line(&dir),
+        "error": send::last_error(),
+    });
+    json(cx, body.to_string(), true)
+}

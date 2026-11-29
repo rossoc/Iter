@@ -1,0 +1,81 @@
+//! `POST /voice/listen/start` and `/voice/listen/stop`: Talk starts `iter listen` detached (its
+//! output in `<transcripts>/listen.log`) and stops it with SIGINT, as Ctrl-C does, so it closes
+//! the conversation politely. A start while one runs starts nothing. `$ITER_LISTEN_PROGRAM`
+//! names a program to start instead of `<this iter> listen` (the tests' stand-in).
+
+use super::{navigation, transcripts};
+use crate::{assets::json, prelude::*};
+use iter_core::voice::listen_state;
+use std::path::Path;
+use std::process::{Command, Stdio};
+use std::sync::Mutex;
+
+/// The loop this server started and has not seen exit: it counts as running before it wrote
+/// its pid file.
+static STARTED: Mutex<Option<u32>> = Mutex::new(None);
+
+fn answer(cx: &Cx, listening: bool) -> Result<Response> {
+    if navigation(cx) {
+        return Err(see_other("/voice").into());
+    }
+    json(
+        cx,
+        serde_json::json!({ "listening": listening }).to_string(),
+        false,
+    )
+}
+
+/// `iter listen`, or the program `$ITER_LISTEN_PROGRAM` names.
+fn program() -> std::io::Result<Command> {
+    if let Some(program) = std::env::var_os("ITER_LISTEN_PROGRAM") {
+        return Ok(Command::new(program));
+    }
+    let mut command = Command::new(std::env::current_exe()?);
+    command.arg("listen");
+    Ok(command)
+}
+
+/// Starts the loop detached, its output to `listen.log` (emptied first: the last line is this
+/// run's); a thread reaps it when it exits.
+fn spawn(dir: &Path) -> Result<()> {
+    std::fs::create_dir_all(dir)?;
+    let log = std::fs::File::create(listen_state::log_file(dir))?;
+    let mut command = program()?;
+    command
+        .stdin(Stdio::null())
+        .stdout(log.try_clone()?)
+        .stderr(log);
+    // a process group of its own: the server's Ctrl-C does not reach it
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut command, 0);
+    let mut child = command.spawn()?;
+    let pid = child.id();
+    if let Ok(mut started) = STARTED.lock() {
+        *started = Some(pid);
+    }
+    std::thread::spawn(move || {
+        let _ = child.wait();
+        if let Ok(mut started) = STARTED.lock()
+            && *started == Some(pid)
+        {
+            *started = None;
+        }
+    });
+    Ok(())
+}
+
+#[route(POST "/voice/listen/start")]
+pub(super) async fn start(cx: &Cx) -> Result<Response> {
+    let dir = transcripts()?;
+    let starting = STARTED.lock().map(|s| s.is_some()).unwrap_or(false);
+    if listen_state::running(&dir).is_none() && !starting {
+        spawn(&dir)?;
+    }
+    answer(cx, true)
+}
+
+#[route(POST "/voice/listen/stop")]
+pub(super) async fn stop(cx: &Cx) -> Result<Response> {
+    listen_state::stop(&transcripts()?);
+    answer(cx, false)
+}

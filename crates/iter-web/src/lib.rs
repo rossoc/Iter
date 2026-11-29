@@ -64,6 +64,7 @@ fn router() -> Router {
         pages::task::routes,
         pages::agent::routes,
         pages::board::routes,
+        pages::voice::routes,
     ]
     .into_iter()
     .fold(builder, |builder, routes| routes(builder))
