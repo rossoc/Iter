@@ -13,6 +13,8 @@ serde_json.workspace = true
 cpal = "0.18.2"
 whisper-rs = { version = "0.16.0", features = ["metal"] }
 ctrlc = "3.5.3"
+# already in the graph (cpal): `_exit` for the second Ctrl-C
+libc = "0.2.189"
 
 [dev-dependencies]
 iter-core = { workspace = true, features = ["test-support"] }

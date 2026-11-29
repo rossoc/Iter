@@ -104,9 +104,12 @@ pub fn listen(app: &App, options: Options) -> Result<()> {
             let stop = Arc::new(AtomicBool::new(false));
             let flag = stop.clone();
             let _ = ctrlc::set_handler(move || {
-                // a second Ctrl-C does not wait for the conversation to close
+                // a second Ctrl-C does not wait for the conversation to close. `_exit`, not
+                // `process::exit`: exit's C++ static destructors free ggml's Metal device while
+                // the whisper model on another thread still holds its buffers, and ggml aborts.
                 if flag.swap(true, Ordering::SeqCst) {
-                    std::process::exit(130);
+                    // SAFETY: `_exit` only ends the process; it touches no Rust state.
+                    unsafe { libc::_exit(130) };
                 }
                 eprintln!("\nclosing the conversation (Ctrl-C again to leave at once)");
             });

@@ -1220,6 +1220,7 @@ dependencies = [
  "cpal",
  "ctrlc",
  "iter-core",
+ "libc",
  "serde_json",
  "whisper-rs",
 ]
