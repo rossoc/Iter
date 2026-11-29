@@ -47,8 +47,10 @@ impl Run for SessionCommand {
             }
             Self::Open { task } => {
                 let inside = std::env::var_os("TMUX").is_some();
-                let opener: Option<Opener> = match cfg!(target_os = "macos") {
-                    true => Some(&open_terminal),
+                let alacritty =
+                    |command: &str| open_alacritty(&iter_core::process::SYSTEM, command);
+                let opener: Option<Opener> = match on_path("alacritty") {
+                    true => Some(&alacritty),
                     false => None,
                 };
                 println!(
@@ -505,7 +507,8 @@ type Opener<'a> = &'a dyn Fn(&str) -> Result<()>;
 
 /// `iter session open`: brings the task's tmux session in front of the user. Inside tmux the
 /// client switches to it; outside, `opener` opens a terminal window running the attach
-/// command; with none, the command is printed. Nothing is typed into the session.
+/// command; with none, or when it cannot open one, the command is printed. Nothing is typed
+/// into the session.
 fn session_open(
     app: &App,
     tmux: &dyn Multiplexer,
@@ -521,36 +524,39 @@ fn session_open(
         return Ok(format!("switched to the session of {label}"));
     }
     let command = attach_command(&session);
-    match opener {
-        Some(open) => {
-            open(&command)?;
-            Ok(format!(
-                "opened a terminal window on the session of {label}"
-            ))
-        }
-        None => Ok(format!(
+    match opener.map(|open| open(&command)) {
+        Some(Ok(())) => Ok(format!(
+            "opened a terminal window on the session of {label}"
+        )),
+        _ => Ok(format!(
             "to see the session of {label}, run in a terminal: {command}"
         )),
     }
 }
 
-/// Opens a Terminal window running `command` and brings it to the front (macOS). A Terminal
-/// that is not running opens a window of its own when launched (tried by hand: two windows
-/// came up), so then the command runs in that one.
-fn open_terminal(command: &str) -> Result<()> {
-    let quoted = command.replace('\\', "\\\\").replace('"', "\\\"");
-    let script = format!(
-        "tell application \"Terminal\"
-  if it is running then
-    do script \"{quoted}\"
-  else
-    activate
-    do script \"{quoted}\" in window 1
-  end if
-  activate
-end tell"
-    );
-    iter_core::process::SYSTEM.run("osascript", None, &["-e", &script])
+/// Whether `program` is an executable file in a `PATH` directory.
+fn on_path(program: &str) -> bool {
+    std::env::var_os("PATH")
+        .is_some_and(|path| std::env::split_paths(&path).any(|dir| dir.join(program).is_file()))
+}
+
+/// Opens an Alacritty window running the shell `command`: a new window of the running Alacritty,
+/// else a new Alacritty started on its own (`open` returns at once). The command gets this
+/// process's `PATH`, since an Alacritty started from the Dock has only the system one (no tmux).
+fn open_alacritty(runner: &dyn Runner, command: &str) -> Result<()> {
+    let path = format!("PATH={}", std::env::var("PATH").unwrap_or_default());
+    let run = ["-e", "env", &path, "sh", "-c", command];
+    let window = [&["msg", "create-window"][..], &run].concat();
+    if runner.succeeds("alacritty", None, &window) {
+        return Ok(());
+    }
+    let new = [&["-na", "Alacritty", "--args"][..], &run].concat();
+    match runner.succeeds("open", None, &new) {
+        true => Ok(()),
+        false => Err(IterError::CommandFailed(
+            "no Alacritty window opened".into(),
+        )),
+    }
 }
 
 #[cfg(test)]
@@ -1352,7 +1358,7 @@ mod tests {
         );
     }
 
-    /// Outside tmux with an opener (macOS Terminal): one new window, running a command that
+    /// Outside tmux with an opener (Alacritty): one new window, running a command that
     /// attaches to exactly that session.
     #[test]
     fn session_open_outside_tmux_opens_a_terminal_attached_to_the_session() {
@@ -1375,6 +1381,58 @@ mod tests {
             "{:?}",
             a.runner.calls()
         );
+    }
+
+    /// Outside tmux with an opener that cannot open a window (no Alacritty running or
+    /// installed): the attach command is printed instead of an error.
+    #[test]
+    fn session_open_prints_the_attach_command_when_no_window_opens() {
+        let a = arrange_here("open-fails", Some(QUESTION), "claude", true);
+        let tmux = TmuxClient::new(&a.runner, false);
+        let opener = |_: &str| -> Result<()> { Err(IterError::CommandFailed("no window".into())) };
+        let out = session_open(&a.app, &tmux, false, Some(&opener), Some("app/Fix it")).unwrap();
+        assert!(out.contains("run in a terminal: "), "{out:?}");
+        assert!(out.contains(&a.session), "names the session: {out:?}");
+    }
+
+    /// A running Alacritty opens the window itself: one `alacritty msg create-window` whose `-e`
+    /// runs the attach command in `sh`, with this process's `PATH`; nothing else is started.
+    #[test]
+    fn alacritty_opens_a_window_in_the_running_instance() {
+        let runner = FakeRunner::default();
+        open_alacritty(&runner, "tmux attach -t '=app/1 Fix it'").unwrap();
+        let path = std::env::var("PATH").unwrap_or_default();
+        assert_eq!(
+            runner.calls(),
+            [format!(
+                "alacritty msg create-window -e env PATH={path} sh -c tmux attach -t '=app/1 Fix it'"
+            )]
+        );
+    }
+
+    /// No Alacritty running (`msg` fails): a new one is started through `open`, with the same
+    /// `-e`.
+    #[test]
+    fn alacritty_is_started_when_none_runs() {
+        let runner = FakeRunner::default();
+        runner.fail("alacritty msg");
+        open_alacritty(&runner, "tmux attach -t '=x'").unwrap();
+        let path = std::env::var("PATH").unwrap_or_default();
+        assert_eq!(
+            runner.calls()[1],
+            format!("open -na Alacritty --args -e env PATH={path} sh -c tmux attach -t '=x'")
+        );
+        assert_eq!(runner.calls().len(), 2);
+    }
+
+    /// Neither works: an error, so `session open` prints the attach command instead.
+    #[test]
+    fn alacritty_that_cannot_open_is_an_error() {
+        let runner = FakeRunner::default();
+        runner.fail("alacritty msg");
+        runner.fail("open -na");
+        assert!(open_alacritty(&runner, "tmux attach -t '=x'").is_err());
+        assert_eq!(runner.calls().len(), 2);
     }
 
     /// No tmux session (none named, or gone): refused, nothing switched or opened.

@@ -561,10 +561,10 @@ Built:
   pastes the answer bracketed into the `claude` window and presses Enter, only for a
   question, only while claude runs in that pane (never into its shell), once (the marker
   is removed). A dialog is not answered by voice: the agent reads it and offers `iter
-  session open`, which switches to the session inside tmux or opens a Terminal window on
-  it. A trial showed an interactive transcript does not yet hold the reply when `Stop`
-  runs, so the transcript is read for it only when the field is missing, and only past the
-  last prompt.
+  session open`, which switches to the session inside tmux or opens an Alacritty window on
+  it (else prints the attach command). A trial showed an interactive transcript does not
+  yet hold the reply when `Stop` runs, so the transcript is read for it only when the
+  field is missing, and only past the last prompt.
 - **Closing.** Ctrl-C or 10 minutes of silence closes a conversation, and its transcript
   is ingested (`iter wiki ingest --transcript`) into the wiki of each project the agent
   names when asked at close (one more turn in the same session, kept out of the

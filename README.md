@@ -750,14 +750,16 @@ commands it uses are yours too:
 ```sh
 iter session last myproj/mytask            # what its claude waits for
 iter session say myproj/mytask -m "Use SQLite."   # answer it: pasted, then Enter
-iter session open myproj/mytask            # show the session (switch inside tmux, else a Terminal window)
+iter session open myproj/mytask            # show the session (switch inside tmux, else an Alacritty window)
 ```
 
 What claude asked is recorded by the hooks `iter session new` installs (its
 last message when it stops; the pending command, or a menu's questions and
 options, when a dialog opens). `session say` sends only to a task waiting on a
 question, only into the window running `claude`, and never when that window is
-back at its shell; it sends once, so a second `say` is refused.
+back at its shell; it sends once, so a second `say` is refused. The hooks call
+the installed `iter`, so after updating iter, open sessions record questions
+only once it is reinstalled (`cargo install --path crates/iter-cli --features voice`).
 
 It always listens, also while the agent thinks and speaks, so you can think
 aloud and talk over it. **Use headphones** (or `--quiet`): through loudspeakers
