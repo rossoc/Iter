@@ -48,15 +48,18 @@ fn origin(source: Source) -> &'static str {
 /// else only iter's config folder.
 fn layers(app: &App, task: Option<&str>) -> Result<Layers> {
     let db = &app.db;
-    match task_or_current(db, task) {
-        Ok((project, task)) => return instruction::layers_for_task(db, &project, &task),
+    let found = match task_or_current(db, task) {
+        Ok(found) => Some(found),
         Err(e) if task.is_some() => return Err(e),
-        Err(_) => {}
-    }
-    if let Ok(project) = project_or_current(db, None) {
-        return instruction::layers_of(db, &project);
-    }
-    Ok(instruction::global()
-        .map(|dir| vec![(Source::Global, dir)])
-        .unwrap_or_default())
+        Err(_) => None,
+    };
+    let project = match found {
+        Some(_) => None,
+        None => project_or_current(db, None).ok(),
+    };
+    instruction::layers_for(
+        db,
+        found.as_ref().map(|(project, task)| (project, task)),
+        project.as_ref(),
+    )
 }

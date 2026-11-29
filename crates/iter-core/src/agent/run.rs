@@ -411,6 +411,11 @@ impl TaskDir {
         self.runs_dir().join(format!("{n}.log"))
     }
 
+    /// The text of run `n`'s log; [`AgentError::RunLogMissing`] when it has none (yet).
+    pub fn read_log(&self, n: u32) -> AgentResult<String> {
+        std::fs::read_to_string(self.run_log_path(n)).map_err(|_| AgentError::RunLogMissing(n))
+    }
+
     pub fn run_prompt_path(&self, n: u32) -> PathBuf {
         self.runs_dir().join(format!("{n}.prompt.md"))
     }

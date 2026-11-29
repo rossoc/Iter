@@ -61,6 +61,23 @@ pub fn layers_for_task(
     Ok(layers)
 }
 
+/// The layers looked in for what a caller names: the task's (with its folder in front), else the
+/// project's, else only iter's config folder. Nothing is guessed from where the caller is: a
+/// caller that wants the current task or project resolves it first.
+pub fn layers_for(
+    db: &crate::db::Db,
+    task: Option<(&crate::models::Project, &crate::models::Task)>,
+    project: Option<&crate::models::Project>,
+) -> crate::error::Result<Layers> {
+    match (task, project) {
+        (Some((project, task)), _) => layers_for_task(db, project, task),
+        (None, Some(project)) => layers_of(db, project),
+        (None, None) => Ok(global()
+            .map(|dir| vec![(Source::Global, dir)])
+            .unwrap_or_default()),
+    }
+}
+
 /// iter's config folder, where the instructions everyone shares live.
 pub fn global() -> Option<PathBuf> {
     crate::config::config_dir().ok()

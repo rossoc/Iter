@@ -82,7 +82,7 @@ fn load(id: i64, n: u32) -> Result<Loaded> {
     let (task, project) = crate::load::task_with_project(&db, id)?;
     let dir = taskdir::of(&db, &project, &task)?;
     let run = dir.read_run(n)?.ok_or_not_found()?;
-    let (log, cut) = tail(&std::fs::read_to_string(dir.run_log_path(n)).unwrap_or_default());
+    let (log, cut) = tail(&dir.read_log(n).unwrap_or_default());
     Ok(Loaded {
         task_id: id,
         task: task.label(&project).to_string(),

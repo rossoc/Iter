@@ -133,9 +133,7 @@ pub fn runs(app: &App, a: &RunsArgs) -> Result<()> {
         return close_run(app, &task.label(&project).to_string(), n, a);
     }
     if let Some(n) = a.log {
-        let text = std::fs::read_to_string(dir.run_log_path(n))
-            .map_err(|_| AgentError::RunLogMissing(n))?;
-        print!("{text}");
+        print!("{}", dir.read_log(n)?);
         return Ok(());
     }
     let runs = dir.runs();
