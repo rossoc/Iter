@@ -260,6 +260,128 @@ mod tests {
         );
     }
 
+    // ---- task 344, round 5, decision 1: the marker holds what was asked ----
+
+    fn question(text: &str) -> Asked {
+        Asked {
+            kind: AskedKind::Question,
+            text: text.into(),
+        }
+    }
+
+    fn notice(text: &str) -> Asked {
+        Asked {
+            kind: AskedKind::Notice,
+            text: text.into(),
+        }
+    }
+
+    /// The kind on the first line, the text after it; read back as written. Still the one file
+    /// `is_awaiting` and the live watcher look at.
+    #[test]
+    fn the_marker_keeps_the_kind_and_the_text() {
+        let dir = TaskDir::new(fixtures::scratch("taskdir-asked").join("tasks/7"));
+        assert_eq!(dir.asked(), None, "no marker, nothing asked");
+        let q = question("Shall I use Postgres or SQLite?\nSay which.");
+        dir.set_awaiting(Some(&q)).unwrap();
+        assert!(dir.is_awaiting());
+        assert_eq!(dir.asked(), Some(q));
+        let raw = std::fs::read_to_string(dir.awaiting_path()).unwrap();
+        assert!(raw.starts_with("question\n"), "kind first: {raw:?}");
+        assert!(raw.contains("Shall I use Postgres or SQLite?\nSay which."), "{raw:?}");
+        let n = notice("Claude needs your permission to use Bash");
+        dir.set_awaiting(Some(&n)).unwrap();
+        assert_eq!(dir.asked(), Some(n));
+        let raw = std::fs::read_to_string(dir.awaiting_path()).unwrap();
+        assert!(raw.starts_with("notice\n"), "kind first: {raw:?}");
+    }
+
+    /// A marker written by hand in the format (a hook of another build, a test) reads back.
+    #[test]
+    fn a_marker_in_the_format_is_read() {
+        let dir = TaskDir::new(fixtures::scratch("taskdir-asked-format").join("tasks/7"));
+        std::fs::create_dir_all(dir.root()).unwrap();
+        std::fs::write(dir.awaiting_path(), "notice\nAllow Bash(rm x)?").unwrap();
+        assert_eq!(dir.asked(), Some(notice("Allow Bash(rm x)?")));
+        std::fs::write(dir.awaiting_path(), "question\nWhich colour?\n").unwrap();
+        assert_eq!(
+            dir.asked().map(|a| (a.kind, a.text.trim_end().to_string())),
+            Some((AskedKind::Question, "Which colour?".to_string()))
+        );
+    }
+
+    /// The marker of today's build (and of a hook with no payload) is an empty file: still
+    /// waiting, nothing recorded, counted as a question.
+    #[test]
+    fn an_empty_marker_is_waiting_with_nothing_recorded() {
+        let dir = TaskDir::new(fixtures::scratch("taskdir-asked-empty").join("tasks/7"));
+        std::fs::create_dir_all(dir.root()).unwrap();
+        std::fs::write(dir.awaiting_path(), "").unwrap();
+        assert!(dir.is_awaiting());
+        assert_eq!(dir.asked(), Some(question("")));
+    }
+
+    /// Written only when the content changes, so the live version moves only on a real change.
+    #[test]
+    fn the_same_text_written_twice_leaves_the_file_alone() {
+        let dir = TaskDir::new(fixtures::scratch("taskdir-asked-same").join("tasks/7"));
+        let q = question("Which database?");
+        dir.set_awaiting(Some(&q)).unwrap();
+        let old = SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000);
+        std::fs::File::options()
+            .write(true)
+            .open(dir.awaiting_path())
+            .unwrap()
+            .set_modified(old)
+            .unwrap();
+        dir.set_awaiting(Some(&q)).unwrap();
+        let modified = std::fs::metadata(dir.awaiting_path())
+            .unwrap()
+            .modified()
+            .unwrap();
+        assert_eq!(modified, old, "rewritten with the same content");
+        dir.set_awaiting(Some(&question("Which colour?"))).unwrap();
+        let modified = std::fs::metadata(dir.awaiting_path())
+            .unwrap()
+            .modified()
+            .unwrap();
+        assert_ne!(modified, old, "a new question is written");
+    }
+
+    /// `working` removes the marker; removing it again is no error.
+    #[test]
+    fn working_removes_the_marker() {
+        let dir = TaskDir::new(fixtures::scratch("taskdir-asked-off").join("tasks/7"));
+        dir.set_awaiting(Some(&question("Which?"))).unwrap();
+        dir.set_awaiting(None).unwrap();
+        assert!(!dir.awaiting_path().exists());
+        assert_eq!(dir.asked(), None);
+        dir.set_awaiting(None).unwrap();
+    }
+
+    /// A text over 16 kB keeps its end: the question is at the end of a long message.
+    #[test]
+    fn a_long_text_keeps_its_end() {
+        assert_eq!(ASKED_MAX, 16 * 1024);
+        let dir = TaskDir::new(fixtures::scratch("taskdir-asked-long").join("tasks/7"));
+        let text = format!(
+            "FIRST LINE\n{}\nShall I go on with the second half?",
+            "a long page of text. ".repeat(1500)
+        );
+        assert!(text.len() > 20_000);
+        dir.set_awaiting(Some(&question(&text))).unwrap();
+        let kept = dir.asked().expect("waiting").text;
+        assert!(kept.len() <= ASKED_MAX, "{} bytes kept", kept.len());
+        assert!(kept.len() > ASKED_MAX - 64, "only {} bytes kept", kept.len());
+        assert!(
+            kept.ends_with("Shall I go on with the second half?"),
+            "the end: {}",
+            &kept[kept.len().saturating_sub(80)..]
+        );
+        assert!(!kept.contains("FIRST LINE"), "the start is dropped");
+        assert!(text.ends_with(&kept), "a tail of the text");
+    }
+
     #[test]
     fn marking_a_step_edits_only_its_checkbox_and_reports_progress() {
         let dir = TaskDir::new(fixtures::scratch("agentcmd-mark").join("tasks/1"));

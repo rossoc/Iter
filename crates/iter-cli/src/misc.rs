@@ -161,3 +161,187 @@ fn agent_cmd(app: &App, task_id: i64, state: AgentState) {
         eprintln!("iter internal agent: {e}");
     }
 }
+
+/// Task 344, round 5, decision 2: `iter internal agent <task> awaiting` reads the hook's JSON
+/// (the caller reads standard input; here it is a string) and records what was asked. The hook
+/// command does not change, and whatever the payload is the task is marked and nothing fails.
+/// Which payload fields the installed claude really sends is settled by the trial (s37): the
+/// field names here are the documented ones.
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use iter_core::agent::taskdir::{Asked, AskedKind, TaskDir};
+    use iter_core::fixtures;
+
+    /// The app over the world's database and the folder of its task `Fix it`.
+    fn world(tag: &str) -> (App, i64, TaskDir) {
+        let w = fixtures::world(tag);
+        let dir = TaskDir::new(w.notes.join("tasks").join(w.task_id.to_string()));
+        (App::with_db(w.db), w.task_id, dir)
+    }
+
+    fn asked(kind: AskedKind, text: &str) -> Option<Asked> {
+        Some(Asked {
+            kind,
+            text: text.into(),
+        })
+    }
+
+    /// `Stop` with `last_assistant_message`: that text, a question.
+    #[test]
+    fn a_stop_records_the_last_assistant_message_as_a_question() {
+        let (app, task, dir) = world("hook-stop-message");
+        let payload = r#"{"session_id":"abc","transcript_path":"/nowhere.jsonl","cwd":"/tmp","hook_event_name":"Stop","stop_hook_active":false,"last_assistant_message":"Shall I use Postgres or SQLite?"}"#;
+        agent_cmd(&app, task, AgentState::Awaiting, payload);
+        assert!(dir.is_awaiting());
+        assert_eq!(
+            dir.asked(),
+            asked(AskedKind::Question, "Shall I use Postgres or SQLite?")
+        );
+    }
+
+    /// `Stop` without `last_assistant_message`: the text of the last assistant entry of
+    /// `transcript_path` (JSONL), not an earlier one, not a later entry of another type.
+    #[test]
+    fn a_stop_without_the_message_takes_the_last_assistant_entry_of_the_transcript() {
+        let (app, task, dir) = world("hook-stop-transcript");
+        let folder = fixtures::scratch("hook-stop-transcript-file");
+        std::fs::create_dir_all(&folder).unwrap();
+        let transcript = folder.join("session.jsonl");
+        let lines = [
+            r#"{"type":"user","message":{"role":"user","content":"Add a login page."}}"#,
+            r#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Looking at the routes first."}]}}"#,
+            r#"{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"ok"}]}}"#,
+            r#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Which database do you want, Postgres or SQLite?"}]}}"#,
+            r#"{"type":"system","subtype":"stop_hook_summary","content":"hooks ran"}"#,
+        ];
+        std::fs::write(&transcript, lines.join("\n") + "\n").unwrap();
+        let payload = serde_json::json!({
+            "session_id": "abc",
+            "transcript_path": transcript,
+            "hook_event_name": "Stop",
+            "stop_hook_active": false,
+        })
+        .to_string();
+        agent_cmd(&app, task, AgentState::Awaiting, &payload);
+        assert_eq!(
+            dir.asked(),
+            asked(
+                AskedKind::Question,
+                "Which database do you want, Postgres or SQLite?"
+            )
+        );
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    /// `Stop` with neither the field nor a readable transcript: waiting, nothing recorded.
+    #[test]
+    fn a_stop_with_nothing_to_read_still_marks_the_task() {
+        let (app, task, dir) = world("hook-stop-nothing");
+        let payload = r#"{"hook_event_name":"Stop","transcript_path":"/no/such/file.jsonl"}"#;
+        agent_cmd(&app, task, AgentState::Awaiting, payload);
+        assert_eq!(dir.asked(), asked(AskedKind::Question, ""));
+    }
+
+    /// A permission prompt in the middle of work (`PreToolUse` removed the marker): the
+    /// notification's `message`, a notice.
+    #[test]
+    fn a_permission_notification_is_written_as_a_notice() {
+        let (app, task, dir) = world("hook-notice");
+        let payload = r#"{"session_id":"abc","hook_event_name":"Notification","message":"Claude needs your permission to use Bash","notification_type":"permission_prompt"}"#;
+        agent_cmd(&app, task, AgentState::Awaiting, payload);
+        assert_eq!(
+            dir.asked(),
+            asked(AskedKind::Notice, "Claude needs your permission to use Bash")
+        );
+    }
+
+    /// About a minute after a stop Claude Code says "Claude is waiting for your input": a
+    /// notification never replaces a recorded question.
+    #[test]
+    fn an_idle_notification_leaves_a_recorded_question_as_it_is() {
+        let (app, task, dir) = world("hook-idle");
+        let stop = r#"{"hook_event_name":"Stop","last_assistant_message":"Shall I use Postgres or SQLite?"}"#;
+        agent_cmd(&app, task, AgentState::Awaiting, stop);
+        let idle = r#"{"hook_event_name":"Notification","message":"Claude is waiting for your input","notification_type":"idle_prompt"}"#;
+        agent_cmd(&app, task, AgentState::Awaiting, idle);
+        assert_eq!(
+            dir.asked(),
+            asked(AskedKind::Question, "Shall I use Postgres or SQLite?")
+        );
+        // nor an empty marker (a question with nothing recorded)
+        let (app, task, dir) = world("hook-idle-empty");
+        agent_cmd(&app, task, AgentState::Awaiting, "");
+        agent_cmd(&app, task, AgentState::Awaiting, idle);
+        assert_eq!(dir.asked(), asked(AskedKind::Question, ""));
+    }
+
+    /// A notification replaces a notice (a second dialog), and a stop replaces a notice.
+    #[test]
+    fn a_notice_gives_way_to_a_newer_notice_and_to_a_stop() {
+        let (app, task, dir) = world("hook-notice-newer");
+        let first = r#"{"hook_event_name":"Notification","message":"Claude needs your permission to use Bash"}"#;
+        let second = r#"{"hook_event_name":"Notification","message":"Claude needs your permission to use Read"}"#;
+        agent_cmd(&app, task, AgentState::Awaiting, first);
+        agent_cmd(&app, task, AgentState::Awaiting, second);
+        assert_eq!(
+            dir.asked(),
+            asked(AskedKind::Notice, "Claude needs your permission to use Read")
+        );
+        let stop = r#"{"hook_event_name":"Stop","last_assistant_message":"Done. Shall I push?"}"#;
+        agent_cmd(&app, task, AgentState::Awaiting, stop);
+        assert_eq!(dir.asked(), asked(AskedKind::Question, "Done. Shall I push?"));
+    }
+
+    /// Garbage, an empty payload or an unknown event: the task is still marked, nothing
+    /// recorded, no panic.
+    #[test]
+    fn any_payload_still_marks_the_task() {
+        for (i, payload) in [
+            "",
+            "not json {",
+            "[1, 2, 3]",
+            r#"{"hook_event_name":"SubagentStop"}"#,
+            r#"{"hook_event_name":"Stop","last_assistant_message":42}"#,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let (app, task, dir) = world(&format!("hook-any-{i}"));
+            agent_cmd(&app, task, AgentState::Awaiting, payload);
+            assert_eq!(
+                dir.asked(),
+                asked(AskedKind::Question, ""),
+                "payload {payload:?}"
+            );
+        }
+    }
+
+    /// `working` removes the marker whatever it held, and whatever its payload says.
+    #[test]
+    fn working_removes_what_was_asked() {
+        let (app, task, dir) = world("hook-working");
+        let stop = r#"{"hook_event_name":"Stop","last_assistant_message":"Which one?"}"#;
+        agent_cmd(&app, task, AgentState::Awaiting, stop);
+        agent_cmd(
+            &app,
+            task,
+            AgentState::Working,
+            r#"{"hook_event_name":"UserPromptSubmit","prompt":"The first."}"#,
+        );
+        assert!(!dir.awaiting_path().exists());
+        agent_cmd(&app, task, AgentState::Working, "garbage");
+        assert!(!dir.awaiting_path().exists());
+    }
+
+    /// An unknown task with a payload: nothing written anywhere, no panic.
+    #[test]
+    fn an_unknown_task_with_a_payload_does_nothing() {
+        let (app, _, dir) = world("hook-unknown");
+        let stop = r#"{"hook_event_name":"Stop","last_assistant_message":"Which one?"}"#;
+        agent_cmd(&app, 999, AgentState::Awaiting, stop);
+        let other = dir.root().with_file_name("999");
+        assert!(!other.exists(), "{}", other.display());
+        assert!(!dir.awaiting_path().exists());
+    }
+}
