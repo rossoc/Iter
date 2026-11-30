@@ -162,6 +162,7 @@ static TOAST_JS: Asset = Asset::js(include_str!("toast.js"));
 static LIVE_JS: Asset = Asset::js(include_str!("live.js"));
 static VOICE_JS: Asset = Asset::js(include_str!("voice.js"));
 static CHAT_JS: Asset = Asset::js(include_str!("chat.js"));
+static VOICE_EARLY_JS: Asset = Asset::js(include_str!("voice_early.js"));
 
 pub fn register(builder: RouterBuilder) -> RouterBuilder {
     serve(
@@ -178,6 +179,7 @@ pub fn register(builder: RouterBuilder) -> RouterBuilder {
             ("/live.js", &LIVE_JS),
             ("/voice.js", &VOICE_JS),
             ("/chat.js", &CHAT_JS),
+            ("/voice_early.js", &VOICE_EARLY_JS),
         ],
     )
 }

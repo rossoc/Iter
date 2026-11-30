@@ -1,41 +1,249 @@
-// The voice button (ui/voice.rs, task 347). Without this script the button is a link to /voice.
-// With it, a click fans out three dots (History, Send, Talk); a click on a dot, or a press on the
-// button dragged towards a dot and released, opens that feature in the panel above the button.
-// The panel is not modal and lives outside <main>, so a live swap (iter:live) never touches it.
-//
-// History lists /voice/history newest first and asks for the older page when scrolled to its
-// end, or at once while the list does not fill the panel. Send posts a typed turn to /voice/send and stays. Talk starts and stops `iter listen`.
-// While Send or Talk is open, /voice/now is polled about every 1.5 s: the open conversation,
-// "thinking…" while a reply is due, why the loop stopped.
+// The AI button (ui/voice.rs, tasks 347 and 351). Without this script the button is a link to
+// /voice. With it:
+// - A click on the resting button, or a press dragged towards a dot and released, fans out three
+//   dots round it (data-place "top"): Chat, Talk, Open chat. Q held outside a text field opens
+//   them at the mouse with the button in their middle (#voice and the pie data-place "cursor");
+//   letting Q go picks the dot nearest the mouse, a quick tap leaves them open for a click. Esc
+//   folds them wherever the focus is.
+// - Chat and Talk open the bottom chat (#voice[data-open]): the latest line of each side as
+//   bubbles, then one composer (posting to /voice/send). No status line (R61): the button's icon
+//   tells what iter listen does, and an error (listen's, or a failed typed turn) is a toast, once
+//   per distinct error. Talk starts the loop; Talk again stops it, and closing the chat (× or Esc)
+//   stops a loop that runs, however it was started (R66). In the open chat the button
+//   does what its icon says (R28, R29): send the draft (#voice[data-draft]), pause the loop while
+//   it listens or talks, resume it while paused, else focus the composer; it never opens the pie
+//   there (Q does). The first keystroke in the composer while the loop listens pauses it; sending
+//   the draft, or clearing it, resumes it (R31). A wheel up or a touch drag down expands it to
+//   half the page (data-expanded) with the open conversation's older lines, and older
+//   conversations from /voice/history as it is scrolled back (natively, the place kept as they
+//   come in). Esc, or a press anywhere outside the chat, collapses it; Esc then closes.
+// - /voice/now is polled every 5 s, every 1.5 s while the chat is open or listen runs: the button
+//   shows the agents waiting (a dot, while the chat is closed; the count in its label) and listen's activity
+//   (#voice[data-activity]).
+// - The chat's state is kept in sessionStorage `iter.voice` as it changes, so the next page shows
+//   it as it was, before the first paint. Close forgets it (only the last error toasted stays, so
+//   a navigation does not toast it again). Under a pop-up (#voice inert) the chat
+//   is not shown and its state is kept for the next page.
+// - On the /voice page (no bottom chat; [data-voice-page]) the button acts as in the open chat on
+//   the page's composer (send, pause, resume, focus; never the pie), which sends without leaving, shows the open conversation as it goes on and loads older conversations
+//   when scrolled to the top.
+// - At rest the button sits in the bar's row, in its slot after Search ([data-voice-slot], R58):
+//   it scrolls and overscrolls with the bar. The open chat (and Q's pie) take it into #voice; the
+//   user's open and close move it with a FLIP (none under reduced motion), a restore after a
+//   navigation leaves it in the chat from the first paint (voice_early.js marked <html>
+//   voice-open, R53). The slot carries #voice's data-activity and data-draft for its icons.
+// - The search palette (search.js's .palette-open on <html>) folds the pie and keeps Q from
+//   opening it; voice.css hides the chat under it, its state kept (R52).
+// The button lives outside <main>, so a live swap (iter:live) never touches it.
 (function () {
   "use strict";
   if (window.iterVoice) return;
   window.iterVoice = true;
 
-  var POLL_EVERY = 1500;
-  var NEAR_END = 80; // px from the end of the history list that asks for the older page
+  var FAST = 1500; // ms between polls while the chat is open (or the /voice page) or listen runs
+  var SLOW = 5000; // ms between polls otherwise
+  var NEAR_TOP = 80; // px from the top of the /voice page that asks for older conversations
+  var HOLD = 200; // ms of Q held that makes its release a pick, not a tap
+  var MOVED = 8; // px the mouse moves while Q is held that makes its release a pick
+  var MARGIN = 96; // px the pie at the mouse keeps from the window's edges
+  var DRAG_DOWN = 30; // px of a touch drag down that expands the chat
+  var KEY = "iter.voice";
+  var EARLY = "voice-open"; // voice_early.js's mark on <html>: the chat was open on the last page
+  var FLIP_MS = 300; // ms of the button's move between the bar and the chat
+
+  function el(tag, cls, text) {
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text != null) e.textContent = text;
+    return e;
+  }
+
+  // One line as a bubble, as ui/voice.rs writes it: the text, then who said it (for screen
+  // readers) and when.
+  function bubble(line) {
+    var iter = line.who === "iter";
+    var li = el("li", "voice-bubble " + (iter ? "iter" : "user"));
+    li.appendChild(document.createTextNode(line.text));
+    var meta = el("span", "voice-meta");
+    meta.appendChild(el("span", "sr", ", " + (iter ? "iter" : "you") + " at "));
+    meta.appendChild(el("time", null, String(line.at || "").slice(0, 5)));
+    li.appendChild(meta);
+    return li;
+  }
+
+  function heading(c) {
+    var li = el("li", "voice-started");
+    li.setAttribute("data-voice-conversation", c.id);
+    li.appendChild(el("time", null, c.started || c.id));
+    return li;
+  }
+
+  // A conversation's heading and bubbles.
+  function conversationItems(c) {
+    return [heading(c)].concat((c.lines || []).map(bubble));
+  }
+
+  function failed(why) {
+    if (typeof window.iterToast === "function") window.iterToast("error", why);
+  }
+
+  function answerOf(response) {
+    if (!response.ok) {
+      return response.text().then(function (text) {
+        throw new Error(text || "The server said " + response.status + ".");
+      });
+    }
+    return response.json();
+  }
+
+  function getJson(url) {
+    return fetch(url, { headers: { Accept: "application/json" } }).then(answerOf);
+  }
+
+  function post(url, body) {
+    return fetch(url, { method: "POST", body: body, headers: { Accept: "application/json" } }).then(answerOf);
+  }
+
+  // Whether typing a key here types it: a text field, a text area, a list or an editable region.
+  function typing(target) {
+    if (!target || target.nodeType !== 1) return false;
+    if (target.isContentEditable) return true;
+    var tag = target.tagName;
+    if (tag === "TEXTAREA" || tag === "SELECT") return true;
+    if (tag !== "INPUT") return false;
+    return !/^(button|checkbox|radio|submit|reset|range|color|file|image)$/i.test(target.type || "text");
+  }
 
   function start() {
     var root = document.getElementById("voice");
     if (!root) return;
     var button = document.getElementById("voice-button");
     var pie = document.getElementById("voice-pie");
-    var panel = document.getElementById("voice-panel");
+    var badge = root.querySelector(".voice-badge");
     var dots = Array.prototype.slice.call(pie.querySelectorAll("[data-voice-feature]"));
-    var historyView = panel.querySelector('[data-voice-view="history"]');
-    var list = panel.querySelector("[data-voice-list]");
-    var empty = panel.querySelector("[data-voice-empty]");
-    var sendForm = panel.querySelector('[data-voice-view="send"]');
-    var listen = panel.querySelector("[data-voice-listen]");
+    var chat = document.getElementById("voice-chat");
+    var list = chat && chat.querySelector("[data-voice-list]");
+    var compose = chat && chat.querySelector("[data-voice-compose]");
+    var field = compose && compose.querySelector("textarea, input");
+    var closer = chat && chat.querySelector("[data-voice-close]");
+    var label = button.getAttribute("aria-label") || "AI";
+    var title = button.getAttribute("title") || label;
+    var maximizer = chat && chat.querySelector("[data-voice-maximize]");
+    var tools = chat && chat.querySelector(".voice-tools");
+    var slot = document.querySelector("header.bar [data-voice-slot]");
+    var html = document.documentElement;
+    // the /voice page has no bottom chat: its own composer is the one the button sends (R36)
+    var pageForm = chat ? null : document.querySelector("form[data-voice-page-send]");
+    var onPage = !!pageForm;
+    if (onPage) {
+      compose = pageForm;
+      field = pageForm.querySelector("textarea");
+    }
 
-    var feature = null; // the feature open in the panel
+    var open = false; // the chat is open
+    var drafting = false; // the composer holds a draft (#voice[data-draft])
+    var pausedByTyping = false; // the first keystroke paused the loop: sending or clearing resumes it
+    var mode = "chat"; // "chat" or "talk" (opened by Talk: Talk again stops the loop)
+    var expanded = false; // scrolled back to half the page
+    var now = null; // the last answer of /voice/now
+    var listening = false; // iter listen runs (or is starting)
+    var history = []; // the older conversations loaded, newest first
+    var older; // the cursor of the next older page: undefined before the first, null after the last
+    var loading = false;
+    var shown = null; // what the list shows, to redraw only when it changes
     var press = null; // a press on the button: where, and whether the dots were open before
     var pressHandled = false; // the click after a press is the press's, already handled
-    var poll = null;
-    var polling = false;
-    var listening = false;
-    var older = null; // the cursor of the older page of the history
-    var loading = false;
+    var q = null; // Q held: where the mouse was, and whether it was held long enough to pick
+    var mouse = null; // the last place of the mouse
+    var fromBottom = null; // a scroll-back position to give back once the list is drawn
+    var toasted = (saved() || {}).toasted || null; // the last error toasted, kept across pages
+
+    // ---- the button's place: the bar's slot or #voice ---------------------------------------------
+
+    // An attribute of #voice the button's icons follow, on the bar's slot too.
+    function mark(name, value) {
+      [root, slot].forEach(function (e) {
+        if (!e) return;
+        if (value === false || value == null) e.removeAttribute(name);
+        else e.setAttribute(name, value === true ? "" : value);
+      });
+    }
+
+    function lessMotion() {
+      return !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+    }
+
+    // Where the button is now, if a FLIP may follow: null under reduced motion or without animate().
+    function measure() {
+      if (lessMotion() || typeof button.animate !== "function") return null;
+      return button.getBoundingClientRect();
+    }
+
+    // Puts the button in #voice (the chat, Q's pie, /voice) or in the bar's slot; `first` (from
+    // measure(), taken before the place changed) plays the move from there to here.
+    function seat(inVoice, first) {
+      var to = inVoice || !slot ? root : slot;
+      if (button.parentNode !== to) {
+        var focused = document.activeElement === button;
+        if (to === root) root.insertBefore(button, pie);
+        else slot.appendChild(button);
+        if (focused) button.focus({ preventScroll: true });
+      }
+      if (!first) return;
+      var last = button.getBoundingClientRect();
+      if (!last.width) return;
+      var dx = first.left + first.width / 2 - (last.left + last.width / 2);
+      var dy = first.top + first.height / 2 - (last.top + last.height / 2);
+      var k = first.width / last.width;
+      if (!dx && !dy && k === 1) return;
+      button.animate(
+        [{ transform: "translate(" + dx + "px, " + dy + "px) scale(" + k + ")" }, { transform: "none" }],
+        { duration: FLIP_MS, easing: "cubic-bezier(.2, .8, .2, 1)" }
+      );
+    }
+
+    // ---- the saved state --------------------------------------------------------------------
+
+    // Whether a pop-up covers the page (frame.rs makes #voice inert): the chat is not shown, and its
+    // saved state is left as it is for the next page.
+    function covered() {
+      return !!root.closest("[inert]");
+    }
+
+    function save() {
+      if (!chat || covered()) return;
+      try {
+        if (!open) {
+          if (toasted) window.sessionStorage.setItem(KEY, JSON.stringify({ open: false, toasted: toasted }));
+          else window.sessionStorage.removeItem(KEY);
+          return;
+        }
+        var scroller = expanded ? list : null;
+        window.sessionStorage.setItem(
+          KEY,
+          JSON.stringify({
+            open: true,
+            mode: mode,
+            expanded: expanded,
+            fromBottom: scroller ? (scroller.scrollHeight || 0) - (scroller.scrollTop || 0) : null,
+            draft: field ? field.value : "",
+            focus: !!field && document.activeElement === field,
+            toasted: toasted,
+          })
+        );
+      } catch (e) {
+        // no storage (a private window): the chat just does not come back
+      }
+    }
+
+    function saved() {
+      try {
+        var raw = window.sessionStorage.getItem(KEY);
+        return raw ? JSON.parse(raw) : null;
+      } catch (e) {
+        return null;
+      }
+    }
 
     // ---- the pie ----------------------------------------------------------------------------
 
@@ -43,18 +251,55 @@
       return !pie.hasAttribute("hidden");
     }
 
-    function showPie(on) {
+    // Shows the dots round the resting button ("top"), or with the button itself in their middle
+    // at (x, y): #voice and the pie say data-place="cursor" and carry --voice-x/--voice-y, and the
+    // CSS puts the button there (R20). Folded, the button goes back to its place.
+    function showPie(on, at) {
+      if (on && at) {
+        seat(true, null);
+        [root, pie].forEach(function (e) {
+          e.setAttribute("data-place", "cursor");
+          e.style.setProperty("--voice-x", at.x + "px");
+          e.style.setProperty("--voice-y", at.y + "px");
+        });
+      } else {
+        var fromCursor = root.getAttribute("data-place") === "cursor";
+        if (fromCursor) jump();
+        root.removeAttribute("data-place");
+        root.style.removeProperty("--voice-x");
+        root.style.removeProperty("--voice-y");
+        if (fromCursor && !open && !onPage) seat(false, null);
+        if (on) {
+          pie.setAttribute("data-place", "top");
+          pie.style.removeProperty("--voice-x");
+          pie.style.removeProperty("--voice-y");
+        }
+      }
       pie.hidden = !on;
       button.setAttribute("aria-expanded", on ? "true" : "false");
     }
 
-    function centre(el) {
-      var r = el.getBoundingClientRect();
+    // The button leaves the mouse for its place at once, without the slide between the bar and
+    // the chat (data-jump drops the transition for two frames).
+    function jump() {
+      root.setAttribute("data-jump", "");
+      var frame = window.requestAnimationFrame || function (fn) {
+        return setTimeout(fn, 16);
+      };
+      frame(function () {
+        frame(function () {
+          root.removeAttribute("data-jump");
+        });
+      });
+    }
+
+    function centre(e) {
+      var r = e.getBoundingClientRect();
       return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
     }
 
-    function inside(el, x, y) {
-      var r = el.getBoundingClientRect();
+    function inside(e, x, y) {
+      var r = e.getBoundingClientRect();
       return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
     }
 
@@ -74,8 +319,9 @@
     }
 
     button.addEventListener("pointerdown", function (ev) {
-      if (ev.button !== 0) return;
-      press = { x: ev.clientX, y: ev.clientY, wasOpen: pieOpen() };
+      // in the open chat and on /voice a press is only the click that acts (below), never the pie
+      if (ev.button !== 0 || open || onPage) return;
+      press = { x: ev.clientX, y: ev.clientY, wasOpen: pieOpen() && pie.getAttribute("data-place") !== "cursor" };
       pressHandled = false;
       showPie(true);
       if (button.setPointerCapture) {
@@ -87,7 +333,7 @@
       }
     });
 
-    function release(ev) {
+    button.addEventListener("pointerup", function (ev) {
       if (!press) return;
       var was = press;
       press = null;
@@ -98,24 +344,29 @@
         return;
       }
       var dot = nearest(ev.clientX, ev.clientY);
-      if (dot) openFeature(dot.getAttribute("data-voice-feature"));
-    }
-
-    button.addEventListener("pointerup", release);
+      if (dot) pick(dot.getAttribute("data-voice-feature"));
+    });
     // the browser took the pointer (a scroll, a drag): the press picks nothing
     button.addEventListener("pointercancel", function () {
       press = null;
     });
     // the button is a link with an icon: Safari and Firefox would drag it natively on a
-    // press-and-move and cancel the pointer before the release that picks a dot
-    root.addEventListener("dragstart", function (ev) {
-      ev.preventDefault();
+    // press-and-move and cancel the pointer before the release that picks a dot (on the button
+    // itself: at rest it is in the bar, outside #voice)
+    [root, button].forEach(function (e) {
+      e.addEventListener("dragstart", function (ev) {
+        if (!ev.defaultPrevented) ev.preventDefault();
+      });
     });
 
     button.addEventListener("click", function (ev) {
       ev.preventDefault();
       var afterPress = pressHandled && ev.detail !== 0;
       pressHandled = false;
+      if (open || onPage) {
+        act();
+        return;
+      }
       if (afterPress) return;
       // the keyboard (Enter) or a click with no press before it
       if (pieOpen()) {
@@ -129,249 +380,753 @@
     dots.forEach(function (dot) {
       dot.addEventListener("click", function (ev) {
         ev.preventDefault();
-        openFeature(dot.getAttribute("data-voice-feature"));
+        pick(dot.getAttribute("data-voice-feature"));
       });
     });
 
     pie.addEventListener("keydown", function (ev) {
       var at = dots.indexOf(document.activeElement);
-      if (ev.key === "Escape") {
-        ev.preventDefault();
-        showPie(false);
-        button.focus();
-      } else if (at >= 0 && (ev.key === "ArrowRight" || ev.key === "ArrowDown")) {
+      if (at < 0) return;
+      if (ev.key === "ArrowRight" || ev.key === "ArrowDown") {
         ev.preventDefault();
         dots[Math.min(at + 1, dots.length - 1)].focus();
-      } else if (at >= 0 && (ev.key === "ArrowLeft" || ev.key === "ArrowUp")) {
+      } else if (ev.key === "ArrowLeft" || ev.key === "ArrowUp") {
         ev.preventDefault();
         dots[Math.max(at - 1, 0)].focus();
       }
     });
 
-    // a press anywhere else folds the dots
+    // a press anywhere else folds the dots, and brings a scrolled-back history down to the latest
+    // two messages at once (the chat stays open)
     document.addEventListener("pointerdown", function (ev) {
-      if (pieOpen() && !root.contains(ev.target)) showPie(false);
+      if (root.contains(ev.target) || button.contains(ev.target)) return;
+      if (pieOpen()) showPie(false);
+      if (expanded) expand(false);
     });
 
-    // ---- the panel --------------------------------------------------------------------------
+    function track(ev) {
+      mouse = { x: ev.clientX, y: ev.clientY };
+    }
+    document.addEventListener("pointermove", track);
+    document.addEventListener("mousemove", track);
 
-    function openFeature(name) {
-      showPie(false);
-      panel.hidden = false;
-      show(name);
+    // ---- the keys: Q and Esc ------------------------------------------------------------------
+
+    function isQ(ev) {
+      return (ev.key === "q" || ev.key === "Q" || ev.code === "KeyQ") && !ev.ctrlKey && !ev.metaKey && !ev.altKey;
     }
 
-    function show(name) {
-      feature = name;
-      panel.querySelectorAll("[data-voice-view]").forEach(function (view) {
-        view.hidden = view.getAttribute("data-voice-view") !== name;
-      });
-      panel.querySelectorAll("[data-voice-show]").forEach(function (tab) {
-        tab.setAttribute("aria-pressed", tab.getAttribute("data-voice-show") === name ? "true" : "false");
-      });
-      if (name === "history") loadHistory(null);
-      if (name === "send" || name === "talk") startPolling();
-      else stopPolling();
-      if (name === "send") {
-        var field = sendForm && sendForm.querySelector("textarea");
-        if (field) field.focus();
+    function paletteOpen() {
+      return html.classList.contains("palette-open");
+    }
+
+    // Whether the page lets Q open the pie: the button is not under a pop-up or the palette.
+    function available() {
+      return !root.closest("[inert]") && !document.querySelector("dialog[open]") && !paletteOpen();
+    }
+
+    // The palette opening folds the pie and drops a held Q (R52); the chat's state is untouched.
+    if (window.MutationObserver) {
+      new MutationObserver(function () {
+        if (!paletteOpen()) return;
+        q = null;
+        if (pieOpen()) showPie(false);
+      }).observe(html, { attributes: true, attributeFilter: ["class"] });
+    }
+
+    // The pie's centre at the mouse, kept far enough from the window's edges for its dots.
+    function atMouse() {
+      var w = window.innerWidth || 0;
+      var h = window.innerHeight || 0;
+      var m = mouse || { x: w / 2, y: h / 2 };
+      return {
+        x: Math.round(Math.min(Math.max(m.x, MARGIN), Math.max(MARGIN, w - MARGIN))),
+        y: Math.round(Math.min(Math.max(m.y, MARGIN), Math.max(MARGIN, h - MARGIN))),
+      };
+    }
+
+    document.addEventListener("keydown", function (ev) {
+      if (ev.key === "Escape") {
+        if (pieOpen()) {
+          ev.preventDefault();
+          var wasInPie = pie.contains(document.activeElement);
+          showPie(false);
+          if (wasInPie) button.focus();
+        } else if (open && root.contains(ev.target)) {
+          ev.preventDefault();
+          if (expanded) expand(false);
+          else close();
+        }
+        return;
+      }
+      if (!isQ(ev)) return;
+      if (q) {
+        ev.preventDefault(); // the repeats of a held Q
+        return;
+      }
+      if (ev.repeat || ev.defaultPrevented || typing(ev.target) || !available()) return;
+      ev.preventDefault();
+      var at = atMouse();
+      q = { x: mouse ? mouse.x : at.x, y: mouse ? mouse.y : at.y, held: false };
+      var held = q;
+      setTimeout(function () {
+        held.held = true;
+      }, HOLD);
+      showPie(true, at);
+    });
+
+    document.addEventListener("keyup", function (ev) {
+      if (!q || !isQ(ev)) return;
+      var was = q;
+      q = null;
+      ev.preventDefault();
+      if (!pieOpen()) return;
+      var m = mouse || { x: was.x, y: was.y };
+      var moved = Math.abs(m.x - was.x) > MOVED || Math.abs(m.y - was.y) > MOVED;
+      if (!was.held && !moved) return; // a tap: the dots stay for a click
+      var dot = nearest(m.x, m.y);
+      if (dot) pick(dot.getAttribute("data-voice-feature"));
+    });
+
+    // ---- the features ---------------------------------------------------------------------------
+
+    function pick(feature) {
+      // from Q's pie the button jumps to the chat, it does not fly from the bar
+      var jumped = root.getAttribute("data-place") === "cursor";
+      showPie(false);
+      if (feature === "open") {
+        save();
+        window.location.assign("/voice");
+      } else if (feature === "talk") {
+        talk(jumped);
       } else {
-        var tab = panel.querySelector('[data-voice-show="' + name + '"]');
-        if (tab) tab.focus();
+        openChat("chat", { focus: true, jump: jumped });
+      }
+    }
+
+    function talk(jumped) {
+      if (!chat) {
+        // the /voice page: start or stop the loop (the button's icon follows)
+        toggleListen(!listening);
+        return;
+      }
+      if (open && mode === "talk" && listening) {
+        toggleListen(false);
+        setMode("chat");
+        return;
+      }
+      openChat("talk", { jump: !!jumped });
+      if (!listening) toggleListen(true);
+    }
+
+    function toggleListen(on) {
+      listening = on;
+      if (on && now) now = Object.assign({}, now, { starting: true });
+      post(on ? "/voice/listen/start" : "/voice/listen/stop", new URLSearchParams())
+        .catch(function (e) {
+          failed(e.message);
+        })
+        .then(kick);
+    }
+
+    function setMode(m) {
+      mode = m;
+      if (compose) compose.hidden = false;
+      save();
+    }
+
+    // Opens the chat in `m`; `how.focus` puts the focus in the composer, `how.restore` comes back
+    // from the saved state (the button is in the chat already), `how.jump` from Q's pie (no FLIP).
+    function openChat(m, how) {
+      if (!chat) {
+        var page = document.querySelector("[data-voice-page] textarea");
+        if (page) page.focus();
+        return;
+      }
+      var first = open || how.restore || how.jump ? null : measure();
+      open = true;
+      root.setAttribute("data-open", "");
+      seat(true, first);
+      chat.hidden = false;
+      setMode(m);
+      drawBadge();
+      drawButton();
+      draw();
+      placeTools();
+      if (how.focus && field && m === "chat") field.focus();
+      if (!how.restore) kick();
+      save();
+    }
+
+    // ---- the button in the open chat, the draft and the pause ------------------------------------
+
+    function activity() {
+      return (now && now.activity) || "idle";
+    }
+
+    // The loop listens or talks, not paused: a click (or a keystroke) can pause it.
+    function pausable() {
+      var a = activity();
+      return !!(now && now.listening) && (a === "listening" || a === "talking" || a === "thinking");
+    }
+
+    function hold(on) {
+      return post(on ? "/voice/listen/pause" : "/voice/listen/resume", new URLSearchParams())
+        .catch(function (e) {
+          failed(e.message);
+        })
+        .then(kick);
+    }
+
+    // What the button does in the open chat: what its icon says.
+    function act() {
+      if (drafting && compose) {
+        submit(compose);
+      } else if (activity() === "paused") {
+        hold(false);
+      } else if (activity() === "listening" || activity() === "talking") {
+        hold(true);
+      } else if (field) {
+        field.focus();
+      }
+    }
+
+    // The composer's text changed: #voice[data-draft] follows it (the button shows send); the first
+    // keystroke while the loop listens pauses it, clearing the draft resumes it.
+    function drafted() {
+      var was = drafting;
+      drafting = !!field && field.value.trim() !== "";
+      mark("data-draft", drafting);
+      if (drafting && !was && pausable()) {
+        pausedByTyping = true;
+        hold(true);
+      } else if (!drafting && was && pausedByTyping) {
+        pausedByTyping = false;
+        hold(false);
+      }
+      drawButton();
+    }
+
+    // What the button says it does (its label), in the open chat and on /voice.
+    function drawButton() {
+      drawBadge();
+      if (!open && !onPage) return;
+      var a = activity();
+      var words = drafting
+        ? "Send the message"
+        : a === "paused"
+          ? "Resume listening"
+          : a === "listening" || a === "talking"
+            ? "Pause listening"
+            : "Write to the agent";
+      button.setAttribute("aria-label", words);
+      button.setAttribute("title", words);
+    }
+
+    // The saved chat's draft, sent from /voice, is not given back to the bottom chat.
+    function forgetDraft() {
+      var k = saved();
+      if (!k || !k.draft) return;
+      k.draft = "";
+      try {
+        window.sessionStorage.setItem(KEY, JSON.stringify(k));
+      } catch (e) {
+        // no storage: nothing was kept
       }
     }
 
     function close() {
-      panel.hidden = true;
-      feature = null;
-      stopPolling();
+      if (!chat) return;
+      // the mic is off whenever the chat is closed (R66), however the loop was started
+      if (listening) toggleListen(false);
+      var first = open ? measure() : null;
+      open = false;
+      expand(false);
+      chat.hidden = true;
+      root.removeAttribute("data-open");
+      html.classList.remove(EARLY);
+      seat(false, first);
       showPie(false);
+      button.setAttribute("title", title);
+      drawBadge();
+      save();
       button.focus();
+      kick();
     }
 
-    panel.querySelectorAll("[data-voice-show]").forEach(function (tab) {
-      tab.addEventListener("click", function () {
-        show(tab.getAttribute("data-voice-show"));
-      });
-    });
-    var closer = panel.querySelector("[data-voice-close]");
     if (closer) closer.addEventListener("click", close);
-    panel.addEventListener("keydown", function (ev) {
-      if (ev.key === "Escape") {
-        ev.preventDefault();
-        close();
+    // the full chat page keeps the chat as it is, draft and all (R32); the link goes on
+    if (maximizer) maximizer.addEventListener("click", save);
+
+    // ---- scrolling back ---------------------------------------------------------------------------
+
+    function expand(on) {
+      if (!chat || expanded === on) return;
+      expanded = on;
+      chat.toggleAttribute("data-expanded", on);
+      draw();
+      placeTools();
+      if (on) {
+        toBottom();
+        // a half page the open conversation does not fill asks for older ones at once
+        if (older !== null && !overflows()) loadOlder();
       }
-    });
-
-    // ---- what the server answers --------------------------------------------------------------
-
-    function el(tag, cls, text) {
-      var e = document.createElement(tag);
-      if (cls) e.className = cls;
-      if (text != null) e.textContent = text;
-      return e;
+      save();
     }
 
-    function lineItem(line) {
-      var li = el("li", "voice-line " + (line.who === "iter" ? "iter" : "user"));
-      li.appendChild(el("span", "voice-who", line.who === "iter" ? "iter" : "You"));
-      li.appendChild(document.createTextNode(" "));
-      li.appendChild(el("span", "voice-text", line.text));
-      li.appendChild(document.createTextNode(" "));
-      li.appendChild(el("time", "voice-at", line.at));
-      return li;
-    }
-
-    function conversationItem(c) {
-      var li = el("li", "voice-conversation");
-      var head = el("p", "voice-started");
-      head.appendChild(el("time", null, c.started || c.id));
-      li.appendChild(head);
-      var lines = el("ol", "voice-lines");
-      (c.lines || []).forEach(function (line) {
-        lines.appendChild(lineItem(line));
+    function toBottom() {
+      [chat, list].forEach(function (s) {
+        if (s.scrollHeight != null) s.scrollTop = s.scrollHeight;
       });
-      li.appendChild(lines);
-      return li;
     }
 
-    function failed(why) {
-      if (typeof window.iterToast === "function") window.iterToast("error", why);
+    // Whether the scroll-back overflows, so a scroll can ask for older conversations.
+    function overflows() {
+      return [chat, list].some(function (s) {
+        return s.scrollHeight > s.clientHeight;
+      });
     }
 
-    function answerOf(response) {
-      if (!response.ok) {
-        return response.text().then(function (text) {
-          throw new Error(text || "The server said " + response.status + ".");
-        });
-      }
-      return response.json();
-    }
-
-    // ---- history ------------------------------------------------------------------------------
-
-    // The first page when `before` is null (the list starts again), else the page older than it.
-    function loadHistory(before) {
-      if (loading && before) return;
+    // Loads the first history page, or the one older than the last loaded, and puts it above what
+    // shows with the scroll moved by its height, so the same message stays in view.
+    function loadOlder() {
+      if (loading || older === null) return;
       loading = true;
-      var url = "/voice/history" + (before ? "?before=" + encodeURIComponent(before) : "");
-      fetch(url, { headers: { Accept: "application/json" } })
-        .then(answerOf)
+      var url = "/voice/history" + (older ? "?before=" + encodeURIComponent(older) : "");
+      var grew = false;
+      getJson(url)
         .then(function (page) {
-          if (!before) list.replaceChildren();
-          (page.conversations || []).forEach(function (c) {
-            list.appendChild(conversationItem(c));
-          });
+          var before = list.scrollHeight || 0;
+          history = history.concat(page.conversations || []);
           older = page.before || null;
-          if (empty) empty.hidden = list.children.length > 0;
+          draw();
+          var after = list.scrollHeight || 0;
+          grew = after > before;
+          if (grew) list.scrollTop = (list.scrollTop || 0) + (after - before);
         })
         .catch(function (e) {
-          failed("The history did not load: " + e.message);
+          older = null;
+          failed("The older conversations did not load: " + e.message);
         })
         .then(function () {
           loading = false;
-          if (feature === "history" && older && !overflows()) loadHistory(older);
+          // fill a half page the history does not reach yet, but only while each page makes the
+          // list taller: a list that does not grow would ask for every page at once (R35)
+          if (expanded && older && grew && !overflows()) loadOlder();
         });
     }
 
-    // Whether the history overflows the panel, so a scroll can ask for the older page.
-    function overflows() {
-      return [historyView, list].some(function (scroller) {
-        return scroller.scrollHeight > scroller.clientHeight;
-      });
-    }
-
-    function nearTheEnd(scroller) {
-      return scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - NEAR_END;
-    }
-
+    // The expanded list scrolls natively (no wheel or touch is prevented once expanded); older
+    // conversations load while the reader is still a list's height from the top, so the scroll
+    // rarely meets the top. A list that does not overflow asks for nothing (R35).
     function scrolled(ev) {
-      if (feature !== "history" || !older || loading) return;
-      if (nearTheEnd(ev.currentTarget || historyView)) loadHistory(older);
+      placeTools();
+      if (!expanded || loading || older === null || !overflows()) return;
+      var s = ev.currentTarget || list;
+      if ((s.scrollTop || 0) <= (s.clientHeight || 0)) loadOlder();
     }
-    historyView.addEventListener("scroll", scrolled);
-    list.addEventListener("scroll", scrolled);
 
-    // ---- now: Send and Talk ---------------------------------------------------------------------
-
-    function render(now) {
-      // while the loop loads (no pid file yet) Stop already stops it
-      listening = !!now.listening || !!now.starting;
-      if (listen) listen.textContent = listening ? "Stop talking" : "Start talking";
-      panel.querySelectorAll("[data-voice-now]").forEach(function (box) {
-        var parts = [];
-        var status = now.listening ? "Listening." : now.starting ? "Starting…" : now.exited ? "Not listening: " + now.exited + "." : "Not listening.";
-        if (box.closest('[data-voice-view="talk"]')) parts.push(el("p", "voice-status", status));
-        if (now.conversation && now.conversation.lines && now.conversation.lines.length) {
-          var lines = el("ol", "voice-lines");
-          now.conversation.lines.forEach(function (line) {
-            lines.appendChild(lineItem(line));
-          });
-          parts.push(lines);
-        } else {
-          parts.push(el("p", "voice-quiet", "No conversation is open."));
-        }
-        if (now.thinking) parts.push(el("p", "voice-thinking", "thinking…"));
-        if (now.error) parts.push(el("p", "voice-error", now.error));
-        if (!listening && now.log) parts.push(el("p", "voice-log", now.log));
-        box.replaceChildren.apply(box, parts);
+    if (chat) {
+      chat.addEventListener("scroll", scrolled);
+      list.addEventListener("scroll", scrolled);
+      chat.addEventListener(
+        "wheel",
+        function (ev) {
+          if (!expanded && ev.deltaY < 0) {
+            ev.preventDefault();
+            expand(true);
+          }
+        },
+        { passive: false }
+      );
+      var touchY = null;
+      chat.addEventListener(
+        "touchstart",
+        function (ev) {
+          var t = ev.touches && ev.touches[0];
+          touchY = t ? t.clientY : null;
+        },
+        { passive: true }
+      );
+      chat.addEventListener(
+        "touchmove",
+        function (ev) {
+          var t = ev.touches && ev.touches[0];
+          if (expanded || touchY === null || !t) return;
+          if (t.clientY - touchY > DRAG_DOWN) {
+            touchY = null;
+            expand(true);
+          }
+        },
+        { passive: true }
+      );
+      chat.addEventListener("touchend", function () {
+        touchY = null;
       });
     }
+
+    // ---- drawing ------------------------------------------------------------------------------------
+
+    function conversation() {
+      return now && now.conversation && now.conversation.lines ? now.conversation : null;
+    }
+
+    // The latest line of each side, in the order they were said.
+    function latest(lines) {
+      var user = -1;
+      var iter = -1;
+      lines.forEach(function (l, i) {
+        if (l.who === "iter") iter = i;
+        else user = i;
+      });
+      return lines.filter(function (l, i) {
+        return i === user || i === iter;
+      });
+    }
+
+    function draw() {
+      if (!list) return;
+      var c = conversation();
+      var thinking = !!(now && now.thinking);
+      var key = JSON.stringify([expanded, c, thinking, expanded ? history.length : 0]);
+      if (key === shown) return;
+      shown = key;
+      var items = [];
+      if (expanded) {
+        history
+          .slice()
+          .reverse()
+          .forEach(function (h) {
+            if (!c || h.id !== c.id) items = items.concat(conversationItems(h));
+          });
+        if (c) items = items.concat(conversationItems(c));
+        if (!items.length && older === null) items.push(el("li", "voice-quiet", "No conversations yet."));
+      } else if (c) {
+        items = latest(c.lines).map(bubble);
+      }
+      if (thinking) items.push(el("li", "voice-thinking", "thinking…"));
+      list.replaceChildren.apply(list, items);
+      if (fromBottom !== null && list.scrollHeight != null) {
+        list.scrollTop = Math.max(0, list.scrollHeight - fromBottom);
+        if (history.length || older === null) fromBottom = null;
+      } else if (!expanded) {
+        toBottom();
+      }
+      placeTools();
+    }
+
+    // The × and maximize sit on the row of the user's latest message, left of it, their top level
+    // with its top (R41); with no user message on the first row; expanded at the list's top. The
+    // CSS place (the chat's top) stays while nothing is drawn.
+    function placeTools() {
+      if (!tools || !open) return;
+      var target = list;
+      if (!expanded) {
+        var users = list.querySelectorAll(".voice-bubble.user");
+        target = users.length ? users[users.length - 1] : list.querySelector(".voice-bubble");
+      }
+      if (!target || !target.getBoundingClientRect) {
+        tools.style.removeProperty("top");
+        return;
+      }
+      var top = target.getBoundingClientRect().top - chat.getBoundingClientRect().top;
+      tools.style.top = Math.round(Math.max(0, top)) + "px";
+    }
+
+    // iter listen's last log line tells of the closing ingest into the wiki.
+    function ingesting(n) {
+      return !n.listening && !!n.log && /\bingesting\b/i.test(n.log);
+    }
+
+    // A log line that is an error (not the closing ingest's line).
+    function logError(n) {
+      if (n.listening || !n.log || ingesting(n)) return null;
+      return /^\s*error\b|\berror:/i.test(n.log) ? n.log : null;
+    }
+
+    // An error from /voice/now (a failed typed turn, or listen's) is a toast, once per distinct
+    // error however many polls bring it again (R61); the last one toasted is kept across pages.
+    function toastError(n) {
+      var error = n.error || logError(n);
+      if (!error) {
+        if (toasted) {
+          toasted = null;
+          save();
+        }
+        return;
+      }
+      if (error === toasted) return;
+      toasted = error;
+      failed(error);
+      save();
+    }
+
+    function drawBadge() {
+      var waiting = (now && now.waiting) | 0;
+      var words = waiting === 1 ? "1 agent waiting" : waiting + " agents waiting";
+      // a dot, no number (R43): the count is in the button's label
+      if (badge) badge.hidden = !waiting || open || onPage;
+      if (!open && !onPage) button.setAttribute("aria-label", waiting ? label + ", " + words : label);
+    }
+
+    function render(answer) {
+      now = answer || {};
+      listening = !!now.listening || !!now.starting;
+      mark("data-activity", now.activity || "idle");
+      drawBadge();
+      drawButton();
+      toastError(now);
+      draw();
+      if (page) page.render(now);
+    }
+
+    // ---- polling ------------------------------------------------------------------------------------
+
+    var inFlight = null;
+    var timer = null;
+    var round = 0;
 
     function refresh() {
-      if (polling) return;
-      polling = true;
-      fetch("/voice/now", { headers: { Accept: "application/json" } })
-        .then(answerOf)
+      if (inFlight) return inFlight;
+      if (document.hidden) return Promise.resolve();
+      inFlight = getJson("/voice/now")
         .then(render)
         .catch(function () {
           // the next poll tries again
         })
         .then(function () {
-          polling = false;
+          inFlight = null;
         });
+      return inFlight;
     }
 
-    function startPolling() {
-      refresh();
-      if (poll === null) poll = setInterval(refresh, POLL_EVERY);
+    function wait(r) {
+      clearTimeout(timer);
+      timer = setTimeout(
+        function () {
+          refresh().then(function () {
+            if (r === round) wait(r);
+          });
+        },
+        open || listening || page ? FAST : SLOW
+      );
     }
 
-    function stopPolling() {
-      if (poll !== null) clearInterval(poll);
-      poll = null;
+    // Asks now, then polls at the pace the new state needs.
+    function kick() {
+      var r = ++round;
+      clearTimeout(timer);
+      refresh().then(function () {
+        if (r === round) wait(r);
+      });
     }
 
-    function post(url, body) {
-      return fetch(url, { method: "POST", body: body, headers: { Accept: "application/json" } }).then(answerOf);
-    }
+    document.addEventListener("visibilitychange", function () {
+      if (!document.hidden) kick();
+    });
 
-    if (sendForm) {
-      sendForm.addEventListener("submit", function (ev) {
+    // ---- the composer ---------------------------------------------------------------------------
+
+    // Sends a form's text without leaving the page; `sent` (if any) runs once the text is posted,
+    // and `cleared` as soon as the field is emptied.
+    function sender(form, text, cleared, sent) {
+      return function (ev) {
         ev.preventDefault();
-        var field = sendForm.querySelector("textarea");
-        var text = field ? field.value.trim() : "";
-        if (!text) return;
-        field.value = "";
-        post(sendForm.getAttribute("action") || "/voice/send", new URLSearchParams({ text: text }))
-          .then(refresh)
+        var f = text();
+        var value = f ? f.value.trim() : "";
+        if (!value) return;
+        f.value = "";
+        if (cleared) cleared();
+        save();
+        post(form.getAttribute("action") || "/voice/send", new URLSearchParams({ text: value }))
+          .then(sent)
+          .then(kick)
           .catch(function (e) {
-            if (field && !field.value) field.value = text;
+            if (f && !f.value) f.value = value;
             failed(e.message);
           });
+      };
+    }
+
+    function submit(form) {
+      if (form.requestSubmit) form.requestSubmit();
+      else form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    }
+
+    // Enter sends, Shift+Enter is a new line.
+    function enterSends(form, f) {
+      f.addEventListener("keydown", function (ev) {
+        if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing) {
+          ev.preventDefault();
+          submit(form);
+        }
       });
     }
 
-    if (listen) {
-      listen.addEventListener("click", function () {
-        var url = listening ? "/voice/listen/stop" : "/voice/listen/start";
-        post(url, new URLSearchParams())
-          .then(refresh)
-          .catch(function (e) {
-            failed(e.message);
-          });
-      });
+    if (compose) {
+      var resumeAfter = false; // the loop typing paused resumes once the text reached it
+      compose.addEventListener(
+        "submit",
+        sender(
+          compose,
+          function () {
+            return field;
+          },
+          function () {
+            resumeAfter = pausedByTyping;
+            pausedByTyping = false;
+            drafted();
+            if (onPage) forgetDraft();
+          },
+          function () {
+            if (resumeAfter) {
+              resumeAfter = false;
+              return hold(false);
+            }
+          }
+        )
+      );
+      if (field) {
+        enterSends(compose, field);
+        field.addEventListener("input", function () {
+          drafted();
+          save();
+        });
+      }
     }
+
+    window.addEventListener("pagehide", save);
+    window.addEventListener("resize", placeTools);
+
+    // ---- the /voice page ------------------------------------------------------------------------
+
+    var page = voicePage();
+
+    function voicePage() {
+      var main = document.querySelector("[data-voice-page]");
+      if (!main) return null;
+      var log = main.querySelector("[data-voice-log]");
+      var form = main.querySelector("form[data-voice-page-send]");
+      var more = main.querySelector("[data-voice-older]");
+      var cursor = more ? more.getAttribute("data-voice-older") : null;
+      var newest = !main.hasAttribute("data-voice-before");
+      var busy = false;
+      var drawn = null; // what the open conversation showed last
+      // the form is the composer (sent by the button and Enter, above); the bottom chat's unsent
+      // draft comes along (its maximize, R32), and goes once sent here (forgetDraft)
+      if (form && field) {
+        var kept = saved();
+        if (!field.value && kept && kept.draft) field.value = kept.draft;
+        drafted();
+      }
+      function nearTop() {
+        return (window.scrollY || 0) <= NEAR_TOP;
+      }
+      function loadPage() {
+        if (busy || !cursor || !log) return;
+        busy = true;
+        var height = document.documentElement.scrollHeight || 0;
+        getJson("/voice/history?before=" + encodeURIComponent(cursor))
+          .then(function (p) {
+            var first = log.firstChild;
+            (p.conversations || []).forEach(function (c) {
+              conversationItems(c).forEach(function (item) {
+                log.insertBefore(item, first);
+              });
+              first = log.firstChild;
+            });
+            cursor = p.before || null;
+            if (more) {
+              if (cursor) more.setAttribute("href", "/voice?before=" + encodeURIComponent(cursor));
+              else more.hidden = true;
+            }
+            var grown = (document.documentElement.scrollHeight || 0) - height;
+            if (grown > 0 && window.scrollBy) window.scrollBy(0, grown);
+          })
+          .catch(function (e) {
+            failed("The older conversations did not load: " + e.message);
+          })
+          .then(function () {
+            busy = false;
+          });
+      }
+      // The log's newest item (a bubble, or the "thinking…" line under it).
+      function last() {
+        if (!log) return null;
+        var items = log.querySelectorAll(".voice-bubble, .voice-thinking");
+        return items.length ? items[items.length - 1] : null;
+      }
+      // Brings the newest item into view above the sticky composer (its scroll-margin-bottom),
+      // never the end of the document, where the site footer is.
+      function showNewest() {
+        var x = last();
+        if (x && x.scrollIntoView) x.scrollIntoView({ block: "end" });
+      }
+      // Whether the newest item shows (the reader follows the end of the conversation).
+      function newestShows() {
+        var x = last();
+        if (!x || !x.getBoundingClientRect) return true;
+        return x.getBoundingClientRect().bottom <= (window.innerHeight || 0) + 8;
+      }
+      window.addEventListener("scroll", function () {
+        if (nearTop()) loadPage();
+      });
+      if (newest) showNewest();
+      return {
+        // the open conversation as it goes on: its bubbles replace the page's copy of it, or join
+        // the page when it is new (only on the newest page)
+        render: function (n) {
+          var c = n.conversation;
+          if (!newest || !log || !c || !c.lines) return;
+          var key = JSON.stringify([c, !!n.thinking]);
+          if (key === drawn) return;
+          drawn = key;
+          var head = log.querySelector('[data-voice-conversation="' + (window.CSS && CSS.escape ? CSS.escape(c.id) : c.id) + '"]');
+          var atEnd = newestShows();
+          if (head) {
+            var x = head.nextSibling;
+            while (x) {
+              var next = x.nextSibling;
+              log.removeChild(x);
+              x = next;
+            }
+          } else {
+            log.appendChild(heading(c));
+          }
+          c.lines.forEach(function (l) {
+            log.appendChild(bubble(l));
+          });
+          if (n.thinking) log.appendChild(el("li", "voice-thinking", "thinking…"));
+          if (atEnd) showNewest();
+        },
+      };
+    }
+
+    // ---- at load ----------------------------------------------------------------------------------
+
+    var state = chat && !covered() ? saved() : null;
+    if (state && state.open) {
+      if (field && typeof state.draft === "string") {
+        field.value = state.draft;
+        drafting = field.value.trim() !== "";
+        mark("data-draft", drafting);
+      }
+      if (typeof state.fromBottom === "number") fromBottom = state.fromBottom;
+      // Back after a navigation: the button is already in the chat, so it lands there without
+      // replaying the slide from the bar (R48).
+      jump();
+      openChat(state.mode === "talk" ? "talk" : "chat", { restore: true, focus: !!state.focus });
+      if (state.expanded) expand(true);
+    } else {
+      // the chat is closed (or under a pop-up): the button rests in the bar, and the early mark of
+      // an open chat goes
+      html.classList.remove(EARLY);
+      if (chat) setMode("chat");
+      if (!onPage) seat(false, null);
+    }
+    mark("data-activity", root.getAttribute("data-activity") || "idle");
+    drawButton();
+    kick();
   }
 
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start);

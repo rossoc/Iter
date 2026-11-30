@@ -111,7 +111,7 @@ async fn chat_screen(page: &Chat) -> Result<impl View> {
     Ok(view! {
         frame(
             title: &title,
-            chat(
+            chat_view(
                 title: &page.heading,
                 days: &page.days,
                 sessions: &page.sessions,

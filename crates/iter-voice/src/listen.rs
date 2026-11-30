@@ -4,12 +4,18 @@
 //! blocks: the brain and the mouth are started, polled at every item (at least every 0.1 s) and
 //! stopped when the user speaks over them (barge-in, decision 3 of round 4). Everything it
 //! touches is a seam, so the tests run it with fakes on the items' clock.
+//!
+//! The web can pause the whole loop (task 351, R30) with `<transcripts>/listen.paused`, read at
+//! every item: while it is there what the ears give is dropped, the mouth is stopped with its
+//! unspoken sentences kept, and a reply that comes is written but held; the resume speaks what
+//! was held, then the loop listens again.
 
 use crate::awaiting::Announcer;
 use crate::mouth::{Mouth, sentences};
 use chrono::NaiveDateTime;
 use iter_core::voice::brain::{Brain, inspect_line};
 use iter_core::voice::inbox;
+use iter_core::voice::listen_state::{self, Activity};
 use iter_core::voice::transcript::Transcript;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -141,6 +147,10 @@ enum Flight {
     },
     /// The user spoke over the agent and their turn has not come yet.
     Interrupted(Cut),
+    /// Paused (R30): the reply's `sentences` not spoken yet, said at the resume.
+    Held {
+        sentences: Vec<String>,
+    },
 }
 
 /// What an interruption cut, and so what the user's next turn does.
@@ -165,6 +175,35 @@ struct State {
     speaking: bool,
     /// Typed turns written and not sent yet: they wait for the agent to be idle.
     typed: Vec<String>,
+    /// The web paused the loop (R30): nothing heard, nothing said.
+    paused: bool,
+}
+
+impl Flight {
+    /// What the web's button shows for this flight (task 351): an interrupted reply listens to
+    /// the user who spoke over it.
+    fn activity(&self) -> Activity {
+        match self {
+            Flight::Idle | Flight::Interrupted(_) | Flight::Held { .. } => Activity::Listening,
+            Flight::Thinking { .. } => Activity::Thinking,
+            Flight::Speaking { .. } | Flight::Announcing { .. } => Activity::Talking,
+        }
+    }
+}
+
+/// Writes the loop's activity (`paused`, or the flight's) to `<transcripts>/listen.state` when it
+/// changed since `shown`. Done once per item, after the item moved the flight on, so no change of
+/// flight is missed. A failed write only leaves the button behind; it never stops the loop.
+fn show(shown: &mut Option<Activity>, state: &State, transcripts: &Path) {
+    let activity = if state.paused {
+        Activity::Paused
+    } else {
+        state.flight.activity()
+    };
+    if *shown != Some(activity) {
+        *shown = Some(activity);
+        let _ = listen_state::write_activity(transcripts, activity);
+    }
 }
 
 /// The message to the agent: the note, if one is owed, then the words.
@@ -177,6 +216,43 @@ fn message(note: Option<String>, words: &[String]) -> String {
 }
 
 impl State {
+    /// The web paused the loop (R30): a reply being spoken stops and keeps its unspoken
+    /// sentences for the resume (no interruption: the agent is told nothing); an announcement
+    /// stops and is dropped (the tasks are announced again if they still wait); a turn begun is
+    /// forgotten. A reply being thought goes on, and is held when it comes.
+    fn pause(&mut self, parts: &mut Parts) {
+        self.paused = true;
+        self.speaking = false;
+        self.flight = match std::mem::replace(&mut self.flight, Flight::Idle) {
+            Flight::Speaking { sentences, .. } => {
+                let done = parts.mouth.stop();
+                if done >= sentences.len() {
+                    self.pending.clear();
+                    Flight::Idle
+                } else {
+                    Flight::Held {
+                        sentences: sentences[done..].to_vec(),
+                    }
+                }
+            }
+            Flight::Announcing { .. } => {
+                parts.mouth.stop();
+                Flight::Idle
+            }
+            other => other,
+        };
+    }
+
+    /// The web resumed the loop: what was held is spoken, then it listens.
+    fn resume(&mut self, at: NaiveDateTime, parts: &mut Parts) {
+        self.paused = false;
+        if matches!(self.flight, Flight::Held { .. })
+            && let Flight::Held { sentences } = std::mem::replace(&mut self.flight, Flight::Idle)
+        {
+            self.speak(sentences, at, parts);
+        }
+    }
+
     /// The user spoke over the agent (decision 3): stop what runs and keep what the next turn
     /// needs.
     fn interrupt(&mut self, at: NaiveDateTime, parts: &mut Parts) {
@@ -285,8 +361,9 @@ impl State {
         };
     }
 
-    /// Moves what is in flight on: a reply that came is printed and spoken, a reply fully spoken
-    /// stands (its words are answered), an announcement that ended frees the loop.
+    /// Moves what is in flight on: a reply that came is printed and spoken (held while paused), a
+    /// reply fully spoken stands (its words are answered), an announcement that ended frees the
+    /// loop.
     fn advance(
         &mut self,
         now: NaiveDateTime,
@@ -302,7 +379,13 @@ impl State {
                     inspect(conversation, parts)?;
                     writeln!(parts.out, "iter: {reply}")?;
                     written(conversation, now, &reply, parts)?;
-                    self.speak(sentences(&reply), now, parts);
+                    if self.paused {
+                        self.flight = Flight::Held {
+                            sentences: sentences(&reply),
+                        };
+                    } else {
+                        self.speak(sentences(&reply), now, parts);
+                    }
                 }
                 Err(e) => self.failed(&e, parts)?,
             }
@@ -395,8 +478,11 @@ pub fn run(heard: impl IntoIterator<Item = Heard>, mut parts: Parts) -> crate::R
         pending: Vec::new(),
         speaking: false,
         typed: Vec::new(),
+        paused: false,
     };
     let mut now: Option<NaiveDateTime> = None;
+    let mut shown: Option<Activity> = None;
+    show(&mut shown, &state, parts.transcripts);
     for item in heard {
         let at = item.at();
         // a turn is stamped when its words were said, before the items around it
@@ -408,10 +494,17 @@ pub fn run(heard: impl IntoIterator<Item = Heard>, mut parts: Parts) -> crate::R
         {
             close(conversation.take(), &mut parts);
         }
+        let paused = listen_state::is_paused(parts.transcripts);
+        if paused && !state.paused {
+            state.pause(&mut parts);
+        } else if !paused && state.paused {
+            state.resume(current, &mut parts);
+        }
         // only when nothing is in flight and nobody speaks: an announcement never talks over
         // the user, and a task still waiting is found by the next poll
         if matches!(state.flight, Flight::Idle)
             && !state.speaking
+            && !state.paused
             && polled.is_none_or(|p| current - p >= poll_every)
         {
             polled = Some(current);
@@ -429,6 +522,8 @@ pub fn run(heard: impl IntoIterator<Item = Heard>, mut parts: Parts) -> crate::R
         }
         match item {
             Heard::Quiet { .. } => {}
+            // paused: the ears' audio is dropped, the loop hears nothing
+            Heard::Speech { .. } | Heard::Turn { .. } if state.paused => {}
             Heard::Speech { at } => {
                 state.speaking = true;
                 state.interrupt(at, &mut parts);
@@ -448,11 +543,16 @@ pub fn run(heard: impl IntoIterator<Item = Heard>, mut parts: Parts) -> crate::R
             }
         }
         state.advance(current, &mut conversation, &mut parts)?;
-        if matches!(state.flight, Flight::Idle) && !state.speaking && !state.typed.is_empty() {
+        if matches!(state.flight, Flight::Idle)
+            && !state.speaking
+            && !state.paused
+            && !state.typed.is_empty()
+        {
             let typed = std::mem::take(&mut state.typed).join(" ");
             state.turn(current, &typed, &mut parts)?;
             state.advance(current, &mut conversation, &mut parts)?;
         }
+        show(&mut shown, &state, parts.transcripts);
     }
     // the end of the input: a reply being thought is waited for and printed, nothing more spoken
     match state.flight {
@@ -472,8 +572,9 @@ pub fn run(heard: impl IntoIterator<Item = Heard>, mut parts: Parts) -> crate::R
         Flight::Speaking { .. } | Flight::Announcing { .. } => {
             parts.mouth.stop();
         }
-        Flight::Idle | Flight::Interrupted(_) => {}
+        Flight::Idle | Flight::Interrupted(_) | Flight::Held { .. } => {}
     }
+    listen_state::clear_activity(parts.transcripts);
     close(conversation, &mut parts);
     Ok(())
 }

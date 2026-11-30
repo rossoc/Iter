@@ -12,7 +12,7 @@
 use chrono::{Duration as Span, NaiveDate, NaiveDateTime, NaiveTime};
 use iter_core::voice::brain::{ALLOWED, DENIED, Session, args};
 use iter_core::voice::transcript::{
-    Conversation, Said, Transcript, Who, history, latest, line, parse, path_for, reply_line,
+    Conversation, Said, Transcript, Who, history, latest, line, newer, parse, path_for, reply_line,
 };
 use iter_core::voice::{CLOSE_AFTER, ask::Ask, inbox, listen_state};
 use std::path::{Path, PathBuf};
@@ -231,6 +231,37 @@ fn conversation(dir: &Path, start: NaiveDateTime, words: &str) -> PathBuf {
 
 fn ids(conversations: &[Conversation]) -> Vec<String> {
     conversations.iter().map(|c| c.id.clone()).collect()
+}
+
+/// Task 351, R7: the /voice page's Newer link: `newer` gives the cursor of the page just newer
+/// than the one `history` gives for a cursor, `None` when that page is the newest one.
+#[test]
+fn newer_steps_back_one_page() {
+    let dir = scratch("newer");
+    for h in 1..=7 {
+        let start = NaiveDate::from_ymd_opt(2026, 11, 2)
+            .unwrap()
+            .and_hms_opt(h, 0, 0)
+            .unwrap();
+        conversation(&dir, start, &format!("w{h}"));
+    }
+    // pages of 2, newest first: [7 6] [5 4] [3 2] [1]
+    let mut cursors = vec![None];
+    let mut page = history(&dir, None, 2).unwrap();
+    while let Some(c) = page.before.clone() {
+        cursors.push(Some(c.clone()));
+        page = history(&dir, Some(&c), 2).unwrap();
+    }
+    assert_eq!(cursors.len(), 4, "{cursors:?}");
+    for i in 1..cursors.len() {
+        let at = cursors[i].as_deref().unwrap();
+        assert_eq!(
+            newer(&dir, at, 2).unwrap(),
+            cursors[i - 1],
+            "the page before {at}"
+        );
+    }
+    assert_eq!(newer(&dir, "not a cursor", 2).unwrap(), None);
 }
 
 /// R5: the conversations newest first, across days, a later file of the same minute (`-2`) before
@@ -454,6 +485,59 @@ fn a_stale_pid_file_is_no_running_listen() {
     assert_eq!(listen_state::running(&dir), None, "garbage");
     let held = listen_state::claim(&dir).expect("a stale file is taken over");
     assert_eq!(listen_state::running(&dir), Some(std::process::id()));
+    drop(held);
+}
+
+/// Task 351, R8: while a listen runs, its activity is in `<transcripts>/listen.state`
+/// (`listening`, `thinking` or `talking`), written with `write_activity` and read with
+/// `activity`; dropping the claim removes the state file with the pid file. Fails today: there is
+/// no state file.
+#[test]
+fn a_running_listen_tells_its_activity_in_its_state_file() {
+    use listen_state::Activity;
+    let dir = scratch("state");
+    assert_eq!(listen_state::state_file(&dir), dir.join("listen.state"));
+    let held = listen_state::claim(&dir).expect("the listen starts");
+    assert_eq!(listen_state::activity(&dir), None, "nothing written yet");
+    for (activity, word) in [
+        (Activity::Thinking, "thinking"),
+        (Activity::Talking, "talking"),
+        (Activity::Listening, "listening"),
+    ] {
+        let _ = listen_state::write_activity(&dir, activity);
+        assert_eq!(read(&dir.join("listen.state")).trim(), word);
+        assert_eq!(listen_state::activity(&dir), Some(activity));
+    }
+    drop(held);
+    assert!(
+        !dir.join("listen.state").exists(),
+        "the state file outlived the listen"
+    );
+    assert_eq!(listen_state::activity(&dir), None);
+}
+
+/// Task 351, R8: a state file is believed only while its listen runs: with no pid file, or one
+/// whose process is gone, there is no activity; a state file that holds no known word is none.
+/// Fails today: there is no state file.
+#[test]
+fn a_state_file_without_a_running_listen_is_no_activity() {
+    let dir = scratch("state-stale");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("listen.state"), "talking\n").unwrap();
+    assert_eq!(listen_state::activity(&dir), None, "no pid file");
+    let mut gone = std::process::Command::new("true").spawn().unwrap();
+    let dead = gone.id();
+    gone.wait().unwrap();
+    std::fs::write(dir.join("listen.pid"), format!("{dead}\n")).unwrap();
+    assert_eq!(listen_state::activity(&dir), None, "a dead pid");
+    let held = listen_state::claim(&dir).expect("a stale file is taken over");
+    std::fs::write(dir.join("listen.state"), "singing\n").unwrap();
+    assert_eq!(listen_state::activity(&dir), None, "an unknown word");
+    std::fs::write(dir.join("listen.state"), "talking\n").unwrap();
+    assert_eq!(
+        listen_state::activity(&dir),
+        Some(listen_state::Activity::Talking)
+    );
     drop(held);
 }
 

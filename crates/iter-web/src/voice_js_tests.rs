@@ -1,8 +1,9 @@
-//! How `ui/voice.js` drives the voice button, its pie and its panel (R2, R3, R5, R9, R10 of task
-//! 347), run under node against the hand-made DOM, fake routes and clock of
+//! How `ui/voice.js` drives the AI button, its pie and its chat (R1-R3, R5, R6, R10, R12 of task
+//! 351; task 347's scenarios kept, adapted or replaced, as the harness notes above each), run
+//! under node against the hand-made DOM, fake routes, sessionStorage and clock of
 //! `tests/voice_js/harness.js` (which borrows `tests/live_js/harness.js`'s DOM). Each test is one
 //! scenario of the harness; it is skipped (and says so) when `node` is not installed. Every
-//! scenario fails today: there is no `voice.js`.
+//! scenario fails today: 347's `voice.js` looks for `#voice-panel`, which the chat replaced.
 
 use std::{io::ErrorKind, path::PathBuf, process::Command};
 
@@ -66,126 +67,486 @@ fn every_scenario_of_the_voice_harness_has_a_test() {
     assert_eq!(listed, tested);
 }
 
-const SCENARIOS: [&str; 17] = [
+const SCENARIOS: [&str; 55] = [
     "a_click_shows_the_dots_and_does_not_leave_the_page",
-    "a_click_on_a_dot_opens_its_feature",
+    "a_click_on_chat_opens_the_chat",
     "a_release_picks_the_nearest_dot",
     "a_release_on_the_button_leaves_the_dots_open",
     "escape_closes_the_dots",
+    "escape_folds_the_dots_wherever_the_focus_is",
     "the_dots_are_reached_with_the_keyboard",
-    "the_panel_switches_and_closes",
-    "the_panel_survives_a_live_swap",
-    "history_is_newest_first_and_loads_older_pages_on_scroll",
-    "now_is_polled_only_while_send_or_talk_is_open",
-    "talk_shows_thinking_then_the_reply",
-    "talk_starts_and_stops_the_loop",
-    "talk_shows_why_the_loop_did_not_start",
-    "send_posts_the_text_and_stays",
     "a_drag_from_the_button_is_not_a_native_link_drag",
     "a_cancelled_press_picks_nothing",
-    "history_fills_a_panel_that_does_not_overflow",
+    "holding_q_opens_the_pie_at_the_mouse_and_release_picks",
+    "a_tap_on_q_leaves_the_pie_open",
+    "q_in_a_field_types_normally",
+    "the_button_moves_into_the_open_chat_and_back",
+    "the_chat_shows_only_the_latest_two_lines_as_bubbles",
+    "chat_posts_the_typed_line_and_stays",
+    "talk_starts_listen_and_talk_or_close_stops_it",
+    "talk_shows_why_the_loop_did_not_start",
+    "the_chat_shows_thinking_then_the_reply",
+    "scrolling_back_expands_the_chat_and_loads_older_conversations",
+    "a_touch_drag_down_expands_the_chat",
+    "an_expanded_chat_fills_itself_when_it_does_not_overflow",
+    "escape_collapses_then_closes_the_chat",
+    "the_badge_counts_the_agents_waiting",
+    "now_is_polled_every_5s_closed_and_1_5s_open_or_listening",
+    "the_button_follows_the_activity",
+    "the_chat_survives_a_live_swap",
+    "the_chat_comes_back_after_a_navigation",
+    "talk_comes_back_after_a_navigation_without_a_new_listen",
+    "close_clears_the_saved_chat",
+    "a_wheel_on_the_chats_core_expands_it",
+    "the_voice_page_lands_on_the_newest_message",
+    "a_new_reply_on_the_voice_page_comes_into_view",
+    "q_puts_the_button_in_the_middle_of_the_pie",
+    "a_press_outside_collapses_the_history",
+    "the_expanded_history_scrolls_natively_and_keeps_its_place",
+    "the_chat_hides_under_a_pop_up_and_comes_back",
+    "the_button_icon_follows_the_draft_and_the_pause",
+    "in_the_open_chat_the_button_sends_the_draft",
+    "in_the_open_chat_the_button_pauses_and_resumes",
+    "a_refused_pause_is_said_in_a_toast",
+    "typing_while_listening_pauses_once_and_sending_resumes",
+    "clearing_the_draft_resumes_the_loop",
+    "maximize_opens_the_chat_page_with_the_draft",
+    "a_list_that_does_not_grow_stops_the_fill",
+    "on_the_voice_page_the_button_acts_and_never_opens_the_pie",
+    "the_tools_sit_on_the_row_of_the_latest_user_message",
+    "the_script_paints_no_halo",
+    "a_restore_after_a_navigation_does_not_slide",
+    "opening_the_chat_by_a_click_still_slides",
+    "the_palette_hides_the_chat_and_keeps_it",
+    "the_early_restore_marks_the_page_before_voice_js",
+    "the_script_never_moves_the_open_button",
+    "the_button_rests_in_the_bar_and_flips_only_for_the_user",
+    "no_status_line_and_errors_come_as_toasts",
+    "closing_the_chat_stops_listening",
 ];
 
-/// R2: a click on the button shows the three dots and does not follow its `/voice` link.
+/// R1 (347 R2, kept): a click on the resting button shows the three dots (chat, talk, open) round
+/// it, placed "top", and does not follow its /voice link.
 #[test]
 fn a_click_shows_the_dots_and_does_not_leave_the_page() {
     scenario("a_click_shows_the_dots_and_does_not_leave_the_page");
 }
 
-/// R2: a click on a dot opens its feature in the panel and folds the dots.
+/// R1, R3, R5 (replaces 347's a_click_on_a_dot_opens_its_feature): the chat dot opens the chat
+/// in chat mode with the composer focused; #voice says data-open; the dots fold.
 #[test]
-fn a_click_on_a_dot_opens_its_feature() {
-    scenario("a_click_on_a_dot_opens_its_feature");
+fn a_click_on_chat_opens_the_chat() {
+    scenario("a_click_on_chat_opens_the_chat");
 }
 
-/// R2: press on the button, drag, release: the dot nearest the release point opens.
+/// R1 (347 R2, kept with the new dots): press on the button, drag, release: the dot nearest the
+/// release point is picked, even off the dot. Left is Chat; down is Open, which goes to /voice.
 #[test]
 fn a_release_picks_the_nearest_dot() {
     scenario("a_release_picks_the_nearest_dot");
 }
 
-/// R2: a release on the button itself leaves the dots open and opens no feature.
+/// R1 (347 R2, kept): a press dragged back onto the button and released there leaves the dots
+/// open, nothing picked.
 #[test]
 fn a_release_on_the_button_leaves_the_dots_open() {
     scenario("a_release_on_the_button_leaves_the_dots_open");
 }
 
-/// R2: Esc folds the dots and gives focus back to the button.
+/// R1 (347 R2, kept): Esc on a dot folds the dots and gives focus back to the button.
 #[test]
 fn escape_closes_the_dots() {
     scenario("escape_closes_the_dots");
 }
 
-/// R2: Enter opens the dots with focus on the first, the arrows move, Enter opens one.
+/// R1 (new, #352): Esc folds the dots wherever the focus is: on the button after a click, and on
+/// the page after Q opened them. Fails with 347's script: only the pie hears Esc.
+#[test]
+fn escape_folds_the_dots_wherever_the_focus_is() {
+    scenario("escape_folds_the_dots_wherever_the_focus_is");
+}
+
+/// R1 (347 R2, kept with the new dots): Enter on the button opens the dots with focus on the
+/// first; the arrows move between them; Enter picks the focused one. Round 3 (R29): it ends in
+/// talk mode, which now keeps the composer (fails today: talk mode hides it).
 #[test]
 fn the_dots_are_reached_with_the_keyboard() {
     scenario("the_dots_are_reached_with_the_keyboard");
 }
 
-/// R3: the panel shows one feature at a time, switches and closes.
-#[test]
-fn the_panel_switches_and_closes() {
-    scenario("the_panel_switches_and_closes");
-}
-
-/// R3: the panel stays open on its feature through a live swap, and Talk keeps polling.
-#[test]
-fn the_panel_survives_a_live_swap() {
-    scenario("the_panel_survives_a_live_swap");
-}
-
-/// R5: History lists newest first, both sides, and loads the older page on a scroll to its end.
-#[test]
-fn history_is_newest_first_and_loads_older_pages_on_scroll() {
-    scenario("history_is_newest_first_and_loads_older_pages_on_scroll");
-}
-
-/// R10: `/voice/now` is polled about every 1.5 s, only while Send or Talk is open.
-#[test]
-fn now_is_polled_only_while_send_or_talk_is_open() {
-    scenario("now_is_polled_only_while_send_or_talk_is_open");
-}
-
-/// R10: Talk shows "thinking..." while a reply is due, then the reply.
-#[test]
-fn talk_shows_thinking_then_the_reply() {
-    scenario("talk_shows_thinking_then_the_reply");
-}
-
-/// R10: the Talk button starts and stops the loop.
-#[test]
-fn talk_starts_and_stops_the_loop() {
-    scenario("talk_starts_and_stops_the_loop");
-}
-
-/// R10: Talk shows the log's last line when the loop did not start.
-#[test]
-fn talk_shows_why_the_loop_did_not_start() {
-    scenario("talk_shows_why_the_loop_did_not_start");
-}
-
-/// R9: Send posts the text without leaving the page and empties the field.
-#[test]
-fn send_posts_the_text_and_stays() {
-    scenario("send_posts_the_text_and_stays");
-}
-
-/// R12 (round 2): the `dragstart` a browser fires on the button's link or icon is prevented, so a
-/// press dragged towards a dot reaches its release and picks the nearest dot.
+/// R1 (347 R12 round 2, kept): the dragstart a browser fires on the button's link or icon is
+/// prevented, so a press dragged towards a dot reaches its release and picks the nearest dot.
 #[test]
 fn a_drag_from_the_button_is_not_a_native_link_drag() {
     scenario("a_drag_from_the_button_is_not_a_native_link_drag");
 }
 
-/// R12 (round 2): a press the browser cancels picks no dot, and a later click still works.
+/// R1 (347 R12 round 2, kept): a press the browser cancels picks no dot, even when a stray
+/// pointerup comes later; a click on a dot still works after it.
 #[test]
 fn a_cancelled_press_picks_nothing() {
     scenario("a_cancelled_press_picks_nothing");
 }
 
-/// R16 (round 2): a first page that does not fill the panel loads the older pages without a
-/// scroll, and stops at the last.
+/// R2 (new): Q held on the page opens the pie at the mouse (data-place "cursor", placed at the
+/// mouse); moving up and letting Q go picks Talk, the dot nearest the mouse. Round 3 (R29): talk
+/// mode keeps the composer (fails today: it hides it).
 #[test]
-fn history_fills_a_panel_that_does_not_overflow() {
-    scenario("history_fills_a_panel_that_does_not_overflow");
+fn holding_q_opens_the_pie_at_the_mouse_and_release_picks() {
+    scenario("holding_q_opens_the_pie_at_the_mouse_and_release_picks");
+}
+
+/// R2 (new): a quick tap on Q, without moving, leaves the pie open at the mouse for a click.
+#[test]
+fn a_tap_on_q_leaves_the_pie_open() {
+    scenario("a_tap_on_q_leaves_the_pie_open");
+}
+
+/// R2 (new): Q inside a text field, a textarea (the page's and the chat's own composer) or a
+/// contenteditable types a q: no pie, the key not prevented.
+#[test]
+fn q_in_a_field_types_normally() {
+    scenario("q_in_a_field_types_normally");
+}
+
+/// R3 (new): data-open moves the button into the chat; Close closes the chat, takes data-open off
+/// and gives focus back to the button. Round 3 (R29) adapted it: a click on the idle button in the
+/// open chat focuses the composer and opens no pie (it was placed bottom); Q opens it at the mouse.
+/// Fails today: the click opens the pie.
+#[test]
+fn the_button_moves_into_the_open_chat_and_back() {
+    scenario("the_button_moves_into_the_open_chat_and_back");
+}
+
+/// R4 (new): the chat shows only the latest agent line and the latest user line, as bubbles
+/// (.voice-bubble.iter, .voice-bubble.user).
+#[test]
+fn the_chat_shows_only_the_latest_two_lines_as_bubbles() {
+    scenario("the_chat_shows_only_the_latest_two_lines_as_bubbles");
+}
+
+/// R5 (replaces 347's send_posts_the_text_and_stays): the composer posts the typed line to
+/// /voice/send without leaving the page, empties itself, and the chat stays open.
+#[test]
+fn chat_posts_the_typed_line_and_stays() {
+    scenario("chat_posts_the_typed_line_and_stays");
+}
+
+/// R5 (replaces 347's talk_starts_and_stops_the_loop): Talk starts iter listen and shows its
+/// status; Talk again stops it; Talk, then Close, stops it too. Round 3 (R29) adapted it: the
+/// composer stays in talk mode, and Talk again is picked from Q's pie (a click on the button in the
+/// open chat pauses). Fails today: talk mode hides the composer. Round 8 (R61): `#voice`'s
+/// `data-activity` says it listens, and no status line shows.
+#[test]
+fn talk_starts_listen_and_talk_or_close_stops_it() {
+    scenario("talk_starts_listen_and_talk_or_close_stops_it");
+}
+
+/// R5 (347 R10, kept): when the loop cannot run (an iter built without `voice`), the talk status
+/// shows the log's last line. Round 8 (R61) adapted it: no status line and no error line in the
+/// chat; the log's last line comes as an error toast. Fails today: it is a `.voice-error` line.
+#[test]
+fn talk_shows_why_the_loop_did_not_start() {
+    scenario("talk_shows_why_the_loop_did_not_start");
+}
+
+/// R4, R5 (347 R10, adapted to bubbles): while a reply is due the chat says thinking; then the
+/// reply shows as the agent's bubble and thinking goes.
+#[test]
+fn the_chat_shows_thinking_then_the_reply() {
+    scenario("the_chat_shows_thinking_then_the_reply");
+}
+
+/// R6 (new; replaces 347's history_is_newest_first_and_loads_older_pages_on_scroll): a wheel up
+/// on the compact chat expands it (data-expanded) and shows the open conversation's older lines;
+/// scrolled to the top it loads /voice/history and then ?before=c1, once each, older above
+/// newer, the open conversation not twice; past the last page it asks for nothing.
+#[test]
+fn scrolling_back_expands_the_chat_and_loads_older_conversations() {
+    scenario("scrolling_back_expands_the_chat_and_loads_older_conversations");
+}
+
+/// R6 (new): a touch drag down on the compact chat expands it too.
+#[test]
+fn a_touch_drag_down_expands_the_chat() {
+    scenario("a_touch_drag_down_expands_the_chat");
+}
+
+/// R6 (new; replaces 347's history_fills_a_panel_that_does_not_overflow): expanded, a list that
+/// does not fill the half page loads the older pages without a scroll, and stops at the last.
+/// Round 4 (R35) adapted it: the list's height grows with what is put in it, as a browser
+/// measures it (it was a fixed 250px).
+#[test]
+fn an_expanded_chat_fills_itself_when_it_does_not_overflow() {
+    scenario("an_expanded_chat_fills_itself_when_it_does_not_overflow");
+}
+
+/// R6 (new): Esc in the expanded chat brings it back to compact (still open); Esc in the compact
+/// chat closes it. Round 3 (R23) adapted its end: a press outside the chat collapses it, in place
+/// of the collapse control (gone). Fails today: a press outside does not collapse.
+#[test]
+fn escape_collapses_then_closes_the_chat() {
+    scenario("escape_collapses_then_closes_the_chat");
+}
+
+/// R10 (new): while the chat is closed the button shows /voice/now's `waiting` in its badge, with
+/// an aria-label that says it; at 0 the badge hides; while the chat is open it hides. Round 4
+/// (R43) adapted it: the badge is a dot with no number, the count is in the button's aria-label.
+/// Fails today: the badge shows the number.
+#[test]
+fn the_badge_counts_the_agents_waiting() {
+    scenario("the_badge_counts_the_agents_waiting");
+}
+
+/// R10 (replaces 347's now_is_polled_only_while_send_or_talk_is_open): /voice/now is polled
+/// always: about every 5 s while the chat is closed, about every 1.5 s while it is open or iter
+/// listen runs.
+#[test]
+fn now_is_polled_every_5s_closed_and_1_5s_open_or_listening() {
+    scenario("now_is_polled_every_5s_closed_and_1_5s_open_or_listening");
+}
+
+/// R9, R10 (new): #voice carries /voice/now's activity in data-activity, as it changes.
+#[test]
+fn the_button_follows_the_activity() {
+    scenario("the_button_follows_the_activity");
+}
+
+/// R11 (347 R3, adapted): a live swap (live.js replaces <main> and fires iter:live) leaves the
+/// chat open in its mode, and the poll goes on. Round 3 (R29): talk mode keeps the composer
+/// (fails today: it hides it).
+#[test]
+fn the_chat_survives_a_live_swap() {
+    scenario("the_chat_survives_a_live_swap");
+}
+
+/// R12 (new): the chat's state is saved in sessionStorage `iter.voice` as it changes; after a
+/// navigation the next page shows the chat open, expanded, with the unsent draft and the focus in
+/// the composer (it had it), before any timer runs (the first paint), and without starting listen.
+#[test]
+fn the_chat_comes_back_after_a_navigation() {
+    scenario("the_chat_comes_back_after_a_navigation");
+}
+
+/// R12 (new): talk mode comes back after a navigation without starting listen again (it is its
+/// own process), and the focus is not taken (the composer did not have it). Round 3 (R29): talk
+/// mode keeps the composer (fails today: it hides it). Round 8 (R61): `#voice[data-activity]`
+/// says it listens, not a status line.
+#[test]
+fn talk_comes_back_after_a_navigation_without_a_new_listen() {
+    scenario("talk_comes_back_after_a_navigation_without_a_new_listen");
+}
+
+/// R12 (new): Close clears the saved state: the next page shows the chat closed.
+#[test]
+fn close_clears_the_saved_chat() {
+    scenario("close_clears_the_saved_chat");
+}
+
+/// R16 (round 2): a wheel up on the chat's opaque core itself (`.voice-core`, between the
+/// bubbles) expands it, and so does a touch drag down on it. Round 3 (R23) adapted it: between the
+/// two it collapses with a press outside the chat, not the collapse control (gone). Fails today:
+/// a press outside does not collapse.
+#[test]
+fn a_wheel_on_the_chats_core_expands_it() {
+    scenario("a_wheel_on_the_chats_core_expands_it");
+}
+
+/// R14 (round 2): the `/voice` page lands on the newest message: its last bubble is scrolled into
+/// view, not the window to the end of the document (the site footer). Fails today: the script
+/// calls `window.scrollTo(0, scrollHeight)`.
+#[test]
+fn the_voice_page_lands_on_the_newest_message() {
+    scenario("the_voice_page_lands_on_the_newest_message");
+}
+
+/// R14 (round 2): on `/voice` a reply that arrives while the newest message shows is scrolled into
+/// view itself. Fails today: the script only scrolls when the window is at the document's end, and
+/// then to that end.
+#[test]
+fn a_new_reply_on_the_voice_page_comes_into_view() {
+    scenario("a_new_reply_on_the_voice_page_comes_into_view");
+}
+
+/// R20 (round 3): Q opens the pie with the AI button itself in its middle: `#voice` says
+/// `data-place="cursor"` while Q's pie is open (the CSS puts the button at the mouse) and goes back
+/// when the pie folds or a dot is picked; a click on the resting button never moves it. Fails
+/// today: `#voice` has no `data-place`.
+#[test]
+fn q_puts_the_button_in_the_middle_of_the_pie() {
+    scenario("q_puts_the_button_in_the_middle_of_the_pie");
+}
+
+/// R23 (round 3): a press on the page outside the chat collapses the expanded history at once,
+/// back to the latest two messages, the chat still open; a press on a bubble does not; a press
+/// outside the compact chat does not close it. Fails today: nothing collapses on a press.
+#[test]
+fn a_press_outside_collapses_the_history() {
+    scenario("a_press_outside_collapses_the_history");
+}
+
+/// R22 (round 3): the expanded history scrolls natively (wheel and touch not prevented), loads
+/// older conversations before the top is reached (within one list height of it), and keeps the
+/// same message in view when they are put above it or a poll redraws. Fails today: older pages
+/// load only 80px from the top, so the scroll stops at the top while they load.
+#[test]
+fn the_expanded_history_scrolls_natively_and_keeps_its_place() {
+    scenario("the_expanded_history_scrolls_natively_and_keeps_its_place");
+}
+
+/// R25 (round 3): under a pop-up form (`#voice` inert) the saved chat is not shown (hidden, no
+/// `data-open`, the pie folded) and is kept, even through the pop-up page's `pagehide`; listen is
+/// left alone; the next page without the pop-up shows the chat as it was. Fails today: the chat
+/// opens under the pop-up.
+#[test]
+fn the_chat_hides_under_a_pop_up_and_comes_back() {
+    scenario("the_chat_hides_under_a_pop_up_and_comes_back");
+}
+
+/// R28, R31 (round 3): `#voice[data-draft]` while the composer holds text (the button shows send),
+/// gone once cleared; with listen off typing posts nothing; data-activity follows /voice/now to
+/// "paused", and typing while paused posts no pause. Fails today: no data-draft.
+#[test]
+fn the_button_icon_follows_the_draft_and_the_pause() {
+    scenario("the_button_icon_follows_the_draft_and_the_pause");
+}
+
+/// R29 (round 3): in the open chat a click on the button with a draft sends it to /voice/send,
+/// empties the composer, opens no pie. Fails today: the click opens the pie.
+#[test]
+fn in_the_open_chat_the_button_sends_the_draft() {
+    scenario("in_the_open_chat_the_button_sends_the_draft");
+}
+
+/// R29, R30 (round 3): in the open chat a click on the button pauses while listening or talking
+/// (POST /voice/listen/pause) and resumes while paused (POST /voice/listen/resume); never the
+/// pie, never a stop. Fails today: the click opens the pie.
+#[test]
+fn in_the_open_chat_the_button_pauses_and_resumes() {
+    scenario("in_the_open_chat_the_button_pauses_and_resumes");
+}
+
+/// R30 (round 3): a pause the server refuses (409, listen off) shows an error toast. Fails today:
+/// the button posts no pause.
+#[test]
+fn a_refused_pause_is_said_in_a_toast() {
+    scenario("a_refused_pause_is_said_in_a_toast");
+}
+
+/// R31 (round 3): the first input into the composer while listen listens posts one pause;
+/// sending posts the text, then a resume. Fails today: typing posts nothing.
+#[test]
+fn typing_while_listening_pauses_once_and_sending_resumes() {
+    scenario("typing_while_listening_pauses_once_and_sending_resumes");
+}
+
+/// R31 (round 3): clearing the draft without sending posts a resume; typing again pauses again.
+/// Fails today: typing posts nothing.
+#[test]
+fn clearing_the_draft_resumes_the_loop() {
+    scenario("clearing_the_draft_resumes_the_loop");
+}
+
+/// R32 (round 3): the maximize link goes to /voice and saves the chat open with the draft as it
+/// is at the click. Fails today: nothing saves the draft on that click.
+#[test]
+fn maximize_opens_the_chat_page_with_the_draft() {
+    scenario("maximize_opens_the_chat_page_with_the_draft");
+}
+
+/// R35 (round 4): a list whose height does not grow when a page is put in it (run 10's
+/// `align-content:end` defect) does not make the script fetch every page, and a scroll on a list
+/// that does not overflow asks for nothing. Fails today: both pages are fetched at once.
+#[test]
+fn a_list_that_does_not_grow_stops_the_fill() {
+    scenario("a_list_that_does_not_grow_stops_the_fill");
+}
+
+/// R36 (round 4): on /voice a click on the AI button never opens the pie: idle it focuses the
+/// page's composer, with a draft it sends it, while listening it pauses; Q still opens the pie at
+/// the mouse. Fails today: the click opens the pie (off-screen, round the top place).
+#[test]
+fn on_the_voice_page_the_button_acts_and_never_opens_the_pie() {
+    scenario("on_the_voice_page_the_button_acts_and_never_opens_the_pie");
+}
+
+/// R41 (round 4): the chat's × and maximize sit on the row of the latest user message (in it, or
+/// placed level with its top), on the first row when there is none. Fails today: they sit at the
+/// chat's top.
+#[test]
+fn the_tools_sit_on_the_row_of_the_latest_user_message() {
+    scenario("the_tools_sit_on_the_row_of_the_latest_user_message");
+}
+
+/// R45 (round 4): voice.js sets no `--halo` (R33's sampling is dropped for the sheet's frost).
+/// Passes today; a guard.
+#[test]
+fn the_script_paints_no_halo() {
+    scenario("the_script_paints_no_halo");
+}
+
+/// R48 (round 5): a navigation with the chat open never replays the slide: the restore sets
+/// `data-jump` on `#voice` before `data-open`, keeps it for the first paint and drops it after
+/// two animation frames. Fails today: the restore sets `data-open` alone, so the button slides
+/// down from the bar on every page.
+#[test]
+fn a_restore_after_a_navigation_does_not_slide() {
+    scenario("a_restore_after_a_navigation_does_not_slide");
+}
+
+/// R48 (round 5): opening the chat by a click still slides (R21): no `data-jump` on the way.
+/// Passes today; a guard for the restore's fix.
+#[test]
+fn opening_the_chat_by_a_click_still_slides() {
+    scenario("opening_the_chat_by_a_click_still_slides");
+}
+
+/// R52 (round 6): the search palette (the real `search.js`, opened with `/`) folds the pie, Q
+/// opens nothing while it is open, the saved chat is untouched, and Esc brings the chat back as it
+/// was (the sheet hides the chat meanwhile). Fails today: `/` leaves Q's pie open over the palette.
+#[test]
+fn the_palette_hides_the_chat_and_keeps_it() {
+    scenario("the_palette_hides_the_chat_and_keeps_it");
+}
+
+/// R53 (round 6): a script next to `voice.js` that reads `iter.voice`, run synchronously before
+/// `#voice` is parsed, puts `voice-open` on `<html>` when the chat was open (nothing otherwise, no
+/// throw on a broken value); a click open never sets it; Close and a pop-up drop it. Fails today:
+/// there is no such script.
+#[test]
+fn the_early_restore_marks_the_page_before_voice_js() {
+    scenario("the_early_restore_marks_the_page_before_voice_js");
+}
+
+/// R53 (round 6): with the chat open the script writes no place on `#voice` or the button through
+/// a three-line draft, a scroll back, a new message and the talk status. Passes today; a guard.
+#[test]
+fn the_script_never_moves_the_open_button() {
+    scenario("the_script_never_moves_the_open_button");
+}
+
+/// R58 (round 6): at rest the button sits in `header.bar [data-voice-slot]` after Search; the open
+/// chat takes it to `#voice`; the move is a FLIP (animate or transform) only on the user's open or
+/// close, never on a restore, never under reduced motion. Fails today: the button never leaves
+/// `#voice`.
+#[test]
+fn the_button_rests_in_the_bar_and_flips_only_for_the_user() {
+    scenario("the_button_rests_in_the_bar_and_flips_only_for_the_user");
+}
+
+/// R61 (round 8; replaces R57's `the_status_says_one_short_word`): no status line, no state word
+/// in the chat; an error from /voice/now (listen's `error:` log line, a failed typed turn) is one
+/// error toast per distinct error, never a `.voice-error` line; the closing ingest raises none.
+/// Fails today: the error is a `.voice-error` line and no toast.
+#[test]
+fn no_status_line_and_errors_come_as_toasts() {
+    scenario("no_status_line_and_errors_come_as_toasts");
+}
+
+/// R66 (round 8; replaces round 1's "Close stops listen only in talk mode"): × and Esc with listen
+/// on post one `/voice/listen/stop`, in chat mode too; with listen off nothing; a restore, a pop-up
+/// and the palette stop nothing. Fails today: in chat mode closing leaves listen running.
+#[test]
+fn closing_the_chat_stops_listening() {
+    scenario("closing_the_chat_stops_listening");
 }

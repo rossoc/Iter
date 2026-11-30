@@ -5,6 +5,9 @@
 //! session; a task newly awaiting is said once. Task 347, R8: a turn typed on the web waits in
 //! the inbox and joins the loop as a turn of the user's.
 //!
+//! Task 351, R8: the loop tells what it does in `<transcripts>/listen.state` (listening,
+//! thinking, talking) as its flight changes, and removes the file when it ends.
+//!
 //! Round 4 (barge-in): the brain and the mouth are started, polled and stopped, never waited on,
 //! and the user may speak over them. Time is the items' `at`, never the wall clock: the fakes
 //! share a clock that the item stream moves forward (to the latest `at` seen), so a fake brain
@@ -312,6 +315,18 @@ fn run_with(
     watch: FakeWatch,
     silent: bool,
 ) -> Outcome {
+    run_observed(dir, heard, brain, watch, silent, &mut |_| {})
+}
+
+/// [`run_with`], calling `observe` with each item just before the loop gets it.
+fn run_observed(
+    dir: &Path,
+    heard: Vec<Heard>,
+    brain: Option<FakeBrain>,
+    watch: FakeWatch,
+    silent: bool,
+    observe: &mut dyn FnMut(&Heard),
+) -> Outcome {
     let now = clock();
     let mut closed = Vec::new();
     let mut named = Vec::new();
@@ -337,6 +352,7 @@ fn run_with(
     let ticking = now.clone();
     let items = heard.into_iter().inspect(move |h| {
         ticking.set(ticking.get().max(at_of(h)));
+        observe(h);
     });
     run(
         items,
@@ -1389,4 +1405,372 @@ fn an_empty_inbox_leaves_the_stream_as_it_was() {
     let merged: Vec<Heard> = with_inbox(heard, &dir).collect();
     assert_eq!(merged.len(), count);
     assert!(matches!(&merged[15], Heard::Turn { text, .. } if text == "Hello."));
+}
+
+// ---- task 351, R8: the state file --------------------------------------------------------------
+
+/// Runs the loop and reads `<dir>/listen.state` as each item reaches it: the states seen, as
+/// `(ms of the item, the file's word or "none")`, one entry per change.
+fn states_seen(
+    dir: &Path,
+    heard: Vec<Heard>,
+    brain: Option<FakeBrain>,
+    watch: FakeWatch,
+) -> (Vec<(i64, String)>, Outcome) {
+    let file = dir.join("listen.state");
+    let mut seen: Vec<(i64, String)> = Vec::new();
+    let out = run_observed(dir, heard, brain, watch, false, &mut |h| {
+        let word = std::fs::read_to_string(&file)
+            .map(|t| t.trim().to_string())
+            .unwrap_or_else(|_| "none".into());
+        if seen.last().is_none_or(|(_, w)| *w != word) {
+            seen.push(((at_of(h) - t0()).num_milliseconds(), word));
+        }
+    });
+    (seen, out)
+}
+
+/// The words of `seen` from the first one written (a file not there yet at the start is no
+/// change).
+fn words(seen: &[(i64, String)]) -> Vec<&str> {
+    seen.iter()
+        .map(|(_, w)| w.as_str())
+        .skip_while(|w| *w == "none")
+        .collect()
+}
+
+/// The ms at which `word` was first seen after `after` ms.
+fn first(seen: &[(i64, String)], word: &str, after: i64) -> Option<i64> {
+    seen.iter()
+        .find(|(at, w)| *at >= after && w == word)
+        .map(|(at, _)| *at)
+}
+
+/// R8: across a turn the state file goes listening (or not there yet) → thinking while the brain
+/// thinks (from 1.5 s, 2 s of item time) → talking while the reply is spoken (from 3.5 s, four
+/// sentences of 2 s) → listening; it is never removed while the loop runs, and it is gone once
+/// the loop ended. Fails today: nothing writes it.
+#[test]
+fn the_state_file_follows_a_turn_and_goes_at_the_end() {
+    let dir = scratch("state-turn");
+    let (seen, _) = states_seen(
+        &dir,
+        script(vec![(1500, turn(0, "What are my tasks?"))], 30_000),
+        Some(FakeBrain::default()),
+        FakeWatch::new(&[&[]]),
+    );
+    let w = words(&seen);
+    assert!(!w.is_empty(), "the state file was never written: {seen:?}");
+    let from = usize::from(w[0] == "listening");
+    assert_eq!(
+        w.get(from..from + 3),
+        Some(&["thinking", "talking", "listening"][..]),
+        "listening, thinking, talking, listening: {seen:?}"
+    );
+    assert!(
+        !w.contains(&"none"),
+        "the state file went away while the loop ran: {seen:?}"
+    );
+    let thinking = first(&seen, "thinking", 0).expect("thinking");
+    let talking = first(&seen, "talking", thinking).expect("talking");
+    let listening = first(&seen, "listening", talking).expect("listening again");
+    assert!(
+        (1500..3500).contains(&thinking),
+        "thinking from the turn (1.5 s): {seen:?}"
+    );
+    assert!(
+        (3500..5000).contains(&talking),
+        "talking once the reply came (3.5 s): {seen:?}"
+    );
+    assert!(
+        listening >= 11_500,
+        "listening once the reply was spoken (11.5 s): {seen:?}"
+    );
+    assert!(
+        !dir.join("listen.state").exists(),
+        "the state file outlived the loop"
+    );
+}
+
+/// R8: an announcement of a waiting task is talking too (Announcing), then listening; with no
+/// brain nothing is ever thinking. Fails today: nothing writes the state file.
+#[test]
+fn an_announcement_is_talking_in_the_state_file() {
+    let dir = scratch("state-announce");
+    let (seen, out) = states_seen(
+        &dir,
+        script(vec![], 40_000),
+        None,
+        FakeWatch::new(&[&[], &["app/fix-it"]]),
+    );
+    assert!(
+        out.mouth
+            .spoken
+            .iter()
+            .any(|s| s.1.join(" ").contains("app/fix-it")),
+        "the waiting task was announced: {:?}",
+        out.mouth.spoken
+    );
+    let w = words(&seen);
+    let talking = first(&seen, "talking", 0)
+        .unwrap_or_else(|| panic!("never talking while announcing: {seen:?}"));
+    assert!(
+        first(&seen, "listening", talking).is_some(),
+        "listening after the announcement: {seen:?}"
+    );
+    assert!(!w.contains(&"thinking"), "thinking with no brain: {seen:?}");
+    assert!(
+        !dir.join("listen.state").exists(),
+        "the state file outlived the loop"
+    );
+}
+
+// ---- task 351, R30: pausing the whole loop -------------------------------------------------------
+
+/// The flag the web's pause writes (`POST /voice/listen/pause`) and its resume removes.
+fn paused_flag(dir: &Path) -> PathBuf {
+    dir.join("listen.paused")
+}
+
+/// What a run with pauses saw: the states of `listen.state` (as [`states_seen`]), and the
+/// transcripts' text at the ms of `peek`, if given.
+struct PausedRun {
+    seen: Vec<(i64, String)>,
+    peeked: Option<String>,
+    out: Outcome,
+}
+
+/// The transcripts written under `dir` (`<day>/<name>.md`), their text joined.
+fn transcripts_text(dir: &Path) -> String {
+    let mut text = String::new();
+    for day in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        if !day.path().is_dir() {
+            continue;
+        }
+        for file in std::fs::read_dir(day.path())
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
+            if file.path().extension().is_some_and(|e| e == "md") {
+                text.push_str(&std::fs::read_to_string(file.path()).unwrap_or_default());
+            }
+        }
+    }
+    text
+}
+
+/// Runs the loop with the pause flag toggled as the items pass: each `(ms, on)` of `toggles`
+/// creates (`on`) or removes the flag just before the first item at or after `ms` reaches the
+/// loop, as the web does between two items. `peek` reads the transcripts at that ms.
+fn run_paused(
+    dir: &Path,
+    heard: Vec<Heard>,
+    brain: Option<FakeBrain>,
+    toggles: &[(i64, bool)],
+    peek: Option<i64>,
+) -> PausedRun {
+    std::fs::create_dir_all(dir).unwrap();
+    let file = dir.join("listen.state");
+    let flag = paused_flag(dir);
+    let mut toggles = toggles.to_vec();
+    toggles.sort_by_key(|(at, _)| *at);
+    let mut toggles = toggles.into_iter().peekable();
+    let mut seen: Vec<(i64, String)> = Vec::new();
+    let mut peeked = None;
+    let out = run_observed(dir, heard, brain, FakeWatch::new(&[&[]]), false, &mut |h| {
+        let at = (at_of(h) - t0()).num_milliseconds();
+        let word = std::fs::read_to_string(&file)
+            .map(|t| t.trim().to_string())
+            .unwrap_or_else(|_| "none".into());
+        if seen.last().is_none_or(|(_, w)| *w != word) {
+            seen.push((at, word));
+        }
+        if peek.is_some_and(|p| at >= p) && peeked.is_none() {
+            peeked = Some(transcripts_text(dir));
+        }
+        while toggles.peek().is_some_and(|(t, _)| *t <= at) {
+            let (_, on) = toggles.next().unwrap();
+            if on {
+                std::fs::write(&flag, "").unwrap();
+            } else {
+                let _ = std::fs::remove_file(&flag);
+            }
+        }
+    });
+    PausedRun { seen, peeked, out }
+}
+
+/// R30: while `listen.paused` is there the loop hears nothing: speech and turns are dropped (no
+/// interruption, nothing written, nothing asked), `listen.state` says `paused`, and when the loop
+/// ends the flag is gone with the state file (the next loop does not start paused). Fails today:
+/// the loop does not know the flag.
+#[test]
+fn a_paused_loop_hears_nothing() {
+    let dir = scratch("paused-deaf");
+    let run = run_paused(
+        &dir,
+        script(
+            vec![(500, speech(500)), (1500, turn(0, "What are my tasks?"))],
+            10_000,
+        ),
+        Some(FakeBrain::default()),
+        &[(0, true)],
+        None,
+    );
+    assert!(
+        run.out.brain.asked.is_empty(),
+        "a paused loop asked the agent: {:?}",
+        run.out.brain.messages()
+    );
+    assert!(
+        transcripts_text(&dir).is_empty() && run.out.closed.is_empty(),
+        "a paused loop wrote what it heard: {}",
+        transcripts_text(&dir)
+    );
+    assert!(
+        words(&run.seen).contains(&"paused"),
+        "listen.state never said paused: {:?}",
+        run.seen
+    );
+    assert!(
+        !words(&run.seen).contains(&"thinking"),
+        "thinking while paused: {:?}",
+        run.seen
+    );
+    assert!(
+        !paused_flag(&dir).exists(),
+        "the pause flag outlived the loop"
+    );
+    assert!(
+        !dir.join("listen.state").exists(),
+        "the state file outlived the loop"
+    );
+}
+
+/// R30: a pause while a reply is spoken stops the mouth at once and keeps what was not spoken; it
+/// is no interruption (the agent is not told, nothing is thrown away). The state is `paused`
+/// until the resume, which speaks the unspoken sentences, then `talking`, then `listening` once
+/// they are spoken. The reply comes at 3.5 s (four sentences of 2 s); the pause is at 6 s, the
+/// resume at 9 s. Fails today: the pause is not heard and the reply is spoken whole at once.
+#[test]
+fn a_pause_stops_the_mouth_and_the_resume_speaks_the_rest() {
+    let dir = scratch("paused-mouth");
+    let run = run_paused(
+        &dir,
+        script(vec![(1500, turn(0, "What are my tasks?"))], 30_000),
+        Some(FakeBrain::default()),
+        &[(6000, true), (9000, false)],
+        None,
+    );
+    let at = |t: NaiveDateTime| (t - t0()).num_milliseconds();
+    let stop = run
+        .out
+        .mouth
+        .stops
+        .iter()
+        .find(|(t, _)| (6000..6500).contains(&at(*t)))
+        .unwrap_or_else(|| {
+            panic!(
+                "the pause at 6 s did not stop the mouth: stops {:?}",
+                run.out.mouth.stops
+            )
+        });
+    let done = stop.1;
+    let all = reply_sentences(1);
+    assert!(
+        done < all.len(),
+        "the reply was done before the pause: {done}"
+    );
+    let speaks: Vec<(i64, Vec<String>)> = run
+        .out
+        .mouth
+        .spoken
+        .iter()
+        .map(|(t, s)| (at(*t), s.clone()))
+        .collect();
+    assert!(
+        !speaks.iter().any(|(t, _)| (6000..9000).contains(t)),
+        "the mouth spoke while paused: {speaks:?}"
+    );
+    let resumed = speaks
+        .iter()
+        .find(|(t, _)| (9000..9500).contains(t))
+        .unwrap_or_else(|| panic!("the resume at 9 s spoke nothing: {speaks:?}"));
+    assert_eq!(
+        resumed.1,
+        all[done..].to_vec(),
+        "the resume does not speak the unspoken rest of the reply"
+    );
+    assert_eq!(
+        run.out.brain.messages().len(),
+        1,
+        "the pause was taken for an interruption: {:?}",
+        run.out.brain.messages()
+    );
+    let paused = first(&run.seen, "paused", 6000)
+        .unwrap_or_else(|| panic!("listen.state never said paused: {:?}", run.seen));
+    assert!(paused < 6500, "paused only at {paused} ms: {:?}", run.seen);
+    let talking = first(&run.seen, "talking", 9000)
+        .unwrap_or_else(|| panic!("not talking after the resume: {:?}", run.seen));
+    assert!(
+        talking < 9500,
+        "talking only at {talking} ms: {:?}",
+        run.seen
+    );
+    assert!(
+        first(&run.seen, "listening", talking).is_some(),
+        "listening once the rest was spoken: {:?}",
+        run.seen
+    );
+}
+
+/// R30: a reply that comes while paused is written to the transcript at once (the web shows it)
+/// and spoken whole only after the resume. Paused at 2 s while the agent thinks (its reply comes
+/// at 3.5 s), resumed at 8 s. Fails today: the reply is spoken at 3.5 s.
+#[test]
+fn a_reply_that_comes_while_paused_is_written_then_spoken_after_the_resume() {
+    let dir = scratch("paused-reply");
+    let run = run_paused(
+        &dir,
+        script(vec![(1500, turn(0, "What are my tasks?"))], 30_000),
+        Some(FakeBrain::default()),
+        &[(2000, true), (8000, false)],
+        Some(6000),
+    );
+    let peeked = run.peeked.clone().unwrap_or_default();
+    assert!(
+        peeked.contains("R1 one."),
+        "the reply that came while paused was not written by 6 s: {peeked}"
+    );
+    let at = |t: NaiveDateTime| (t - t0()).num_milliseconds();
+    let speaks: Vec<(i64, Vec<String>)> = run
+        .out
+        .mouth
+        .spoken
+        .iter()
+        .map(|(t, s)| (at(*t), s.clone()))
+        .collect();
+    assert!(
+        !speaks.iter().any(|(t, _)| *t < 8000),
+        "the reply was spoken while paused: {speaks:?}"
+    );
+    let resumed = speaks
+        .iter()
+        .find(|(t, _)| (8000..8500).contains(t))
+        .unwrap_or_else(|| panic!("the resume at 8 s spoke nothing: {speaks:?}"));
+    assert_eq!(
+        resumed.1,
+        reply_sentences(1),
+        "the held reply is spoken whole"
+    );
+    assert!(
+        first(&run.seen, "paused", 2000).is_some_and(|t| t < 2500),
+        "paused at 2 s: {:?}",
+        run.seen
+    );
+    assert!(
+        !paused_flag(&dir).exists(),
+        "the pause flag outlived the loop"
+    );
 }

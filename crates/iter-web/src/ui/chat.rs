@@ -65,7 +65,7 @@ fn sessions_word(n: usize) -> &'static str {
 /// oldest first; `thinking` adds iter's "thinking" bubble after the last one; `hint` is the
 /// composer's placeholder.
 #[component]
-pub async fn chat(
+pub async fn chat_view(
     title: &str,
     days: &[ChatDay],
     sessions: &[Conversation],

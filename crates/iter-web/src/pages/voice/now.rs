@@ -5,9 +5,16 @@
 //! and the error of the last typed turn, if it failed. Also `starting` (the loop this server
 //! started is loading, Stop stops it) and `exited` ("listen exited" when a loop died leaving its
 //! pid file, which is removed, until the next start).
+//!
+//! Task 351 adds what the AI button shows, polled every 5 s even with the chat closed:
+//! `activity` (`idle`, `listening`, `thinking`, `talking` or `paused`: a typed turn in flight is
+//! thinking, a running loop with the pause flag is paused, else what the running loop wrote in
+//! `listen.state`, `listening` when it wrote nothing, `idle` when no loop runs) and `waiting` (how many agents wait for an answer).
 
 use super::{conversation_json, send, talk, transcripts};
 use crate::{assets::json, prelude::*};
+use iter_core::agent::state::awaiting_count;
+use iter_core::tmux::TmuxClient;
 use iter_core::voice::transcript::{Conversation, Who, latest};
 use iter_core::voice::{CLOSE_AFTER, listen_state};
 use std::path::Path;
@@ -38,6 +45,22 @@ fn last_log_line(dir: &Path) -> Option<String> {
         .map(String::from)
 }
 
+/// What the AI button animates (R8).
+fn activity(dir: &Path, listening: bool) -> &'static str {
+    if send::in_flight() {
+        return "thinking";
+    }
+    if listening && listen_state::is_paused(dir) {
+        // asked to pause: paused at once, before the loop's next item writes it
+        return listen_state::Activity::Paused.word();
+    }
+    match listen_state::activity(dir) {
+        Some(a) => a.word(),
+        None if listening => "listening",
+        None => "idle",
+    }
+}
+
 #[route(GET "/voice/now")]
 pub(super) async fn now_json(cx: &Cx) -> Result<Response> {
     let dir = transcripts()?;
@@ -46,7 +69,10 @@ pub(super) async fn now_json(cx: &Cx) -> Result<Response> {
     let starting = talk::starting(&dir);
     let open = open_conversation(&dir)?;
     let thinking = thinking(&dir, open.as_ref());
+    let waiting = awaiting_count(&fresh_db()?, &TmuxClient::system());
     let body = serde_json::json!({
+        "activity": activity(&dir, listening),
+        "waiting": waiting,
         "listening": listening,
         "starting": starting,
         "exited": (exited && !listening && !starting).then_some("listen exited"),

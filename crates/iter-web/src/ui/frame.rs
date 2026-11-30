@@ -7,7 +7,7 @@ use super::{all::*, kit::*};
 pub const NAV: [(&str, &str, &str); 5] = [
     ("Projects", "/projects", FOLDER),
     ("Board", "/boards", KANBAN),
-    ("Agents", "/agents", BOT),
+    ("Agents", "/agents", ICON_AGENTS),
     ("Instructions", "/instructions", FILE_TEXT),
     ("Settings", "/settings", SLIDERS),
 ];
@@ -32,19 +32,22 @@ pub(super) fn document_title(parts: &[&str], error: bool) -> String {
 /// `current` is the nav `href` that gets `aria-current`. `dialog` is a pop-up
 /// (`modal.rs`): the rest becomes `inert` and `modal.js` is loaded for Esc and the focus trap.
 /// `<main>` is a live region (`data-live`): `live.js` swaps it for a fresh copy of the page when
-/// the data behind it changes (`GET /live`). The voice button (`voice.rs`) sits outside it.
+/// the data behind it changes (`GET /live`). The AI button (`voice.rs`) sits outside it, with the
+/// bottom chat unless `chat_page` (the `/voice` page is the chat itself).
 #[component]
 pub async fn frame(
     title: &[&str],
     #[default] error: Option<&FormError>,
     #[default] current: &str,
     #[default] dialog: Option<Child<'_>>,
+    #[default] chat_page: bool,
     child: Child<'_>,
 ) -> Result<impl View> {
     let covered = dialog.is_some();
     Ok(view! {
         <title>(document_title(title, error.is_some()))</title>
         <script src="/search.js"></script>
+        <script src="/voice_early.js"></script>
         <script src="/combobox.js" defer=""></script>
         <script src="/path_pick.js" defer=""></script>
         <script src="/notice.js" defer=""></script>
@@ -59,10 +62,13 @@ pub async fn frame(
                     }
                 </nav>
                 search_button()
+                // the AI button's place in the bar's row while the chat is closed (voice.js puts it
+                // here; it keeps its width while the button is in the chat, so Search never moves)
+                <span class="voice-slot" data-voice-slot=""></span>
             </header>
             <main id="main" tabindex="-1" data-live="" if covered { inert="" }>(child)</main>
             palette()
-            voice(covered: covered)
+            voice(covered: covered, chat: !chat_page)
             toasts(error: error)
             if let Some(dialog) = dialog {
                 (dialog)

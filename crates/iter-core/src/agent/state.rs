@@ -76,3 +76,32 @@ pub fn task_state(db: &Db, tmux: &dyn Multiplexer, task: &Task) -> Result<TaskSt
         .remove(&task.id())
         .unwrap_or(task.status.into()))
 }
+
+/// How many agents wait for an answer (the web's AI button badge, task 351): the unfinished
+/// tasks that are [`TaskState::Awaiting`]. Only tasks with a tmux session can be, so only those
+/// are looked at; with none, tmux is never asked. Errors count as nobody waiting.
+pub fn awaiting_count(db: &Db, tmux: &dyn Multiplexer) -> usize {
+    let look = || -> Result<usize> {
+        let open: Vec<Task> = db
+            .list::<Task>()?
+            .into_iter()
+            .filter(|t| t.status != TaskStatus::Done)
+            .collect();
+        let ids: Vec<i64> = open.iter().map(Task::id).collect();
+        let with_session: HashSet<i64> = db
+            .session_configs_for_tasks(&ids)?
+            .into_iter()
+            .filter(|c| c.tmux_session_name.is_some())
+            .map(|c| c.task_id)
+            .collect();
+        let candidates: Vec<Task> = open
+            .into_iter()
+            .filter(|t| with_session.contains(&t.id()))
+            .collect();
+        Ok(task_states(db, tmux, &candidates)?
+            .values()
+            .filter(|s| **s == TaskState::Awaiting)
+            .count())
+    };
+    look().unwrap_or(0)
+}

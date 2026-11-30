@@ -293,9 +293,10 @@ fn the_voice_crate_is_an_interface_over_the_core_behind_the_voice_feature() {
         .iter()
         .find(|l| key(l) == "default")
         .expect("a default feature list");
+    // task 351 (R17): voice is on by default; it used to be off
     assert!(
-        !default.contains("voice"),
-        "voice is off by default: {default}"
+        default.contains("voice"),
+        "voice is on by default: {default}"
     );
     let root = read(&root().join("Cargo.toml"));
     assert!(

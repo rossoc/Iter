@@ -15,6 +15,96 @@ pub fn log_file(transcripts: &Path) -> PathBuf {
     transcripts.join("listen.log")
 }
 
+/// What a running listen is doing, in `<transcripts>/listen.state` (task 351): the web's button
+/// shows it.
+pub fn state_file(transcripts: &Path) -> PathBuf {
+    transcripts.join("listen.state")
+}
+
+/// The flag that pauses the whole loop (task 351, R30): the web's pause writes it, its resume
+/// removes it; while it is there the loop hears nothing and says nothing.
+pub fn paused_file(transcripts: &Path) -> PathBuf {
+    transcripts.join("listen.paused")
+}
+
+/// Whether the loop is asked to pause.
+pub fn is_paused(transcripts: &Path) -> bool {
+    paused_file(transcripts).exists()
+}
+
+/// Asks the loop to pause.
+pub fn pause(transcripts: &Path) -> Result<()> {
+    std::fs::create_dir_all(transcripts)?;
+    std::fs::write(paused_file(transcripts), "")?;
+    Ok(())
+}
+
+/// Asks the loop to go on (no flag is no error).
+pub fn resume(transcripts: &Path) {
+    let _ = std::fs::remove_file(paused_file(transcripts));
+}
+
+/// What a running listen is doing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Activity {
+    /// Waiting for the user to speak.
+    Listening,
+    /// A turn is with the brain.
+    Thinking,
+    /// The mouth speaks (a reply or an announcement).
+    Talking,
+    /// Paused (R30): nothing heard, nothing said until the resume.
+    Paused,
+}
+
+impl Activity {
+    /// The word in the state file (and in `/voice/now`).
+    pub fn word(self) -> &'static str {
+        match self {
+            Activity::Listening => "listening",
+            Activity::Thinking => "thinking",
+            Activity::Talking => "talking",
+            Activity::Paused => "paused",
+        }
+    }
+
+    fn parse(word: &str) -> Option<Activity> {
+        [
+            Activity::Listening,
+            Activity::Thinking,
+            Activity::Talking,
+            Activity::Paused,
+        ]
+        .into_iter()
+        .find(|a| a.word() == word)
+    }
+}
+
+/// Writes what the listen is doing (written whole, then renamed, so a reader never sees half a
+/// word).
+pub fn write_activity(transcripts: &Path, activity: Activity) -> Result<()> {
+    std::fs::create_dir_all(transcripts)?;
+    let tmp = transcripts.join(".listen.state");
+    std::fs::write(&tmp, format!("{}\n", activity.word()))?;
+    std::fs::rename(&tmp, state_file(transcripts))?;
+    Ok(())
+}
+
+/// What the running listen is doing; `None` when none runs, or its state file is missing or
+/// holds no known word.
+pub fn activity(transcripts: &Path) -> Option<Activity> {
+    running(transcripts)?;
+    let text = std::fs::read_to_string(state_file(transcripts)).ok()?;
+    Activity::parse(text.trim())
+}
+
+/// Removes the state file and the pause flag (a listen ending: the next one does not start
+/// paused).
+pub fn clear_activity(transcripts: &Path) {
+    let _ = std::fs::remove_file(state_file(transcripts));
+    resume(transcripts);
+}
+
 /// Whether process `pid` is alive (`kill(pid, 0)`: it exists, ours to signal or not).
 fn alive(pid: u32) -> bool {
     let Ok(pid) = libc::pid_t::try_from(pid) else {
@@ -58,6 +148,9 @@ fn release_file(path: &Path) {
         std::fs::read_to_string(path).is_ok_and(|t| t.trim() == std::process::id().to_string());
     if ours {
         let _ = std::fs::remove_file(path);
+        if let Some(dir) = path.parent() {
+            clear_activity(dir);
+        }
     }
 }
 

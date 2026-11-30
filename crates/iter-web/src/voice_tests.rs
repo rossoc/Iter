@@ -1,3 +1,7 @@
+//! Task 351 changes the button's markup (chat/talk/open, a badge, the chat layer), makes `/voice`
+//! a full chat page (R7) without the bottom chat (R12), and adds `activity` and `waiting` to
+//! `/voice/now` (R8).
+//!
 //! Task 347, the voice panel's server side (R1, R3, R5, R9, R10): the button every page carries
 //! outside `<main>`, the no-JS `/voice` page, the history newest first a page at a time, a typed
 //! turn (to the inbox while `iter listen` runs, else asked in the background), starting and
@@ -125,9 +129,16 @@ fn executable(path: &Path, text: &str) {
 // ---- R1: the button --------------------------------------------------------------------------
 
 /// R1: every framed page has the voice button (`id="voice"`) outside `<main>` (so a live swap
-/// never replaces it), with the three features of the pie (History, Send, Talk); without a script
-/// the button is a link to `/voice`. The page loads `/voice.js`, which is served, and the
-/// stylesheet has the button's rules. Fails today: no button, no script.
+/// never replaces it); without a script the button is a link to `/voice`. The page loads
+/// `/voice.js`, which is served, and the stylesheet has the button's rules. Task 351 (R1, R4, R10,
+/// R11): the pie's dots are chat, talk and open; the button holds a `.voice-badge`; the chat
+/// (`#voice-chat`, not a `<dialog>`, closed at load) has its list, composer (posting to
+/// `/voice/send`, its field with no `name`), talk status and close control; 347's
+/// History/Send dots, panel and tabs are gone. Round 3 (R23) adapted it: the collapse (−) control
+/// is gone too (a click outside the chat collapses it), the close (×) stays. Fails today: the
+/// collapse control is still rendered. Round 8 (R61) adapted it: the talk status is gone too (no
+/// `data-voice-status`: the button's icon tells the state, errors are toasts). Fails today: the
+/// status line is still rendered.
 #[test]
 fn every_page_has_the_voice_button_outside_main() {
     if isolated_in(
@@ -153,23 +164,50 @@ fn every_page_has_the_voice_button_outside_main() {
         );
         for marker in [
             r#"href="/voice""#,
-            r#"data-voice-feature="history""#,
-            r#"data-voice-feature="send""#,
+            r#"data-voice-feature="chat""#,
             r#"data-voice-feature="talk""#,
-            r#"id="voice-panel""#,
+            r#"data-voice-feature="open""#,
+            r#"id="voice-chat""#,
+            "voice-badge",
+            "data-voice-list",
+            "data-voice-compose",
+            "data-voice-close",
         ] {
             assert!(frame.contains(marker), "{path}: {marker} outside <main>");
+        }
+        for gone in [
+            r#"data-voice-feature="history""#,
+            r#"data-voice-feature="send""#,
+            r#"id="voice-panel""#,
+            "data-voice-show",
+            "data-voice-collapse",
+            "data-voice-status",
+        ] {
+            assert!(
+                !frame.contains(gone),
+                "{path}: {gone} is still there (347's markup, the collapse control R23 removed, or the status line R61 removed)"
+            );
         }
         assert!(
             page.body.contains(r#"<script src="/voice.js""#),
             "{path}: loads voice.js"
         );
-        let panel = tag_with(&page.body, r#"id="voice-panel""#);
+        let chat = tag_with(&page.body, r#"id="voice-chat""#);
         assert!(
-            !panel.starts_with("<dialog"),
-            "the panel is not a <dialog> (not modal): {panel}"
+            !chat.starts_with("<dialog"),
+            "the chat is not a <dialog> (not modal): {chat}"
         );
-        assert!(panel.contains("hidden"), "the panel starts closed: {panel}");
+        assert!(chat.contains("hidden"), "the chat starts closed: {chat}");
+        let composer = tag_with(&page.body, "data-voice-compose");
+        assert!(
+            composer.contains(r#"action="/voice/send""#),
+            "the composer posts to /voice/send: {composer}"
+        );
+        let field = tag_with(&page.body, r#"id="voice-text""#);
+        assert!(
+            !field.contains("name="),
+            "the chat's field has no name (voice.js posts it; a page's own `text` stays the only one): {field}"
+        );
     }
     let script = get("/voice.js");
     assert_eq!(script.status, StatusCode::OK);
@@ -212,6 +250,12 @@ fn the_voice_button_is_inert_under_a_dialog() {
     assert!(
         tag.contains("inert"),
         "the button is inert under the pop-up: {tag}"
+    );
+    // R25 (round 3): the chat is still in the page under the pop-up (the sheet hides it under
+    // `.voice[inert]`), so voice.js finds it and keeps its saved state for the next page
+    assert!(
+        covered.body.contains(r#"id="voice-chat""#),
+        "the chat is not rendered under the pop-up"
     );
 
     let plain = get("/task/1?tab=notes");
@@ -309,18 +353,23 @@ fn an_empty_history_is_no_error() {
     assert_eq!(before, None);
 }
 
-/// R5: `/voice` works without JavaScript: since task 358 it sends to the chat (`/`), which shows
-/// the history (the newest day's conversations, oldest first, both sides in order; other days
-/// are a link away, `chat_tests`) and the Send form (`POST /voice/send`, field `text`).
-#[test]
-fn the_voice_page_shows_the_history_and_a_send_form() {
-    if isolated_in(
-        module_path!(),
-        "the_voice_page_shows_the_history_and_a_send_form",
-        None,
-    ) {
-        return;
-    }
+/// The classes of the element that holds `text` (the nearest opening tag before it).
+fn classes_around(html: &str, text: &str) -> String {
+    let at = html
+        .find(text)
+        .unwrap_or_else(|| panic!("{text} in the page"));
+    let open = html[..at].rfind('<').expect("inside an element");
+    let tag = &html[open..at];
+    tag.split("class=\"")
+        .nth(1)
+        .and_then(|c| c.split('"').next())
+        .unwrap_or("")
+        .to_string()
+}
+
+/// Writes forty conversations on 2026-11-02, `words NN` and `reply NN` each, NN = 00..39 in
+/// time order.
+fn forty_conversations() {
     let dir = transcripts();
     let day = chrono::NaiveDate::from_ymd_opt(2026, 11, 2).unwrap();
     for n in 0..40u32 {
@@ -337,26 +386,229 @@ fn the_voice_page_shows_the_history_and_a_send_form() {
             ],
         );
     }
-    let voice = get("/voice");
-    assert_eq!(voice.status, StatusCode::SEE_OTHER, "{}", voice.body);
-    assert_eq!(voice.header("location"), Some("/"));
-    let page = get("/");
+}
+
+/// R7 (351; replaces 347's history-first `/voice` page test): `/voice` is a full chat page
+/// without script: the agent's lines are `.voice-bubble.iter` and the user's `.voice-bubble.user`;
+/// the newest conversation is at the bottom and each one reads oldest to newest; one page, not all
+/// forty, with a link to the older page; the composer (a `POST /voice/send` form with its `text`
+/// field) comes after the conversations. Fails today: the page is newest first, with the form on
+/// top and no bubbles.
+#[test]
+fn the_voice_page_is_a_full_chat_newest_at_the_bottom() {
+    if isolated_in(
+        module_path!(),
+        "the_voice_page_is_a_full_chat_newest_at_the_bottom",
+        None,
+    ) {
+        return;
+    }
+    forty_conversations();
+    let page = get("/voice");
     assert_eq!(page.status, StatusCode::OK, "{}", page.body);
     let open = page.body.find("<main").expect("main");
     let main = &page.body[open..page.body.find("</main>").expect("main")];
     let newest = main.find("words 39").expect("the newest conversation");
     let reply = main.find("reply 39").expect("its reply");
-    let older = main.find("words 38").expect("the one before");
-    let older_reply = main.find("reply 38").expect("its reply");
-    assert!(older < newest, "oldest first, as a chat reads");
+    let before = main.find("words 38").expect("the one before");
+    assert!(before < newest, "the newest conversation is at the bottom");
+    assert!(newest < reply, "a conversation reads oldest to newest");
+    assert!(!main.contains("words 00"), "one page, not all forty");
+    for (text, who) in [("reply 39", "iter"), ("words 39", "user")] {
+        let classes = classes_around(main, text);
+        let classes: Vec<&str> = classes.split_whitespace().collect();
+        assert!(
+            classes.contains(&"voice-bubble") && classes.contains(&who),
+            "{text} is not in a .voice-bubble.{who}: {classes:?}"
+        );
+    }
     assert!(
-        older < older_reply && older_reply < newest && newest < reply,
-        "both sides, in order"
+        main.contains(r#"href="/voice?before="#),
+        "a link to the older page"
     );
-    assert!(main.contains("words 00"), "the whole day");
-    let form = tag_with(main, r#"action="/voice/send""#);
-    assert!(form.contains(r#"method="post""#), "{form}");
-    assert!(main.contains(r#"name="text""#), "the text field");
+    let form = main.find(r#"action="/voice/send""#).expect("the composer");
+    assert!(form > reply, "the composer comes after the conversations");
+    let tag = tag_with(main, r#"action="/voice/send""#);
+    assert!(tag.contains(r#"method="post""#), "{tag}");
+    assert!(
+        main[form..].contains(r#"name="text""#),
+        "the no-script composer has its text field"
+    );
+}
+
+/// R7: the older page of `/voice` links back to the newer one ("Newer"), and still shows the
+/// composer. Fails today: the link says "Newest".
+#[test]
+fn the_older_voice_page_links_to_the_newer_one() {
+    if isolated_in(
+        module_path!(),
+        "the_older_voice_page_links_to_the_newer_one",
+        None,
+    ) {
+        return;
+    }
+    forty_conversations();
+    let first = get("/voice");
+    let at = first
+        .body
+        .find(r#"href="/voice?before="#)
+        .expect("a link to the older page");
+    let href = &first.body[at + 6..];
+    let href = href[..href.find('"').expect("a closed href")].replace("&amp;", "&");
+    let older = get(&href);
+    assert_eq!(older.status, StatusCode::OK, "{href}: {}", older.body);
+    let open = older.body.find("<main").expect("main");
+    let main = &older.body[open..older.body.find("</main>").expect("main")];
+    assert!(!main.contains("words 39"), "{href} is the older page");
+    assert!(main.contains("Newer"), "{href}: no link to the newer page");
+    assert!(
+        main.contains(r#"action="/voice/send""#),
+        "{href}: no composer"
+    );
+}
+
+/// R12: the `/voice` page is the chat, so it does not carry the bottom chat layer
+/// (`#voice-chat`), while every other page does. Fails today: no page has `#voice-chat`.
+#[test]
+fn the_voice_page_has_no_bottom_chat() {
+    if isolated_in(module_path!(), "the_voice_page_has_no_bottom_chat", None) {
+        return;
+    }
+    let voice = get("/voice");
+    assert_eq!(voice.status, StatusCode::OK, "{}", voice.body);
+    assert!(
+        !voice.body.contains(r#"id="voice-chat""#),
+        "/voice carries the bottom chat too"
+    );
+    let other = get("/settings");
+    assert!(
+        other.body.contains(r#"id="voice-chat""#),
+        "/settings has no bottom chat"
+    );
+}
+
+/// The text of the element whose opening tag holds `marker`, up to its closing tag (same-name
+/// tags counted, so nested ones do not end it).
+fn element_with<'a>(html: &'a str, marker: &str) -> &'a str {
+    let tag = tag_with(html, marker);
+    let start = html.find(tag).expect("the tag");
+    let name: String = tag[1..]
+        .chars()
+        .take_while(|c| c.is_ascii_alphanumeric())
+        .collect();
+    let (open, close) = (format!("<{name}"), format!("</{name}>"));
+    let mut depth = 0;
+    let mut at = start;
+    loop {
+        let next_open = html[at + 1..].find(&open).map(|i| at + 1 + i);
+        let next_close = html[at..]
+            .find(&close)
+            .map(|i| at + i)
+            .unwrap_or_else(|| panic!("<{name}> with {marker} is never closed"));
+        match next_open {
+            Some(o) if o < next_close => {
+                depth += 1;
+                at = o;
+            }
+            _ => {
+                if depth == 0 {
+                    return &html[start..next_close + close.len()];
+                }
+                depth -= 1;
+                at = next_close + 1;
+            }
+        }
+    }
+}
+
+/// R13, R16 (round 2): the chat has an opaque core (`class="voice-core"`) inside `#voice-chat`
+/// that holds the list, the composer and the talk status, so it is white behind all of them and
+/// takes the wheel between the bubbles. Fails today: there is no core.
+#[test]
+fn the_chat_core_holds_the_list_the_composer_and_the_status() {
+    if isolated_in(
+        module_path!(),
+        "the_chat_core_holds_the_list_the_composer_and_the_status",
+        None,
+    ) {
+        return;
+    }
+    let page = get("/settings");
+    assert_eq!(page.status, StatusCode::OK, "{}", page.body);
+    let chat = element_with(&page.body, r#"id="voice-chat""#);
+    assert!(
+        chat.contains("voice-core"),
+        "#voice-chat has no .voice-core: {chat}"
+    );
+    let core = element_with(chat, "voice-core");
+    // round 8 (R61): no status line any more (`every_page_has_the_voice_button_outside_main`)
+    for marker in ["data-voice-list", "data-voice-compose"] {
+        assert!(
+            core.contains(marker),
+            "{marker} is outside the core: {core}"
+        );
+    }
+}
+
+/// R14 (round 2): on `/voice` nothing of the chat section comes after the sticky composer: it is
+/// the last thing of the section, so the scroll that lands on the newest bubble shows the
+/// composer. Passes today; the scroll is held by the harness's /voice scenarios. Round 3 (R19)
+/// adapted it: its "the footer, if any, comes after the composer" part is replaced by
+/// `the_voice_page_has_no_site_footer_and_its_button_stays_below` (no footer at all).
+#[test]
+fn the_voice_page_ends_with_its_composer() {
+    if isolated_in(
+        module_path!(),
+        "the_voice_page_ends_with_its_composer",
+        None,
+    ) {
+        return;
+    }
+    let page = get("/voice");
+    assert_eq!(page.status, StatusCode::OK, "{}", page.body);
+    let section = element_with(&page.body, "data-voice-page");
+    let form = element_with(section, "data-voice-page-send");
+    let after = section[section.find(form).expect("the form") + form.len()..].trim();
+    assert_eq!(
+        after, "</section>",
+        "something follows the composer in the chat: {after}"
+    );
+}
+
+/// R19 (round 3): `/voice` shows no site footer (only that page: `/settings` keeps it), and its
+/// AI button says it is on the chat page (`data-page="voice"` on `#voice`), so the sheet keeps it
+/// at the bottom right; elsewhere `#voice` has no `data-page`. Fails today: the root layout adds
+/// the footer to every page and the button is the same everywhere.
+#[test]
+fn the_voice_page_has_no_site_footer_and_its_button_stays_below() {
+    if isolated_in(
+        module_path!(),
+        "the_voice_page_has_no_site_footer_and_its_button_stays_below",
+        None,
+    ) {
+        return;
+    }
+    let voice = get("/voice");
+    assert_eq!(voice.status, StatusCode::OK, "{}", voice.body);
+    assert!(
+        !voice.body.contains(r#"class="site-foot""#),
+        "/voice shows the site footer"
+    );
+    let tag = tag_with(&voice.body, r#"id="voice""#);
+    assert!(
+        tag.contains(r#"data-page="voice""#),
+        "/voice: #voice does not say it is on the chat page: {tag}"
+    );
+    let other = get("/settings");
+    assert!(
+        other.body.contains(r#"class="site-foot""#),
+        "/settings lost the site footer"
+    );
+    let tag = tag_with(&other.body, r#"id="voice""#);
+    assert!(
+        !tag.contains("data-page="),
+        "/settings: #voice says it is on another page: {tag}"
+    );
 }
 
 // ---- R9: send --------------------------------------------------------------------------------
@@ -431,14 +683,13 @@ fn a_send_while_talk_runs_goes_to_the_inbox() {
     assert_eq!(blank.status, StatusCode::BAD_REQUEST, "{}", blank.body);
 }
 
-/// R9 without JavaScript: a Send form posts as a navigation and comes back (303) to the chat,
-/// `/`, where the turn shows (task 358; it came back to `/voice` before, which now sends there
-/// too). Also from an old `/voice` tab.
+/// R9 without JavaScript: the Send form on `/voice` posts as a navigation and comes back to
+/// `/voice` (303).
 #[test]
-fn a_send_from_the_voice_page_comes_back_to_the_chat() {
+fn a_send_from_the_voice_page_comes_back_to_it() {
     if isolated_in(
         module_path!(),
-        "a_send_from_the_voice_page_comes_back_to_the_chat",
+        "a_send_from_the_voice_page_comes_back_to_it",
         None,
     ) {
         return;
@@ -453,7 +704,7 @@ fn a_send_from_the_voice_page_comes_back_to_the_chat() {
         Some(&format!("{ORIGIN}/voice")),
     );
     assert_eq!(answer.status, StatusCode::SEE_OTHER, "{}", answer.body);
-    assert_eq!(answer.header("location"), Some("/"));
+    assert_eq!(answer.header("location"), Some("/voice"));
 }
 
 /// Installs a stand-in `claude` first on `PATH` (it sleeps `think` seconds, logs its arguments
@@ -936,4 +1187,719 @@ fn now_reports_a_loop_that_died_and_clears_its_pid_file() {
         "the loop is said to have exited: {now}"
     );
     assert!(!dir.join("listen.pid").exists(), "the stale pid file stays");
+}
+
+// ---- task 351, R8: activity and waiting --------------------------------------------------------
+
+/// R8: at rest (no loop, no typed turn) `/voice/now` says `activity: "idle"` and
+/// `waiting: 0`. Fails today: neither field is there.
+#[test]
+fn now_says_idle_and_nobody_waiting_at_rest() {
+    if isolated_in(
+        module_path!(),
+        "now_says_idle_and_nobody_waiting_at_rest",
+        None,
+    ) {
+        return;
+    }
+    let now = json(&get("/voice/now"));
+    assert_eq!(now["activity"], "idle", "{now}");
+    assert_eq!(now["waiting"], 0, "{now}");
+}
+
+/// R8: while the loop runs (its pid file names a live process: this one) the activity is what its
+/// `<transcripts>/listen.state` says (`listening`, `thinking`, `talking`), and `listening` with no
+/// state file; a state file left by a loop that is gone is not believed (`idle`). Fails today: no
+/// `activity`.
+#[cfg(unix)]
+#[test]
+fn now_reads_the_activity_from_the_loops_state_file() {
+    if isolated_in(
+        module_path!(),
+        "now_reads_the_activity_from_the_loops_state_file",
+        None,
+    ) {
+        return;
+    }
+    let dir = transcripts();
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("listen.pid"), std::process::id().to_string()).unwrap();
+    let now = json(&get("/voice/now"));
+    assert_eq!(now["activity"], "listening", "no state file yet: {now}");
+    for state in ["listening", "thinking", "talking"] {
+        std::fs::write(dir.join("listen.state"), format!("{state}\n")).unwrap();
+        let now = json(&get("/voice/now"));
+        assert_eq!(now["activity"], state, "listen.state says {state}: {now}");
+    }
+    let mut gone = std::process::Command::new("true").spawn().unwrap();
+    let dead = gone.id();
+    gone.wait().unwrap();
+    std::fs::write(dir.join("listen.pid"), dead.to_string()).unwrap();
+    std::fs::write(dir.join("listen.state"), "talking\n").unwrap();
+    let now = json(&get("/voice/now"));
+    assert_eq!(now["activity"], "idle", "the loop is gone: {now}");
+}
+
+/// R8: a typed turn in flight (the loop off) is `activity: "thinking"` until the reply is
+/// written, then `idle`. Fails today: no `activity`.
+#[cfg(unix)]
+#[test]
+fn now_says_thinking_while_a_typed_turn_is_in_flight() {
+    if isolated_in(
+        module_path!(),
+        "now_says_thinking_while_a_typed_turn_is_in_flight",
+        None,
+    ) {
+        return;
+    }
+    fake_claude("2");
+    let answer = fetch_post("/voice/send", "text=Anything+new%3F");
+    assert!(
+        answer.status.is_success(),
+        "{} {}",
+        answer.status,
+        answer.body
+    );
+    let now = json(&get("/voice/now"));
+    assert_eq!(now["activity"], "thinking", "{now}");
+    wait_for("the reply", Duration::from_secs(15), || {
+        json(&get("/voice/now"))["thinking"] == false
+    });
+    let now = json(&get("/voice/now"));
+    assert_eq!(now["activity"], "idle", "answered: {now}");
+}
+
+/// R8: `waiting` counts the Awaiting tasks only: tasks whose folders hold the `awaiting` marker
+/// but that have no tmux session (no session row, so tmux is never asked) are not waiting, and the
+/// count is 0, a number. The count of real Awaiting tasks is checked in iter-core with a fake
+/// tmux (`agent::state::awaiting_count`). Fails today: no `waiting`.
+#[test]
+fn now_counts_no_agent_waiting_without_a_tmux_session() {
+    if isolated_in(
+        module_path!(),
+        "now_counts_no_agent_waiting_without_a_tmux_session",
+        None,
+    ) {
+        return;
+    }
+    let db = iter_core::db::Db::open(
+        iter_core::config::config()
+            .db_path()
+            .expect("a scratch database path"),
+    )
+    .expect("opens");
+    let project_id = iter_core::fixtures::add_project(&db, "app");
+    let project = db
+        .get::<iter_core::models::Project>(project_id)
+        .expect("reads")
+        .expect("the project");
+    for name in ["One", "Two"] {
+        let id = iter_core::fixtures::add_task(&db, project_id, name);
+        let task = db
+            .get::<iter_core::models::Task>(id)
+            .expect("reads")
+            .expect("the task");
+        let dir = iter_core::agent::taskdir::of(&db, &project, &task).expect("the folder");
+        let home = PathBuf::from(std::env::var_os("HOME").expect("a scratch home"));
+        assert!(
+            dir.root().starts_with(&home),
+            "the task folder {} is outside the scratch home",
+            dir.root().display()
+        );
+        dir.ensure().expect("made");
+        std::fs::write(dir.root().join("awaiting"), "").expect("the marker");
+    }
+    drop(db);
+    let now = json(&get("/voice/now"));
+    assert_eq!(now["waiting"], 0, "{now}");
+}
+
+// ---- round 3, second part: icons by role, one composer, maximize, pause (R27-R30, R32) ---------
+
+/// The icons' source: the role constants (`ICON_IDLE`, ...) are read from it as text, so a test
+/// names a role, never an SVG path, and the crate's tests compile before the constants exist. The
+/// icon review (sketch `icons`) may change which Lucide icon a role is; it changes a constant.
+const ICONS: &str = include_str!("ui/icons.rs");
+
+/// The SVG of the constant `name` of `ui/icons.rs`: a raw string, or an alias of another constant
+/// (`pub const ICON_TALKING: &str = AUDIO_LINES;`), followed.
+fn icon_const(name: &str) -> String {
+    fn find(name: &str, depth: usize) -> Option<String> {
+        if depth > 8 {
+            return None;
+        }
+        let head = format!("pub const {name}: &str =");
+        let at = ICONS.find(&head)? + head.len();
+        let rest = ICONS[at..].trim_start();
+        if let Some(raw) = rest.strip_prefix("r#\"") {
+            return Some(raw[..raw.find("\"#")?].to_string());
+        }
+        let alias: String = rest
+            .chars()
+            .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+            .collect();
+        (!alias.is_empty())
+            .then(|| find(&alias, depth + 1))
+            .flatten()
+    }
+    find(name, 0).unwrap_or_else(|| {
+        panic!("ui/icons.rs has no constant {name} (a raw SVG string or an alias of one)")
+    })
+}
+
+/// The AI button's states and their role constants (R28, sketch `icons`), as
+/// `data-voice-icon` names them.
+const BUTTON_ICONS: [(&str, &str); 7] = [
+    ("idle", "ICON_IDLE"),
+    ("thinking", "ICON_THINKING"),
+    ("talking", "ICON_TALKING"),
+    ("pause", "ICON_PAUSE"),
+    ("play", "ICON_PLAY"),
+    ("listening", "ICON_LISTENING"),
+    ("send", "ICON_SEND"),
+];
+
+/// R27, R28, R32 (round 3): `ui/icons.rs` has a constant per role: the button's seven states, the
+/// maximize and close controls, the nav's Agents and the pie's three dots, each an SVG. The
+/// button's seven are different icons. The moving parts carry their classes in the SVG (Lucide
+/// orders paths alphabetically, so `nth-child` cannot find them): `wave w1`..`w6` on the talking
+/// icon and, since round 4 (R39), on the listening one too (`stub` on its two short lines; it
+/// had `lv l1`..`l4`). The Agents icon is no longer `BOT` (a single person). Fails since round 4:
+/// the listening icon still has `lv l1`..`l4` and still stubs.
+#[test]
+fn every_icon_role_has_its_constant() {
+    let roles = [
+        "ICON_IDLE",
+        "ICON_THINKING",
+        "ICON_TALKING",
+        "ICON_PAUSE",
+        "ICON_PLAY",
+        "ICON_LISTENING",
+        "ICON_SEND",
+        "ICON_MAXIMIZE",
+        "ICON_CLOSE",
+        "ICON_AGENTS",
+        "ICON_DOT_CHAT",
+        "ICON_DOT_TALK",
+        "ICON_DOT_OPEN",
+    ];
+    for role in roles {
+        let svg = icon_const(role);
+        assert!(
+            svg.starts_with("<svg") && svg.ends_with("</svg>"),
+            "{role} is not an SVG: {svg}"
+        );
+    }
+    let button: Vec<String> = BUTTON_ICONS.iter().map(|(_, c)| icon_const(c)).collect();
+    for (i, a) in button.iter().enumerate() {
+        for (j, b) in button.iter().enumerate().skip(i + 1) {
+            assert_ne!(
+                a, b,
+                "{} and {} are the same icon: the button would not show the change",
+                BUTTON_ICONS[i].1, BUTTON_ICONS[j].1
+            );
+        }
+    }
+    let talking = icon_const("ICON_TALKING");
+    for n in 1..=6 {
+        assert!(
+            talking.contains(&format!("class=\"wave w{n}\"")),
+            "ICON_TALKING has no `wave w{n}` path (its bars move one by one): {talking}"
+        );
+    }
+    // round 4 (R39, sketch `icons`): the listening icon's lines are `wave w1`..`w6` too, its two
+    // short stubs above the mic (`w3`, `w4`) marked `stub`; 347-round-3's `lv l1`..`l4` (only the
+    // four outer lines) are retired
+    let listening = icon_const("ICON_LISTENING");
+    for n in 1..=6 {
+        let class = if matches!(n, 3 | 4) {
+            format!("class=\"wave w{n} stub\"")
+        } else {
+            format!("class=\"wave w{n}\"")
+        };
+        assert!(
+            listening.contains(&class),
+            "ICON_LISTENING has no `{class}` line (all its bars move as one wave, R39): {listening}"
+        );
+    }
+    assert!(
+        !listening.contains("class=\"lv"),
+        "ICON_LISTENING still has the retired `lv` level lines: {listening}"
+    );
+    assert_ne!(
+        icon_const("ICON_AGENTS"),
+        icon_const("BOT"),
+        "the Agents icon is still the single person of BOT"
+    );
+}
+
+/// The numeric attribute `name` of an SVG tag, e.g. `width="2.5"`.
+fn svg_number(tag: &str, name: &str) -> Option<f64> {
+    let head = format!(" {name}=\"");
+    let at = tag.find(&head)? + head.len();
+    tag[at..at + tag[at..].find('"')?].parse().ok()
+}
+
+/// R38 (round 4, sketch `icons` "Pause"): the pause icon is smaller, in balance with the others:
+/// two filled bars (`<rect ... fill="currentColor">`), each at most 3 units wide and 12 tall in
+/// the 24-unit box, centred in it (the pair symmetric round x=12, each bar's middle at y=12).
+/// Fails today: the bars are 5 x 18 (85% of the box).
+#[test]
+fn the_pause_icon_is_two_small_bars() {
+    let pause = icon_const("ICON_PAUSE");
+    let rects: Vec<&str> = pause
+        .match_indices("<rect")
+        .map(|(i, _)| &pause[i..=i + pause[i..].find('>').expect("a closed tag")])
+        .collect();
+    assert_eq!(rects.len(), 2, "ICON_PAUSE is not two bars: {pause}");
+    let mut spans = Vec::new();
+    for r in &rects {
+        assert!(
+            r.contains(r#"fill="currentColor""#),
+            "a pause bar is not filled: {r}"
+        );
+        let get = |n: &str| svg_number(r, n).unwrap_or_else(|| panic!("no {n} in {r}"));
+        let (x, y, w, h) = (get("x"), get("y"), get("width"), get("height"));
+        assert!(
+            w <= 3.0 && h <= 12.0,
+            "a pause bar is {w} x {h} units, bigger than 3 x 12: {r}"
+        );
+        assert!(
+            (y + h / 2.0 - 12.0).abs() < 0.01,
+            "a pause bar is not centred on y=12: {r}"
+        );
+        spans.push((x, x + w));
+    }
+    spans.sort_by(|a, b| a.0.total_cmp(&b.0));
+    assert!(
+        (spans[0].0 + spans[1].1 - 24.0).abs() < 0.01,
+        "the pause bars are not symmetric round x=12: {spans:?}"
+    );
+}
+
+/// R36 (round 4): `/voice` has no Send button: the AI button (bottom right, on the composer's row)
+/// sends. Inside the page's composer form there is no `<button>` (or `<input type="submit">`)
+/// labelled Send, except one inside `<noscript>`, which may keep the page usable without script
+/// (R7). Fails today: the composer has a visible Send button.
+#[test]
+fn the_voice_page_has_no_send_button() {
+    if isolated_in(module_path!(), "the_voice_page_has_no_send_button", None) {
+        return;
+    }
+    let page = get("/voice");
+    assert_eq!(page.status, StatusCode::OK, "{}", page.body);
+    let mut form = element_with(&page.body, "data-voice-page-send").to_string();
+    while let Some(start) = form.find("<noscript") {
+        let end = form[start..]
+            .find("</noscript>")
+            .map_or(form.len(), |i| start + i + "</noscript>".len());
+        form.replace_range(start..end, "");
+    }
+    for (i, _) in form.match_indices('<') {
+        let rest = &form[i..];
+        let submit = rest.starts_with("<button")
+            || (rest.starts_with("<input")
+                && rest[..rest.find('>').unwrap_or(rest.len())].contains(r#"type="submit""#));
+        if !submit {
+            continue;
+        }
+        let end = rest
+            .find("</button>")
+            .unwrap_or_else(|| rest.find('>').unwrap_or(rest.len()));
+        assert!(
+            !rest[..end].contains("Send"),
+            "/voice still has a Send button (the AI button sends): {}",
+            &rest[..end]
+        );
+    }
+}
+
+/// R28 (round 3): the AI button holds one icon per state, each in a `data-voice-icon="<state>"`
+/// wrapper holding its role constant verbatim (the sheet shows the one the state names); 347's
+/// `SPARKLES` is gone; every icon in the button keeps `draggable="false"` (a native drag of it would
+/// take the press that picks a dot). The pie's dots show their role icons. Fails today: one
+/// sparkles icon.
+#[test]
+fn the_ai_button_holds_an_icon_for_each_state() {
+    if isolated_in(
+        module_path!(),
+        "the_ai_button_holds_an_icon_for_each_state",
+        None,
+    ) {
+        return;
+    }
+    let page = get("/settings");
+    assert_eq!(page.status, StatusCode::OK, "{}", page.body);
+    let button = element_with(&page.body, r#"id="voice-button""#);
+    for (state, role) in BUTTON_ICONS {
+        let marker = format!(r#"data-voice-icon="{state}""#);
+        assert!(
+            button.contains(&marker),
+            "the button has no {marker}: {button}"
+        );
+        let wrapper = element_with(button, &marker);
+        assert!(
+            wrapper.contains(&icon_const(role)),
+            "{marker} does not hold {role}: {wrapper}"
+        );
+    }
+    assert!(
+        !button.contains(&icon_const("SPARKLES")),
+        "the button still shows sparkles"
+    );
+    for (i, _) in button.match_indices("<svg") {
+        let tag = &button[i..=i + button[i..].find('>').expect("a closed tag")];
+        assert!(
+            tag.contains(r#"draggable="false""#),
+            "an icon of the button drags: {tag}"
+        );
+    }
+    for (feature, role) in [
+        ("chat", "ICON_DOT_CHAT"),
+        ("talk", "ICON_DOT_TALK"),
+        ("open", "ICON_DOT_OPEN"),
+    ] {
+        let dot = element_with(&page.body, &format!(r#"data-voice-feature="{feature}""#));
+        assert!(
+            dot.contains(&icon_const(role)),
+            "the {feature} dot does not show {role}: {dot}"
+        );
+    }
+}
+
+/// R27 (round 3): the nav's Agents link shows several people (`ICON_AGENTS`, Lucide `users`).
+/// Fails today: it shows `BOT`, one person, and there is no `ICON_AGENTS`.
+#[test]
+fn the_agents_link_shows_several_people() {
+    if isolated_in(module_path!(), "the_agents_link_shows_several_people", None) {
+        return;
+    }
+    let page = get("/settings");
+    assert_eq!(page.status, StatusCode::OK, "{}", page.body);
+    let frame = page.outside_main();
+    let link = element_with(&frame, r#"href="/agents""#);
+    assert!(
+        link.contains(&icon_const("ICON_AGENTS")),
+        "the nav's Agents link does not show ICON_AGENTS: {link}"
+    );
+}
+
+/// The opening tags of the controls (`<button`, `<a `) in `html`, in order.
+fn controls(html: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    for (i, _) in html.match_indices('<') {
+        let rest = &html[i..];
+        if rest.starts_with("<button") || rest.starts_with("<a ") {
+            out.push(&rest[..=rest.find('>').expect("a closed tag")]);
+        }
+    }
+    out
+}
+
+/// R29, R32 (round 3): the chat's first control is the close (×, `ICON_CLOSE`), placed top left by
+/// the sheet; beside it (the next control) the maximize link to the full chat page,
+/// `a[href="/voice"][data-voice-maximize]` with `ICON_MAXIMIZE` and a label, a plain link without
+/// script. The chat has no other button: the composer has no send button of its own (the AI
+/// button sends), so close and the button are its only click actions, with maximize. Fails today:
+/// no maximize link, and the composer has a send button.
+#[test]
+fn the_chat_opens_with_close_then_maximize() {
+    if isolated_in(
+        module_path!(),
+        "the_chat_opens_with_close_then_maximize",
+        None,
+    ) {
+        return;
+    }
+    let page = get("/settings");
+    assert_eq!(page.status, StatusCode::OK, "{}", page.body);
+    let chat = element_with(&page.body, r#"id="voice-chat""#);
+    let found = controls(chat);
+    assert!(
+        found
+            .first()
+            .is_some_and(|t| t.contains("data-voice-close")),
+        "the close (×) is not the chat's first control: {found:?}"
+    );
+    let close = element_with(chat, "data-voice-close");
+    assert!(
+        close.contains(&icon_const("ICON_CLOSE")),
+        "the close does not show ICON_CLOSE: {close}"
+    );
+    let maximize = found.get(1).copied().unwrap_or_default();
+    assert!(
+        maximize.starts_with("<a ")
+            && maximize.contains(r#"href="/voice""#)
+            && maximize.contains("data-voice-maximize"),
+        "the control beside the close is not the maximize link a[href=\"/voice\"][data-voice-maximize]: {found:?}"
+    );
+    assert!(
+        maximize.contains("aria-label=") || maximize.contains("title="),
+        "the maximize link has no label: {maximize}"
+    );
+    let link = element_with(chat, "data-voice-maximize");
+    assert!(
+        link.contains(&icon_const("ICON_MAXIMIZE")),
+        "the maximize link does not show ICON_MAXIMIZE: {link}"
+    );
+    let buttons: Vec<&&str> = found.iter().filter(|t| t.starts_with("<button")).collect();
+    assert_eq!(
+        buttons.len(),
+        1,
+        "the chat has buttons besides the close (the composer's send is the AI button now): {buttons:?}"
+    );
+}
+
+/// The pause flag the server writes for the loop (R30).
+fn paused_flag() -> PathBuf {
+    transcripts().join("listen.paused")
+}
+
+/// R30 (round 3): while the loop runs (its pid file names a live process: this one),
+/// `POST /voice/listen/pause` creates `<transcripts>/listen.paused` and `/voice/now` says
+/// `activity: "paused"` at once (before the loop wrote it in `listen.state`); `POST
+/// /voice/listen/resume` removes the flag and the activity is `listening` again. A `listen.state`
+/// that says `paused` is `paused` too. Fails today: no such routes.
+#[cfg(unix)]
+#[test]
+fn pause_and_resume_hold_the_loop_by_a_flag() {
+    if isolated_in(
+        module_path!(),
+        "pause_and_resume_hold_the_loop_by_a_flag",
+        None,
+    ) {
+        return;
+    }
+    let dir = transcripts();
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("listen.pid"), std::process::id().to_string()).unwrap();
+    let pause = fetch_post("/voice/listen/pause", "");
+    assert!(pause.status.is_success(), "{} {}", pause.status, pause.body);
+    assert!(paused_flag().exists(), "the pause wrote no listen.paused");
+    let now = json(&get("/voice/now"));
+    assert_eq!(now["activity"], "paused", "paused: {now}");
+    let resume = fetch_post("/voice/listen/resume", "");
+    assert!(
+        resume.status.is_success(),
+        "{} {}",
+        resume.status,
+        resume.body
+    );
+    assert!(!paused_flag().exists(), "the resume left listen.paused");
+    let now = json(&get("/voice/now"));
+    assert_eq!(now["activity"], "listening", "resumed: {now}");
+    std::fs::write(dir.join("listen.state"), "paused\n").unwrap();
+    let now = json(&get("/voice/now"));
+    assert_eq!(now["activity"], "paused", "listen.state says paused: {now}");
+}
+
+/// R30 (round 3): a pause with the loop off is refused with 409 (the chat says it in a toast) and
+/// writes no flag. Fails today: no route (404/405, not 409).
+#[test]
+fn a_pause_with_the_loop_off_is_a_conflict() {
+    if isolated_in(
+        module_path!(),
+        "a_pause_with_the_loop_off_is_a_conflict",
+        None,
+    ) {
+        return;
+    }
+    let pause = fetch_post("/voice/listen/pause", "");
+    assert_eq!(pause.status, StatusCode::CONFLICT, "{}", pause.body);
+    assert!(!pause.body.trim().is_empty(), "the 409 says nothing");
+    assert!(
+        !paused_flag().exists(),
+        "a refused pause wrote listen.paused"
+    );
+}
+
+/// R30 (round 3): a pause comes from this site only, as start and stop: a cross-site POST is
+/// refused and writes no flag. Fails today: no route (404/405, not 403).
+#[test]
+fn a_cross_site_pause_is_refused() {
+    if isolated_in(module_path!(), "a_cross_site_pause_is_refused", None) {
+        return;
+    }
+    let dir = transcripts();
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("listen.pid"), std::process::id().to_string()).unwrap();
+    let answer = send(
+        Method::POST,
+        "/voice/listen/pause",
+        &[
+            ("host", "127.0.0.1:3000"),
+            ("origin", "http://evil.example"),
+            ("sec-fetch-site", "cross-site"),
+            ("sec-fetch-mode", "cors"),
+            ("content-type", "application/x-www-form-urlencoded"),
+        ],
+        "",
+    );
+    assert_eq!(answer.status, StatusCode::FORBIDDEN, "{}", answer.body);
+    assert!(
+        !paused_flag().exists(),
+        "a cross-site pause wrote listen.paused"
+    );
+}
+
+/// R30 (round 3): stopping the loop takes the pause away: after a pause, `POST /voice/listen/stop`
+/// leaves no `listen.paused` behind, so the next loop does not start paused (the stand-in loop
+/// does not remove it: the server must). Fails today: no pause route.
+#[cfg(unix)]
+#[test]
+fn a_stop_takes_the_pause_away() {
+    if isolated_in(module_path!(), "a_stop_takes_the_pause_away", None) {
+        return;
+    }
+    let dir = transcripts();
+    let (marker, pid) = fake_loop(&dir);
+    let start = fetch_post("/voice/listen/start", "");
+    assert!(start.status.is_success(), "{} {}", start.status, start.body);
+    wait_for("the loop's pid file", Duration::from_secs(10), || {
+        pid.exists()
+    });
+    let pause = fetch_post("/voice/listen/pause", "");
+    assert!(pause.status.is_success(), "{} {}", pause.status, pause.body);
+    assert!(paused_flag().exists(), "the pause wrote no listen.paused");
+    let stop = fetch_post("/voice/listen/stop", "");
+    assert!(stop.status.is_success(), "{} {}", stop.status, stop.body);
+    wait_for("SIGINT reaching the loop", Duration::from_secs(10), || {
+        read(&marker).contains("INT")
+    });
+    wait_for("the pause flag gone", Duration::from_secs(10), || {
+        !paused_flag().exists()
+    });
+}
+
+// ---- task 351, round 6 -------------------------------------------------------------------------
+
+/// The `<script ...>` opening tags of a page, with where each starts.
+fn script_tags(html: &str) -> Vec<(usize, &str)> {
+    html.match_indices("<script")
+        .map(|(at, _)| {
+            (
+                at,
+                &html[at..=at + html[at..].find('>').expect("a closed tag")],
+            )
+        })
+        .collect()
+}
+
+/// R53 (round 6): every page restores an open chat before its first paint. The CSP forbids inline
+/// scripts (`layers/guard.rs`), so no page has one: every `<script>` has a `src`. Before
+/// `id="voice"` the page loads, synchronously (no `defer`, `async` or `type="module"`), a script
+/// that is served and reads sessionStorage `iter.voice` (voice_js_tests'
+/// `the_early_restore_marks_the_page_before_voice_js` runs it). Fails today: only `search.js`
+/// loads before `#voice`, and it does not read `iter.voice`.
+#[test]
+fn every_page_restores_the_open_chat_before_voice() {
+    if isolated_in(
+        module_path!(),
+        "every_page_restores_the_open_chat_before_voice",
+        None,
+    ) {
+        return;
+    }
+    for path in ["/", "/settings", "/agents", "/boards", "/voice"] {
+        let page = get(path);
+        assert_eq!(page.status, StatusCode::OK, "{path}: {}", page.body);
+        let voice = page.body.find(r#"id="voice""#).expect("the AI button");
+        let tags = script_tags(&page.body);
+        for (_, tag) in &tags {
+            assert!(
+                tag.contains("src="),
+                "{path}: an inline script, which the CSP refuses: {tag}"
+            );
+        }
+        let early: Vec<&str> = tags
+            .iter()
+            .filter(|(at, tag)| {
+                *at < voice
+                    && !tag.contains("defer")
+                    && !tag.contains("async")
+                    && !tag.contains("module")
+            })
+            .filter_map(|(_, tag)| {
+                let at = tag.find(r#"src=""#)? + 5;
+                Some(&tag[at..at + tag[at..].find('"')?])
+            })
+            .filter(|src| {
+                let script = get(src);
+                script.status == StatusCode::OK
+                    && script.body.contains("iter.voice")
+                    && script.body.contains("sessionStorage")
+            })
+            .collect();
+        assert!(
+            !early.is_empty(),
+            "{path}: no synchronous script before #voice reads sessionStorage iter.voice: {tags:?}"
+        );
+    }
+}
+
+/// R58 (round 6): at rest the AI button is an element of the bar's own row: `header.bar` holds,
+/// after the search button (`data-palette-open`), the button's slot (`data-voice-slot`) or the
+/// button itself (`id="voice-button"`), on every page. Fails today: the bar ends at Search; the
+/// button is fixed over its corner.
+#[test]
+fn the_resting_button_has_its_slot_in_the_bar_after_search() {
+    if isolated_in(
+        module_path!(),
+        "the_resting_button_has_its_slot_in_the_bar_after_search",
+        None,
+    ) {
+        return;
+    }
+    for path in ["/", "/settings", "/agents", "/boards", "/voice"] {
+        let page = get(path);
+        assert_eq!(page.status, StatusCode::OK, "{path}: {}", page.body);
+        let bar = element_with(&page.body, r#"class="bar""#);
+        let search = bar
+            .find("data-palette-open")
+            .expect("the search button in the bar");
+        let slot = bar
+            .find("data-voice-slot")
+            .or_else(|| bar.find(r#"id="voice-button""#));
+        assert!(
+            slot.is_some_and(|s| s > search),
+            "{path}: the bar has no slot for the AI button after Search: {bar}"
+        );
+    }
+}
+
+/// R56, revised (round 6): the input and the button sit in one band at the bottom of the message
+/// area: an element of class `voice-dock` holds the composer, in the bottom chat
+/// (`data-voice-compose`, on /settings) and on /voice (`data-voice-page-send`). The sheet's side
+/// is `voice_style_tests`' `the_band_is_the_bottom_of_the_message_area`. Fails today: no band.
+#[test]
+fn the_composer_row_sits_in_a_band() {
+    if isolated_in(module_path!(), "the_composer_row_sits_in_a_band", None) {
+        return;
+    }
+    for (path, composer) in [
+        ("/settings", "data-voice-compose"),
+        ("/voice", "data-voice-page-send"),
+    ] {
+        let page = get(path);
+        assert_eq!(page.status, StatusCode::OK, "{path}: {}", page.body);
+        let held = page.body.match_indices("voice-dock").any(|(at, _)| {
+            page.body[..at].rfind('<').is_some_and(|open| {
+                element_with(&page.body[open..], "voice-dock").contains(composer)
+            })
+        });
+        assert!(
+            held,
+            "{path}: no `.voice-dock` holds the composer ({composer})"
+        );
+    }
+}
+
+/// The round 6 reader reads right (passes today).
+#[test]
+fn the_round_6_page_reader_reads_right() {
+    let tags =
+        script_tags(r#"<script src="/a.js"></script><script src="/b.js" defer=""></script>"#);
+    assert_eq!(tags.len(), 2);
+    assert_eq!(tags[0].0, 0);
+    assert!(tags[1].1.contains("defer"));
 }
