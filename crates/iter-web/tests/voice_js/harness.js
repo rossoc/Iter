@@ -2577,6 +2577,34 @@ const scenarios = {
     check(!!head, "the new conversation has no heading in the log: " + textOf($("[data-voice-log]")));
     check(head.textContent.trim() === "16:00", "the new conversation's divider says " + JSON.stringify(head.textContent.trim()) + ", not its time 16:00");
   },
+
+  // ---- task 358, round 4 ------------------------------------------------------------------------
+
+  // R32: the closing ingest outlives the listen: /voice/now says activity "ingesting" with
+  // listening false (the loop stopped, its detached ingest still runs), and the chat shows mic
+  // mode's word "Ingesting" in place of the field until the ingest ends; then text mode. In the
+  // open bottom chat and on the chat page. Fails today: mic mode needs a running listen, so the
+  // field shows and no word.
+  async ingesting_shows_until_the_ingest_ends_after_listen_stopped() {
+    const ingesting = { ...quiet(), listening: false, activity: "ingesting", conversation: OPEN };
+    world.now = ingesting;
+    await openChat();
+    await advance(2000);
+    inMic(false, "the bottom chat, the ingest runs after listen stopped");
+    check(stateWord(false) === "Ingesting", "the bottom chat: the word is " + JSON.stringify(stateWord(false)) + ", not Ingesting");
+    world.now = { ...quiet(), conversation: OPEN };
+    await advance(2000);
+    inText(false, "the bottom chat, the ingest ended");
+    world.now = ingesting;
+    world.pageKind = "voice";
+    await navigate();
+    await advance(2000);
+    inMic(true, "the chat page, the ingest runs after listen stopped");
+    check(stateWord(true) === "Ingesting", "the chat page: the word is " + JSON.stringify(stateWord(true)) + ", not Ingesting");
+    world.now = { ...quiet(), conversation: OPEN };
+    await advance(2000);
+    inText(true, "the chat page, the ingest ended");
+  },
 };
 
 // What is set and removed on #voice from now on (across navigations), in order.

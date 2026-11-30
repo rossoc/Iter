@@ -67,7 +67,7 @@ fn every_scenario_of_the_voice_harness_has_a_test() {
     assert_eq!(listed, tested);
 }
 
-const SCENARIOS: [&str; 65] = [
+const SCENARIOS: [&str; 66] = [
     "a_click_shows_the_dots_and_does_not_leave_the_page",
     "a_click_on_chat_opens_the_chat",
     "a_release_picks_the_nearest_dot",
@@ -133,6 +133,7 @@ const SCENARIOS: [&str; 65] = [
     "the_level_is_polled_only_while_mic_mode_shows",
     "no_thinking_row_on_the_chat_page",
     "a_new_session_on_the_day_page_shows_only_its_time",
+    "ingesting_shows_until_the_ingest_ends_after_listen_stopped",
 ];
 
 /// R1 (347 R2, kept): a click on the resting button shows the three dots (chat, talk, open) round
@@ -641,4 +642,13 @@ fn no_thinking_row_on_the_chat_page() {
 #[test]
 fn a_new_session_on_the_day_page_shows_only_its_time() {
     scenario("a_new_session_on_the_day_page_shows_only_its_time");
+}
+
+/// Task 358, R32 (round 4): the closing ingest outlives the listen; while `/voice/now` says
+/// `ingesting` with the loop stopped, the chat shows mic mode's "Ingesting" in place of the field,
+/// then text mode once the ingest ends; in the bottom chat and on the chat page. Fails today: mic
+/// mode needs a running listen.
+#[test]
+fn ingesting_shows_until_the_ingest_ends_after_listen_stopped() {
+    scenario("ingesting_shows_until_the_ingest_ends_after_listen_stopped");
 }

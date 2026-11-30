@@ -1937,6 +1937,38 @@ fn now_says_ingesting_while_the_closing_ingest_runs() {
     assert_eq!(now["listening"], true, "the loop still runs: {now}");
 }
 
+/// R32 (task 358, round 4): "Ingesting" lasts until the wiki ingest has finished. The detached
+/// ingest holds `<transcripts>/ingest.pid` (its process id, one per line) while it runs, so
+/// `/voice/now` says `activity: "ingesting"` while a live line is there, even once `iter listen`
+/// has stopped (`listening` false, no loop); a stale marker (its process gone) is no ingest
+/// (`idle`). Fails today: with no loop the activity is `idle`.
+#[cfg(unix)]
+#[test]
+fn now_says_ingesting_until_the_detached_ingest_ends() {
+    if isolated_in(
+        module_path!(),
+        "now_says_ingesting_until_the_detached_ingest_ends",
+        None,
+    ) {
+        return;
+    }
+    let dir = transcripts();
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("ingest.pid"), format!("{}\n", std::process::id())).unwrap();
+    let now = json(&get("/voice/now"));
+    assert_eq!(now["listening"], false, "no loop runs: {now}");
+    assert_eq!(
+        now["activity"], "ingesting",
+        "the ingest's marker names a live process: {now}"
+    );
+    let mut gone = std::process::Command::new("true").spawn().unwrap();
+    let dead = gone.id();
+    gone.wait().unwrap();
+    std::fs::write(dir.join("ingest.pid"), format!("{dead}\n")).unwrap();
+    let now = json(&get("/voice/now"));
+    assert_eq!(now["activity"], "idle", "the ingest is gone: {now}");
+}
+
 /// R28 (task 358, round 3): `GET /voice/level` gives the microphone's level as the loop writes it
 /// in `<transcripts>/listen.level` (one decimal number, 0 to 1): `{"level": <number>}`, JSON, not
 /// cached; 0 with no file. voice.js polls it about every 150 ms while the mic mode shows. Fails
