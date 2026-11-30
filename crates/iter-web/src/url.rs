@@ -31,6 +31,9 @@ pub fn settings_saved_url() -> String {
 
 pub const BOARDS: &str = "/boards";
 
+/// The organizations with their projects (the home before the chat took `/`).
+pub const PROJECTS: &str = "/projects";
+
 pub fn org_url(id: i64) -> String {
     format!("/org/{id}")
 }
@@ -399,9 +402,10 @@ mod tests {
 
     #[test]
     fn the_nav_links_to_the_boards() {
-        assert_eq!(super::super::ui::frame::NAV[0].1, BOARDS);
-        assert_eq!(super::super::ui::frame::NAV[1].1, agents_url());
-        assert_eq!(super::super::ui::frame::NAV[3].1, SETTINGS);
+        assert_eq!(super::super::ui::frame::NAV[0].1, PROJECTS);
+        assert_eq!(super::super::ui::frame::NAV[1].1, BOARDS);
+        assert_eq!(super::super::ui::frame::NAV[2].1, agents_url());
+        assert_eq!(super::super::ui::frame::NAV[4].1, SETTINGS);
         assert_eq!(settings_saved_url(), "/settings?saved=1");
     }
 

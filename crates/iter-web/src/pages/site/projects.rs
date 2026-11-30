@@ -1,4 +1,5 @@
-//! The home page (`/`): a grid of the organizations with their projects.
+//! The projects page (`/projects`, a nav entry): a grid of the organizations with their projects,
+//! the projects of none in a "No organization" card. It was the home page before the chat (#358).
 
 use crate::{
     load::{Grouped, grouped},
@@ -10,8 +11,8 @@ use iter_core::{
     models::{Organization, Project},
 };
 
-#[page("/")]
-pub(super) async fn home() -> Result<impl View> {
+#[page("/projects")]
+pub(super) async fn projects_page() -> Result<impl View> {
     let Grouped { groups, loose } = grouped::<Organization>(&fresh_db()?)?;
     Ok(view! { overview(orgs: &groups, loose: &loose) })
 }
@@ -35,8 +36,9 @@ async fn overview(orgs: &[(Organization, Vec<Project>)], loose: &[Project]) -> R
     let empty = orgs.is_empty() && loose.is_empty();
     Ok(view! {
         frame(
-            title: &[],
-            page_header(title: "Where to next?", kicker: Kicker::Eyebrow("Home"))
+            title: &["Projects"],
+            current: PROJECTS,
+            page_header(title: "Projects", kicker: Kicker::Eyebrow("By organization"))
             lede("Select an organization or a project.")
             if empty {
                 empty_state(

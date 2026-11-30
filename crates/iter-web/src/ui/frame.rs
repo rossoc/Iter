@@ -2,8 +2,10 @@
 
 use super::{all::*, kit::*};
 
-/// The main nav `(label, href, icon)`; hrefs equal `url::BOARDS`/`SETTINGS` (tested in `url.rs`).
-pub const NAV: [(&str, &str, &str); 4] = [
+/// The main nav `(label, href, icon)`; hrefs equal `url::PROJECTS`/`BOARDS`/`SETTINGS` (tested
+/// in `url.rs`). The brand links to `/`, the chat.
+pub const NAV: [(&str, &str, &str); 5] = [
+    ("Projects", "/projects", FOLDER),
     ("Board", "/boards", KANBAN),
     ("Agents", "/agents", BOT),
     ("Instructions", "/instructions", FILE_TEXT),

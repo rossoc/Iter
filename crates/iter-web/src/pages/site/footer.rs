@@ -45,7 +45,7 @@ pub fn load(db: &Db) -> iter_core::error::Result<FooterData> {
         boards_href: BOARDS,
         loose: project_links(&loose),
         loose_total,
-        loose_href: "/",
+        loose_href: PROJECTS,
         settings_href: SETTINGS.to_string(),
         version: env!("CARGO_PKG_VERSION"),
     })
