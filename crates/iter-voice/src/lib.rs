@@ -113,7 +113,7 @@ pub fn listen(app: &App, options: Options) -> Result<()> {
         // a WAV file never calls `loaded`: any Ctrl-C leaves at once
         None => {
             let stop = interrupts.loaded();
-            let (_stream, heard) = ears::from_microphone(whisper, stop, &transcripts)?;
+            let (_stream, heard) = ears::from_microphone(whisper, stop)?;
             println!("listening (Ctrl-C to stop)");
             listen::run(listen::with_inbox(heard, &transcripts), parts)
         }

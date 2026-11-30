@@ -102,41 +102,10 @@ pub fn activity(transcripts: &Path) -> Option<Activity> {
     Activity::parse(text.trim())
 }
 
-/// The microphone's input level a running listen writes a few times a second (task 358, R28):
-/// one decimal number from 0 to 1, as the state file holds one word.
-pub fn level_file(transcripts: &Path) -> PathBuf {
-    transcripts.join("listen.level")
-}
-
-/// Writes the microphone's level, kept within 0 and 1 (written whole, then renamed, so a reader
-/// never sees half a number).
-pub fn write_level(transcripts: &Path, level: f32) -> Result<()> {
-    let level = if level.is_finite() {
-        level.clamp(0.0, 1.0)
-    } else {
-        0.0
-    };
-    std::fs::create_dir_all(transcripts)?;
-    let tmp = transcripts.join(".listen.level");
-    std::fs::write(&tmp, format!("{level:.3}\n"))?;
-    std::fs::rename(&tmp, level_file(transcripts))?;
-    Ok(())
-}
-
-/// The microphone's last level, 0 to 1; 0 (silence) with no file or no number in it.
-pub fn level(transcripts: &Path) -> f32 {
-    std::fs::read_to_string(level_file(transcripts))
-        .ok()
-        .and_then(|t| t.trim().parse::<f32>().ok())
-        .filter(|l| l.is_finite())
-        .map_or(0.0, |l| l.clamp(0.0, 1.0))
-}
-
-/// Removes the state file, the level file and the pause flag (a listen ending: the next one does
-/// not start paused, and no meter shows an old level).
+/// Removes the state file and the pause flag (a listen ending: the next one does not start
+/// paused).
 pub fn clear_activity(transcripts: &Path) {
     let _ = std::fs::remove_file(state_file(transcripts));
-    let _ = std::fs::remove_file(level_file(transcripts));
     resume(transcripts);
 }
 

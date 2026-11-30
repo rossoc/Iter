@@ -3,7 +3,7 @@
 //! parts are `audio` and `gate`, tested on their own.
 
 use crate::audio::{SAMPLE_RATE, to_mono_16k};
-use crate::gate::{Gate, Meter};
+use crate::gate::Gate;
 use crate::listen::Heard;
 use chrono::{Local, NaiveDateTime};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
@@ -288,13 +288,11 @@ pub fn from_wav(
 }
 
 /// The microphone, live until `stop` is raised (Ctrl-C), heard all the time, also while the
-/// agent speaks (headphones are assumed). Its level goes to `<transcripts>/listen.level` a few
-/// times a second, for the web's meter (task 358, R28). The returned stream must be kept alive
-/// while the iterator is used.
+/// agent speaks (headphones are assumed). The returned stream must be kept alive while the
+/// iterator is used.
 pub fn from_microphone(
     mut whisper: Whisper,
     stop: Arc<AtomicBool>,
-    transcripts: &Path,
 ) -> crate::Result<(cpal::Stream, impl Iterator<Item = Heard>)> {
     let host = cpal::default_host();
     let device = host
@@ -333,7 +331,7 @@ pub fn from_microphone(
     stream
         .play()
         .map_err(|e| failed(format!("the microphone: {e}")))?;
-    let source = microphone_source(rx, channels, rate, stop, transcripts.to_path_buf());
+    let source = microphone_source(rx, channels, rate, stop);
     let ears = Ears::new(
         source,
         THRESHOLD,
@@ -346,14 +344,12 @@ pub fn from_microphone(
 /// Chunks from the stream's channel, a tick each tenth of a second (should the stream stall),
 /// the end at `stop`; a stream that gives
 /// only zeros for its first seconds is a microphone the terminal may not use, and is said so.
-pub(crate) fn microphone_source(
+fn microphone_source(
     rx: Receiver<Vec<f32>>,
     channels: u16,
     rate: u32,
     stop: Arc<AtomicBool>,
-    transcripts: std::path::PathBuf,
 ) -> impl FnMut() -> Chunk {
-    let mut meter = Meter::default();
     let mut last_tick = Instant::now();
     let started = Instant::now();
     let mut heard_anything = false;
@@ -377,15 +373,7 @@ pub(crate) fn microphone_source(
         match rx.recv_timeout(Duration::from_millis(50)) {
             Ok(data) => {
                 heard_anything |= data.iter().any(|s| *s != 0.0);
-                let samples = to_mono_16k(&data, channels, rate);
-                // a failed write only leaves the web's meter behind; paused, no meter shows, so
-                // nothing is written (R33, task 358)
-                if let Some(level) = meter.hear(&samples)
-                    && !iter_core::voice::listen_state::is_paused(&transcripts)
-                {
-                    let _ = iter_core::voice::listen_state::write_level(&transcripts, level);
-                }
-                Chunk::Samples(samples)
+                Chunk::Samples(to_mono_16k(&data, channels, rate))
             }
             Err(RecvTimeoutError::Timeout) => Chunk::Samples(Vec::new()),
             Err(RecvTimeoutError::Disconnected) => Chunk::End,
