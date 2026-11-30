@@ -24,13 +24,22 @@ impl Run for SessionCommand {
                 task,
                 branch,
                 no_branch,
-            } => session_new(
-                app,
-                &TmuxClient::system(),
-                task,
-                branch.as_deref(),
-                *no_branch,
-            ),
+                detached,
+            } => {
+                let name = session_new(
+                    app,
+                    &TmuxClient::system(),
+                    task,
+                    branch.as_deref(),
+                    *no_branch,
+                    *detached,
+                )?;
+                // detached, stdout is only the name, for `name=$(iter session new -d …)`
+                if *detached && let Some(name) = name {
+                    println!("{name}");
+                }
+                Ok(())
+            }
             Self::Start { task } => session_start(app, task.name()),
             Self::Stop { task, message } => session_stop(app, task.name(), message.as_deref()),
             Self::Elapse => session_elapse(app),
@@ -63,13 +72,20 @@ impl Run for SessionCommand {
     }
 }
 
+/// Sets up the task's session and gives back its tmux name (none with tmux off). `detached` skips
+/// the attach and moves what it says to stderr, so the caller's stdout holds only the name.
 fn session_new(
     app: &App,
     tmux: &dyn Multiplexer,
     task_ref: &str,
     branch_override: Option<&str>,
     no_branch: bool,
-) -> Result<()> {
+    detached: bool,
+) -> Result<Option<String>> {
+    let say = |line: String| match detached {
+        true => eprintln!("{line}"),
+        false => println!("{line}"),
+    };
     let db = &app.db;
     let (project, mut task) = locate::task(db, &task_ref.parse()?)?;
     let task_id = task.id();
@@ -146,12 +162,12 @@ fn session_new(
     if project.tmux {
         tmux.start_tracked_session(&tmux_session_name, &cwd)
             .inspect_err(|_| undo(&config, None))?;
-        println!("{}", started_line(&tmux_session_name, adopt));
+        say(started_line(&tmux_session_name, adopt));
         config.tmux_session_name = Some(tmux_session_name);
     } else {
-        println!(
+        say(format!(
             "session started for '{task_ref}' at {cwd} (tmux disabled for this project -- use `iter session start`/`iter session stop`)"
-        );
+        ));
     }
 
     match config.id {
@@ -192,14 +208,15 @@ fn session_new(
     }
 
     // attach last, once every row is written: the `client-attached` hook looks the session-config up by tmux name
-    if let Some(name) = &config.tmux_session_name
+    if !detached
+        && let Some(name) = &config.tmux_session_name
         && let Err(e) = tmux.attach_session(name)
     {
         eprintln!("warning: couldn't attach to '{name}': {e}");
         eprintln!("the session is set up -- attach with: tmux attach -t '{name}'");
     }
 
-    Ok(())
+    Ok(config.tmux_session_name)
 }
 
 /// Gives the window the session came with (a shell in `cwd`) the first entry's name and command,

@@ -22,6 +22,12 @@ pub enum SessionCommand {
         /// Skip branch/worktree creation entirely
         #[clap(long = "no-branch")]
         no_branch: bool,
+
+        /// Make the session but do not attach to it; print only its tmux
+        /// name on stdout (nothing when the project has tmux off), for a
+        /// script that attaches itself
+        #[clap(short = 'd', long = "detached")]
+        detached: bool,
     },
 
     /// Manually start a session for a task (for tmux-less projects, or when
