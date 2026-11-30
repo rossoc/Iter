@@ -36,6 +36,7 @@ impl Home {
         std::fs::create_dir_all(&config).expect("a scratch config folder");
         let notes = root.join("notes");
         std::fs::create_dir_all(&notes).expect("a notes folder");
+        std::fs::create_dir_all(root.join("code")).expect("the project's base path");
         let db_path = config.join("iter.db");
         iter_core::config::load_defaults();
         let db = Db::open(&db_path).expect("the scratch database opens");
@@ -58,7 +59,7 @@ impl Home {
             notes,
             db: db_path,
         };
-        home.script("claude", "#!/bin/sh\nd=\"$(dirname \"$0\")\"\nn=$(ls \"$d\"/argv.* 2>/dev/null | wc -l | tr -d ' ')\nprintf '%s\\0' \"$@\" > \"$d/argv.$((n+1))\"\n[ -f \"$d/reply\" ] && cat \"$d/reply\"\nexit 0\n");
+        home.script("claude", "#!/bin/sh\nd=\"$(dirname \"$0\")\"\nn=$(ls \"$d\"/argv.* 2>/dev/null | wc -l | tr -d ' ')\nprintf '%s\\0' \"$@\" > \"$d/argv.$((n+1))\"\npwd -P > \"$d/pwd.$((n+1))\"\n[ -f \"$d/reply\" ] && cat \"$d/reply\"\nexit 0\n");
         home
     }
 
@@ -155,6 +156,12 @@ impl Home {
                 .map(|a| String::from_utf8_lossy(a).into_owned())
                 .collect(),
         )
+    }
+
+    /// The directory the fake claude's call `n` ran in.
+    fn pwd(&self, n: usize) -> Option<PathBuf> {
+        let text = std::fs::read_to_string(self.root.join("bin").join(format!("pwd.{n}"))).ok()?;
+        Some(PathBuf::from(text.trim()))
     }
 
     fn reply(&self, text: &str) {
@@ -348,10 +355,60 @@ fn ask_takes_the_project_by_name() {
     let home = Home::orchestrated("r2-project");
     home.reply("yes\n");
     let said = ok(
-        &home.run(&["project", "ask", "--project", "app", "-m", "ship it?"]),
+        &home
+            .command(&["project", "ask", "--project", "app", "-m", "ship it?"])
+            .env("ITER_TASK", home.task_id("Fix it").to_string())
+            .output()
+            .unwrap(),
         "iter project ask --project app",
     );
     assert!(said.contains("yes"), "{said}");
+}
+
+/// R2 (round 3): Claude Code keeps sessions per directory, so the fork must run in the project's
+/// base path to find the orchestrator's session, wherever the asking task's session is. Fails
+/// today: the fork inherits the asker's working directory.
+#[test]
+fn the_fork_runs_in_the_projects_base_path() {
+    let home = Home::orchestrated("r3-cwd");
+    home.reply("fine\n");
+    let elsewhere = home.root.join("elsewhere");
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    ok(
+        &home
+            .command(&["project", "ask", "-m", "which database?"])
+            .env("ITER_TASK", home.task_id("Fix it").to_string())
+            .current_dir(&elsewhere)
+            .output()
+            .unwrap(),
+        "iter project ask",
+    );
+    assert!(home.argv(2).is_some(), "the fork ran");
+    let ran_in = home.pwd(2).expect("the fake recorded its directory");
+    let base = home.root.join("code").canonicalize().unwrap();
+    assert_eq!(ran_in, base, "the fork's working directory");
+}
+
+/// R2 (round 3): an ask needs an asking task (`ITER_TASK` or a task session): without one nothing
+/// is forked and nothing is queued, and the error says why. Fails today: it forks or queues
+/// under no task.
+#[test]
+fn ask_with_no_asking_task_is_refused_and_queues_nothing() {
+    let home = Home::orchestrated("r3-no-task");
+    home.reply("yes\n");
+    let out = home.run(&["project", "ask", "--project", "app", "-m", "ship it?"]);
+    assert!(!out.status.success(), "{}", text(&out.stdout));
+    assert!(
+        !text(&out.stderr).trim().is_empty(),
+        "an error says why: {}",
+        text(&out.stderr)
+    );
+    assert!(home.argv(2).is_none(), "nothing was forked");
+    let questions = home.orchestrator().join("questions");
+    assert!(
+        !questions.exists() || std::fs::read_dir(&questions).unwrap().next().is_none(),
+        "nothing was queued"
+    );
 }
 
 /// R2: an answer of `ASK_USER` queues the question as `questions/<task-id>-<n>.md` (n counts up)
