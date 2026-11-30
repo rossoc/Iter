@@ -2,10 +2,7 @@
 //! `GET /chat/{day}` (that day; 404 when nobody spoke on it, a malformed date too).
 
 use super::chat_day_url;
-use crate::pages::voice::{
-    now::{open_conversation, thinking},
-    transcripts,
-};
+use crate::pages::voice::transcripts;
 use crate::prelude::*;
 use chrono::NaiveDate;
 use iter_core::voice::transcript::{day, days};
@@ -49,14 +46,15 @@ pub(super) struct Chat {
     heading: String,
     days: Vec<ChatDay>,
     sessions: Vec<iter_core::voice::transcript::Conversation>,
-    thinking: bool,
-    hint: String,
+    /// The day shown is the newest one with conversations (or there is none): it goes on live.
+    newest: bool,
 }
 
 impl Chat {
     /// The chat on `shown` (none: no conversations at all), `all` the days with conversations.
     fn read(dir: &Path, all: Vec<(NaiveDate, usize)>, shown: Option<NaiveDate>) -> Result<Chat> {
         let today = now().date();
+        let newest = all.first().map(|(d, _)| *d) == shown;
         let days = all
             .into_iter()
             .map(|(d, count)| ChatDay {
@@ -69,19 +67,6 @@ impl Chat {
         let sessions = match shown {
             Some(d) => day(dir, d)?,
             None => Vec::new(),
-        };
-        let open = open_conversation(dir)?;
-        // the thinking bubble goes after the conversation a reply is due in, when it is shown
-        let thinking = thinking(dir, open.as_ref())
-            && open
-                .as_ref()
-                .is_some_and(|o| sessions.last().is_some_and(|s| s.id == o.id));
-        let hint = match &open {
-            Some(o) => format!(
-                "Message iter: joins the {} conversation",
-                o.started.format("%H:%M")
-            ),
-            None => "Message iter: starts a new conversation".to_string(),
         };
         let title = shown.map_or("Chat".to_string(), |d| day_label(d, today));
         let heading = match shown {
@@ -99,8 +84,7 @@ impl Chat {
             heading,
             days,
             sessions,
-            thinking,
-            hint,
+            newest,
         })
     }
 }
@@ -111,12 +95,12 @@ async fn chat_screen(page: &Chat) -> Result<impl View> {
     Ok(view! {
         frame(
             title: &title,
+            chat_page: true,
             chat_view(
                 title: &page.heading,
                 days: &page.days,
                 sessions: &page.sessions,
-                thinking: page.thinking,
-                hint: &page.hint
+                newest: page.newest
             )
         )
     })

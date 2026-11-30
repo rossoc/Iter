@@ -17,7 +17,7 @@ pub mod talk;
 
 pub fn routes(builder: RouterBuilder) -> RouterBuilder {
     builder
-        .page(page::voice_page)
+        .route(page::voice_page)
         .route(history::history_json)
         .route(now::now_json)
         .route(send::send)

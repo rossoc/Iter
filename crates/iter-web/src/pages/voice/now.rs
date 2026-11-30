@@ -20,7 +20,7 @@ use iter_core::voice::{CLOSE_AFTER, listen_state};
 use std::path::Path;
 
 /// The newest conversation, if its last line is recent enough for a turn to join it.
-pub(crate) fn open_conversation(dir: &Path) -> Result<Option<Conversation>> {
+pub(super) fn open_conversation(dir: &Path) -> Result<Option<Conversation>> {
     let close_after = chrono::Duration::from_std(CLOSE_AFTER).expect("ten minutes");
     let now = now();
     Ok(latest(dir)?.filter(|c| now - c.last_at() < close_after))
@@ -28,7 +28,7 @@ pub(crate) fn open_conversation(dir: &Path) -> Result<Option<Conversation>> {
 
 /// Whether a reply is due: a typed turn is asked, or the loop runs and the user spoke last in
 /// the `open` conversation.
-pub(crate) fn thinking(dir: &Path, open: Option<&Conversation>) -> bool {
+fn thinking(dir: &Path, open: Option<&Conversation>) -> bool {
     let user_last = open
         .and_then(|c| c.lines.last())
         .is_some_and(|l| l.who == Who::User);

@@ -1,10 +1,11 @@
-//! The chat (task 358), the home page: the voice conversations one day at a time. A sidebar of
-//! the days that have any (newest first, each with its count), the day's sessions stacked oldest
-//! first (one `<section id="s-HHMM[-n]">` per transcript file, its turns as bubbles: the user's
-//! right, iter's left), a column of ticks along the right edge to jump between the sessions, and
-//! a composer posting to `/voice/send`. `chat.js` marks the tick of the session in view, sends
-//! the composer without leaving and refreshes `<main>` when a reply lands; without it the ticks
-//! are anchors and the composer a plain form.
+//! The chat (task 358), the home page: the voice conversations one day at a time, on task 351's
+//! chat page. A sidebar of the days that have any (newest first, each with its count); the day's
+//! conversations as 351's log (`voice_log`, oldest first, each anchored `id="s-HHMM[-n]"`) and,
+//! last, 351's composer band (`voice-dock`, sent by `voice.js`, the AI button on its row); a column
+//! of ticks along the right edge to jump between the sessions. `chat.js` marks the tick of the
+//! session in view; without it the ticks are anchors and the band a plain form. On the newest day
+//! `voice.js` puts the open conversation on live; an older day says `data-voice-before`, so it
+//! does not (and, with no Older link, nothing older is loaded into a day).
 
 use super::{all::*, kit::*};
 use chrono::NaiveDate;
@@ -25,12 +26,6 @@ pub fn day_label(day: NaiveDate, today: NaiveDate) -> String {
         1 => "Yesterday".into(),
         _ => day.format("%a %-d %b").to_string(),
     }
-}
-
-/// The anchor of a session: `s-` and its file's name, `2026-11-30/1430-2` is `s-1430-2`.
-pub fn session_anchor(c: &Conversation) -> String {
-    let file = c.id.rsplit('/').next().unwrap_or(&c.id);
-    format!("s-{file}")
 }
 
 /// The longest first line a tick says.
@@ -62,17 +57,14 @@ fn sessions_word(n: usize) -> &'static str {
 }
 
 /// The chat: `title` heads the day, `days` is the sidebar, `sessions` the day's conversations
-/// oldest first; `thinking` adds iter's "thinking" bubble after the last one; `hint` is the
-/// composer's placeholder.
+/// oldest first; `newest` when the day is the newest one (it goes on live).
 #[component]
 pub async fn chat_view(
     title: &str,
     days: &[ChatDay],
     sessions: &[Conversation],
-    thinking: bool,
-    hint: &str,
+    newest: bool,
 ) -> Result<impl View> {
-    let last = sessions.len().saturating_sub(1);
     Ok(view! {
         <div class="chat">
             <nav class="chat-days" aria-label="Days">
@@ -93,33 +85,19 @@ pub async fn chat_view(
                     </ol>
                 }
             </nav>
-            <div class="chat-day">
+            <section class="voice-page chat-day" data-voice-page="" if !newest { data-voice-before="" }>
                 <h1 class="chat-title">(title)</h1>
                 if sessions.is_empty() {
-                    empty_state(svg: MESSAGE, "No conversations on this day yet. Type below, or press the voice button, to start one.")
+                    empty_state(svg: MESSAGE, "No conversations on this day yet. Type below, or press the AI button, to start one.")
                 }
-                for (i, c) in sessions.iter().enumerate() {
-                    <section id=(session_anchor(c)) class="chat-session" aria-labelledby=(format!("{}-h", session_anchor(c)))>
-                        <h2 class="chat-time" id=(format!("{}-h", session_anchor(c)))>
-                            <time datetime=(c.started.format("%Y-%m-%dT%H:%M").to_string())>(c.started.format("%H:%M").to_string())</time>
-                        </h2>
-                        <ol class="chat-turns">
-                            for l in c.lines.iter() {
-                                <li class=(match l.who { Who::User => "bubble user", Who::Iter => "bubble iter" })>
-                                    <span class="sr">(match l.who { Who::User => "You: ", Who::Iter => "iter: " })</span>
-                                    <p class="bubble-text">(l.text.as_str())</p>
-                                    <time class="bubble-at">(l.at.format("%H:%M").to_string())</time>
-                                </li>
-                            }
-                            if thinking && i == last {
-                                <li class="bubble iter thinking" aria-live="polite">
-                                    <p class="bubble-text">"iter is thinking…"</p>
-                                </li>
-                            }
-                        </ol>
-                    </section>
-                }
-            </div>
+                voice_log(conversations: sessions)
+                // the composer is the page's band (voice-dock, task 351's R56) and the section's last
+                // element; voice.js sends it, the AI button on its row
+                <form class="voice-page-send voice-dock" data-voice-page-send="" method="post" action="/voice/send">
+                    textarea(name: "text", label: "Message", value: "", required: true, hide_label: true)
+                    <noscript><button type="submit" class="button primary">(icon(SEND)) "Send"</button></noscript>
+                </form>
+            </section>
             if !sessions.is_empty() {
                 <nav class="chat-index" aria-label="Sessions" data-chat-index="">
                     for c in sessions.iter() {
@@ -127,11 +105,6 @@ pub async fn chat_view(
                     }
                 </nav>
             }
-            <form class="chat-composer" data-chat-composer="" method="post" action="/voice/send">
-                <label class="sr" for="chat-text">"Message"</label>
-                <textarea class="control" id="chat-text" name="text" rows="1" required="" placeholder=(hint)></textarea>
-                <button type="submit" class="button primary" aria-label="Send">(icon(SEND))</button>
-            </form>
             <script src="/chat.js" defer=""></script>
         </div>
     })

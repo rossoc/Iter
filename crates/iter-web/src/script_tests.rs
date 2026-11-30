@@ -193,7 +193,8 @@ fn the_scripts_left_out_bind_only_outside_the_live_regions() {
         "live.js holds the swap while a pop-up is open"
     );
 
-    for path in ["/", "/settings", "/agents"] {
+    // not the chat (`/`, task 358): it is the chat page, without the bottom chat (`#voice-chat`)
+    for path in ["/projects", "/settings", "/agents"] {
         let page = get(path);
         assert_eq!(page.status, StatusCode::OK, "{path}: {}", page.body);
         let open = page.body.find("<main").expect("a <main>");

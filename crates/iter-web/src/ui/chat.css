@@ -1,12 +1,15 @@
-/* The chat (chat.rs, chat.js), the home page: it takes the whole width under the bar. Wide: the
-   days on the left (a column of their own, sticky), the day in the middle at a reading width with
-   the composer stuck to the bottom of the window, the ticks of the sessions along the right edge
-   (sticky, centred; the one in view, aria-current, is long and accent). At 900px and below the
-   days become a strip that scrolls sideways above the day, the ticks go (the sections are still
-   one after the other) and the composer leaves room for the voice button. Theme tokens only. */
+/* The chat (chat.rs, chat.js), the home page: task 351's chat page (voice.css: .voice-page, its
+   log, its band) with the days and the ticks round it, over the whole width under the bar. Wide:
+   the days on the left (a column of their own, sticky), the day in the middle at a reading width
+   (the band stuck to the window's bottom, the AI button at its right), the ticks of the sessions
+   along the right edge (sticky, centred; the one in view, aria-current, is long and accent). At
+   900px and below the days become a strip that scrolls sideways above the day and the ticks go.
+   The bubbles' colours and frost are voice.css's, here and in the bottom chat alike. Theme tokens
+   only. */
+:root:has(.chat){--chat-days-w:15rem;--chat-index-w:56px;--chat-col:48rem;--chat-col-pad:24px}
 main:has(.chat){max-width:none;padding:0}
-.chat{display:grid;grid-template-columns:15rem minmax(0,1fr) 56px;grid-template-rows:1fr auto;
-  grid-template-areas:"days day index" "days composer index";min-height:calc(100vh - var(--bar-h))}
+.chat{display:grid;grid-template-columns:var(--chat-days-w) minmax(0,1fr) var(--chat-index-w);
+  grid-template-areas:"days day index";min-height:calc(100vh - var(--bar-h))}
 
 .chat-days{grid-area:days;position:sticky;top:var(--bar-h);align-self:start;height:calc(100vh - var(--bar-h));
   overflow:auto;overscroll-behavior:contain;padding:24px 12px;border-right:1px solid var(--line);background:var(--bg-2)}
@@ -22,21 +25,18 @@ main:has(.chat){max-width:none;padding:0}
 .chat-days a[aria-current] .chat-count{color:var(--accent)}
 .chat-quiet{margin:0;padding:0 10px;font-size:.875rem;color:var(--muted)}
 
-.chat-day{grid-area:day;width:100%;max-width:48rem;margin:0 auto;padding:32px 24px 8px}
-.chat-title{margin:0 0 8px;font-size:1.25rem;font-weight:650;letter-spacing:-.02em}
-.chat-session{padding:20px 0 12px}
-.chat-time{display:flex;align-items:center;gap:12px;margin:0 0 16px;font-size:.75rem;font-weight:600;
-  letter-spacing:.04em;color:var(--muted);font-variant-numeric:tabular-nums}
-.chat-time::before,.chat-time::after{content:"";flex:1;height:1px;background:var(--line)}
-.chat-turns{display:flex;flex-direction:column;gap:10px;margin:0;padding:0;list-style:none}
-.bubble{display:flex;flex-direction:column;gap:2px;max-width:min(36rem,85%)}
-.bubble.user{align-self:flex-end;align-items:flex-end}
-.bubble.iter{align-self:flex-start;align-items:flex-start}
-.bubble-text{margin:0;padding:9px 14px;border-radius:18px;line-height:1.5;overflow-wrap:anywhere;white-space:pre-wrap}
-.bubble.user .bubble-text{border-bottom-right-radius:6px;background:var(--accent-tint);color:var(--fg)}
-.bubble.iter .bubble-text{border:1px solid var(--line);border-bottom-left-radius:6px;background:var(--bg-2);color:var(--fg)}
-.bubble.thinking .bubble-text{color:var(--muted);font-style:italic}
-.bubble-at{padding:0 8px;font-size:.6875rem;color:var(--muted);font-variant-numeric:tabular-nums}
+/* the day: 351's page in a reading column; its band reaches 16px out of it (voice.css) */
+.chat-day{grid-area:day;width:100%;max-width:var(--chat-col);margin:0 auto;padding:32px var(--chat-col-pad) 0}
+.chat-title{margin:0;font-size:1.25rem;font-weight:650;letter-spacing:-.02em}
+/* a session begins with its time between two rules, the anchor a tick jumps to */
+.chat .voice-started.chat-session{justify-self:stretch;display:flex;align-items:center;gap:12px;margin-top:20px;
+  font-variant-numeric:tabular-nums}
+.chat .voice-started.chat-session::before,.chat .voice-started.chat-session::after{content:"";flex:1;height:1px;background:var(--line)}
+/* the AI button sits on the band's row at the day column's right edge (voice.css places it at
+   main's column, which the chat widens): the ticks' width, then half of what the column leaves of
+   its cell, then the column's padding */
+:root:has(.chat) .voice[data-page="voice"]{right:calc(var(--chat-index-w) + var(--chat-col-pad)
+  + (100% - var(--chat-days-w) - var(--chat-index-w) - min(var(--chat-col),100% - var(--chat-days-w) - var(--chat-index-w))) / 2)}
 
 .chat-index{grid-area:index;position:sticky;top:var(--bar-h);align-self:start;height:calc(100vh - var(--bar-h));
   display:flex;flex-direction:column;justify-content:center;align-items:flex-end;padding:24px 14px 96px}
@@ -52,28 +52,23 @@ main:has(.chat){max-width:none;padding:0}
   font-size:.8125rem;pointer-events:none}
 @media (pointer:coarse){.chat-index a{min-height:var(--touch)}}
 
-.chat-composer{grid-area:composer;position:sticky;bottom:0;display:flex;align-items:flex-end;gap:8px;width:100%;
-  max-width:48rem;margin:0 auto;padding:12px 24px 20px;background:linear-gradient(to bottom,transparent,var(--bg) 24px)}
-.chat-composer textarea.control{flex:1;min-height:48px;max-height:12rem;padding:12px 18px;border-radius:24px;
-  background:var(--bg);resize:none;field-sizing:content;line-height:1.5}
-.chat-composer .button{justify-content:center;width:48px;height:48px;padding:0;border-radius:50%;font-size:1.125rem}
-
 @media (max-width:900px){
-  .chat{grid-template-columns:minmax(0,1fr);grid-template-rows:auto 1fr auto;grid-template-areas:"days" "day" "composer";
-    min-height:calc(100vh - var(--bar-h))}
+  :root:has(.chat){--chat-col-pad:16px}
+  .chat{grid-template-columns:minmax(0,1fr);grid-template-rows:auto 1fr;grid-template-areas:"days" "day"}
   .chat-days{position:static;height:auto;padding:10px 16px;border-right:0;border-bottom:1px solid var(--line);overflow:visible}
   .chat-days .label{display:none}
   .chat-days ol{flex-direction:row;gap:6px;overflow-x:auto;scrollbar-width:none}
   .chat-days a{padding:5px 12px;border-radius:var(--r-pill)}
   .chat-index{display:none}
-  .chat-day{padding:20px 16px 8px}
-  /* the voice button sits at the bottom right: 16px in, 48px wide */
-  .chat-composer{padding:10px 76px 16px 16px}
+  .chat-day{max-width:none;padding-top:20px}
+  /* the strip of days is above the day, not beside it: the day column is the page's */
+  .chat .voice-page{min-height:auto}
+  :root:has(.chat) .voice[data-page="voice"]{right:var(--chat-col-pad)}
 }
 
 @media (forced-colors:active){
-  .bubble-text{border:1px solid CanvasText}
   .chat-days a[aria-current]{outline:2px solid Highlight;outline-offset:-2px}
   .chat-index a::before{background:CanvasText}
   .chat-index a[aria-current]::before{background:Highlight}
+  .chat .voice-started.chat-session::before,.chat .voice-started.chat-session::after{background:CanvasText}
 }

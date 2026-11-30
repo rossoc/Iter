@@ -1,4 +1,4 @@
-//! The document every page shares (`<html>`, stylesheet, footer but on `/voice`) and the script the board pages load.
+//! The document every page shares (`<html>`, stylesheet, footer but on the chat) and the script the board pages load.
 
 use crate::{
     assets::{Asset, serve},
@@ -20,13 +20,15 @@ pub(super) fn register(builder: RouterBuilder) -> RouterBuilder {
     )
 }
 
-/// The page whose footer is left out: `/voice` is a full chat, its composer the page's end (task
-/// 351, R19).
-const NO_FOOTER: &str = "/voice";
+/// The pages whose footer is left out: the chat (`/` and `/chat/{day}`, task 358) is a full chat,
+/// its composer the page's end (task 351, R19).
+fn no_footer(path: &str) -> bool {
+    path == "/" || path.starts_with("/chat/")
+}
 
 #[layout("/")]
 async fn root(cx: &Cx, slot: Slot<'_>) -> Result<impl View> {
-    let footer = uri(cx).path() != NO_FOOTER;
+    let footer = !no_footer(uri(cx).path());
     Ok(view! {
         <!DOCTYPE html>
         <html lang="en">

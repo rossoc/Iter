@@ -1,5 +1,5 @@
 // The AI button (ui/voice.rs, tasks 347 and 351). Without this script the button is a link to
-// /voice. With it:
+// the chat, /. With it:
 // - A click on the resting button, or a press dragged towards a dot and released, fans out three
 //   dots round it (data-place "top"): Chat, Talk, Open chat. Q held outside a text field opens
 //   them at the mouse with the button in their middle (#voice and the pie data-place "cursor");
@@ -24,9 +24,10 @@
 //   it as it was, before the first paint. Close forgets it (only the last error toasted stays, so
 //   a navigation does not toast it again). Under a pop-up (#voice inert) the chat
 //   is not shown and its state is kept for the next page.
-// - On the /voice page (no bottom chat; [data-voice-page]) the button acts as in the open chat on
-//   the page's composer (send, pause, resume, focus; never the pie), which sends without leaving, shows the open conversation as it goes on and loads older conversations
-//   when scrolled to the top.
+// - On the chat page (/ and /chat/<day>, task 358: no bottom chat; [data-voice-page]) the button
+//   acts as in the open chat on the page's composer (send, pause, resume, focus; never the pie),
+//   which sends without leaving; on the newest day (no data-voice-before) the open conversation
+//   shows as it goes on. A page is a whole day: nothing older is loaded into it.
 // - At rest the button sits in the bar's row, in its slot after Search ([data-voice-slot], R58):
 //   it scrolls and overscrolls with the bar. The open chat (and Q's pie) take it into #voice; the
 //   user's open and close move it with a FLIP (none under reduced motion), a restore after a
@@ -40,9 +41,8 @@
   if (window.iterVoice) return;
   window.iterVoice = true;
 
-  var FAST = 1500; // ms between polls while the chat is open (or the /voice page) or listen runs
+  var FAST = 1500; // ms between polls while the chat is open (or on the chat page) or listen runs
   var SLOW = 5000; // ms between polls otherwise
-  var NEAR_TOP = 80; // px from the top of the /voice page that asks for older conversations
   var HOLD = 200; // ms of Q held that makes its release a pick, not a tap
   var MOVED = 8; // px the mouse moves while Q is held that makes its release a pick
   var MARGIN = 96; // px the pie at the mouse keeps from the window's edges
@@ -132,7 +132,7 @@
     var tools = chat && chat.querySelector(".voice-tools");
     var slot = document.querySelector("header.bar [data-voice-slot]");
     var html = document.documentElement;
-    // the /voice page has no bottom chat: its own composer is the one the button sends (R36)
+    // the chat page has no bottom chat: its own composer is the one the button sends (R36)
     var pageForm = chat ? null : document.querySelector("form[data-voice-page-send]");
     var onPage = !!pageForm;
     if (onPage) {
@@ -179,7 +179,7 @@
       return button.getBoundingClientRect();
     }
 
-    // Puts the button in #voice (the chat, Q's pie, /voice) or in the bar's slot; `first` (from
+    // Puts the button in #voice (the chat, Q's pie, the chat page) or in the bar's slot; `first` (from
     // measure(), taken before the place changed) plays the move from there to here.
     function seat(inVoice, first) {
       var to = inVoice || !slot ? root : slot;
@@ -319,7 +319,7 @@
     }
 
     button.addEventListener("pointerdown", function (ev) {
-      // in the open chat and on /voice a press is only the click that acts (below), never the pie
+      // in the open chat and on the chat page a press is only the click that acts (below), never the pie
       if (ev.button !== 0 || open || onPage) return;
       press = { x: ev.clientX, y: ev.clientY, wasOpen: pieOpen() && pie.getAttribute("data-place") !== "cursor" };
       pressHandled = false;
@@ -496,7 +496,7 @@
       showPie(false);
       if (feature === "open") {
         save();
-        window.location.assign("/voice");
+        window.location.assign("/");
       } else if (feature === "talk") {
         talk(jumped);
       } else {
@@ -506,7 +506,7 @@
 
     function talk(jumped) {
       if (!chat) {
-        // the /voice page: start or stop the loop (the button's icon follows)
+        // the chat page: start or stop the loop (the button's icon follows)
         toggleListen(!listening);
         return;
       }
@@ -607,7 +607,7 @@
       drawButton();
     }
 
-    // What the button says it does (its label), in the open chat and on /voice.
+    // What the button says it does (its label), in the open chat and on the chat page.
     function drawButton() {
       drawBadge();
       if (!open && !onPage) return;
@@ -623,7 +623,7 @@
       button.setAttribute("title", words);
     }
 
-    // The saved chat's draft, sent from /voice, is not given back to the bottom chat.
+    // The saved chat's draft, sent from the chat page, is not given back to the bottom chat.
     function forgetDraft() {
       var k = saved();
       if (!k || !k.draft) return;
@@ -998,7 +998,7 @@
     window.addEventListener("pagehide", save);
     window.addEventListener("resize", placeTools);
 
-    // ---- the /voice page ------------------------------------------------------------------------
+    // ---- the chat page ---------------------------------------------------------------------------
 
     var page = voicePage();
 
@@ -1007,10 +1007,7 @@
       if (!main) return null;
       var log = main.querySelector("[data-voice-log]");
       var form = main.querySelector("form[data-voice-page-send]");
-      var more = main.querySelector("[data-voice-older]");
-      var cursor = more ? more.getAttribute("data-voice-older") : null;
       var newest = !main.hasAttribute("data-voice-before");
-      var busy = false;
       var drawn = null; // what the open conversation showed last
       // the form is the composer (sent by the button and Enter, above); the bottom chat's unsent
       // draft comes along (its maximize, R32), and goes once sent here (forgetDraft)
@@ -1018,37 +1015,6 @@
         var kept = saved();
         if (!field.value && kept && kept.draft) field.value = kept.draft;
         drafted();
-      }
-      function nearTop() {
-        return (window.scrollY || 0) <= NEAR_TOP;
-      }
-      function loadPage() {
-        if (busy || !cursor || !log) return;
-        busy = true;
-        var height = document.documentElement.scrollHeight || 0;
-        getJson("/voice/history?before=" + encodeURIComponent(cursor))
-          .then(function (p) {
-            var first = log.firstChild;
-            (p.conversations || []).forEach(function (c) {
-              conversationItems(c).forEach(function (item) {
-                log.insertBefore(item, first);
-              });
-              first = log.firstChild;
-            });
-            cursor = p.before || null;
-            if (more) {
-              if (cursor) more.setAttribute("href", "/voice?before=" + encodeURIComponent(cursor));
-              else more.hidden = true;
-            }
-            var grown = (document.documentElement.scrollHeight || 0) - height;
-            if (grown > 0 && window.scrollBy) window.scrollBy(0, grown);
-          })
-          .catch(function (e) {
-            failed("The older conversations did not load: " + e.message);
-          })
-          .then(function () {
-            busy = false;
-          });
       }
       // The log's newest item (a bubble, or the "thinking…" line under it).
       function last() {
@@ -1068,9 +1034,6 @@
         if (!x || !x.getBoundingClientRect) return true;
         return x.getBoundingClientRect().bottom <= (window.innerHeight || 0) + 8;
       }
-      window.addEventListener("scroll", function () {
-        if (nearTop()) loadPage();
-      });
       if (newest) showNewest();
       return {
         // the open conversation as it goes on: its bubbles replace the page's copy of it, or join

@@ -1,11 +1,11 @@
 //! The AI button (tasks 347, 351): outside `<main>` on every page, so a live swap never replaces
-//! it. It rests at the top right; without script it is a link to `/voice`. `voice.js` makes a
+//! it. It rests at the top right; without script it is a link to the chat, `/`. `voice.js` makes a
 //! click (or Q held at the mouse) fan out three dots: Chat, Talk and Open chat. Chat and Talk
 //! open the chat, a layer fixed at the bottom of the page that lets the pointer through but on
-//! its messages, its one composer and its two tools (close, then maximize to `/voice`, top left);
+//! its messages, its one composer and its two tools (close, then maximize to the chat, top left);
 //! the button then moves to its bottom right and does what its icon says (send, pause, resume).
-//! Open chat goes to `/voice`, the full chat page, which carries the button (`data-page="voice"`)
-//! but not the bottom chat (it is the chat). The badge counts the agents waiting for an answer
+//! Open chat goes to `/`, the full chat page (task 358: a day at a time), which carries the button
+//! (`data-page="voice"`) but not the bottom chat (it is the chat). The badge counts the agents waiting for an answer
 //! while the chat is closed; `#voice`'s `data-activity` follows what `iter listen` does, and the
 //! button holds one icon per state.
 
@@ -32,7 +32,7 @@ pub const BUTTON_ICONS: [(&str, &str); 7] = [
     ("send", ICON_SEND),
 ];
 
-/// The button, its pie and (unless `chat` is false: the `/voice` page) the bottom chat;
+/// The button, its pie and (unless `chat` is false: the chat page) the bottom chat;
 /// `covered` when a pop-up makes the rest of the page inert. The chat's textarea has no `name`:
 /// `voice.js` posts its text itself, and a page's own form field `text` (a note's editor) stays
 /// the only one on the page.
@@ -40,7 +40,7 @@ pub const BUTTON_ICONS: [(&str, &str); 7] = [
 pub async fn voice(covered: bool, chat: bool) -> Result<impl View> {
     Ok(view! {
         <div id="voice" class="voice" data-activity="idle" if !chat { data-page="voice" } if covered { inert="" }>
-            <a id="voice-button" class="voice-button" href="/voice" aria-label="AI" title="AI (hold Q)" draggable="false"
+            <a id="voice-button" class="voice-button" href="/" aria-label="AI" title="AI (hold Q)" draggable="false"
                 aria-haspopup="menu" aria-expanded="false" aria-controls="voice-pie">
                 for (state, svg) in BUTTON_ICONS.iter() {
                     <span class="voice-icon" data-voice-icon=(*state)>(icon(svg))</span>
@@ -58,7 +58,7 @@ pub async fn voice(covered: bool, chat: bool) -> Result<impl View> {
                     <div class="voice-tools">
                         <button type="button" class="voice-tool voice-close" data-voice-close=""
                             aria-label="Close the chat" title="Close">(icon(ICON_CLOSE))</button>
-                        <a class="voice-tool voice-maximize" href="/voice" data-voice-maximize=""
+                        <a class="voice-tool voice-maximize" href="/" data-voice-maximize=""
                             aria-label="Open the full chat" title="Open the full chat">(icon(ICON_MAXIMIZE))</a>
                     </div>
                     <div class="voice-core">
@@ -96,14 +96,23 @@ pub async fn voice_bubble(line: &Said) -> Result<impl View> {
     })
 }
 
-/// Conversations as one chat, oldest first, each read oldest to newest under the time it began
-/// (the `/voice` page; `voice.js` builds the same from `/voice/history`).
+/// The anchor of a conversation on the chat page: `s-` and its file's name, `2026-11-30/1430-2` is
+/// `s-1430-2` (task 358: the index's ticks link to it).
+pub fn session_anchor(c: &Conversation) -> String {
+    let file = c.id.rsplit('/').next().unwrap_or(&c.id);
+    format!("s-{file}")
+}
+
+/// Conversations as one chat, oldest first (`conversations` is oldest first), each read oldest to
+/// newest under the time it began, anchored by [`session_anchor`] (the chat page's day;
+/// `voice.js` builds the same from `/voice/history`). The heading is the session's anchor
+/// (`chat-session`) and its bubbles follow it.
 #[component]
 pub async fn voice_log(conversations: &[Conversation]) -> Result<impl View> {
     Ok(view! {
         <ol class="voice-list voice-log" data-voice-log="" aria-label="Conversations">
-            for c in conversations.iter().rev() {
-                <li class="voice-started" data-voice-conversation=(c.id.as_str())>
+            for c in conversations.iter() {
+                <li class="voice-started chat-session" id=(session_anchor(c)) data-voice-conversation=(c.id.as_str())>
                     <time datetime=(c.started.format("%Y-%m-%dT%H:%M").to_string())>(started(c))</time>
                 </li>
                 for l in c.lines.iter() {
