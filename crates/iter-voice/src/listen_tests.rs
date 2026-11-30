@@ -327,6 +327,20 @@ fn run_observed(
     silent: bool,
     observe: &mut dyn FnMut(&Heard),
 ) -> Outcome {
+    run_observed_closing(dir, heard, brain, watch, silent, observe, &mut |_| {})
+}
+
+/// [`run_observed`], calling `at_close` with each transcript as the loop hands it to `on_close`
+/// (task 358, R27: while the closing ingest runs).
+fn run_observed_closing(
+    dir: &Path,
+    heard: Vec<Heard>,
+    brain: Option<FakeBrain>,
+    watch: FakeWatch,
+    silent: bool,
+    observe: &mut dyn FnMut(&Heard),
+    at_close: &mut dyn FnMut(&Path),
+) -> Outcome {
     let now = clock();
     let mut closed = Vec::new();
     let mut named = Vec::new();
@@ -341,6 +355,7 @@ fn run_observed(
         ..watch
     };
     let mut on_close = |p: &Path, names: &[String]| {
+        at_close(p);
         closed.push(p.to_path_buf());
         named.push(names.to_vec());
     };
@@ -1772,5 +1787,98 @@ fn a_reply_that_comes_while_paused_is_written_then_spoken_after_the_resume() {
     assert!(
         !paused_flag(&dir).exists(),
         "the pause flag outlived the loop"
+    );
+}
+
+// ---- task 358, round 3 (R27): the closing ingest is `ingesting` in the state file ---------------
+
+/// Runs the loop and reads `<dir>/listen.state` as each item reaches it (as [`states_seen`]) and
+/// as each conversation is handed to its closing ingest (`on_close`): the word at each close
+/// (`"none"` when there is no file), the states seen, what the run left.
+fn states_at_close(
+    dir: &Path,
+    heard: Vec<Heard>,
+    brain: Option<FakeBrain>,
+) -> (Vec<String>, Vec<(i64, String)>, Outcome) {
+    let file = dir.join("listen.state");
+    let word = || {
+        std::fs::read_to_string(&file)
+            .map(|t| t.trim().to_string())
+            .unwrap_or_else(|_| "none".into())
+    };
+    let mut seen: Vec<(i64, String)> = Vec::new();
+    let mut at_close: Vec<String> = Vec::new();
+    let out = run_observed_closing(
+        dir,
+        heard,
+        brain,
+        FakeWatch::new(&[&[]]),
+        false,
+        &mut |h| {
+            let w = word();
+            if seen.last().is_none_or(|(_, last)| *last != w) {
+                seen.push(((at_of(h) - t0()).num_milliseconds(), w));
+            }
+        },
+        &mut |_| at_close.push(word()),
+    );
+    (at_close, seen, out)
+}
+
+/// R27 (task 358, round 3): a conversation closed by ten minutes of silence is handed to its
+/// wiki ingest while `listen.state` says `ingesting` (the chat's mic mode shows "Ingesting"); once
+/// the ingest is under way the loop listens again (`listening` before the input ends). Fails
+/// today: the state file says `listening` during the close.
+#[test]
+fn the_closing_ingest_is_ingesting_then_it_listens_again() {
+    let dir = scratch("state-ingest");
+    let (at_close, seen, out) = states_at_close(
+        &dir,
+        script(vec![(1500, turn(0, "What are my tasks?"))], 640_000),
+        Some(FakeBrain::default()),
+    );
+    assert_eq!(
+        out.closed.len(),
+        1,
+        "the conversation closed after ten minutes of silence: {:?}",
+        out.closed
+    );
+    assert_eq!(
+        at_close,
+        ["ingesting"],
+        "listen.state while the closing ingest runs: {at_close:?} (seen {seen:?})"
+    );
+    let last = seen
+        .iter()
+        .rev()
+        .map(|(_, w)| w.as_str())
+        .find(|w| *w != "none");
+    assert_eq!(
+        last,
+        Some("listening"),
+        "after the closing ingest the loop listens again: {seen:?}"
+    );
+}
+
+/// R27: the conversation in progress when the input ends (a stop: the loop's Ctrl-C) is handed to
+/// its ingest while `listen.state` says `ingesting` too, and the file is gone once the loop
+/// ended. Fails today: the state file is removed before the close.
+#[test]
+fn the_last_closing_ingest_is_ingesting_too() {
+    let dir = scratch("state-ingest-end");
+    let (at_close, seen, out) = states_at_close(
+        &dir,
+        script(vec![(1500, turn(0, "What are my tasks?"))], 30_000),
+        Some(FakeBrain::default()),
+    );
+    assert_eq!(out.closed.len(), 1, "closed at the end: {:?}", out.closed);
+    assert_eq!(
+        at_close,
+        ["ingesting"],
+        "listen.state while the last closing ingest runs: {at_close:?} (seen {seen:?})"
+    );
+    assert!(
+        !dir.join("listen.state").exists(),
+        "the state file outlived the loop"
     );
 }
