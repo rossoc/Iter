@@ -41,7 +41,8 @@ the `iter` commands below start, answer or stop a session.
    --send`. It makes the branch and worktree, opens a tmux session and starts the
    `complete` prompt in it. Each session works on one task and nothing else.
 4. **Wait.** Run `iter project orchestrate {{project.name}} --wait`: it blocks and prints
-   the next event as one line.
+   the next event as one line. Call it with a Bash timeout of 600000 ms (it gives up after
+   540 seconds); when it prints `timeout`, nothing happened: run it again.
    - `question <task> <file>`: read the file. Answer from your vision when you can:
      `iter session say <task> -m "<answer>"`. When only the user can decide, ask the user
      in this conversation (that is what makes your vision grow), then answer the same

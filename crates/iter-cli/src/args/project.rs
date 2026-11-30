@@ -83,6 +83,10 @@ pub enum ProjectCommand {
         /// Block until the next event and print it as one line
         #[clap(long)]
         wait: bool,
+
+        /// With `--wait`: give up after this many seconds and print `timeout`
+        #[clap(long, requires = "wait", default_value_t = 540)]
+        timeout: u64,
     },
 
     /// Ask the project's orchestrator a question from a task's session: its

@@ -6,7 +6,8 @@ use crate::editor::edited;
 use crate::entity::update;
 use crate::output::{list_names, report_header};
 use iter_core::agent::orchestrator::{
-    Asked, Orchestrator, WAIT_FOR_ANSWER, ask, claude_program, next_event, poll_interval,
+    Asked, NOT_RUNNING, Orchestrator, WAIT_FOR_ANSWER, ask, claude_program, next_event,
+    poll_interval,
 };
 use iter_core::app::App;
 use iter_core::config::config;
@@ -154,8 +155,12 @@ impl Run for ProjectCommand {
             Self::Delete { name } => project_delete(app, &TmuxClient::system(), name.name()),
             Self::Info { name, report } => project_info(app, name.name(), report),
             Self::List => project_list(app),
-            Self::Orchestrate { name, wait } => match wait {
-                true => orchestrate_wait(app, name.name()),
+            Self::Orchestrate {
+                name,
+                wait,
+                timeout,
+            } => match wait {
+                true => orchestrate_wait(app, name.name(), *timeout),
                 false => orchestrate(app, name.name()),
             },
             Self::Ask { project, message } => project_ask(app, project.as_deref(), message),
@@ -248,17 +253,38 @@ fn orchestrate(app: &App, name: Option<&str>) -> Result<()> {
         iter_core::agent::task_prompt::project_prompt(app, &tmux, &project, "orchestrate")?;
     let orchestrator = Orchestrator::of(db, &project)?;
     let session = orchestrator.begin()?;
-    let mut command = std::process::Command::new(claude_program());
-    command.args(["--session-id", &session, &prompt]);
+    // claude starts only once its pid is in the session file: the shell waits for the second
+    // line, then becomes claude (`exec`, so the pid is the same).
+    let mut command = std::process::Command::new("sh");
+    command
+        .args([
+            "-c",
+            "until [ \"$(wc -l < \"$0\")\" -ge 2 ]; do sleep 0.01; done; exec \"$@\"",
+        ])
+        .arg(orchestrator.session_path())
+        .arg(claude_program())
+        .args(["--session-id", &session, &prompt]);
     if std::path::Path::new(&project.base_path).is_dir() {
         command.current_dir(&project.base_path);
     }
-    let status = command
-        .status()
-        .map_err(|source| iter_core::error::IterError::Spawn {
-            tool: "claude",
-            source,
-        })?;
+    let spawned = command.spawn();
+    let mut child = match spawned {
+        Ok(child) => child,
+        Err(source) => {
+            orchestrator.end();
+            return Err(iter_core::error::IterError::Spawn {
+                tool: "claude",
+                source,
+            });
+        }
+    };
+    orchestrator.running(&session, child.id())?;
+    let status = child.wait();
+    orchestrator.end();
+    let status = status.map_err(|source| iter_core::error::IterError::Spawn {
+        tool: "claude",
+        source,
+    })?;
     match status.success() {
         true => Ok(()),
         false => Err(iter_core::error::failed(format!(
@@ -268,7 +294,8 @@ fn orchestrate(app: &App, name: Option<&str>) -> Result<()> {
 }
 
 /// `iter project orchestrate --wait`: the next event, one line.
-fn orchestrate_wait(app: &App, name: Option<&str>) -> Result<()> {
+fn orchestrate_wait(app: &App, name: Option<&str>, timeout: u64) -> Result<()> {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(timeout);
     let db = &app.db;
     let project = project_or_current(db, name)?;
     let orchestrator = Orchestrator::of(db, &project)?;
@@ -276,6 +303,10 @@ fn orchestrate_wait(app: &App, name: Option<&str>) -> Result<()> {
     loop {
         if let Some(line) = next_event(db, &tmux, &project, &orchestrator)? {
             println!("{line}");
+            return Ok(());
+        }
+        if std::time::Instant::now() >= deadline {
+            println!("timeout");
             return Ok(());
         }
         std::thread::sleep(poll_interval());
@@ -306,6 +337,7 @@ fn project_ask(app: &App, project: Option<&str>, question: &str) -> Result<()> {
     match ask(&orchestrator, &project.base_path, id, &asker, question)? {
         Asked::Answer(said) => println!("{said}"),
         Asked::Queued(_) => println!("{WAIT_FOR_ANSWER}"),
+        Asked::NotRunning => println!("{NOT_RUNNING}"),
     }
     Ok(())
 }

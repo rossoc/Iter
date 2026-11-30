@@ -19,6 +19,8 @@ use std::path::{Path, PathBuf};
 /// What the forked orchestrator answers when only the user can.
 pub const ASK_USER: &str = "ASK_USER";
 /// What `iter project ask` tells a session whose question was queued.
+/// What `iter project ask` says when the orchestrator's claude is gone.
+pub const NOT_RUNNING: &str = "no orchestrator is running: ask the user yourself";
 pub const WAIT_FOR_ANSWER: &str = "the orchestrator will answer here: end your turn";
 /// The program that is claude: `$ITER_CLAUDE` (the tests' recording script) or `claude`.
 pub const ENV_CLAUDE: &str = "ITER_CLAUDE";
@@ -38,6 +40,14 @@ pub fn poll_interval() -> std::time::Duration {
         .filter(|ms| *ms > 0)
         .unwrap_or(1000);
     std::time::Duration::from_millis(ms)
+}
+
+/// Whether a process with this pid exists.
+fn pid_alive(pid: i32) -> bool {
+    // SAFETY: signal 0 only checks that the process exists.
+    pid > 0
+        && (unsafe { libc::kill(pid, 0) } == 0
+            || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM))
 }
 
 /// A random (version 4) uuid, the session id claude is started with.
@@ -103,18 +113,40 @@ impl Orchestrator {
         self.dir.join("questions")
     }
 
-    /// The uuid the orchestrator's claude runs under; none before `iter project orchestrate`.
+    /// The uuid the orchestrator's claude runs under, while that claude lives: the file holds the
+    /// uuid (line 1) and the pid of the claude (line 2). None before `iter project orchestrate`,
+    /// after its claude ended, or when the file names no live pid.
     pub fn session(&self) -> Option<String> {
-        let id = std::fs::read_to_string(self.session_file()).ok()?;
-        Some(id.trim().to_string()).filter(|id| !id.is_empty())
+        let text = std::fs::read_to_string(self.session_file()).ok()?;
+        let mut lines = text.lines();
+        let id = lines.next()?.trim().to_string();
+        let pid: i32 = lines.next()?.trim().parse().ok()?;
+        (!id.is_empty() && pid_alive(pid)).then_some(id)
     }
 
-    /// Writes down a new session id: every orchestrate is a new conversation.
+    /// Writes down a new session id: every orchestrate is a new conversation. The pid follows
+    /// with [`Orchestrator::running`] once claude is started.
     pub fn begin(&self) -> Result<String> {
         let id = new_uuid()?;
         std::fs::create_dir_all(&self.dir)?;
         std::fs::write(self.session_file(), format!("{id}\n"))?;
         Ok(id)
+    }
+
+    /// Records the pid of the claude started under `uuid`.
+    pub fn running(&self, uuid: &str, pid: u32) -> Result<()> {
+        std::fs::write(self.session_file(), format!("{uuid}\n{pid}\n"))?;
+        Ok(())
+    }
+
+    /// The claude has ended: there is no orchestrator any more.
+    pub fn end(&self) {
+        let _ = std::fs::remove_file(self.session_file());
+    }
+
+    /// The path of the session file, which a claude waits on to know its pid is recorded.
+    pub fn session_path(&self) -> PathBuf {
+        self.session_file()
     }
 
     /// Queues `question` of `task` as `questions/<task>-<n>.md`, `n` counting up.
@@ -299,6 +331,8 @@ pub fn next_event(
 pub enum Asked {
     Answer(String),
     Queued(PathBuf),
+    /// A session file names a claude that is gone: nothing was forked or queued.
+    NotRunning,
 }
 
 /// Asks the orchestrator of `project` `question` on behalf of task `task` (`asker` names it in the
@@ -311,6 +345,9 @@ pub fn ask(
     asker: &str,
     question: &str,
 ) -> Result<Asked> {
+    if orchestrator.session().is_none() && orchestrator.session_file().exists() {
+        return Ok(Asked::NotRunning);
+    }
     if let Some(uuid) = orchestrator.session() {
         // Claude Code keeps sessions per directory: the fork must run where the orchestrator did.
         let mut command = std::process::Command::new(claude_program());
