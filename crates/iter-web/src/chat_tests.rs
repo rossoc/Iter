@@ -871,3 +871,33 @@ fn a_long_day_shows_every_session() {
     assert!(places.windows(2).all(|w| w[0] < w[1]), "oldest first");
     assert_eq!(session_ids(main).len(), 40, "an anchor per session");
 }
+
+// ---- round 3 (R23): a session's divider is its time -----------------------------------------------
+
+/// R23 (round 3): each session of the day begins with its time only, `09:05` (the day is the
+/// page's): the anchor's text is exactly `HH:MM`, no date. Fails today: it says `2026-11-30 09:05`.
+#[test]
+fn a_session_divider_shows_only_its_time() {
+    if isolated_in(
+        module_path!(),
+        "a_session_divider_shows_only_its_time",
+        None,
+    ) {
+        return;
+    }
+    three_days();
+    let body = page("/").body;
+    let log = element_with(main_of(&body), "data-voice-log");
+    for (id, time) in [
+        ("s-0905", "09:05"),
+        ("s-1430", "14:30"),
+        ("s-1430-2", "14:30"),
+    ] {
+        let anchor = element_with(log, &format!(r#"id="{id}""#));
+        assert_eq!(
+            text(anchor),
+            time,
+            "the divider of {id} says only its time: {anchor}"
+        );
+    }
+}

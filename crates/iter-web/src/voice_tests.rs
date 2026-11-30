@@ -1909,3 +1909,110 @@ fn the_round_6_page_reader_reads_right() {
     assert_eq!(tags[0].0, 0);
     assert!(tags[1].1.contains("defer"));
 }
+
+// ---- task 358, round 3 (R27, R28): the mic mode's state word and level meter ---------------------
+
+/// R27 (task 358, round 3): while the loop runs its closing wiki ingest it writes `ingesting` in
+/// `<transcripts>/listen.state`, and `/voice/now` says `activity: "ingesting"` (the mic mode shows
+/// "Ingesting"). Fails today: the word is unknown, so the activity is `listening`.
+#[cfg(unix)]
+#[test]
+fn now_says_ingesting_while_the_closing_ingest_runs() {
+    if isolated_in(
+        module_path!(),
+        "now_says_ingesting_while_the_closing_ingest_runs",
+        None,
+    ) {
+        return;
+    }
+    let dir = transcripts();
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("listen.pid"), std::process::id().to_string()).unwrap();
+    std::fs::write(dir.join("listen.state"), "ingesting\n").unwrap();
+    let now = json(&get("/voice/now"));
+    assert_eq!(
+        now["activity"], "ingesting",
+        "listen.state says ingesting: {now}"
+    );
+    assert_eq!(now["listening"], true, "the loop still runs: {now}");
+}
+
+/// R28 (task 358, round 3): `GET /voice/level` gives the microphone's level as the loop writes it
+/// in `<transcripts>/listen.level` (one decimal number, 0 to 1): `{"level": <number>}`, JSON, not
+/// cached; 0 with no file. voice.js polls it about every 150 ms while the mic mode shows. Fails
+/// today: no such route.
+#[cfg(unix)]
+#[test]
+fn the_level_route_reads_the_microphone_level() {
+    if isolated_in(
+        module_path!(),
+        "the_level_route_reads_the_microphone_level",
+        None,
+    ) {
+        return;
+    }
+    let dir = transcripts();
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("listen.pid"), std::process::id().to_string()).unwrap();
+    let level = |answer: &Answer| {
+        json(answer)["level"]
+            .as_f64()
+            .unwrap_or_else(|| panic!("a number `level`: {}", answer.body))
+    };
+    let quiet = get("/voice/level");
+    assert_eq!(level(&quiet), 0.0, "no level file is silence");
+    std::fs::write(dir.join("listen.level"), "0.6\n").unwrap();
+    let loud = get("/voice/level");
+    assert!(
+        (level(&loud) - 0.6).abs() < 1e-3,
+        "listen.level says 0.6: {}",
+        loud.body
+    );
+    let cache = loud.header("cache-control").unwrap_or_default().to_string();
+    assert!(
+        cache.contains("no-store") || cache.contains("no-cache"),
+        "a level is not cached: cache-control {cache:?}"
+    );
+}
+
+/// R27, R28 (task 358, round 3): each composer holds the mic mode's two parts, hidden until
+/// voice.js shows them in mic mode (in place of the text field): the state word
+/// (`[data-voice-state]`, `Listening`/`Thinking`/`Reading`/`Ingesting`) and, after it (between it
+/// and the AI button), the level meter (`[data-voice-level]`). In the bottom chat's composer
+/// (`[data-voice-compose]`, on any page but the chat) and in the chat page's band
+/// (`[data-voice-page-send]`, on `/`). Fails today: neither is there.
+#[test]
+fn each_composer_holds_the_state_word_and_the_meter() {
+    if isolated_in(
+        module_path!(),
+        "each_composer_holds_the_state_word_and_the_meter",
+        None,
+    ) {
+        return;
+    }
+    for (path, marker) in [
+        ("/projects", "data-voice-compose"),
+        ("/", "data-voice-page-send"),
+    ] {
+        let page = get(path);
+        assert_eq!(page.status, StatusCode::OK, "{path}: {}", page.body);
+        let form = element_with(&page.body, marker);
+        let state = form
+            .find("data-voice-state")
+            .unwrap_or_else(|| panic!("{path}: no [data-voice-state] in the composer: {form}"));
+        let meter = form
+            .find("data-voice-level")
+            .unwrap_or_else(|| panic!("{path}: no [data-voice-level] in the composer: {form}"));
+        assert!(
+            state < meter,
+            "{path}: the meter comes after the state word (between it and the button): {form}"
+        );
+        for part in ["data-voice-state", "data-voice-level"] {
+            let tag = tag_with(form, part);
+            assert!(
+                tag.contains(" hidden"),
+                "{path}: {part} shows before voice.js puts the chat in mic mode: {tag}"
+            );
+        }
+    }
+}
