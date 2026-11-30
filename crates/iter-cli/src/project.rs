@@ -14,7 +14,7 @@ use iter_core::db::Db;
 use iter_core::db::Table;
 use iter_core::error::Result;
 use iter_core::locate::{current_task, project_or_current};
-use iter_core::models::{Board, Named, Organization, Project, Task};
+use iter_core::models::{Board, Named, Organization, Project};
 use iter_core::reporting::{ProjectInfo, print_report, task_reports};
 use iter_core::tmux::{Multiplexer, TmuxClient};
 use iter_core::workspace::teardown;
@@ -295,13 +295,15 @@ fn project_ask(app: &App, project: Option<&str>, question: &str) -> Result<()> {
             (project, Some(task))
         }
     };
-    let asker = match &task {
-        Some(task) => task.label(&project).to_string(),
-        None => project.name.clone(),
+    let Some(task) = task else {
+        return Err(iter_core::error::failed(
+            "`iter project ask` is for a task's session: no task is asking (no ITER_TASK)",
+        ));
     };
-    let id = task.as_ref().map_or(0, Task::id);
+    let asker = task.label(&project).to_string();
+    let id = task.id();
     let orchestrator = Orchestrator::of(db, &project)?;
-    match ask(&orchestrator, id, &asker, question)? {
+    match ask(&orchestrator, &project.base_path, id, &asker, question)? {
         Asked::Answer(said) => println!("{said}"),
         Asked::Queued(_) => println!("{WAIT_FOR_ANSWER}"),
     }

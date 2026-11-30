@@ -302,12 +302,23 @@ pub enum Asked {
 }
 
 /// Asks the orchestrator of `project` `question` on behalf of task `task` (`asker` names it in the
-/// fork's prompt). Without an orchestrator, or when it answers [`ASK_USER`] (or nothing), the
+/// fork's prompt); the fork runs in `dir`, the project's base path. Without an orchestrator, or when it answers [`ASK_USER`] (or nothing), the
 /// question is queued for its main context.
-pub fn ask(orchestrator: &Orchestrator, task: i64, asker: &str, question: &str) -> Result<Asked> {
+pub fn ask(
+    orchestrator: &Orchestrator,
+    dir: &str,
+    task: i64,
+    asker: &str,
+    question: &str,
+) -> Result<Asked> {
     if let Some(uuid) = orchestrator.session() {
-        let out = std::process::Command::new(claude_program())
-            .args(fork_args(&uuid, asker, question))
+        // Claude Code keeps sessions per directory: the fork must run where the orchestrator did.
+        let mut command = std::process::Command::new(claude_program());
+        command.args(fork_args(&uuid, asker, question));
+        if std::path::Path::new(dir).is_dir() {
+            command.current_dir(dir);
+        }
+        let out = command
             .stdin(std::process::Stdio::null())
             .stderr(std::process::Stdio::inherit())
             .output();

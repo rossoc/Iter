@@ -54,7 +54,9 @@ the `iter` commands below start, answer or stop a session.
      session (`iter session say`), or go to step 5.
    - `ended <task>`: the session is gone. Find out why before going on.
    Run `--wait` again until every task of the wave has its result merged.
-5. **Merge, one at a time.** For a task whose result is good: `git merge <the task's
+5. **Merge, one at a time.** Only when the task's session is `awaiting` and its worktree is
+   clean (`git -C <worktree> status --short` prints nothing): `result` is written before the
+   commit. For a task whose result is good: `git merge <the task's
    branch>` in {{project.path}}, which must be on {{branch.main}}. Run the tests. Then ingest
    the task as `complete` does: `iter task solve -i ingest -y --wait
    {{project.name}}/<task>`, then `iter wiki pending --accept -m "update:
