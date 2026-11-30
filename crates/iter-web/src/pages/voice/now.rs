@@ -10,7 +10,8 @@
 //! `activity` (`idle`, `listening`, `thinking`, `talking`, `paused` or, task 358, `ingesting`: the
 //! closing wiki ingest of a conversation runs; a typed turn in flight is
 //! thinking, a running loop with the pause flag is paused, else what the running loop wrote in
-//! `listen.state`, `listening` when it wrote nothing, `idle` when no loop runs) and `waiting` (how many agents wait for an answer).
+//! `listen.state`, `listening` when it wrote nothing; with no loop, `ingesting` while a detached closing ingest
+//! holds `ingest.pid` (R32), else `idle`) and `waiting` (how many agents wait for an answer).
 //!
 //! Task 358 (R28): `GET /voice/level`, the microphone's level the running loop writes to
 //! `listen.level` (0 to 1, 0 with no file), polled every 150 ms while the chat's mic mode shows.
@@ -61,6 +62,8 @@ fn activity(dir: &Path, listening: bool) -> &'static str {
     match listen_state::activity(dir) {
         Some(a) => a.word(),
         None if listening => "listening",
+        // R32: the closing ingest outlives the loop that handed it the conversation
+        None if listen_state::ingesting(dir) => listen_state::Activity::Ingesting.word(),
         None => "idle",
     }
 }

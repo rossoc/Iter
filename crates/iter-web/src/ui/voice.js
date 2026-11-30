@@ -595,11 +595,17 @@
         .then(kick);
     }
 
-    // Mic mode (R25-R28, task 358): iter listen runs and is not paused. The composer then shows
-    // the agent's state in one word and the microphone's level in place of the text field; text
-    // mode (listen off or paused) shows the field.
+    // Mic mode (R25-R28, task 358): iter listen runs and is not paused, or a conversation's closing
+    // ingest still runs after it stopped (R32). The composer then shows the agent's state in one
+    // word and the microphone's level in place of the text field; text mode (listen off or
+    // paused, no ingest) shows the field.
     function micMode() {
-      return !!(now && (now.listening || now.starting)) && activity() !== "paused";
+      return ingestOnly() || (!!(now && (now.listening || now.starting)) && activity() !== "paused");
+    }
+
+    // Only the closing ingest runs (R32): no loop to pause, the button starts one.
+    function ingestOnly() {
+      return activity() === "ingesting" && !(now && (now.listening || now.starting));
     }
 
     // What the button does in the open chat and on the chat page: what its icon says. With a draft
@@ -610,7 +616,7 @@
         submit(compose);
       } else if (activity() === "paused") {
         hold(false);
-      } else if (micMode()) {
+      } else if (micMode() && !ingestOnly()) {
         hold(true);
       } else {
         toggleListen(true);
@@ -642,7 +648,7 @@
         ? "Send the message"
         : a === "paused"
           ? "Resume listening"
-          : micMode()
+          : micMode() && !ingestOnly()
             ? "Pause listening"
             : "Start listening";
       button.setAttribute("aria-label", words);

@@ -107,6 +107,12 @@ pub fn ingest(
         .filter(|_| sketches.is_some())
         .map(|t| t.id().to_string());
     let prompt = ingest::ingest_prompt(&text.job(&target), &waiting, name.as_deref(), transcript);
+    // A conversation's closing ingest says so to the chat while it runs (task 358, R32): its line
+    // in the transcripts' `ingest.pid`, taken away when this returns.
+    let _ingesting = transcript.and_then(|_| {
+        let dir = iter_core::config::config().transcripts_dir().ok()?;
+        iter_core::voice::listen_state::hold_ingest(&dir).ok()
+    });
     println!(
         "ingesting {} notes of {}...",
         waiting.len(),

@@ -140,6 +140,78 @@ pub fn clear_activity(transcripts: &Path) {
     resume(transcripts);
 }
 
+/// The marker of the closing wiki ingests (task 358, R32): one process id per line, each line
+/// held by a detached `iter wiki ingest --transcript` for its run. It is not the listen's: the
+/// ingest outlives the listen that handed it the conversation, and a listen ending leaves it.
+pub fn ingest_file(transcripts: &Path) -> PathBuf {
+    transcripts.join("ingest.pid")
+}
+
+/// Whether a closing ingest runs: a line of the marker names a live process (a dead pid, as of
+/// an ingest killed, or a line without a number does not count).
+pub fn ingesting(transcripts: &Path) -> bool {
+    std::fs::read_to_string(ingest_file(transcripts)).is_ok_and(|text| {
+        text.lines()
+            .filter_map(|l| l.trim().parse::<u32>().ok())
+            .any(alive)
+    })
+}
+
+/// A line of the ingest marker held by this process; dropped, that one line goes (and the file
+/// with its last line).
+#[derive(Debug)]
+pub struct IngestHold {
+    dir: PathBuf,
+}
+
+impl Drop for IngestHold {
+    fn drop(&mut self) {
+        let path = ingest_file(&self.dir);
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            return;
+        };
+        let me = std::process::id().to_string();
+        let mut gone = false;
+        let kept: Vec<&str> = text
+            .lines()
+            .filter(|l| {
+                let l = l.trim();
+                if l.is_empty() {
+                    return false;
+                }
+                if !gone && l == me {
+                    gone = true;
+                    return false;
+                }
+                true
+            })
+            .collect();
+        if kept.is_empty() {
+            let _ = std::fs::remove_file(&path);
+            return;
+        }
+        let tmp = self.dir.join(format!(".ingest.pid.{me}"));
+        let body: String = kept.iter().map(|l| format!("{l}\n")).collect();
+        if std::fs::write(&tmp, body).is_ok() {
+            let _ = std::fs::rename(&tmp, &path);
+        }
+    }
+}
+
+/// Adds this process's id as a line of the ingest marker, for as long as the hold lives.
+pub fn hold_ingest(transcripts: &Path) -> Result<IngestHold> {
+    use std::io::Write;
+    std::fs::create_dir_all(transcripts)?;
+    let mut file = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(ingest_file(transcripts))?;
+    writeln!(file, "{}", std::process::id())?;
+    Ok(IngestHold {
+        dir: transcripts.to_path_buf(),
+    })
+}
+
 /// Whether process `pid` is alive (`kill(pid, 0)`: it exists, ours to signal or not).
 fn alive(pid: u32) -> bool {
     let Ok(pid) = libc::pid_t::try_from(pid) else {
