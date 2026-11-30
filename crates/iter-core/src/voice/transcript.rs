@@ -337,6 +337,29 @@ pub fn history(dir: &Path, before: Option<&str>, limit: usize) -> std::io::Resul
     })
 }
 
+/// The days of `dir` that have transcripts, newest first, each with how many it holds. A
+/// missing folder has none.
+pub fn days(dir: &Path) -> std::io::Result<Vec<(NaiveDate, usize)>> {
+    let mut found: Vec<(NaiveDate, usize)> = Vec::new();
+    for ((date, _, _), _) in all(dir)? {
+        match found.last_mut() {
+            Some((d, n)) if *d == date => *n += 1,
+            _ => found.push((date, 1)),
+        }
+    }
+    Ok(found)
+}
+
+/// The conversations of `dir` on `date`, oldest first; none (not an error) when nobody spoke
+/// that day.
+pub fn day(dir: &Path, date: NaiveDate) -> std::io::Result<Vec<Conversation>> {
+    let mut conversations = Vec::new();
+    for (key, id) in all(dir)?.into_iter().rev().filter(|(k, _)| k.0 == date) {
+        conversations.push(read(dir, key, &id)?);
+    }
+    Ok(conversations)
+}
+
 /// The newest conversation of `dir`, if any.
 pub fn latest(dir: &Path) -> std::io::Result<Option<Conversation>> {
     Ok(history(dir, None, 1)?.conversations.into_iter().next())
