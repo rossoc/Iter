@@ -16,7 +16,9 @@ use iter_core::git;
 use iter_core::github::{self, GhCli, IssueTracker};
 use iter_core::locate::{project_or_current, require_git_repo, require_github, task_or_current};
 use iter_core::models::require_name;
-use iter_core::models::{Project, SessionConfig, Tag, Task, TaskEdit, TaskState, TaskStatus};
+use iter_core::models::{
+    Project, SessionConfig, Tag, Task, TaskEdit, TaskLabel, TaskState, TaskStatus,
+};
 use iter_core::reporting::{TaskInfo, WeekdayReport, print_report, session_rows, weekday_averages};
 use iter_core::tmux::{Multiplexer, TmuxClient};
 use iter_core::workspace::teardown_and_kill;
@@ -51,6 +53,7 @@ impl Run for TaskCommand {
                 project,
                 status,
                 format,
+                template,
             } => {
                 let states = match status {
                     Some(s) => vec![
@@ -59,7 +62,20 @@ impl Run for TaskCommand {
                     ],
                     None => Vec::new(),
                 };
-                task_list_as(app, project.as_deref(), &states, *format)
+                match template {
+                    Some(template) => {
+                        let lines = task_lines(
+                            app,
+                            &TmuxClient::system(),
+                            project.as_deref(),
+                            &states,
+                            template,
+                        )?;
+                        lines.iter().for_each(|line| println!("{line}"));
+                        Ok(())
+                    }
+                    None => task_list_as(app, project.as_deref(), &states, *format),
+                }
             }
             Self::Plan(a) => agent::plan(app, a),
             Self::Prompt(a) => agent::prompt_cmd(app, a),
@@ -272,6 +288,56 @@ pub(crate) fn task_list_as(
             })
             .collect()
     })
+}
+
+/// `iter task list -F <template>`: the listed tasks (as [`task_list`] filters and orders them),
+/// one [`expand`]ed line each.
+fn task_lines(
+    app: &App,
+    mux: &dyn Multiplexer,
+    project_filter: Option<&str>,
+    states: &[TaskState],
+    template: &str,
+) -> Result<Vec<String>> {
+    Ok(task::list(&app.db, mux, project_filter, states)?
+        .into_iter()
+        .map(|listed| {
+            let label = TaskLabel {
+                id: listed.id,
+                project: listed.project,
+                title: listed.title,
+            };
+            expand(template, &label)
+        })
+        .collect())
+}
+
+/// One line of `-F`: `#S` the label, `#I` the id, `#P` the project, `#T` the title, `##` a `#`;
+/// any other `#x` (and a trailing `#`) stays. One pass over the template, so a `#` the task
+/// brings in is never read as a placeholder.
+fn expand(template: &str, label: &TaskLabel) -> String {
+    let mut line = String::with_capacity(template.len());
+    let mut chars = template.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c != '#' {
+            line.push(c);
+            continue;
+        }
+        let put = match chars.peek() {
+            Some('S') => label.to_string(),
+            Some('I') => label.id.to_string(),
+            Some('P') => label.project.clone(),
+            Some('T') => label.title.clone(),
+            Some('#') => "#".to_string(),
+            _ => {
+                line.push('#');
+                continue;
+            }
+        };
+        chars.next();
+        line.push_str(&put);
+    }
+    line
 }
 
 fn task_done(app: &App, mux: &dyn Multiplexer, task_ref: Option<&str>, save: bool) -> Result<()> {

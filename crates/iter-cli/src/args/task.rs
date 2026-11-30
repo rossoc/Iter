@@ -80,6 +80,13 @@ pub enum TaskCommand {
         /// Output format: each task with its state
         #[clap(long, short = 'f', value_enum, default_value_t = DataFormat::Text)]
         format: DataFormat,
+
+        /// Print each task as this line instead: `#S` is the label
+        /// `<project>/<title> #<id>` (any TASK argument takes it), `#I` the
+        /// id, `#P` the project, `#T` the title, `##` a `#`. E.g. `-F
+        /// 'local:#S'` for a picker script
+        #[clap(long = "template", short = 'F', conflicts_with = "format")]
+        template: Option<String>,
     },
 
     /// The plan of a task: its goal, how, and a checklist with the state of
