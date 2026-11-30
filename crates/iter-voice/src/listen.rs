@@ -493,6 +493,8 @@ pub fn run(heard: impl IntoIterator<Item = Heard>, mut parts: Parts) -> crate::R
             .is_some_and(|c| at - c.last >= close_after)
         {
             close(conversation.take(), &mut parts);
+            // the close said `ingesting`: the next show says what the loop does again
+            shown = None;
         }
         let paused = listen_state::is_paused(parts.transcripts);
         if paused && !state.paused {
@@ -574,8 +576,8 @@ pub fn run(heard: impl IntoIterator<Item = Heard>, mut parts: Parts) -> crate::R
         }
         Flight::Idle | Flight::Interrupted(_) | Flight::Held { .. } => {}
     }
-    listen_state::clear_activity(parts.transcripts);
     close(conversation, &mut parts);
+    listen_state::clear_activity(parts.transcripts);
     Ok(())
 }
 
@@ -586,6 +588,9 @@ fn close(conversation: Option<Conversation>, parts: &mut Parts) {
     let Some(c) = conversation.filter(|c| c.transcript.turns() > 0) else {
         return;
     };
+    // the chat's mic mode says "Ingesting" while the conversation goes to the wiki (task 358,
+    // R27); a failed write only leaves the button behind
+    let _ = listen_state::write_activity(parts.transcripts, Activity::Ingesting);
     let mut names = Vec::new();
     if let Some(brain) = parts.brain.as_deref_mut()
         && brain.session().is_some()

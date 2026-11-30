@@ -84,10 +84,11 @@
 
 /* one icon per state, stacked in the button; the first that applies shows (R28): a draft → send;
    paused → play; talking or listening in the open chat, hovered or focused → pause (what a click
-   does there); else the activity's own */
+   does there); else the activity's own (ingesting, task 358, wears thinking's) */
 .voice-icon{display:none;align-items:center;justify-content:center}
 .voice:not([data-draft])[data-activity="idle"] [data-voice-icon="idle"],
 .voice:not([data-draft])[data-activity="thinking"] [data-voice-icon="thinking"],
+.voice:not([data-draft])[data-activity="ingesting"] [data-voice-icon="thinking"],
 .voice:not([data-draft])[data-activity="talking"] [data-voice-icon="talking"],
 .voice:not([data-draft])[data-activity="listening"] [data-voice-icon="listening"],
 .voice:not([data-draft])[data-activity="paused"] [data-voice-icon="play"],
@@ -95,6 +96,7 @@
 /* the same in the bar's slot, which voice.js gives #voice's data-activity and data-draft */
 .voice-slot:not([data-open]):not([data-draft])[data-activity="idle"] [data-voice-icon="idle"],
 .voice-slot:not([data-open]):not([data-draft])[data-activity="thinking"] [data-voice-icon="thinking"],
+.voice-slot:not([data-open]):not([data-draft])[data-activity="ingesting"] [data-voice-icon="thinking"],
 .voice-slot:not([data-open]):not([data-draft])[data-activity="talking"] [data-voice-icon="talking"],
 .voice-slot:not([data-open]):not([data-draft])[data-activity="listening"] [data-voice-icon="listening"],
 .voice-slot:not([data-open]):not([data-draft])[data-activity="paused"] [data-voice-icon="play"],

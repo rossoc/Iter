@@ -25,6 +25,50 @@ pub fn rms(samples: &[f32]) -> f32 {
     (samples.iter().map(|s| s * s).sum::<f32>() / samples.len() as f32).sqrt()
 }
 
+/// How often [`Meter`] gives a level to write: a few times a second (the web asks every 150 ms).
+pub const LEVEL_EVERY: Duration = Duration::from_millis(100);
+
+/// The microphone's level for the web's meter (task 358, R28): the loudness of what was heard,
+/// on a decibel scale from [`Meter::FLOOR`] (0) to [`Meter::CEILING`] (1), smoothed so it rises
+/// at once and falls back gently.
+#[derive(Debug, Default)]
+pub struct Meter {
+    level: f32,
+    /// Samples heard since the last level given.
+    since: usize,
+}
+
+impl Meter {
+    /// The loudness that is 0: a quiet room (about 0.001 RMS).
+    pub const FLOOR: f32 = -60.0;
+    /// The loudness that is 1: speech close to the microphone (about 0.3 RMS).
+    pub const CEILING: f32 = -10.0;
+
+    /// The level `samples` (mono 16 kHz) bring it to, 0 to 1; `Some` once [`LEVEL_EVERY`] of
+    /// audio was heard since the last one given, so a writer writes it a few times a second.
+    pub fn hear(&mut self, samples: &[f32]) -> Option<f32> {
+        if samples.is_empty() {
+            return None;
+        }
+        let r = rms(samples);
+        let db = if r > 0.0 {
+            20.0 * r.log10()
+        } else {
+            Self::FLOOR
+        };
+        let target = ((db - Self::FLOOR) / (Self::CEILING - Self::FLOOR)).clamp(0.0, 1.0);
+        let k = if target > self.level { 0.6 } else { 0.25 };
+        self.level += (target - self.level) * k;
+        self.since += samples.len();
+        let every = (LEVEL_EVERY.as_millis() as usize) * SAMPLE_RATE as usize / 1000;
+        if self.since < every {
+            return None;
+        }
+        self.since = 0;
+        Some(self.level)
+    }
+}
+
 pub struct Gate {
     threshold: f32,
     /// Samples not yet a whole window.

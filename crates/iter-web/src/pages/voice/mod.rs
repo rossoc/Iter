@@ -1,7 +1,7 @@
 //! The voice panel's routes (task 347): `/voice` (a 303 to the chat at `/`, which is the page
 //! without script since task 358), `/voice/history` (the past conversations as JSON, newest first, a page at a time),
 //! `/voice/now` (whether `iter listen` runs, the open conversation, a reply being thought),
-//! `/voice/send` (a typed turn) and `/voice/listen/start|stop|pause|resume`. The panel itself is in
+//! `/voice/level` (the microphone's level, task 358), `/voice/send` (a typed turn) and `/voice/listen/start|stop|pause|resume`. The panel itself is in
 //! `ui/voice.rs` and `ui/voice.js`; the transcripts, the inbox and the pid file in
 //! `iter_core::voice`.
 
@@ -20,6 +20,7 @@ pub fn routes(builder: RouterBuilder) -> RouterBuilder {
         .route(page::voice_page)
         .route(history::history_json)
         .route(now::now_json)
+        .route(now::level_json)
         .route(send::send)
         .route(talk::start)
         .route(talk::stop)

@@ -5411,9 +5411,8 @@ fn rough_specificity(selector: &str) -> (u32, u32, u32) {
             }
         } else if simple.starts_with('.') || simple.starts_with('[') {
             (0, 1, 0)
-        } else if simple.starts_with("::") {
-            (0, 0, 1)
         } else {
+            // a type, or a pseudo-element (`::x`), which counts as one
             (0, 0, 1)
         };
         spec = (spec.0 + add.0, spec.1 + add.1, spec.2 + add.2);

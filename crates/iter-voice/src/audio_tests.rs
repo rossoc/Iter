@@ -232,3 +232,35 @@ fn speech_begun_and_ended_in_one_push_is_still_said() {
     assert!(gate.began(), "its beginning is still said");
     assert!(!gate.began(), "once");
 }
+
+// ---- task 358, round 3 (R28): the microphone's level for the web's meter ---------------------------
+
+/// Silence is 0, a loud tone near 1, a level within 0 and 1 always; it is given about every 100 ms
+/// of audio (a few times a second), not on every chunk.
+#[test]
+fn the_meter_reads_the_level_a_few_times_a_second() {
+    use crate::gate::Meter;
+    let mut meter = Meter::default();
+    let chunk = SAMPLE_RATE as usize / 100; // 10 ms
+    let mut given = Vec::new();
+    for _ in 0..100 {
+        given.extend(meter.hear(&hush(0.01)[..chunk]));
+    }
+    assert_eq!(
+        given.len(),
+        10,
+        "one level per 100 ms of a second: {given:?}"
+    );
+    assert!(given.iter().all(|l| *l == 0.0), "silence is 0: {given:?}");
+    let loud: Vec<f32> = (0..30)
+        .filter_map(|_| meter.hear(&tone(0.1, 0.5)))
+        .collect();
+    let last = *loud.last().expect("a level");
+    assert!(last > 0.9 && last <= 1.0, "a loud tone is near 1: {loud:?}");
+    let falling: Vec<f32> = (0..3).filter_map(|_| meter.hear(&hush(0.1))).collect();
+    assert!(
+        falling.windows(2).all(|w| w[1] < w[0]) && falling[0] > 0.0,
+        "it falls back gently, not at once: {falling:?}"
+    );
+    assert!(meter.hear(&[]).is_none());
+}
