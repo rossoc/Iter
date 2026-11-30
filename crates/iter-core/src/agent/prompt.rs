@@ -208,6 +208,15 @@ mod tests {
         }
     }
 
+    /// Task 361, R1/R5: the orchestrator's placeholders are known: `tasks` (the open tasks, for
+    /// the project-level prompt) and `orchestrator` (what `complete` says when one runs).
+    #[test]
+    fn tasks_and_orchestrator_are_known_placeholders() {
+        for key in ["tasks", "orchestrator"] {
+            assert!(PLACEHOLDERS.contains(&key), "{key}");
+        }
+    }
+
     /// `complete` closes the task with the user: commit, merge main in, merge into main,
     /// ingest by a subagent, commit the wiki.
     #[test]

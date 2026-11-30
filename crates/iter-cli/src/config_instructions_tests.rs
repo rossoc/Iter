@@ -560,3 +560,40 @@ fn the_voice_instruction_reads_a_menu_and_offers_to_open_the_session() {
         assert!(lower.contains(rule), "voice.md does not say `{rule}`");
     }
 }
+
+/// Task 361, R6: `orchestrate` is shipped, interactive, with no worktree of its own (it leads the
+/// project, not one task), uses `{{tasks}}` and no `task.*`, and its steps are all there: vision,
+/// schedule, `session new --send`, the `--wait` loop, answering by `project ask`/`session say`,
+/// serial merges, the simplify decision. Fails today: `instructions/orchestrate.md` is missing.
+#[test]
+fn the_shipped_orchestrate_instruction_leads_the_project() {
+    let path = shipped_dir().join("orchestrate.md");
+    let raw = std::fs::read_to_string(&path)
+        .unwrap_or_else(|e| panic!("{} is missing: {e}", path.display()));
+    let front = front_of(&raw);
+    assert!(flag(&front, "interactive"), "orchestrate is interactive");
+    assert!(!flag(&front, "worktree"), "orchestrate has no worktree");
+    let body = iter_core::agent::instruction::split(&raw).1;
+    assert!(!body.contains("{{task."), "no task.* at project level");
+    assert!(body.contains("{{tasks}}"), "the open tasks");
+    for wanted in [
+        "vision.md",
+        "schedule.md",
+        "iter session new",
+        "--send",
+        "--wait",
+        "iter project ask",
+        "iter session say",
+        "git merge",
+        "simplif",
+    ] {
+        assert!(body.contains(wanted), "{wanted} in orchestrate.md");
+    }
+    // the steps come in the order the work goes
+    let at = |w: &str| body.find(w).unwrap_or_else(|| panic!("{w}"));
+    assert!(at("vision.md") < at("schedule.md"));
+    assert!(at("schedule.md") < at("iter session new"));
+    assert!(at("iter session new") < at("--wait"));
+    assert!(at("--wait") < at("git merge"));
+    assert!(at("git merge") < at("simplif"));
+}
