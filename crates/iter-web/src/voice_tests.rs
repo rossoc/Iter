@@ -18,7 +18,7 @@ use topcoat::router::{Method, StatusCode};
 const ORIGIN: &str = "http://127.0.0.1:3000";
 
 /// The scratch transcripts folder (in the child).
-fn transcripts() -> PathBuf {
+pub(super) fn transcripts() -> PathBuf {
     iter_core::config::config()
         .transcripts_dir()
         .expect("a transcripts folder")
@@ -27,7 +27,7 @@ fn transcripts() -> PathBuf {
 /// Writes a transcript in the R4 format: `<dir>/<YYYY-MM-DD>/<name>.md` begun at `start`, with
 /// `session` under the heading and `lines` as `(seconds after start, who, text)`, `who` being
 /// `user` or `iter`.
-fn transcript(
+pub(super) fn transcript(
     dir: &Path,
     start: NaiveDateTime,
     name: &str,
@@ -105,7 +105,7 @@ fn fetch_post(path: &str, body: &str) -> Answer {
 }
 
 /// The opening tag of the element whose attributes hold `marker`.
-fn tag_with<'a>(html: &'a str, marker: &str) -> &'a str {
+pub(super) fn tag_with<'a>(html: &'a str, marker: &str) -> &'a str {
     let at = html
         .find(marker)
         .unwrap_or_else(|| panic!("{marker} in the page"));

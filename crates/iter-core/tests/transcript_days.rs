@@ -159,6 +159,9 @@ fn a_day_without_transcripts_is_empty() {
     assert!(day(&dir, date(29)).unwrap().is_empty(), "missing folder");
     conversation(&dir, at(28, 9, 0), "other day");
     clutter(&dir);
-    assert!(day(&dir, date(29)).unwrap().is_empty(), "no folder for the day");
+    assert!(
+        day(&dir, date(29)).unwrap().is_empty(),
+        "no folder for the day"
+    );
     assert!(day(&dir, date(20)).unwrap().is_empty(), "a day of clutter");
 }
