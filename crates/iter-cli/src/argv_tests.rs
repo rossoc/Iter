@@ -280,7 +280,9 @@ fn a_message_without_accept_is_refused() {
 #[test]
 fn task_list_takes_a_template() {
     for flag in ["-F", "--template"] {
-        let argv = ["iter", "task", "list", "--status", "queue", flag, "local:#S"];
+        let argv = [
+            "iter", "task", "list", "--status", "queue", flag, "local:#S",
+        ];
         let parsed = Args::try_parse_from(argv).unwrap_or_else(|e| panic!("{argv:?}: {e}"));
         let Command::Task {
             action:
@@ -308,7 +310,15 @@ fn task_list_takes_a_template() {
     assert_eq!(template, None);
     for argv in [
         &["iter", "task", "list", "-F", "#S", "-f", "json"][..],
-        &["iter", "task", "list", "--format", "text", "--template", "#S"],
+        &[
+            "iter",
+            "task",
+            "list",
+            "--format",
+            "text",
+            "--template",
+            "#S",
+        ],
     ] {
         assert!(Args::try_parse_from(argv).is_err(), "{argv:?}");
     }
@@ -340,7 +350,14 @@ fn session_new_takes_detached() {
         ("web/x".to_string(), false, true)
     );
     assert_eq!(
-        new(&["iter", "session", "new", "web/x #3", "--detached", "--no-branch"]),
+        new(&[
+            "iter",
+            "session",
+            "new",
+            "web/x #3",
+            "--detached",
+            "--no-branch"
+        ]),
         ("web/x #3".to_string(), true, true)
     );
     assert_eq!(

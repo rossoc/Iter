@@ -505,4 +505,138 @@ mod tests {
         );
         task_list(&app, Some("proj"), &[]).expect("task list succeeds");
     }
+
+    // ---- task 367: `iter task list -F <template>` for a picker script ----
+
+    use iter_core::models::TaskLabel;
+
+    fn label(id: i64, project: &str, title: &str) -> TaskLabel {
+        TaskLabel {
+            id,
+            project: project.into(),
+            title: title.into(),
+        }
+    }
+
+    /// R1: `#S` is the label `<project>/<title> #<id>`, `#I` the id, `#P` the project, `#T` the
+    /// title, `##` a `#`; any other `#x`, and a `#` at the end, stay as they are.
+    #[test]
+    fn a_template_expands_every_placeholder() {
+        let l = label(3, "Proj", "Title");
+        for (template, line) in [
+            ("local:#S", "local:Proj/Title #3"),
+            ("#I|#P|#T", "3|Proj|Title"),
+            ("#S\t#I", "Proj/Title #3\t3"),
+            ("##", "#"),
+            ("##S", "#S"),
+            ("###I", "#3"),
+            ("#x #q #", "#x #q #"),
+            ("100% #I##", "100% 3#"),
+            ("no placeholder", "no placeholder"),
+            ("", ""),
+            ("é#Té", "éTitleé"),
+        ] {
+            assert_eq!(expand(template, &l), line, "{template:?}");
+        }
+    }
+
+    /// R1: what a placeholder puts in is never read again: a title holding `#T` or `#12` comes
+    /// out whole (one pass over the template, not one replace per placeholder).
+    #[test]
+    fn a_title_with_a_hash_is_put_in_as_it_is() {
+        let l = label(7, "web", "fix #T and #12");
+        assert_eq!(expand("#T", &l), "fix #T and #12");
+        assert_eq!(expand("#S", &l), "web/fix #T and #12 #7");
+        assert_eq!(expand("#P:#T", &l), "web:fix #T and #12");
+        let l = label(8, "a#Pb", "x##y");
+        assert_eq!(expand("#P/#T", &l), "a#Pb/x##y");
+    }
+
+    /// The fixtures of the listing tests: in `Proj` a queued `Title`, a queued `fix #12`, a wip
+    /// `busy` and a done `finished`; in `Other` a queued `elsewhere`. Ids by title.
+    fn seed_picker(app: &App) -> std::collections::HashMap<&'static str, i64> {
+        let mut ids = std::collections::HashMap::new();
+        for (project, tasks) in [
+            (
+                "Proj",
+                &[
+                    ("Title", TaskStatus::Queue),
+                    ("fix #12", TaskStatus::Queue),
+                    ("busy", TaskStatus::Wip),
+                    ("finished", TaskStatus::Done),
+                ][..],
+            ),
+            ("Other", &[("elsewhere", TaskStatus::Queue)][..]),
+        ] {
+            let project_id = app
+                .db
+                .insert(&Project {
+                    tmux: false,
+                    auto_branch: false,
+                    ..iter_core::fixtures::project(project)
+                })
+                .expect("project inserts");
+            for (title, status) in tasks {
+                let id = app
+                    .db
+                    .insert(&Task {
+                        status: *status,
+                        ..iter_core::fixtures::task(project_id, title)
+                    })
+                    .expect("task inserts");
+                ids.insert(*title, id);
+            }
+        }
+        ids
+    }
+
+    /// R1: with a template, the listing is one expanded line per task of the filtered list, in
+    /// list order: `--project Proj --status queue -F 'local:#S'` gives the two queued tasks of
+    /// `Proj`, not the wip, the done or another project's.
+    #[test]
+    fn a_templated_listing_has_one_line_per_listed_task() {
+        let app = app();
+        let ids = seed_picker(&app);
+        let lines = task_lines(&app, &mux(), Some("Proj"), &[TaskState::Queue], "local:#S")
+            .expect("the listing");
+        assert_eq!(
+            lines,
+            [
+                format!("local:Proj/Title #{}", ids["Title"]),
+                format!("local:Proj/fix #12 #{}", ids["fix #12"]),
+            ]
+        );
+        // no project: every project's queued tasks, `Other` first as the list orders them
+        let lines = task_lines(&app, &mux(), None, &[TaskState::Queue], "#I").expect("the listing");
+        assert_eq!(
+            lines,
+            [ids["elsewhere"], ids["Title"], ids["fix #12"]].map(|id| id.to_string())
+        );
+        // the done one only when asked for
+        let lines =
+            task_lines(&app, &mux(), Some("Proj"), &[TaskState::Done], "#T").expect("the listing");
+        assert_eq!(lines, ["finished"]);
+    }
+
+    /// R1: a line `#S` printed names the same task again through `locate::task`, which every
+    /// TASK argument goes through, also where the title holds a `#<digits>`.
+    #[test]
+    fn the_label_a_template_prints_names_the_task_again() {
+        let app = app();
+        let ids = seed_picker(&app);
+        let lines = task_lines(&app, &mux(), None, &[TaskState::Queue], "#S").expect("the listing");
+        assert_eq!(lines.len(), 3, "{lines:?}");
+        for line in &lines {
+            let task_ref = line.parse().unwrap_or_else(|e| panic!("{line}: {e}"));
+            let (project, task) = iter_core::locate::task(&app.db, &task_ref)
+                .unwrap_or_else(|e| panic!("{line}: {e}"));
+            assert_eq!(task.label(&project).to_string(), *line);
+        }
+        let fix = lines
+            .iter()
+            .find(|l| l.contains("fix #12"))
+            .expect("fix #12 is listed");
+        let (_, task) = iter_core::locate::task(&app.db, &fix.parse().unwrap()).unwrap();
+        assert_eq!(task.id(), ids["fix #12"]);
+    }
 }
