@@ -957,7 +957,8 @@ fn frosted_value(classes: &[&str], side: Option<&str>, properties: &[&str]) -> O
 /// × and maximize are frosted like the bar (`ui/frame.css` `.bar`): their own fill is translucent,
 /// a `color-mix(...)` with `transparent`, under `backdrop-filter` with `blur(` (and the same as
 /// `-webkit-backdrop-filter`, for Safari). Fails today: the bubbles are opaque, nothing is
-/// blurred.
+/// blurred. Task 358 (R14) changed the user's colour from `--accent` to `--accent-tint` (fails at
+/// fe77535).
 #[test]
 fn each_message_is_frosted_like_the_bar() {
     let mut wrong = Vec::new();
@@ -988,9 +989,14 @@ fn each_message_is_frosted_like_the_bar() {
         Some("user"),
         &["background", "background-color"],
     );
-    if !user.as_deref().is_some_and(|f| f.contains("var(--accent)")) {
+    // task 358 (R14): the user's bubble is the accent's tint (`--accent-tint`), no longer the
+    // accent itself; `the_bubbles_wear_the_colours_of_358` says the rest
+    if !user
+        .as_deref()
+        .is_some_and(|f| f.contains("var(--accent-tint)"))
+    {
         wrong.push(format!(
-            "the user's bubble is not a frosted accent: {user:?}"
+            "the user's bubble is not a frosted accent tint: {user:?}"
         ));
     }
     assert!(wrong.is_empty(), "{SHEET}:\n{}", wrong.join("\n"));
@@ -4726,4 +4732,126 @@ fn the_round_8_readers_read_right() {
         !rest_icon_errors(&no_hover).is_empty(),
         "play does not show on hover"
     );
+}
+
+// ---- task 358, round 2 (R14, R15): the bubbles' colours and frost, on the page and in the chat --
+
+/// The value the cascade gives the first of `properties` on a bubble of `side`, in the bottom
+/// chat (`page` false) or on the chat page (`page` true).
+fn bubble_look(css: &str, side: &str, page: bool, properties: &[&str]) -> Option<String> {
+    properties
+        .iter()
+        .find_map(|p| bubble_cascade(css, side, page, p))
+}
+
+/// Task 358, R14: the message bubbles, in the bottom chat and on the chat page, wear this
+/// branch's colours: the user's is filled with `--accent-tint` (no longer the accent) and its text
+/// is `--fg` (no longer `--on-accent`); the agent's is filled with `--bg-2` within a `--line`
+/// border. No rule of the sheet gives a bubble `--on-accent`, and `ui/chat.css` (if it is still
+/// there) gives `.voice-bubble` no colour of its own: the colours live in one place. Fails at
+/// fe77535: the user's bubble is the accent with `--on-accent` text.
+#[test]
+fn the_bubbles_wear_the_colours_of_358() {
+    let css = look_css();
+    let mut wrong = Vec::new();
+    for (place, page) in [("the bottom chat", false), ("the chat page", true)] {
+        let fill = bubble_look(&css, "user", page, &["background", "background-color"]);
+        if !fill
+            .as_deref()
+            .is_some_and(|f| f.contains("var(--accent-tint)"))
+        {
+            wrong.push(format!(
+                "{place}: the user's bubble is filled with {fill:?}, not var(--accent-tint)"
+            ));
+        }
+        let ink = bubble_look(&css, "user", page, &["color"]);
+        if ink.as_deref() != Some("var(--fg)") {
+            wrong.push(format!(
+                "{place}: the user's text is {ink:?}, not var(--fg)"
+            ));
+        }
+        let fill = bubble_look(&css, "iter", page, &["background", "background-color"]);
+        if !fill.as_deref().is_some_and(|f| f.contains("var(--bg-2)")) {
+            wrong.push(format!(
+                "{place}: the agent's bubble is filled with {fill:?}, not var(--bg-2)"
+            ));
+        }
+        let border = bubble_look(&css, "iter", page, &["border", "border-color"]);
+        if !border.as_deref().is_some_and(|b| b.contains("var(--line)")) {
+            wrong.push(format!(
+                "{place}: the agent's bubble has the border {border:?}, not var(--line)"
+            ));
+        }
+    }
+    for (selector, d) in rules_where(|s| s.contains(".voice-bubble")) {
+        if d.contains("--on-accent") {
+            wrong.push(format!("`{selector}` still uses --on-accent: {d}"));
+        }
+    }
+    let chat_css = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/ui/chat.css");
+    if chat_css.exists() {
+        for (list, d) in rules(&uncommented(&source("ui/chat.css"))) {
+            if !list.contains("voice-bubble") {
+                continue;
+            }
+            for p in [
+                "background",
+                "background-color",
+                "color",
+                "border",
+                "border-color",
+            ] {
+                if let Some(v) = value(&d, p) {
+                    wrong.push(format!(
+                        "ui/chat.css `{list}` gives a bubble its own {p}:{v} (the colours live in {SHEET})"
+                    ));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{SHEET}:\n{}", wrong.join("\n"));
+}
+
+/// Task 358, R15: every bubble is frosted where it is shown, the bottom chat and the chat page:
+/// its fill is a `color-mix(.., transparent)` with 85% to 90% of its colour (near-opaque, never
+/// fully transparent nor fully opaque) under a `backdrop-filter` and a `-webkit-backdrop-filter`
+/// that blur (at least 32px, R62); under forced colours a bubble keeps a border. The cascade is
+/// read per place, so a page rule cannot take the frost away (`frosted_value` reads the sheet as
+/// one). Passes at fe77535 for the frost (351 frosted the bubbles with `--accent`, R14 changes
+/// only the colour); it guards the frost while the colours change.
+#[test]
+fn every_bubble_is_frosted_on_the_page_and_in_the_chat() {
+    let css = look_css();
+    let mut wrong = Vec::new();
+    for (place, page) in [("the bottom chat", false), ("the chat page", true)] {
+        for side in ["user", "iter"] {
+            let fill = bubble_look(&css, side, page, &["background", "background-color"]);
+            match fill.as_deref().and_then(frost_share) {
+                Some(p) if (85.0..=90.0).contains(&p) => {}
+                got => wrong.push(format!(
+                    "{place}, {side}: the fill {fill:?} is {got:?}% colour, not a near-opaque frost (85% to 90%)"
+                )),
+            }
+            for p in ["backdrop-filter", "-webkit-backdrop-filter"] {
+                let filter = bubble_look(&css, side, page, &[p]);
+                match filter.as_deref().and_then(blur_px) {
+                    Some(b) if b >= 32.0 => {}
+                    got => wrong.push(format!(
+                        "{place}, {side}: {p} {filter:?} blurs {got:?}px, not at least 32px"
+                    )),
+                }
+            }
+        }
+    }
+    let forced = media(&uncommented(&source(SHEET)), "forced-colors:active").join("\n");
+    let bordered = rules(&forced).into_iter().any(|(list, d)| {
+        selectors(&list).iter().any(|s| {
+            let last = simple_selectors(last_compound(s));
+            last.iter().any(|x| x == ".voice-bubble") && !last.iter().any(|x| x.starts_with(':'))
+        }) && value(&d, "border").is_some_and(|b| b.contains("CanvasText"))
+    });
+    if !bordered {
+        wrong.push("under forced colours a bubble has no CanvasText border".to_string());
+    }
+    assert!(wrong.is_empty(), "{SHEET}:\n{}", wrong.join("\n"));
 }
