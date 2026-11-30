@@ -346,7 +346,7 @@ pub fn from_microphone(
 /// Chunks from the stream's channel, a tick each tenth of a second (should the stream stall),
 /// the end at `stop`; a stream that gives
 /// only zeros for its first seconds is a microphone the terminal may not use, and is said so.
-fn microphone_source(
+pub(crate) fn microphone_source(
     rx: Receiver<Vec<f32>>,
     channels: u16,
     rate: u32,

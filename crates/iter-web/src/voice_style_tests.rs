@@ -5632,3 +5632,440 @@ fn in_text_mode_the_button_shows_play_on_hover() {
         assert_eq!(icons_shown(&sheet, state), [wanted], "{SHEET}: {state:?}");
     }
 }
+
+// ---- task 358, round 4 (R30, R31, R33): the drawn field, the gap, the clean-up -------------------
+
+/// An element of the page for [`el_cascade`]: its type, its classes and its attributes (an id as
+/// `#id`).
+#[derive(Clone, Copy, Debug)]
+struct El {
+    tag: &'static str,
+    classes: &'static [&'static str],
+    attrs: &'static [&'static str],
+}
+
+/// The chat page's composer and what holds it, outermost first (`frame` with `chat_page`, then
+/// `chat_view`): the field's ancestors.
+const PAGE_COMPOSER: [El; 7] = [
+    El {
+        tag: "html",
+        classes: &[],
+        attrs: &[],
+    },
+    El {
+        tag: "body",
+        classes: &[],
+        attrs: &[],
+    },
+    El {
+        tag: "div",
+        classes: &["page"],
+        attrs: &[],
+    },
+    El {
+        tag: "main",
+        classes: &[],
+        attrs: &["#main", "data-live", "tabindex"],
+    },
+    El {
+        tag: "div",
+        classes: &["chat"],
+        attrs: &[],
+    },
+    El {
+        tag: "section",
+        classes: &["voice-page", "chat-day"],
+        attrs: &["data-voice-page"],
+    },
+    El {
+        tag: "form",
+        classes: &["voice-page-send", "voice-dock"],
+        attrs: &["data-voice-page-send", "method", "action"],
+    },
+];
+
+/// The composer field's box on the chat page (`textarea(..)`'s `div.field`), shown or `hidden`.
+const PAGE_FIELD_BOX: El = El {
+    tag: "div",
+    classes: &["field"],
+    attrs: &[],
+};
+const PAGE_FIELD_BOX_HIDDEN: El = El {
+    tag: "div",
+    classes: &["field"],
+    attrs: &["hidden"],
+};
+
+/// The field's head (the visually hidden label's row), the first child of `div.field`.
+const FIELD_HEAD: El = El {
+    tag: "div",
+    classes: &["field-head"],
+    attrs: &[],
+};
+
+/// Whether the compound `compound` (no combinator) holds for `el`, none of whose dynamic states
+/// (`:hover`, `:focus`, ...) hold; `None` for a pseudo-element.
+fn el_holds(compound: &str, el: El) -> Option<bool> {
+    for simple in simple_selectors(compound) {
+        if simple.starts_with("::") {
+            return None;
+        }
+        let holds = if let Some(class) = simple.strip_prefix('.') {
+            el.classes.contains(&class)
+        } else if let Some(inner) = simple.strip_prefix('[') {
+            let name: String = inner
+                .chars()
+                .take_while(|c| !matches!(c, '=' | ']' | '~' | '|' | '^' | '$' | '*'))
+                .collect();
+            el.attrs.contains(&name.trim())
+        } else if simple.starts_with('#') {
+            el.attrs.contains(&simple.as_str())
+        } else if let Some(rest) = simple.strip_prefix(':') {
+            let (name, args) = match rest.split_once('(') {
+                Some((n, a)) => (n, Some(a.strip_suffix(')').unwrap_or(a))),
+                None => (rest, None),
+            };
+            let any = |a: &str| {
+                arguments(a)
+                    .iter()
+                    .any(|x| el_holds(x, el).unwrap_or(false))
+            };
+            match (name, args) {
+                ("not", Some(a)) => !any(a),
+                ("is" | "where", Some(a)) => any(a),
+                ("root", None) => el.tag == "html",
+                _ => false,
+            }
+        } else {
+            simple == "*" || simple == el.tag
+        };
+        if !holds {
+            return Some(false);
+        }
+    }
+    Some(true)
+}
+
+/// The compounds of a selector, its combinators dropped (`a > b c` is `a`, `b`, `c`).
+fn compounds(selector: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut depth = 0usize;
+    let mut cur = String::new();
+    for c in selector.chars() {
+        match c {
+            '(' | '[' => depth += 1,
+            ')' | ']' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+        if depth == 0 && (c.is_whitespace() || matches!(c, '>' | '+' | '~')) {
+            if !cur.is_empty() {
+                out.push(std::mem::take(&mut cur));
+            }
+        } else {
+            cur.push(c);
+        }
+    }
+    if !cur.is_empty() {
+        out.push(cur);
+    }
+    out
+}
+
+/// Whether `selector` picks `el` inside `ancestors` (roughly: its last compound holds for `el`,
+/// each other compound for one of the ancestors; a sibling combinator never holds).
+fn el_picks(selector: &str, el: El, ancestors: &[El]) -> bool {
+    if selector.contains('+') || selector.contains('~') {
+        return false;
+    }
+    let parts = compounds(selector);
+    let Some((last, rest)) = parts.split_last() else {
+        return false;
+    };
+    el_holds(last, el) == Some(true)
+        && rest
+            .iter()
+            .all(|c| ancestors.iter().any(|a| el_holds(c, *a) == Some(true)))
+}
+
+/// The value the cascade of `css` gives `property` on `el` inside `ancestors`: `!important` first,
+/// then the highest specificity, then the later rule; `!important` stripped.
+fn el_cascade(css: &str, el: El, ancestors: &[El], property: &str) -> Option<String> {
+    /// `!important`, then the specificity.
+    type Rank = (bool, (u32, u32, u32));
+    let mut best: Option<(Rank, String)> = None;
+    for (list, d) in rules(css) {
+        for s in selectors(&list) {
+            if !el_picks(&s, el, ancestors) {
+                continue;
+            }
+            let Some(v) = value(&d, property) else {
+                continue;
+            };
+            let important = v.contains("!important");
+            let key = (important, rough_specificity(&s));
+            if best.as_ref().is_none_or(|(b, _)| key >= *b) {
+                best = Some((key, v.replace("!important", "").trim().to_string()));
+            }
+        }
+    }
+    best.map(|(_, v)| v)
+}
+
+/// The sheets the chat page's composer reads, in `/style.css`'s order, as a wide light window
+/// sees them.
+fn composer_sheet() -> String {
+    [
+        "base.css",
+        "ui/control.css",
+        "ui/field.css",
+        SHEET,
+        CHAT_SHEET,
+    ]
+    .iter()
+    .map(|p| sheet_of(p, WIDE))
+    .collect::<Vec<_>>()
+    .join("\n")
+}
+
+/// R30 (task 358, round 4; fixes R27): on the chat page, in mic mode, voice.js sets `hidden` on
+/// the composer's field box (`div.field`, the textarea's wrapper); the sheet must draw it hidden:
+/// some rule gives `.field[hidden]` (or the composer's field) `display:none` and wins over
+/// `.field{display:grid}`, which otherwise beats the browser's own `[hidden]`. The shown field
+/// keeps a drawn display (the check reads the cascade right). In the bottom chat the textarea is
+/// hidden itself: nothing may give it a display other than none while `hidden`. Fails today: the
+/// hidden field is still `display:grid`, drawn under the state word.
+#[test]
+fn in_mic_mode_the_chat_pages_field_is_not_drawn() {
+    let css = composer_sheet();
+    let mut wrong = Vec::new();
+    match el_cascade(&css, PAGE_FIELD_BOX, &PAGE_COMPOSER, "display") {
+        Some(d) if d != "none" => {}
+        d => wrong.push(format!(
+            "the shown field box is display {d:?}: the cascade is not read as `.field{{display:grid}}`"
+        )),
+    }
+    let hidden = el_cascade(&css, PAGE_FIELD_BOX_HIDDEN, &PAGE_COMPOSER, "display");
+    if hidden.as_deref() != Some("none") {
+        wrong.push(format!(
+            "the chat page's hidden field box (div.field[hidden] in form.voice-page-send) is display {hidden:?}, not none"
+        ));
+    }
+    const BOTTOM: [El; 3] = [
+        El {
+            tag: "div",
+            classes: &["voice-chat"],
+            attrs: &["#voice-chat", "data-voice-chat"],
+        },
+        El {
+            tag: "div",
+            classes: &["voice-core"],
+            attrs: &[],
+        },
+        El {
+            tag: "form",
+            classes: &["voice-compose"],
+            attrs: &["data-voice-compose", "method", "action"],
+        },
+    ];
+    let textarea = El {
+        tag: "textarea",
+        classes: &["control"],
+        attrs: &["#voice-text", "rows", "placeholder", "hidden"],
+    };
+    let bottom = el_cascade(&css, textarea, &BOTTOM, "display");
+    if !matches!(bottom.as_deref(), None | Some("none")) {
+        wrong.push(format!(
+            "the bottom chat's hidden field is display {bottom:?}: drawn over the browser's [hidden]"
+        ));
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// R31 (task 358, round 4; fixes R20): on the chat page the space from the last message to the
+/// composer's field equals the space between two messages (the log's row gap, within 2px). R20's
+/// sum (the log's bottom insets, the last item's room, the band's top insets, the field's margin)
+/// missed the field box's own grid: `textarea(..)` is a `div.field` (`display:grid; gap:6px`) whose
+/// first row is the visually hidden label's head, so the textarea starts one row gap lower (17px
+/// against 11px in the browser). That gap counts unless, in the composer, the field's row gap is
+/// 0 or its head is out of the flow (`position:absolute|fixed`, `display:none|contents`). At
+/// 1280px. Fails today: the field's 6px gap sits above the textarea.
+#[test]
+fn on_the_chat_page_the_last_message_sits_on_the_field_as_on_a_message() {
+    let css = page_sheet(WIDE);
+    let vars = vars_of(&css, &voice_scopes(PAGE), false);
+    let side = |sels: &[&str], p: &str, s: usize| side_px(&css, sels, p, s, WIDE, &vars);
+    let r20 = side(&PAGE_LIST, "margin", 2)
+        + side(&PAGE_LIST, "padding", 2)
+        + last_item_room(
+            &css,
+            |s| {
+                (s.contains(".voice-log") || s.contains(".voice-page") || s.contains(".voice-list"))
+                    && !s.contains(".voice-core")
+                    && !s.contains(".voice-chat")
+            },
+            WIDE,
+            &vars,
+        )
+        + side(&PAGE_DOCK, "margin", 0)
+        + side(&[".voice-page-send"], "margin", 0)
+        + side(&PAGE_DOCK, "padding", 0).max(side(&[".voice-page-send"], "padding", 0))
+        + side(&PAGE_FIELD, "margin", 0);
+
+    let full = composer_sheet();
+    let mut inside = PAGE_COMPOSER.to_vec();
+    inside.push(PAGE_FIELD_BOX);
+    let head_out = matches!(
+        el_cascade(&full, FIELD_HEAD, &inside, "position").as_deref(),
+        Some("absolute" | "fixed")
+    ) || matches!(
+        el_cascade(&full, FIELD_HEAD, &inside, "display").as_deref(),
+        Some("none" | "contents")
+    );
+    let grid = el_cascade(&full, PAGE_FIELD_BOX, &PAGE_COMPOSER, "display");
+    let field_gap = if head_out || !matches!(grid.as_deref(), Some("grid" | "inline-grid" | "flex"))
+    {
+        0.0
+    } else {
+        el_cascade(&full, PAGE_FIELD_BOX, &PAGE_COMPOSER, "row-gap")
+            .or_else(|| {
+                el_cascade(&full, PAGE_FIELD_BOX, &PAGE_COMPOSER, "gap")
+                    .and_then(|g| g.split_whitespace().next().map(String::from))
+            })
+            .and_then(|g| length(&g, WIDE, &vars))
+            .unwrap_or(0.0)
+    };
+    let space = r20 + field_gap;
+    let gap = row_gap(&css, &PAGE_LIST, WIDE, &vars);
+    assert!(
+        (space - gap).abs() <= 2.0,
+        "the chat page: {space}px between the last message and the field ({r20}px of insets and \
+         {field_gap}px of the field box's row gap above the textarea), {gap}px between two messages"
+    );
+}
+
+/// R33 (task 358, round 4): round 3 removed the thinking row (R29), so its rules are dead: no
+/// selector of the voice or chat sheet names `.voice-thinking`. Fails today: two rules do.
+#[test]
+fn no_rule_is_left_for_the_thinking_row() {
+    let mut found = Vec::new();
+    for path in [SHEET, CHAT_SHEET] {
+        for (list, _) in rules(&uncommented(&source(path))) {
+            if list.contains("voice-thinking") {
+                found.push(format!("{path}: {}", list.trim()));
+            }
+        }
+    }
+    assert!(found.is_empty(), "dead rules:\n{}", found.join("\n"));
+}
+
+/// The `saturate(..)` amounts of a filter (`1.4`, `140%`).
+fn saturations(filter: &str) -> Vec<f64> {
+    filter
+        .match_indices("saturate(")
+        .filter_map(|(i, m)| {
+            let arg = &filter[i + m.len()..];
+            let arg = arg[..arg.find(')')?].trim();
+            match arg.strip_suffix('%') {
+                Some(p) => p.trim().parse::<f64>().ok().map(|p| p / 100.0),
+                None => arg.parse().ok(),
+            }
+        })
+        .collect()
+}
+
+/// R33 (task 358, round 4): the band's blur in dark mode has no colour cast: the
+/// `backdrop-filter` (and `-webkit-`) the band gets in dark mode (the dark `@media` blocks and the
+/// `[data-theme="dark"]` rules read in) saturates nothing (`saturate` absent, or at most 1), so a
+/// dark page shows through it neutral, in the bottom chat and on the chat page; it stays a blur.
+/// Fails today: `saturate(1.4)`, which tints the dark band.
+#[test]
+fn the_dark_band_blurs_without_a_colour_cast() {
+    let dark = |path: &str| {
+        let mut css = uncommented(&source(path));
+        for q in [
+            "forced-colors",
+            "prefers-color-scheme:light",
+            "prefers-reduced-motion:reduce",
+            "pointer:coarse",
+            "max-width",
+        ] {
+            css = without_media(&css, q);
+        }
+        for theme in [
+            r#":root:not([data-theme="light"])"#,
+            ":root:not([data-theme=light])",
+            r#":root[data-theme="dark"]"#,
+            ":root[data-theme=dark]",
+            r#"html[data-theme="dark"]"#,
+            r#"[data-theme="dark"]"#,
+        ] {
+            css = css.replace(theme, "");
+        }
+        css
+    };
+    let css = format!("{}\n{}", dark(SHEET), dark(CHAT_SHEET));
+    let mut wrong = Vec::new();
+    for (what, page, classes) in BANDS {
+        for p in ["backdrop-filter", "-webkit-backdrop-filter"] {
+            let f = part_look(&css, classes, page, &[p]);
+            let Some(f) = f else {
+                wrong.push(format!("{what}: no {p} in dark mode"));
+                continue;
+            };
+            if blur_px(&f).is_none_or(|b| b < 20.0) {
+                wrong.push(format!(
+                    "{what}: {p} `{f}` is no longer a blur of 20px or more"
+                ));
+            }
+            if saturations(&f).iter().any(|s| *s > 1.0) {
+                wrong.push(format!(
+                    "{what}: {p} `{f}` saturates the dark page behind it"
+                ));
+            }
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "{SHEET}, {CHAT_SHEET} in dark mode:\n{}",
+        wrong.join("\n")
+    );
+}
+
+/// The round 4 readers read right (passes today).
+#[test]
+fn the_round_4_358_readers_read_right() {
+    assert_eq!(saturations("saturate(1.4) blur(32px)"), [1.4]);
+    assert_eq!(saturations("blur(8px) saturate(90%)"), [0.9]);
+    assert!(saturations("blur(8px)").is_empty());
+    assert_eq!(compounds(".a > .b  c"), [".a", ".b", "c"]);
+    let css =
+        ".field{display:grid;gap:6px} .x .field[hidden]{display:none} .field[hidden]{display:flex}";
+    assert_eq!(
+        el_cascade(css, PAGE_FIELD_BOX_HIDDEN, &[], "display").as_deref(),
+        Some("flex")
+    );
+    assert_eq!(
+        el_cascade(css, PAGE_FIELD_BOX, &[], "display").as_deref(),
+        Some("grid")
+    );
+    let inside = [El {
+        tag: "form",
+        classes: &["x"],
+        attrs: &[],
+    }];
+    assert_eq!(
+        el_cascade(css, PAGE_FIELD_BOX_HIDDEN, &inside, "display").as_deref(),
+        Some("none")
+    );
+    assert_eq!(
+        el_cascade(
+            "[hidden]{display:none!important}.field{display:grid}",
+            PAGE_FIELD_BOX_HIDDEN,
+            &[],
+            "display"
+        )
+        .as_deref(),
+        Some("none")
+    );
+    assert!(el_holds(":not(.field)", PAGE_FIELD_BOX) == Some(false));
+}
