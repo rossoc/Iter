@@ -540,6 +540,7 @@ fn pasted(send: bool, tag: &str) -> Vec<String> {
             home.root.join("tmux.log").display()
         ),
     );
+    install_shipped_complete(&home);
     let id = home.task_id("Fix it");
     home.db()
         .insert(&SessionConfig {
@@ -610,11 +611,13 @@ fn install_shipped_complete(home: &Home) {
     std::fs::write(dir.join("complete.md"), fixtures::shipped("complete")).unwrap();
 }
 
+/// The prompt with the scratch home's root replaced by a fixed word, so two homes compare.
 fn complete_prompt(home: &Home) -> String {
     ok(
         &home.run(&["task", "prompt", "app/Fix it", "-i", "complete"]),
         "iter task prompt -i complete",
     )
+    .replace(&home.root.display().to_string(), "<root>")
 }
 
 /// R5: the shipped `complete` uses the placeholder. Fails today: it does not.
