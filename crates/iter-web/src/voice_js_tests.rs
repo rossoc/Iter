@@ -67,7 +67,7 @@ fn every_scenario_of_the_voice_harness_has_a_test() {
     assert_eq!(listed, tested);
 }
 
-const SCENARIOS: [&str; 55] = [
+const SCENARIOS: [&str; 57] = [
     "a_click_shows_the_dots_and_does_not_leave_the_page",
     "a_click_on_chat_opens_the_chat",
     "a_release_picks_the_nearest_dot",
@@ -123,6 +123,8 @@ const SCENARIOS: [&str; 55] = [
     "the_button_rests_in_the_bar_and_flips_only_for_the_user",
     "no_status_line_and_errors_come_as_toasts",
     "closing_the_chat_stops_listening",
+    "a_day_page_loads_no_older_conversations",
+    "an_older_day_does_not_take_the_open_conversation",
 ];
 
 /// R1 (347 R2, kept): a click on the resting button shows the three dots (chat, talk, open) round
@@ -140,7 +142,8 @@ fn a_click_on_chat_opens_the_chat() {
 }
 
 /// R1 (347 R2, kept with the new dots): press on the button, drag, release: the dot nearest the
-/// release point is picked, even off the dot. Left is Chat; down is Open, which goes to /voice.
+/// release point is picked, even off the dot. Left is Chat; down is Open, which goes to the chat
+/// page, `/` (task 358, R13; fails at fe77535, where it goes to /voice).
 #[test]
 fn a_release_picks_the_nearest_dot() {
     scenario("a_release_picks_the_nearest_dot");
@@ -447,8 +450,8 @@ fn clearing_the_draft_resumes_the_loop() {
     scenario("clearing_the_draft_resumes_the_loop");
 }
 
-/// R32 (round 3): the maximize link goes to /voice and saves the chat open with the draft as it
-/// is at the click. Fails today: nothing saves the draft on that click.
+/// R32 (round 3): the maximize link goes to the chat page (`/` since task 358, R13) and saves the
+/// chat open with the draft as it is at the click. Fails today: nothing saves the draft on that click.
 #[test]
 fn maximize_opens_the_chat_page_with_the_draft() {
     scenario("maximize_opens_the_chat_page_with_the_draft");
@@ -549,4 +552,19 @@ fn no_status_line_and_errors_come_as_toasts() {
 #[test]
 fn closing_the_chat_stops_listening() {
     scenario("closing_the_chat_stops_listening");
+}
+
+/// Task 358, R11: a day's page holds the whole day, so voice.js loads no older conversations into
+/// it at the top; on the newest day the open conversation still goes on live. Passes at fe77535
+/// with the day page's markup (no Older link); it guards the days against 351's paging.
+#[test]
+fn a_day_page_loads_no_older_conversations() {
+    scenario("a_day_page_loads_no_older_conversations");
+}
+
+/// Task 358, R11: an older day's page (`data-voice-before`) does not take the open conversation's
+/// new lines. Passes at fe77535; it guards the older day's mark.
+#[test]
+fn an_older_day_does_not_take_the_open_conversation() {
+    scenario("an_older_day_does_not_take_the_open_conversation");
 }

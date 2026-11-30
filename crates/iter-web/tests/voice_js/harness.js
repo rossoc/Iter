@@ -13,7 +13,7 @@
 // The page is the frame's voice markup (ui/voice.rs) as the plan of task 351 fixes it:
 //
 //   <div id="voice" class="voice" data-activity="idle">       data-open while the chat is open
-//     <a id="voice-button" class="voice-button" href="/voice" aria-haspopup="menu"
+//     <a id="voice-button" class="voice-button" href="/" aria-haspopup="menu"
 //        aria-expanded="false" aria-controls="voice-pie" draggable="false">
 //       <span class="voice-icon" data-voice-icon="idle"><svg class="i"></span>   round 3 (R28): one per
 //       ... "thinking", "talking", "pause", "play", "listening", "send"           state, the CSS shows one
@@ -25,7 +25,7 @@
 //     <section id="voice-chat" class="voice-chat" aria-label="Chat" hidden>   data-expanded
 //       <button type="button" data-voice-close>          round 3 (R23): no collapse control; the
 //                                                         chat's first control, top left (R29)
-//       <a href="/voice" data-voice-maximize>             round 3 (R32): the full chat page
+//       <a href="/" data-voice-maximize>                  round 3 (R32): the full chat page (358: /)
 //       <div class="voice-core">                          round 2: the opaque core (R13, R16)
 //         <ol class="voice-list" data-voice-list></ol>    .voice-bubble.iter / .voice-bubble.user
 //         <form class="voice-compose" data-voice-compose method="post" action="/voice/send">
@@ -38,7 +38,8 @@
 //
 //   </div>
 //
-// With `world.pageKind = "voice"` the page is /voice instead (voicePageDom, R14): no bottom chat,
+// With `world.pageKind = "voice"` the page is the chat page instead (voicePageDom, R14; task 358:
+// `/`, the newest day; `world.pageKind = "olderDay"`: an older day, `/chat/2026-11-28`): no bottom chat,
 // `#voice[data-page="voice"]` and, since round 3 (R19), no site footer. With `world.inert` a
 // pop-up form is open (R25): the bar, <main> and #voice are inert and a .modal-box[role=dialog] is
 // on the page, as frame.rs renders it.
@@ -212,7 +213,7 @@ function page(doc) {
   const e = (...a) => h(doc, ...a);
   const button = e(
     "a#voice-button.voice-button",
-    { href: "/voice", "aria-haspopup": "menu", "aria-expanded": "false", "aria-controls": "voice-pie", draggable: "false" },
+    { href: "/", "aria-haspopup": "menu", "aria-expanded": "false", "aria-controls": "voice-pie", draggable: "false" },
     // R28: one icon per state; the CSS shows the one #voice's data-activity / data-draft names
     ...["idle", "thinking", "talking", "pause", "play", "listening", "send"].map((role) =>
       e("span.voice-icon", { "data-voice-icon": role }, e("svg.i", { "aria-hidden": "true", draggable: "false" }))
@@ -229,7 +230,7 @@ function page(doc) {
     return d;
   };
   pie.append(dot("chat", "Chat"), dot("talk", "Talk"), dot("open", "Open chat"));
-  if (world.pageKind === "voice") return voicePageDom(doc, e, button, pie);
+  if (world.pageKind === "voice" || world.pageKind === "olderDay") return voicePageDom(doc, e, button, pie);
   // Round 2 (R13, R16): the list, the composer and the status sit in the chat's opaque core
   // (`.voice-core`), which takes the wheel and the touch as a whole.
   const chat = e(
@@ -241,7 +242,7 @@ function page(doc) {
       "div.voice-tools",
       null,
       e("button.voice-tool.voice-close", { type: "button", "data-voice-close": "" }, "Close"),
-      e("a.voice-tool.voice-maximize", { href: "/voice", "data-voice-maximize": "" }, "Open the full chat")
+      e("a.voice-tool.voice-maximize", { href: "/", "data-voice-maximize": "" }, "Open the full chat")
     ),
     e(
       "div.voice-core",
@@ -314,19 +315,21 @@ function paletteDom(e) {
   ];
 }
 
-// The /voice page (pages/voice/page.rs; R7, R14): the full chat in <main>, an Older link, the log
-// (the conversation of 11:30 and the open one, oldest first), the composer; the AI button without
-// the bottom chat, marked data-page="voice". The document is 3000 px tall in an 800 px window.
-// Round 3 (R19) took the site footer out of this page, as /voice now renders it.
+// The chat page (R7, R14; task 358, R11: `/` and `/chat/<day>`, a day of conversations): the full
+// chat in <main>, the log (the conversation of 11:30 and the open one, oldest first, each heading
+// anchored `id="s-HHMM"` and `.chat-session` for chat.js), the composer band; the AI button without
+// the bottom chat, marked data-page="voice". No Older link: the days replace 351's paging. An
+// older day (`world.pageKind = "olderDay"`) is marked `data-voice-before` (not the newest page).
+// The document is 3000 px tall in an 800 px window. Round 3 (R19) took the site footer out.
 function voicePageDom(doc, e, button, pie) {
   const said = (l) => e("li.voice-bubble." + (l.who === "iter" ? "iter" : "user"), null, l.text);
   const older = conversation("2026-11-29/1130", "d");
   const log = e(
     "ol.voice-list.voice-log",
     { "data-voice-log": "" },
-    e("li.voice-started", { "data-voice-conversation": older.id }, older.started),
+    e("li.voice-started.chat-session", { id: "s-1130", "data-voice-conversation": older.id }, older.started),
     ...older.lines.map(said),
-    e("li.voice-started", { "data-voice-conversation": OPEN.id }, OPEN.started),
+    e("li.voice-started.chat-session", { id: "s-1405", "data-voice-conversation": OPEN.id }, OPEN.started),
     ...OPEN.lines.map(said)
   );
   const html = e(
@@ -342,12 +345,10 @@ function voicePageDom(doc, e, button, pie) {
         { "data-live": "", tabindex: "-1" },
         e(
           "section.voice-page",
-          { "data-voice-page": "" },
-          e("p.voice-page-status", { "data-voice-page-status": "", role: "status" }, "iter listen is not running."),
-          e("nav.voice-pages", null, e("a.u", { href: "/voice?before=c1", rel: "prev", "data-voice-older": "c1" }, "Older")),
+          world.pageKind === "olderDay" ? { "data-voice-page": "", "data-voice-before": "" } : { "data-voice-page": "" },
           log,
           e(
-            "form.voice-page-send",
+            "form.voice-page-send.voice-dock",
             { "data-voice-page-send": "", method: "post", action: "/voice/send" },
             // round 4 (R36): no Send button, the AI button sends
             e("textarea#text", { name: "text" })
@@ -436,7 +437,7 @@ function build() {
   world.window = window;
   world.document = document;
   world.navigated = world.navigated || [];
-  const path = world.pageKind === "voice" ? "/voice" : "/task/1";
+  const path = world.pageKind === "voice" ? "/" : world.pageKind === "olderDay" ? "/chat/2026-11-28" : "/task/1";
   const loc = { origin: "http://127.0.0.1:3000", pathname: path, search: "", hash: "" };
   let href = "http://127.0.0.1:3000" + path;
   Object.defineProperty(loc, "href", {
@@ -1021,14 +1022,15 @@ const scenarios = {
   },
 
   // R1 (347 R2, kept with the new dots): press on the button, drag, release: the dot nearest the
-  // release point is picked, even off the dot. Left is Chat; down is Open, which goes to /voice.
+  // release point is picked, even off the dot. Left is Chat; down is Open, which goes to the chat
+  // page (task 358, R13: `/`, no longer /voice).
   async a_release_picks_the_nearest_dot() {
     await drag(centre(button()), { x: 1220, y: 30 }, { x: 1150, y: 35 });
     chatOn("chat", "released left of the button, nearest Chat");
     await clickOn($("[data-voice-close]"));
     chatClosed("after Close");
     await drag(centre(button()), { x: 1244, y: 60 }, { x: 1240, y: 130 });
-    check(world.navigated.includes("/voice"), "released below the button, nearest Open: no navigation to /voice: " + JSON.stringify(world.navigated));
+    check(world.navigated.includes("/"), "released below the button, nearest Open: no navigation to the chat, /: " + JSON.stringify(world.navigated));
   },
 
   // R1 (347 R2, kept): a press dragged back onto the button and released there leaves the dots
@@ -1823,13 +1825,13 @@ const scenarios = {
     check(posts("/voice/listen/pause").length === 2, "typing again did not pause the loop again: " + JSON.stringify(world.fetches));
   },
 
-  // R32 (round 3): the maximize link opens /voice and keeps the chat's state with the draft as it
+  // R32 (round 3; task 358, R13: the chat page is `/`): the maximize link opens it and keeps the chat's state with the draft as it
   // is at the click (even with no input event since). Fails today: the click saves nothing.
   async maximize_opens_the_chat_page_with_the_draft() {
     await openChat();
     field().value = "half a thou";
     await clickOn($("[data-voice-maximize]"));
-    check(world.navigated.includes("/voice"), "the maximize link did not go to /voice: " + JSON.stringify(world.navigated));
+    check(world.navigated.includes("/"), "the maximize link did not go to the chat, /: " + JSON.stringify(world.navigated));
     const state = saved();
     check(state && state.open === true, "maximize closed the saved chat: " + JSON.stringify(state));
     check(state && state.draft === "half a thou", "maximize did not keep the draft: " + JSON.stringify(state));
@@ -2255,6 +2257,45 @@ const scenarios = {
     await advance(2000);
     chatOn("chat", "the palette closed");
     check(left + stops() === 0, "the palette (or the page under the pop-up as it left) stopped listen: " + JSON.stringify(world.fetches));
+  },
+
+  // ---- task 358, round 2 (R11): the chat page is a day ---------------------------------------
+
+  // R11: a day's page holds the whole day, so voice.js loads no older conversations into it: at
+  // the top of the page, scrolled or not, /voice/history is never asked. The open conversation
+  // still goes on live on the newest day. Passes at fe77535 with this markup (no Older link, no
+  // cursor); it guards the day page against 351's scroll-back paging.
+  async a_day_page_loads_no_older_conversations() {
+    world.pageKind = "voice";
+    world.now = { ...quiet(), conversation: OPEN };
+    await navigate();
+    await advance(500);
+    world.window.scrollY = 0;
+    world.window.dispatchEvent(new EventStub("scroll"));
+    await advance(2000);
+    world.window.dispatchEvent(new EventStub("scroll"));
+    await advance(2000);
+    check(fetchesOf("/voice/history").length === 0, "the day page asked for older conversations: " + JSON.stringify(world.fetches));
+    world.now = { ...quiet(), conversation: { ...OPEN, lines: OPEN.lines.concat([{ at: "14:07:00", who: "iter", text: "Done, all three." }]) } };
+    await advance(2000);
+    check(textOf($("[data-voice-log]")).includes("Done, all three."), "on the newest day the open conversation did not go on live");
+  },
+
+  // R11: an older day's page (`data-voice-before`) is not where the open conversation goes on:
+  // a new line of it does not join that day's log. Passes at fe77535 (351's older page did the
+  // same); it guards the day page's mark.
+  async an_older_day_does_not_take_the_open_conversation() {
+    world.pageKind = "olderDay";
+    world.now = { ...quiet(), conversation: OPEN };
+    await navigate();
+    await advance(500);
+    const before = textOf($("[data-voice-log]"));
+    world.now = { ...quiet(), conversation: { ...OPEN, id: "2026-11-30/0900", started: "2026-11-30 09:00", lines: [{ at: "09:00:00", who: "user", text: "A new day." }] } };
+    await advance(3000);
+    const after = textOf($("[data-voice-log]"));
+    check(!after.includes("A new day."), "today's conversation joined an older day's page: " + after);
+    check(after === before, "the older day's log changed: " + after);
+    check(fetchesOf("/voice/history").length === 0, "the older day asked for older conversations: " + JSON.stringify(world.fetches));
   },
 };
 

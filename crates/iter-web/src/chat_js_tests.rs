@@ -1,8 +1,8 @@
-//! How `ui/chat.js` drives the chat page (R5, R6 of task 358), run under node against the
+//! How `ui/chat.js` drives the chat page (R5 of task 358; round 2: R12), run under node against the
 //! hand-made DOM, fake IntersectionObserver, routes and clock of `tests/chat_js/harness.js`
 //! (which borrows `tests/live_js/harness.js`'s DOM). Each test is one scenario of the harness; it
-//! is skipped (and says so) when `node` is not installed. Every scenario fails today: there is no
-//! `chat.js`.
+//! is skipped (and says so) when `node` is not installed. Round 2: chat.js keeps only the tick
+//! index on 351's chat page; the band and the poll are voice.js's.
 
 use std::{io::ErrorKind, path::PathBuf, process::Command};
 
@@ -66,12 +66,10 @@ fn every_scenario_of_the_chat_harness_has_a_test() {
     assert_eq!(listed, tested);
 }
 
-const SCENARIOS: [&str; 5] = [
+const SCENARIOS: [&str; 3] = [
     "the_tick_of_the_session_in_view_is_marked",
     "the_ticks_follow_a_live_swap_without_double_binding",
-    "nothing_is_polled_while_no_reply_is_due",
-    "a_page_loaded_while_thinking_polls_until_the_reply_lands",
-    "the_composer_sends_without_leaving_and_waits_for_the_reply",
+    "chat_js_sends_and_polls_nothing",
 ];
 
 /// R5: an IntersectionObserver watches the sessions; the tick of the one in view says
@@ -82,28 +80,17 @@ fn the_tick_of_the_session_in_view_is_marked() {
 }
 
 /// R5: on `iter:live` the fresh sessions are watched, each by one observer even after a second
-/// `iter:live`, and the fresh composer sends once.
+/// `iter:live`.
 #[test]
 fn the_ticks_follow_a_live_swap_without_double_binding() {
     scenario("the_ticks_follow_a_live_swap_without_double_binding");
 }
 
-/// R6: no reply due: `/voice/now` is asked at most once, the page is not fetched again.
+/// R12 (round 2; replaces round 1's R6 scenarios: no reply due, polling while thinking, the
+/// composer sends): chat.js keeps only the ticks. It fetches nothing (no `/voice/now` poll, even
+/// while a reply is due; no page refresh) and leaves the band's submit to voice.js. Fails at
+/// fe77535: chat.js polls `/voice/now`.
 #[test]
-fn nothing_is_polled_while_no_reply_is_due() {
-    scenario("nothing_is_polled_while_no_reply_is_due");
-}
-
-/// R6: a page loaded while a reply is thinking polls `/voice/now` about every 1.5 s, refreshes
-/// `<main>` in place once the reply landed (then `iter:live`), and stops polling.
-#[test]
-fn a_page_loaded_while_thinking_polls_until_the_reply_lands() {
-    scenario("a_page_loaded_while_thinking_polls_until_the_reply_lands");
-}
-
-/// R6: the composer posts `text` to `/voice/send` without leaving the page, empties the field,
-/// polls until the reply lands and refreshes `<main>`; the voice panel's form is left alone.
-#[test]
-fn the_composer_sends_without_leaving_and_waits_for_the_reply() {
-    scenario("the_composer_sends_without_leaving_and_waits_for_the_reply");
+fn chat_js_sends_and_polls_nothing() {
+    scenario("chat_js_sends_and_polls_nothing");
 }
