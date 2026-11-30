@@ -1,4 +1,6 @@
 .field{display:grid;gap:6px;margin:0}
+/* a hidden field is not drawn (display:grid above beats the browser's own [hidden]) */
+.field[hidden]{display:none}
 .field label{margin:0;padding:0;color:var(--fg);font-size:.875rem;font-weight:500}
 .field .req{margin-left:3px;color:var(--muted)}
 .field .control{width:100%}

@@ -378,8 +378,11 @@ pub(crate) fn microphone_source(
             Ok(data) => {
                 heard_anything |= data.iter().any(|s| *s != 0.0);
                 let samples = to_mono_16k(&data, channels, rate);
-                // a failed write only leaves the web's meter behind
-                if let Some(level) = meter.hear(&samples) {
+                // a failed write only leaves the web's meter behind; paused, no meter shows, so
+                // nothing is written (R33, task 358)
+                if let Some(level) = meter.hear(&samples)
+                    && !iter_core::voice::listen_state::is_paused(&transcripts)
+                {
                     let _ = iter_core::voice::listen_state::write_level(&transcripts, level);
                 }
                 Chunk::Samples(samples)
