@@ -22,9 +22,13 @@ pub struct Context<'a> {
     pub branch_main: &'a str,
     /// The wiki ingest text for the task; empty when the project has no wiki (or it was not asked for).
     pub ingest: &'a str,
+    /// The project's open tasks, one line each, for the prompt that leads the project; empty at task level.
+    pub tasks: &'a str,
+    /// Whether an orchestrator leads the project: `{{orchestrator}}` then ends the prompt with its rules.
+    pub orchestrated: bool,
 }
 
-pub const PLACEHOLDERS: [&str; 14] = [
+pub const PLACEHOLDERS: [&str; 16] = [
     "task",
     "task.name",
     "task.description",
@@ -39,6 +43,9 @@ pub const PLACEHOLDERS: [&str; 14] = [
     "kind",
     "branch.main",
     "ingest",
+    "tasks",
+    // Place it last in the template: with an orchestrator it drops everything after it.
+    "orchestrator",
 ];
 
 fn value(ctx: &Context<'_>, key: &str, name: &str) -> Option<String> {
@@ -63,6 +70,9 @@ fn value(ctx: &Context<'_>, key: &str, name: &str) -> Option<String> {
         "kind" => name.to_string(),
         "branch.main" => ctx.branch_main.to_string(),
         "ingest" => or(ctx.ingest, "(the project has no wiki)"),
+        "tasks" => or(ctx.tasks, "(the project has no open task)"),
+        // what an orchestrated task is told is `render`'s: it ends the prompt
+        "orchestrator" => String::new(),
         _ => return None,
     })
 }
@@ -76,6 +86,11 @@ pub fn render(template: &str, name: &str, ctx: &Context<'_>) -> AgentResult<Stri
             break;
         };
         let key = rest[open + 2..open + 2 + close].trim();
+        if key == "orchestrator" && ctx.orchestrated {
+            out.push_str(&rest[..open]);
+            out.push_str(&orchestrated(ctx.branch_main));
+            return Ok(out);
+        }
         let Some(text) = value(ctx, key, name) else {
             return Err(AgentError::UnknownPlaceholder {
                 key: key.to_string(),
@@ -88,6 +103,69 @@ pub fn render(template: &str, name: &str, ctx: &Context<'_>) -> AgentResult<Stri
     }
     out.push_str(rest);
     Ok(out)
+}
+
+/// What `{{orchestrator}}` says when an orchestrator leads the project: the rest of the template
+/// after the placeholder is dropped (it is the part the orchestrator does itself).
+fn orchestrated(main: &str) -> String {
+    format!(
+        "\n\nAn orchestrator leads this project and merges for you. Everywhere above where you\n\
+         would ask the user, ask it first: `iter project ask -m \"<your question>\"` prints its\n\
+         answer. When it prints \"the orchestrator will answer here: end your turn\", end your\n\
+         turn: the answer comes as your next message.\n\n\
+         So do not ask whether to conclude. When the result is written, do (a) and (b) only,\n\
+         then end your turn: the orchestrator reads the sketch `result` and merges into {main}\n\
+         itself.\n"
+    )
+}
+
+/// The keys that belong to one task: no instruction that leads a project may use them.
+fn is_task_key(key: &str) -> bool {
+    key == "task" || key.starts_with("task.") || key.starts_with("plan") || key == "worktree"
+}
+
+/// [`render`] for an instruction that leads a project, with no task: `{{task.*}}`, `{{plan}}`
+/// and `{{worktree}}` are errors that name them.
+pub fn render_project(
+    template: &str,
+    name: &str,
+    project: (&str, &str, &str),
+    onboarding: &str,
+    tasks: &str,
+) -> AgentResult<String> {
+    let mut rest = template;
+    while let Some(open) = rest.find("{{") {
+        let Some(close) = rest[open + 2..].find("}}") else {
+            break;
+        };
+        let key = rest[open + 2..open + 2 + close].trim();
+        if is_task_key(key) {
+            return Err(AgentError::TaskPlaceholderInProject {
+                key: key.to_string(),
+            });
+        }
+        rest = &rest[open + 2 + close + 2..];
+    }
+    let (project_name, project_path, branch_main) = project;
+    let none = Path::new("");
+    let ctx = Context {
+        task: "",
+        task_name: "",
+        task_description: "",
+        task_id: 0,
+        task_dir: none,
+        project_name,
+        project_path,
+        worktree: None,
+        plan_path: none,
+        plan: None,
+        onboarding,
+        branch_main,
+        ingest: "",
+        tasks,
+        orchestrated: false,
+    };
+    render(template, name, &ctx)
 }
 
 /// Where the instruction `name` lives under `dir`.
@@ -115,6 +193,8 @@ mod tests {
             onboarding,
             branch_main: "main",
             ingest: "",
+            tasks: "",
+            orchestrated: false,
         }
     }
 
@@ -204,6 +284,15 @@ mod tests {
     #[test]
     fn branch_main_and_ingest_are_known_placeholders() {
         for key in ["branch.main", "ingest"] {
+            assert!(PLACEHOLDERS.contains(&key), "{key}");
+        }
+    }
+
+    /// Task 361, R1/R5: the orchestrator's placeholders are known: `tasks` (the open tasks, for
+    /// the project-level prompt) and `orchestrator` (what `complete` says when one runs).
+    #[test]
+    fn tasks_and_orchestrator_are_known_placeholders() {
+        for key in ["tasks", "orchestrator"] {
             assert!(PLACEHOLDERS.contains(&key), "{key}");
         }
     }

@@ -133,7 +133,15 @@ impl Run for InternalCommand {
                 session,
                 window,
                 instruction,
-            } => crate::session::paste(app, &TmuxClient::system(), session, window, instruction),
+                send,
+            } => crate::session::paste(
+                app,
+                &TmuxClient::system(),
+                session,
+                window,
+                instruction,
+                *send,
+            ),
             Self::Agent { task, state } => {
                 agent_cmd(app, *task, *state, &hook_payload());
                 Ok(())

@@ -24,13 +24,24 @@ impl Run for SessionCommand {
                 task,
                 branch,
                 no_branch,
-            } => session_new(
-                app,
-                &TmuxClient::system(),
-                task,
-                branch.as_deref(),
-                *no_branch,
-            ),
+                send,
+                detached,
+            } => {
+                let name = session_new(
+                    app,
+                    &TmuxClient::system(),
+                    task,
+                    branch.as_deref(),
+                    *no_branch,
+                    *send,
+                    *detached,
+                )?;
+                // detached, stdout is only the name, for `name=$(iter session new -d …)`
+                if *detached && let Some(name) = name {
+                    println!("{name}");
+                }
+                Ok(())
+            }
             Self::Start { task } => session_start(app, task.name()),
             Self::Stop { task, message } => session_stop(app, task.name(), message.as_deref()),
             Self::Elapse => session_elapse(app),
@@ -63,13 +74,21 @@ impl Run for SessionCommand {
     }
 }
 
+/// Sets up the task's session and gives back its tmux name (none with tmux off). `detached` skips
+/// the attach and moves what it says to stderr, so the caller's stdout holds only the name.
 fn session_new(
     app: &App,
     tmux: &dyn Multiplexer,
     task_ref: &str,
     branch_override: Option<&str>,
     no_branch: bool,
-) -> Result<()> {
+    send: bool,
+    detached: bool,
+) -> Result<Option<String>> {
+    let say = |line: String| match detached {
+        true => eprintln!("{line}"),
+        false => println!("{line}"),
+    };
     let db = &app.db;
     let (project, mut task) = locate::task(db, &task_ref.parse()?)?;
     let task_id = task.id();
@@ -146,12 +165,12 @@ fn session_new(
     if project.tmux {
         tmux.start_tracked_session(&tmux_session_name, &cwd)
             .inspect_err(|_| undo(&config, None))?;
-        println!("{}", started_line(&tmux_session_name, adopt));
+        say(started_line(&tmux_session_name, adopt));
         config.tmux_session_name = Some(tmux_session_name);
     } else {
-        println!(
+        say(format!(
             "session started for '{task_ref}' at {cwd} (tmux disabled for this project -- use `iter session start`/`iter session stop`)"
-        );
+        ));
     }
 
     match config.id {
@@ -188,25 +207,33 @@ fn session_new(
             name,
             &cwd,
             &iter_core::config::config().session.windows,
+            send,
         );
     }
 
     // attach last, once every row is written: the `client-attached` hook looks the session-config up by tmux name
-    if let Some(name) = &config.tmux_session_name
+    if !detached
+        && let Some(name) = &config.tmux_session_name
         && let Err(e) = tmux.attach_session(name)
     {
         eprintln!("warning: couldn't attach to '{name}': {e}");
         eprintln!("the session is set up -- attach with: tmux attach -t '{name}'");
     }
 
-    Ok(())
+    Ok(config.tmux_session_name)
 }
 
 /// Gives the window the session came with (a shell in `cwd`) the first entry's name and command,
 /// opens the others, each named, in `cwd`, running its command, and starts a paste worker for
 /// each window with `paste`. The session is already set up, so a window that will not open is
 /// a warning, not a failure.
-fn open_windows(tmux: &dyn Multiplexer, session: &str, cwd: &str, windows: &[WindowConfig]) {
+fn open_windows(
+    tmux: &dyn Multiplexer,
+    session: &str,
+    cwd: &str,
+    windows: &[WindowConfig],
+    send: bool,
+) {
     for (i, window) in windows.iter().enumerate() {
         let command = window.command.as_deref();
         let opened = match i {
@@ -218,7 +245,7 @@ fn open_windows(tmux: &dyn Multiplexer, session: &str, cwd: &str, windows: &[Win
             continue;
         }
         if let Some(instruction) = &window.paste
-            && let Err(e) = spawn_paster(session, &window.name, instruction)
+            && let Err(e) = spawn_paster(session, &window.name, instruction, send)
         {
             eprintln!(
                 "warning: couldn't paste the '{instruction}' prompt into '{}': {e}",
@@ -230,16 +257,20 @@ fn open_windows(tmux: &dyn Multiplexer, session: &str, cwd: &str, windows: &[Win
 
 /// Starts `iter internal paste` detached, so attaching does not wait for the program to start.
 #[cfg(not(test))]
-fn spawn_paster(session: &str, window: &str, instruction: &str) -> Result<()> {
+fn spawn_paster(session: &str, window: &str, instruction: &str, send: bool) -> Result<()> {
     let mut command = std::process::Command::new(iter_core::process::host()?);
-    command.args(["internal", "paste", "--", session, window, instruction]);
+    command.args(["internal", "paste"]);
+    if send {
+        command.arg("--send");
+    }
+    command.args(["--", session, window, instruction]);
     iter_core::agent::exec::spawn_detached(&mut command).map(drop)
 }
 
 /// In a test the host is the test binary, which must not be started as `iter internal paste`:
 /// the worker is recorded instead.
 #[cfg(test)]
-fn spawn_paster(session: &str, window: &str, instruction: &str) -> Result<()> {
+fn spawn_paster(session: &str, window: &str, instruction: &str, _send: bool) -> Result<()> {
     tests::PASTERS.with(|p| {
         p.borrow_mut()
             .push([session, window, instruction].map(String::from))
@@ -274,13 +305,15 @@ fn program_runs(current: Option<&str>) -> bool {
 /// `iter internal paste`: once window `window` of `session` runs its program (a window with no
 /// command is pasted into at once), puts the prompt of `instruction` for the session's task
 /// (what `iter task prompt -i <instruction>` prints) in a buffer and pastes it bracketed into
-/// the window, so the program shows it as typed text, unsent. Nothing presses Enter.
+/// the window, so the program shows it as typed text, unsent. Only with `send` is Enter pressed
+/// after it, so the prompt starts (an orchestrator starts its sessions so).
 pub fn paste(
     app: &App,
     tmux: &dyn Multiplexer,
     session: &str,
     window: &str,
     instruction: &str,
+    send: bool,
 ) -> Result<()> {
     let db = &app.db;
     let config = db
@@ -320,7 +353,11 @@ pub fn paste(
     }
     let buffer = format!("iter-paste-{}", task.id());
     tmux.set_buffer(&buffer, &text)?;
-    tmux.paste_buffer(&buffer, &target)
+    tmux.paste_buffer(&buffer, &target)?;
+    if send {
+        tmux.press_enter(&target)?;
+    }
+    Ok(())
 }
 
 /// What `session new` says once the tmux session is up; a session started in the workspace an
@@ -612,6 +649,8 @@ mod tests {
             "web/login",
             None,
             false,
+            false,
+            false,
         )
         .unwrap();
 
@@ -700,6 +739,8 @@ mod tests {
             "web/login",
             None,
             false,
+            false,
+            false,
         )
         .unwrap();
 
@@ -738,6 +779,7 @@ mod tests {
             "web/1 login",
             "/wt",
             &iter_core::config::SessionConfig::default().windows,
+            false,
         );
         assert_eq!(
             runner.calls(),
@@ -759,7 +801,7 @@ mod tests {
             command: Some("claude".into()),
             paste: Some("complete".into()),
         }];
-        open_windows(&TmuxClient::new(&runner, false), "s", "/wt", &only);
+        open_windows(&TmuxClient::new(&runner, false), "s", "/wt", &only, false);
         assert_eq!(
             runner.calls(),
             [
@@ -783,6 +825,47 @@ mod tests {
             (Some("2.1.3"), true),
         ] {
             assert_eq!(program_runs(current), runs, "{current:?}");
+        }
+    }
+
+    /// Task 361, R4: with `send` the worker presses Enter once, after the paste.
+    #[test]
+    fn the_paste_worker_sends_the_prompt_only_when_told_to() {
+        let notes = fixtures::scratch("session-paste-send");
+        fixtures::install_instructions(&notes);
+        let app = App::with_db(fixtures::db());
+        let project = Project {
+            tmux: true,
+            notes_path: notes.display().to_string(),
+            ..fixtures::project("web")
+        };
+        let project_id = app.db.insert(&project).unwrap();
+        let task_id = fixtures::add_task(&app.db, project_id, "login");
+        let session = format!("web/{task_id} login");
+        app.db
+            .insert(&SessionConfig {
+                id: None,
+                task_id,
+                tmux_session_name: Some(session.clone()),
+                github_branch: None,
+                worktree_path: None,
+            })
+            .unwrap();
+        for send in [false, true] {
+            let runner = FakeRunner::default();
+            runner.reply("tmux display", "claude\n");
+            runner.reply("tmux list-panes", "claude\n");
+            let tmux = TmuxClient::new(&runner, false);
+            paste(&app, &tmux, &session, "claude", "complete", send).unwrap();
+            let calls = runner.calls();
+            let pasted = calls
+                .iter()
+                .position(|c| c.starts_with("tmux paste-buffer"));
+            let enter = calls.iter().position(|c| c.starts_with("tmux send-keys"));
+            assert_eq!(enter.is_some(), send, "{calls:?}");
+            if let (Some(pasted), Some(enter)) = (pasted, enter) {
+                assert!(pasted < enter, "{calls:?}");
+            }
         }
     }
 
@@ -836,6 +919,7 @@ mod tests {
             &session,
             "claude",
             "complete",
+            false,
         )
         .unwrap();
 
@@ -898,6 +982,8 @@ mod tests {
             "web/login",
             None,
             false,
+            false,
+            false,
         )
         .unwrap();
 
@@ -924,6 +1010,143 @@ mod tests {
         let task: Task = app.db.get(task_id).unwrap().unwrap();
         assert_eq!(task.status, TaskStatus::Wip);
         let _ = std::fs::remove_dir_all(&worktree);
+    }
+
+    // ---- task 367: `iter session new -d` for a picker script ----
+
+    /// R2 and R3 of task 367: with `detached`, `session new` does everything it does (the tmux
+    /// session, its windows, the row, the task `wip`) except attach, and gives back the tmux
+    /// name, the only thing it prints on stdout. Without it the client attaches as before. A
+    /// project with tmux off gives back no name. In a scratch config: the hooks are written in
+    /// the scratch home, never in a real folder.
+    #[test]
+    fn a_detached_session_is_made_but_not_attached() {
+        if fixtures::in_scratch_config(
+            module_path!(),
+            "a_detached_session_is_made_but_not_attached",
+            None,
+        ) {
+            return;
+        }
+        let home = std::path::PathBuf::from(std::env::var_os("HOME").expect("a scratch home"));
+        let app = App::open().expect("the scratch config and database open");
+        let add = |name: &str, tmux: bool| {
+            let base = home.join(name);
+            std::fs::create_dir_all(&base).unwrap();
+            let project_id = app
+                .db
+                .insert(&Project {
+                    tmux,
+                    github: false,
+                    base_path: base.display().to_string(),
+                    ..fixtures::project(name)
+                })
+                .unwrap();
+            fixtures::add_task(&app.db, project_id, "login")
+        };
+        let attached = |calls: &[String]| {
+            calls.iter().any(|c| {
+                c.starts_with("tmux attach-session") || c.starts_with("tmux switch-client")
+            })
+        };
+
+        // detached: made, windows opened, not attached; the name is the tmux name
+        let task_id = add("web", true);
+        let runner = FakeRunner::default();
+        runner.fail("tmux has-session");
+        let name = session_new(
+            &app,
+            &TmuxClient::new(&runner, false),
+            "web/login",
+            None,
+            false,
+            false,
+            true,
+        )
+        .unwrap();
+        let session = format!("web/{task_id} login");
+        assert_eq!(name.as_deref(), Some(session.as_str()));
+        let project = app.db.resolve::<Project>("web").unwrap();
+        let task: Task = app.db.get(task_id).unwrap().unwrap();
+        assert_eq!(session, workspace::tmux_name(&project, &task));
+        let calls = runner.calls();
+        assert!(
+            calls
+                .iter()
+                .any(|c| c.starts_with(&format!("tmux new-session -d -s {session}"))),
+            "{calls:?}"
+        );
+        assert!(
+            calls.iter().any(|c| c.starts_with("tmux new-window")),
+            "the windows still open: {calls:?}"
+        );
+        assert!(!attached(&calls), "never attached: {calls:?}");
+        let stored = app
+            .db
+            .find_session_config_by_task(task_id)
+            .unwrap()
+            .expect("the row is written");
+        assert_eq!(stored.tmux_session_name.as_deref(), Some(session.as_str()));
+        assert_eq!(task.status, TaskStatus::Wip);
+
+        // the label `task list -F '#S'` prints is what the script hands in
+        let task_id = add("app", true);
+        let runner = FakeRunner::default();
+        runner.fail("tmux has-session");
+        let name = session_new(
+            &app,
+            &TmuxClient::new(&runner, false),
+            &format!("app/login #{task_id}"),
+            None,
+            false,
+            false,
+            true,
+        )
+        .unwrap();
+        assert_eq!(name, Some(format!("app/{task_id} login")));
+        assert!(!attached(&runner.calls()), "{:?}", runner.calls());
+
+        // not detached: attached, as before
+        let task_id = add("api", true);
+        let runner = FakeRunner::default();
+        runner.fail("tmux has-session");
+        let name = session_new(
+            &app,
+            &TmuxClient::new(&runner, false),
+            "api/login",
+            None,
+            false,
+            false,
+            false,
+        )
+        .unwrap();
+        assert_eq!(name, Some(format!("api/{task_id} login")));
+        assert!(attached(&runner.calls()), "{:?}", runner.calls());
+
+        // tmux off: no session, no name to print
+        let task_id = add("cli", false);
+        let runner = FakeRunner::default();
+        let name = session_new(
+            &app,
+            &TmuxClient::new(&runner, false),
+            "cli/login",
+            None,
+            false,
+            false,
+            true,
+        )
+        .unwrap();
+        assert_eq!(name, None);
+        assert!(
+            !runner
+                .calls()
+                .iter()
+                .any(|c| c.starts_with("tmux new-session")),
+            "{:?}",
+            runner.calls()
+        );
+        let task: Task = app.db.get(task_id).unwrap().unwrap();
+        assert_eq!(task.status, TaskStatus::Wip);
     }
 
     // ---- task 344, round 5, decisions 3 and 4: read and answer a waiting session ----

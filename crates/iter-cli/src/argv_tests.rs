@@ -273,3 +273,95 @@ fn a_message_without_accept_is_refused() {
         assert!(parse(argv).is_err(), "{argv:?}");
     }
 }
+
+/// R1 of task 367: `iter task list -F <template>` takes the line format a picker script wants,
+/// with `--project`/`--status` as before; `-F` and `-f` say two different things about the
+/// output, so together they are refused.
+#[test]
+fn task_list_takes_a_template() {
+    for flag in ["-F", "--template"] {
+        let argv = [
+            "iter", "task", "list", "--status", "queue", flag, "local:#S",
+        ];
+        let parsed = Args::try_parse_from(argv).unwrap_or_else(|e| panic!("{argv:?}: {e}"));
+        let Command::Task {
+            action:
+                Some(TaskCommand::List {
+                    project,
+                    status,
+                    template,
+                    ..
+                }),
+        } = parsed.command
+        else {
+            panic!("{argv:?} is not `task list`");
+        };
+        assert_eq!(project, None);
+        assert_eq!(status.as_deref(), Some("queue"));
+        assert_eq!(template.as_deref(), Some("local:#S"));
+    }
+    let parsed = Args::try_parse_from(["iter", "task", "list"]).expect("no template");
+    let Command::Task {
+        action: Some(TaskCommand::List { template, .. }),
+    } = parsed.command
+    else {
+        panic!("not `task list`");
+    };
+    assert_eq!(template, None);
+    for argv in [
+        &["iter", "task", "list", "-F", "#S", "-f", "json"][..],
+        &[
+            "iter",
+            "task",
+            "list",
+            "--format",
+            "text",
+            "--template",
+            "#S",
+        ],
+    ] {
+        assert!(Args::try_parse_from(argv).is_err(), "{argv:?}");
+    }
+}
+
+/// R2/R3 of task 367: `iter session new -d <task>` (and `--detached`) parses, with the task and
+/// the other flags as given; without it `detached` is false.
+#[test]
+fn session_new_takes_detached() {
+    use super::args::SessionCommand;
+    let new = |argv: &[&str]| {
+        let parsed = Args::try_parse_from(argv).unwrap_or_else(|e| panic!("{argv:?}: {e}"));
+        let Command::Session {
+            action:
+                SessionCommand::New {
+                    task,
+                    no_branch,
+                    detached,
+                    ..
+                },
+        } = parsed.command
+        else {
+            panic!("{argv:?} is not `session new`");
+        };
+        (task, no_branch, detached)
+    };
+    assert_eq!(
+        new(&["iter", "session", "new", "-d", "web/x"]),
+        ("web/x".to_string(), false, true)
+    );
+    assert_eq!(
+        new(&[
+            "iter",
+            "session",
+            "new",
+            "web/x #3",
+            "--detached",
+            "--no-branch"
+        ]),
+        ("web/x #3".to_string(), true, true)
+    );
+    assert_eq!(
+        new(&["iter", "session", "new", "web/x"]),
+        ("web/x".to_string(), false, false)
+    );
+}

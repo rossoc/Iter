@@ -304,6 +304,10 @@ pub enum AgentError {
     },
     #[error("unknown placeholder {{{{{key}}}}} (known: {known})")]
     UnknownPlaceholder { key: String, known: String },
+    #[error(
+        "{{{{{key}}}}} has no meaning in an instruction that leads a project: it belongs to one task"
+    )]
+    TaskPlaceholderInProject { key: String },
     #[error("front matter: {0}")]
     FrontMatterUnreadable(serde_yaml::Error),
     #[error("front matter: not a list of `key: value` lines")]
