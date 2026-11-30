@@ -40,7 +40,7 @@ pub(super) fn exited(dir: &Path) -> bool {
 
 fn answer(cx: &Cx, listening: bool) -> Result<Response> {
     if navigation(cx) {
-        return Err(see_other("/voice").into());
+        return Err(see_other("/").into());
     }
     json(
         cx,

@@ -1,7 +1,8 @@
 //! `POST /voice/send` (field `text`): a typed turn of the same conversation as the voice. While
 //! `iter listen` runs it goes to the loop's inbox (the loop writes, answers and speaks it); else
 //! the server asks the voice agent itself on a thread of its own (`iter_core::voice::ask`) and
-//! the request returns at once. A form's navigation comes back to `/voice` (303); a script's
+//! the request returns at once. A form's navigation comes back to the chat, `/` (303), where the
+//! turn shows in the newest day; a script's
 //! `fetch` gets `{"ok": true}`. Same-origin only, as every POST (`layers/guard.rs`).
 
 use super::{navigation, transcripts};
@@ -52,7 +53,7 @@ pub(super) async fn send(cx: &Cx, Form(form): Form<SendForm>) -> Result<Response
         ask_in_background(dir, instruction, text.to_string());
     }
     if navigation(cx) {
-        return Err(see_other("/voice").into());
+        return Err(see_other("/").into());
     }
     json(cx, serde_json::json!({ "ok": true }).to_string(), false)
 }

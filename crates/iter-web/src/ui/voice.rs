@@ -1,12 +1,11 @@
 //! The voice button (task 347): fixed at the bottom right of every page, outside `<main>` so a
-//! live swap never replaces it. Without script it is a link to `/voice`; `voice.js` makes a click
-//! fan out three dots (History, Send, Talk: a pie, see the note `pie-menu-for-the-voice-button`)
-//! and a dot open its feature in a panel anchored above the button, not modal (not a
-//! `<dialog>`). The history list here is the `/voice` page's; the panel's is built by the script
-//! from `/voice/history` with the same classes.
+//! live swap never replaces it. Without script it is a link to `/voice` (a 303 to the chat);
+//! `voice.js` makes a click fan out three dots (History, Send, Talk: a pie, see the note
+//! `pie-menu-for-the-voice-button`) and a dot open its feature in a panel anchored above the
+//! button, not modal (not a `<dialog>`). The panel's history is built by the script from
+//! `/voice/history`.
 
 use super::{all::*, kit::*};
-use iter_core::voice::transcript::{Conversation, Who};
 
 /// The pie's features: `(data-voice-feature, label, icon)`, in the order the dots fan out
 /// (left of the button, up-left, above).
@@ -56,35 +55,5 @@ pub async fn voice(covered: bool) -> Result<impl View> {
             </section>
         </div>
         <script src="/voice.js" defer=""></script>
-    })
-}
-
-/// When a conversation began, as its heading says it.
-fn started(c: &Conversation) -> String {
-    c.started.format("%Y-%m-%d %H:%M").to_string()
-}
-
-/// Conversations, both sides of each, in the order given (newest first).
-#[component]
-pub async fn voice_history(conversations: &[Conversation]) -> Result<impl View> {
-    Ok(view! {
-        <ol class="voice-history">
-            for c in conversations.iter() {
-                <li class="voice-conversation">
-                    <p class="voice-started"><time datetime=(c.started.format("%Y-%m-%dT%H:%M").to_string())>(started(c))</time></p>
-                    <ol class="voice-lines">
-                        for l in c.lines.iter() {
-                            <li class=(match l.who { Who::User => "voice-line user", Who::Iter => "voice-line iter" })>
-                                <span class="voice-who">(match l.who { Who::User => "You", Who::Iter => "iter" })</span>
-                                " "
-                                <span class="voice-text">(l.text.as_str())</span>
-                                " "
-                                <time class="voice-at">(l.at.format("%H:%M:%S").to_string())</time>
-                            </li>
-                        }
-                    </ol>
-                </li>
-            }
-        </ol>
     })
 }

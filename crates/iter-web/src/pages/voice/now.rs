@@ -13,10 +13,19 @@ use iter_core::voice::{CLOSE_AFTER, listen_state};
 use std::path::Path;
 
 /// The newest conversation, if its last line is recent enough for a turn to join it.
-pub(super) fn open_conversation(dir: &Path) -> Result<Option<Conversation>> {
+pub(crate) fn open_conversation(dir: &Path) -> Result<Option<Conversation>> {
     let close_after = chrono::Duration::from_std(CLOSE_AFTER).expect("ten minutes");
     let now = now();
     Ok(latest(dir)?.filter(|c| now - c.last_at() < close_after))
+}
+
+/// Whether a reply is due: a typed turn is asked, or the loop runs and the user spoke last in
+/// the `open` conversation.
+pub(crate) fn thinking(dir: &Path, open: Option<&Conversation>) -> bool {
+    let user_last = open
+        .and_then(|c| c.lines.last())
+        .is_some_and(|l| l.who == Who::User);
+    send::in_flight() || (listen_state::running(dir).is_some() && user_last)
 }
 
 /// The last line of `listen.log` with words in it.
@@ -36,11 +45,7 @@ pub(super) async fn now_json(cx: &Cx) -> Result<Response> {
     let listening = listen_state::running(&dir).is_some();
     let starting = talk::starting(&dir);
     let open = open_conversation(&dir)?;
-    let user_last = open
-        .as_ref()
-        .and_then(|c| c.lines.last())
-        .is_some_and(|l| l.who == Who::User);
-    let thinking = send::in_flight() || (listening && user_last);
+    let thinking = thinking(&dir, open.as_ref());
     let body = serde_json::json!({
         "listening": listening,
         "starting": starting,

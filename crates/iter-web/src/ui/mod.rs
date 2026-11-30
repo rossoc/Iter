@@ -4,6 +4,7 @@
 
 pub mod breadcrumb;
 pub mod button;
+pub mod chat;
 pub mod count;
 pub mod day_nav;
 pub mod drop_zone;
@@ -52,6 +53,7 @@ pub mod voice;
 pub(crate) mod all {
     pub use super::breadcrumb::*;
     pub use super::button::*;
+    pub use super::chat::*;
     pub use super::count::*;
     pub use super::day_nav::*;
     pub use super::drop_zone::*;
@@ -146,6 +148,7 @@ static CSS: Asset = Asset::css(concat!(
     include_str!("combobox.css"),
     include_str!("toast.css"),
     include_str!("voice.css"),
+    include_str!("chat.css"),
     include_str!("../org.css"),
 ));
 
@@ -158,6 +161,7 @@ static PATH_PICK_JS: Asset = Asset::js(include_str!("path_pick.js"));
 static TOAST_JS: Asset = Asset::js(include_str!("toast.js"));
 static LIVE_JS: Asset = Asset::js(include_str!("live.js"));
 static VOICE_JS: Asset = Asset::js(include_str!("voice.js"));
+static CHAT_JS: Asset = Asset::js(include_str!("chat.js"));
 
 pub fn register(builder: RouterBuilder) -> RouterBuilder {
     serve(
@@ -173,6 +177,7 @@ pub fn register(builder: RouterBuilder) -> RouterBuilder {
             ("/toast.js", &TOAST_JS),
             ("/live.js", &LIVE_JS),
             ("/voice.js", &VOICE_JS),
+            ("/chat.js", &CHAT_JS),
         ],
     )
 }

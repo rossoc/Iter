@@ -1,5 +1,5 @@
-//! The voice panel's routes (task 347): `/voice` (the page without script: the history and a Send
-//! form), `/voice/history` (the past conversations as JSON, newest first, a page at a time),
+//! The voice panel's routes (task 347): `/voice` (a 303 to the chat at `/`, which is the page
+//! without script since task 358), `/voice/history` (the past conversations as JSON, newest first, a page at a time),
 //! `/voice/now` (whether `iter listen` runs, the open conversation, a reply being thought),
 //! `/voice/send` (a typed turn) and `/voice/listen/start|stop`. The panel itself is in
 //! `ui/voice.rs` and `ui/voice.js`; the transcripts, the inbox and the pid file in
@@ -17,7 +17,7 @@ pub mod talk;
 
 pub fn routes(builder: RouterBuilder) -> RouterBuilder {
     builder
-        .page(page::voice_page)
+        .route(page::voice_page)
         .route(history::history_json)
         .route(now::now_json)
         .route(send::send)
@@ -29,7 +29,7 @@ pub fn routes(builder: RouterBuilder) -> RouterBuilder {
 pub const PAGE: usize = 20;
 
 /// The transcripts folder (`transcripts_dir` in `iter.yaml`).
-fn transcripts() -> Result<PathBuf> {
+pub(crate) fn transcripts() -> Result<PathBuf> {
     Ok(iter_core::config::config().transcripts_dir()?)
 }
 

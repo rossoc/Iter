@@ -71,6 +71,7 @@ fn router() -> Router {
         pages::agent::routes,
         pages::board::routes,
         pages::voice::routes,
+        pages::chat::routes,
     ]
     .into_iter()
     .fold(builder, |builder, routes| routes(builder))

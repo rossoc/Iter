@@ -60,10 +60,6 @@
 .voice-error{color:var(--danger)}
 .voice-log{font-family:var(--mono);font-size:.8125rem;color:var(--muted);overflow-wrap:anywhere}
 
-/* the /voice page without script */
-.voice-page-send{max-width:var(--measure);margin-bottom:32px}
-.voice-pages{display:flex;gap:16px;margin-top:20px}
-
 @media (max-width:600px){
   .voice{right:16px;bottom:16px}
   .voice-panel{width:calc(100vw - 32px)}
