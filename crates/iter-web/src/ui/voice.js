@@ -10,10 +10,14 @@
 //   tells what iter listen does, and an error (listen's, or a failed typed turn) is a toast, once
 //   per distinct error. Talk starts the loop; Talk again stops it, and closing the chat (× or Esc)
 //   stops a loop that runs, however it was started (R66). In the open chat the button
-//   does what its icon says (R28, R29): send the draft (#voice[data-draft]), pause the loop while
-//   it listens or talks, resume it while paused, else focus the composer; it never opens the pie
-//   there (Q does). The first keystroke in the composer while the loop listens pauses it; sending
-//   the draft, or clearing it, resumes it (R31). A wheel up or a touch drag down expands it to
+//   does what its icon says (R28, R29): send the draft (#voice[data-draft]); with an empty
+//   composer it toggles the mode (task 358, R25): mic mode (the loop runs, not paused) → pause,
+//   paused → resume, listen off → start it; it never opens the pie there (Q does). In mic mode
+//   the composer shows the agent's state in one word (Listening, Thinking, Reading, Ingesting) and
+//   the microphone's level (/voice/level, every 150 ms while it shows) in place of the field; in
+//   text mode (off or paused) the field (R26-R28). No "thinking" row: the word says it (R29). The
+//   first keystroke in the composer while the loop listens pauses it; sending the draft, or
+//   clearing it, resumes it (R31). A wheel up or a touch drag down expands it to
 //   half the page (data-expanded) with the open conversation's older lines, and older
 //   conversations from /voice/history as it is scrolled back (natively, the place kept as they
 //   come in). Esc, or a press anywhere outside the chat, collapses it; Esc then closes.
@@ -25,7 +29,7 @@
 //   a navigation does not toast it again). Under a pop-up (#voice inert) the chat
 //   is not shown and its state is kept for the next page.
 // - On the chat page (/ and /chat/<day>, task 358: no bottom chat; [data-voice-page]) the button
-//   acts as in the open chat on the page's composer (send, pause, resume, focus; never the pie),
+//   acts as in the open chat on the page's composer (send, pause, resume, start; never the pie),
 //   which sends without leaving; on the newest day (no data-voice-before) the open conversation
 //   shows as it goes on. A page is a whole day: nothing older is loaded into it.
 // - At rest the button sits in the bar's row, in its slot after Search ([data-voice-slot], R58):
@@ -591,16 +595,25 @@
         .then(kick);
     }
 
-    // What the button does in the open chat: what its icon says.
+    // Mic mode (R25-R28, task 358): iter listen runs and is not paused. The composer then shows
+    // the agent's state in one word and the microphone's level in place of the text field; text
+    // mode (listen off or paused) shows the field.
+    function micMode() {
+      return !!(now && (now.listening || now.starting)) && activity() !== "paused";
+    }
+
+    // What the button does in the open chat and on the chat page: what its icon says. With a draft
+    // it sends; with an empty composer it toggles the mode: paused → resume, mic mode → pause,
+    // listen off → start it (R25).
     function act() {
       if (drafting && compose) {
         submit(compose);
       } else if (activity() === "paused") {
         hold(false);
-      } else if (activity() === "listening" || activity() === "talking") {
+      } else if (micMode()) {
         hold(true);
-      } else if (field) {
-        field.focus();
+      } else {
+        toggleListen(true);
       }
     }
 
@@ -629,11 +642,76 @@
         ? "Send the message"
         : a === "paused"
           ? "Resume listening"
-          : a === "listening" || a === "talking"
+          : micMode()
             ? "Pause listening"
-            : "Write to the agent";
+            : "Start listening";
       button.setAttribute("aria-label", words);
       button.setAttribute("title", words);
+      drawMode();
+    }
+
+    // ---- mic mode: the state word and the level meter ----------------------------------------------
+
+    var WORDS = { listening: "Listening", thinking: "Thinking", talking: "Reading", ingesting: "Ingesting" };
+    var LEVEL_MS = 150; // ms between asks of the microphone's level while mic mode shows
+    var levelTimer = null;
+    var levelAsking = false;
+
+    function part(name) {
+      return compose ? compose.querySelector("[data-voice-" + name + "]") : null;
+    }
+
+    // The text field's box: the field itself, or its wrapper in the form (the chat page's).
+    function fieldBox() {
+      if (!field) return null;
+      return field.parentNode && field.parentNode !== compose ? field.parentNode : field;
+    }
+
+    // Shows the composer in the mode the mic is in (only in the open chat and on the chat page).
+    function drawMode() {
+      var mic = (open || onPage) && micMode();
+      var box = fieldBox();
+      var word = part("state");
+      var meter = part("level");
+      if (box) box.hidden = mic;
+      if (word) {
+        word.hidden = !mic;
+        var w = mic ? WORDS[activity()] || "Listening" : "";
+        if (word.textContent !== w) word.textContent = w;
+      }
+      if (meter) meter.hidden = !mic;
+      if (mic && meter) pollLevel(meter);
+      else stopLevel();
+    }
+
+    function pollLevel(meter) {
+      if (levelTimer) return;
+      levelTimer = setInterval(function () {
+        if (levelAsking || document.hidden) return;
+        levelAsking = true;
+        getJson("/voice/level")
+          .then(function (answer) {
+            if (levelTimer) showLevel(meter, Number(answer && answer.level) || 0);
+          })
+          .catch(function () {
+            // the next ask tries again
+          })
+          .then(function () {
+            levelAsking = false;
+          });
+      }, LEVEL_MS);
+    }
+
+    function stopLevel() {
+      if (!levelTimer) return;
+      clearInterval(levelTimer);
+      levelTimer = null;
+    }
+
+    function showLevel(meter, level) {
+      var v = Math.max(0, Math.min(1, level)).toFixed(2);
+      meter.setAttribute("data-level", v);
+      if (meter.style && typeof meter.style.setProperty === "function") meter.style.setProperty("--voice-level", v);
     }
 
     // The saved chat's draft, sent from the chat page, is not given back to the bottom chat.
@@ -663,6 +741,7 @@
       showPie(false);
       button.setAttribute("title", title);
       drawBadge();
+      drawMode();
       save();
       button.focus();
       kick();
@@ -801,8 +880,7 @@
     function draw() {
       if (!list) return;
       var c = conversation();
-      var thinking = !!(now && now.thinking);
-      var key = JSON.stringify([expanded, c, thinking, expanded ? history.length : 0]);
+      var key = JSON.stringify([expanded, c, expanded ? history.length : 0]);
       if (key === shown) return;
       shown = key;
       var items = [];
@@ -818,7 +896,6 @@
       } else if (c) {
         items = latest(c.lines).map(bubble);
       }
-      if (thinking) items.push(el("li", "voice-thinking", "thinking…"));
       list.replaceChildren.apply(list, items);
       if (fromBottom !== null && list.scrollHeight != null) {
         list.scrollTop = Math.max(0, list.scrollHeight - fromBottom);
@@ -1030,10 +1107,10 @@
         if (!field.value && kept && kept.draft) field.value = kept.draft;
         drafted();
       }
-      // The log's newest item (a bubble, or the "thinking…" line under it).
+      // The log's newest item (a bubble).
       function last() {
         if (!log) return null;
-        var items = log.querySelectorAll(".voice-bubble, .voice-thinking");
+        var items = log.querySelectorAll(".voice-bubble");
         return items.length ? items[items.length - 1] : null;
       }
       // Brings the newest item into view above the sticky composer (its scroll-margin-bottom),
@@ -1055,7 +1132,7 @@
         render: function (n) {
           var c = n.conversation;
           if (!newest || !log || !c || !c.lines) return;
-          var key = JSON.stringify([c, !!n.thinking]);
+          var key = JSON.stringify(c);
           if (key === drawn) return;
           drawn = key;
           var head = log.querySelector('[data-voice-conversation="' + (window.CSS && CSS.escape ? CSS.escape(c.id) : c.id) + '"]');
@@ -1073,7 +1150,6 @@
           c.lines.forEach(function (l) {
             log.appendChild(bubble(l));
           });
-          if (n.thinking) log.appendChild(el("li", "voice-thinking", "thinking…"));
           if (atEnd) showNewest();
         },
       };

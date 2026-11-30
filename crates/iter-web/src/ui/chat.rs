@@ -95,6 +95,7 @@ pub async fn chat_view(
                 // element; voice.js sends it, the AI button on its row
                 <form class="voice-page-send voice-dock" data-voice-page-send="" method="post" action="/voice/send">
                     textarea(name: "text", label: "Message", value: "", required: true, hide_label: true)
+                    mic_parts()
                     <noscript><button type="submit" class="button primary">(icon(SEND)) "Send"</button></noscript>
                 </form>
             </section>
