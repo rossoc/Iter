@@ -22,7 +22,7 @@ The layers, outermost first: `blocking::off_the_workers`, `guard::security_heade
 | Boards | `/boards`, `/board/{id}` (agenda), `/board/{id}/matrix`, `/board/{id}/info`, `/board/{id}/edit`, `POST /board/{id}/{schedule,matrix}` | `pages/board/` |
 | Instructions | `/instructions`, `/instruction/{name}` | `pages/agent/instructions/` |
 | Live | `GET /live` (server-sent events), `/live.js` | `pages/site/live.rs`, `ui/live.js` |
-| Voice | `GET /voice[?before=]` (no-JS page), `GET /voice/history[?before=]`, `GET /voice/now` (JSON), `GET /voice/level` (JSON, task 358), `POST /voice/send`, `POST /voice/listen/start`, `POST /voice/listen/stop`, `/voice.js` | `pages/voice/`, `ui/voice.rs`, `ui/voice.js`, `iter_core::voice` |
+| Voice | `GET /voice[?before=]` (no-JS page), `GET /voice/history[?before=]`, `GET /voice/now` (JSON), `POST /voice/send`, `POST /voice/listen/start`, `POST /voice/listen/stop`, `/voice.js` | `pages/voice/`, `ui/voice.rs`, `ui/voice.js`, `iter_core::voice` |
 | Misc | `GET /search?q=` (JSON), `POST /folders/pick`, `/style.css`, `/board.js`, `/org.js`, `/platform.js`, `/favicon.ico` | `pages/site/search_index.rs`, `pages/site/folders.rs`, `assets.rs` |
 
 The `{id}` of every route with one must be a number, else a 400 (`path_param` in the page folders). Static files are compiled in and served with an ETag and `Cache-Control: no-cache`: the browser revalidates and gets a bodiless 304.
