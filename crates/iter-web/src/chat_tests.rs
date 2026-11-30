@@ -9,7 +9,8 @@
 //! `voice_tests::transcript`.
 //!
 //! The markup `chat.js` works on (and `tests/chat_js/harness.js` builds) is pinned here too: the
-//! index is a `[data-chat-index]` of `<a href="#s-…">`, each session a `<section id="s-…">`, the
+//! index is a `[data-chat-index]` of `<a href="#s-…">`, each session a
+//! `<section id="s-…" class="chat-session">`, the
 //! composer a `form[data-chat-composer]`.
 
 use super::toast_tests::{Answer, get, isolated_in, post};
@@ -400,6 +401,10 @@ fn the_days_sessions_are_sections_oldest_first_with_both_sides() {
     );
 
     let first = section(main, "s-0905");
+    assert!(
+        first[..first.find('>').unwrap()].contains("chat-session"),
+        "a session is a section.chat-session (chat.js watches those): {first}"
+    );
     assert!(text(first).contains("09:05"), "its time: {first}");
     let order: Vec<usize> = [
         "Plan the morning",

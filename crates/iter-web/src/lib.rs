@@ -12,6 +12,8 @@
 mod a11y_tests;
 mod assets;
 #[cfg(test)]
+mod chat_js_tests;
+#[cfg(test)]
 mod chat_tests;
 mod cx;
 #[cfg(test)]
