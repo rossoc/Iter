@@ -1,11 +1,19 @@
 # iter serve: pages
 
 ## Shared frame (every page)
-- `ui::frame::frame`: skip link, top bar (brand link to Home, Board; the current section has `aria-current`; Home is the brand link), one `main`, the document title "part - part - iter" ("Error: " first on a refused form). One `h1` per page. The stylesheet is `/style.css` (`base.css` tokens and themes, every component sheet, `org.css`); a page may add its own (`/org.css`).
+- `ui::frame::frame`: skip link, top bar (brand link to the chat at `/`; nav Projects, Board, Agents, Instructions, Settings; the current section has `aria-current`), one `main`, the document title "part - part - iter" ("Error: " first on a refused form). One `h1` per page. The stylesheet is `/style.css` (`base.css` tokens and themes, every component sheet, `org.css`); a page may add its own (`/org.css`).
 - No sidebar and no design switch: the old design, its `?design=old` switch and `/style.css` were removed (`doc/web_cleanup.md`). `?design=` is now just an ignored query parameter.
 
-## `/` Home
-- Header: eyebrow "Home", `h1` "Where to next?", a lede; one card per organization (name, first line of its description, its projects), then a card of the projects with no organization. With nothing at all, "No projects yet." and a hint to run `iter init`. Plan and checks: `doc/web_homepage.md`.
+## `/` Chat (home) and `/chat/{YYYY-MM-DD}`
+- The voice conversations one day at a time (task 358; `pages/chat`, `ui/chat.{rs,css,js}`). `/` is the newest day that has transcripts; `/chat/{day}` any other (404 for a day without transcripts or a malformed date). The page takes the whole width.
+- Left, a sidebar of the days with transcripts, newest first, labelled "Today", "Yesterday", then "Fri 28 Nov", each with its count of sessions; the day shown has `aria-current`. At 900px and below it is a strip of day chips that scrolls sideways above the day.
+- Middle, the day's `h1` (the date in full) and its sessions oldest first, one `<section id="s-HHMM[-n]" class="chat-session">` per transcript file, its time as a divider, its turns as bubbles (the user's right, iter's left, each with its time); "iter is thinking…" after the last one while a reply is due. With no transcripts at all, an empty state ("No conversations on this day yet.").
+- Right edge, the session index (`[data-chat-index]`): one tick per session (`<a href="#s-…">`, labelled with its time and first user line, shown beside the tick on hover or focus); the tick of the session in view is long and accent (`aria-current`, set by `chat.js`). Hidden at 900px and below.
+- Bottom, the composer (`form[data-chat-composer]`, POST `/voice/send`, field `text`, Enter sends, Shift+Enter a new line), stuck to the bottom of the window; its placeholder says whether a message joins the open conversation or starts one. Without script it is a plain form that comes back to `/`.
+- `chat.js`: marks the tick in view (an IntersectionObserver, made again on `iter:live`), sends the composer with `fetch`, and while a reply is due polls `/voice/now` every 1.5 s, swapping `<main>` in place when the conversation moves and once more when the reply lands (then `iter:live`); transcripts are files, so `/live` never fires for them. On load it scrolls to the latest turn unless the URL has a fragment.
+
+## `/projects` Projects
+- Header: eyebrow "By organization", `h1` "Projects", a lede; one card per organization (name, first line of its description, its projects), then a "No organization" card of the projects with none. With nothing at all, "No projects yet." and a hint to run `iter init`. It was the home page before task 358; first in the nav. Plan and checks: `doc/web_homepage.md`.
 
 ## `/org/{id}` Organization (`?tab=tasks`)
 - Info tab: description, settings (github, tmux, auto branch, branch template, default branch, github project), project list.
@@ -82,10 +90,10 @@
 `/` or the bar's Search button: see `doc/web_search.md`. `GET /search?q=` returns the ranked pages as JSON.
 
 ## Routes
-GET `/`, `/org/{id}` (`?tab=info|tasks|report&from=&to=`), `/org/{id}/edit`, `/project/{id}` (`?tab=`), `/project/{id}/edit`, `/project/{id}/task/new` (redirects to the pop-up), `/task/{id}`, `/task/{id}/edit`, `/boards`, `/board/{id}` (`?date=&pick=`), `/board/{id}/matrix` (`?pick=`), `/board/{id}/info`, `/board/{id}/edit`, `/settings` (`?saved=1`: the inline notice, only with toasts off). POST to the four edit pages and `/settings` (save), `/board/{id}/schedule` and `/board/{id}/matrix` (drops), `/task/new`, `/org/{id}/project/quick`, `/board/{id}/project/quick` (the New task / New project pop-ups). A pop-up opens with `?new=task` (Tasks tab) or `?new=project` (Info; with `name` and `base_path` when the folder browser sends them back). A missing id is a 404 and a bad id a 400, both as a page built like the others (GET and HEAD); a URL no route matches keeps topcoat's bare 404.
+GET `/` (the chat), `/chat/{YYYY-MM-DD}`, `/projects`, `/voice` (303 to `/`), `/voice/history`, `/voice/now`, `/org/{id}` (`?tab=info|tasks|report&from=&to=`), `/org/{id}/edit`, `/project/{id}` (`?tab=`), `/project/{id}/edit`, `/project/{id}/task/new` (redirects to the pop-up), `/task/{id}`, `/task/{id}/edit`, `/boards`, `/board/{id}` (`?date=&pick=`), `/board/{id}/matrix` (`?pick=`), `/board/{id}/info`, `/board/{id}/edit`, `/settings` (`?saved=1`: the inline notice, only with toasts off). POST to the four edit pages and `/settings` (save), `/board/{id}/schedule` and `/board/{id}/matrix` (drops), `/task/new`, `/org/{id}/project/quick`, `/board/{id}/project/quick` (the New task / New project pop-ups), `/voice/send` (a typed turn; a form's navigation comes back to `/`) and `/voice/listen/start|stop`. A pop-up opens with `?new=task` (Tasks tab) or `?new=project` (Info; with `name` and `base_path` when the folder browser sends them back). A missing id is a 404 and a bad id a 400, both as a page built like the others (GET and HEAD); a URL no route matches keeps topcoat's bare 404.
 
 ## Assets
-- `/style.css` (`base.css` tokens plus every component sheet, `ui/*.css`, and `org.css`, the report tab's rules), `/board.js` (drag and drop on the two board pages), `/toast.js` (the toasts, on every page while they are on), `/org.js` (the report's date auto-apply and copy button). Each is compiled in and served with an ETag (a hash of its text) and `Cache-Control: no-cache`: the browser revalidates and gets a 304 with no body.
+- `/style.css` (`base.css` tokens plus every component sheet, `ui/*.css`, and `org.css`, the report tab's rules), `/board.js` (drag and drop on the two board pages), `/toast.js` (the toasts, on every page while they are on), `/org.js` (the report's date auto-apply and copy button), `/voice.js` (the voice button and panel, every page), `/chat.js` (the chat page). Each is compiled in and served with an ETag (a hash of its text) and `Cache-Control: no-cache`: the browser revalidates and gets a 304 with no body.
 
 ## Update: the footer
 

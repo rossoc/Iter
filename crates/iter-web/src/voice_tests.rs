@@ -309,9 +309,9 @@ fn an_empty_history_is_no_error() {
     assert_eq!(before, None);
 }
 
-/// R5: `/voice` works without JavaScript: the history newest first with both sides, a link to the
-/// older page when there is one, and the Send form (`POST /voice/send`, field `text`). Fails
-/// today: no page.
+/// R5: `/voice` works without JavaScript: since task 358 it sends to the chat (`/`), which shows
+/// the history (the newest day's conversations, oldest first, both sides in order; other days
+/// are a link away, `chat_tests`) and the Send form (`POST /voice/send`, field `text`).
 #[test]
 fn the_voice_page_shows_the_history_and_a_send_form() {
     if isolated_in(
@@ -337,20 +337,23 @@ fn the_voice_page_shows_the_history_and_a_send_form() {
             ],
         );
     }
-    let page = get("/voice");
+    let voice = get("/voice");
+    assert_eq!(voice.status, StatusCode::SEE_OTHER, "{}", voice.body);
+    assert_eq!(voice.header("location"), Some("/"));
+    let page = get("/");
     assert_eq!(page.status, StatusCode::OK, "{}", page.body);
     let open = page.body.find("<main").expect("main");
     let main = &page.body[open..page.body.find("</main>").expect("main")];
     let newest = main.find("words 39").expect("the newest conversation");
     let reply = main.find("reply 39").expect("its reply");
     let older = main.find("words 38").expect("the one before");
-    assert!(newest < older, "newest first");
-    assert!(newest < reply && reply < older, "both sides, in order");
-    assert!(!main.contains("words 00"), "one page, not all forty");
+    let older_reply = main.find("reply 38").expect("its reply");
+    assert!(older < newest, "oldest first, as a chat reads");
     assert!(
-        main.contains(r#"href="/voice?before="#),
-        "a link to the older page"
+        older < older_reply && older_reply < newest && newest < reply,
+        "both sides, in order"
     );
+    assert!(main.contains("words 00"), "the whole day");
     let form = tag_with(main, r#"action="/voice/send""#);
     assert!(form.contains(r#"method="post""#), "{form}");
     assert!(main.contains(r#"name="text""#), "the text field");
@@ -428,13 +431,14 @@ fn a_send_while_talk_runs_goes_to_the_inbox() {
     assert_eq!(blank.status, StatusCode::BAD_REQUEST, "{}", blank.body);
 }
 
-/// R9 without JavaScript: the Send form on `/voice` posts as a navigation and comes back to
-/// `/voice` (303).
+/// R9 without JavaScript: a Send form posts as a navigation and comes back (303) to the chat,
+/// `/`, where the turn shows (task 358; it came back to `/voice` before, which now sends there
+/// too). Also from an old `/voice` tab.
 #[test]
-fn a_send_from_the_voice_page_comes_back_to_it() {
+fn a_send_from_the_voice_page_comes_back_to_the_chat() {
     if isolated_in(
         module_path!(),
-        "a_send_from_the_voice_page_comes_back_to_it",
+        "a_send_from_the_voice_page_comes_back_to_the_chat",
         None,
     ) {
         return;
@@ -449,7 +453,7 @@ fn a_send_from_the_voice_page_comes_back_to_it() {
         Some(&format!("{ORIGIN}/voice")),
     );
     assert_eq!(answer.status, StatusCode::SEE_OTHER, "{}", answer.body);
-    assert_eq!(answer.header("location"), Some("/voice"));
+    assert_eq!(answer.header("location"), Some("/"));
 }
 
 /// Installs a stand-in `claude` first on `PATH` (it sleeps `think` seconds, logs its arguments
