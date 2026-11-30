@@ -595,6 +595,9 @@ Options:
 
           [default: text]
 
+  -F, --template <TEMPLATE>
+          Print each task as this line instead: `#S` is the label `<project>/<title> #<id>` (any TASK argument takes it), `#I` the id, `#P` the project, `#T` the title, `##` a `#`. E.g. `-F 'local:#S'` for a picker script
+
   -h, --help
           Print help (see a summary with '-h')
 ===== iter task plan
@@ -1912,6 +1915,9 @@ Options:
 
       --no-branch
           Skip branch/worktree creation entirely
+
+  -d, --detached
+          Make the session but do not attach to it; print only its tmux name on stdout (nothing when the project has tmux off), for a script that attaches itself
 
   -h, --help
           Print help

@@ -77,6 +77,9 @@ iter task edit myproj/mytask --tag bug --untag idea   # only the tags change, no
 iter task delete myproj/mytask
 iter task info myproj/mytask [--date d]
 iter task list [--project myproj] [--status wip]
+iter task list --status queue -F 'local:#S'   # one line per task in your format: #S the label
+                                    # (myproj/mytask #42, which any TASK takes), #I id,
+                                    # #P project, #T title, ## a '#'; for a picker script
 iter task                           # every unfinished task (queue + wip), across all projects
 iter task done myproj/mytask        # closes any open session, tears down its session-config, marks done
 iter task done myproj/mytask --save # ...merging the work onto default_branch first
@@ -97,6 +100,11 @@ iter wiki ingest                    # folds the notes into the wiki; a bug or ne
 
 # sessions (tmux + git worktree/branch, and time tracking)
 iter session new myproj/mytask [-b custom-branch] [--no-branch]
+iter session new -d myproj/mytask   # made but not attached; stdout is only the tmux name
+
+# a picker (like a tmux sessionizer): pick a queued task, open it as a session
+#   t=$(iter task list --status queue -F '#S' | fzf) &&
+#   name=$(iter session new -d "$t") && tmux switch-client -t "=$name"
 iter session elapse                  # time spent so far in the tmux session you're in
 
 # manual time tracking (for tmux-disabled projects, or outside a session)
