@@ -44,6 +44,7 @@ pub const PLACEHOLDERS: [&str; 16] = [
     "branch.main",
     "ingest",
     "tasks",
+    // Place it last in the template: with an orchestrator it drops everything after it.
     "orchestrator",
 ];
 
