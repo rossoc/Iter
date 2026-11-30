@@ -23,6 +23,11 @@ pub enum SessionCommand {
         #[clap(long = "no-branch")]
         no_branch: bool,
 
+        /// Press Enter after the `complete` prompt is pasted, so it starts
+        /// at once (an orchestrator starts its sessions this way)
+        #[clap(long)]
+        send: bool,
+
         /// Make the session but do not attach to it; print only its tmux
         /// name on stdout (nothing when the project has tmux off), for a
         /// script that attaches itself

@@ -21,9 +21,13 @@ pub enum InternalCommand {
 
     /// Started detached by `session new` for a window with `paste` in
     /// `session.windows`: waits until the window's program runs, then pastes
-    /// the prompt of `instruction` into it, without pressing Enter
+    /// the prompt of `instruction` into it, without pressing Enter unless
+    /// `--send` is given
     #[clap(disable_help_flag = true)]
     Paste {
+        /// Press Enter after the paste, so the prompt starts
+        #[clap(long)]
+        send: bool,
         #[clap(allow_hyphen_values = true)]
         session: String,
         #[clap(allow_hyphen_values = true)]
@@ -133,6 +137,7 @@ mod tests {
                         session,
                         window,
                         instruction,
+                        ..
                     },
             } = args.command
             else {

@@ -284,6 +284,8 @@ pub fn check(name: &str, raw: &str) -> AgentResult<()> {
         onboarding: "",
         branch_main: "main",
         ingest: "",
+        tasks: "",
+        orchestrated: false,
     };
     prompt::render(body, name, &ctx).map(|_| ())
 }
