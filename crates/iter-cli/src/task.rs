@@ -472,7 +472,11 @@ mod tests {
             ..iter_core::fixtures::project("proj")
         };
         let project_id = app.db.insert(&project).expect("project inserts");
-        let project: Project = app.db.get(project_id).expect("reload").expect("project exists");
+        let project: Project = app
+            .db
+            .get(project_id)
+            .expect("reload")
+            .expect("project exists");
         let edit = TaskEdit {
             task: iter_core::fixtures::task(project_id, "fresh"),
             tags: Vec::new(),
