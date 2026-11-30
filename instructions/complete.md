@@ -52,7 +52,7 @@ subagents write `test`, `develop`, `check`. The code is in {{worktree}}.
    (a–f, stopping to ask when a step fails):
    - (a) Commit what is left in {{worktree}}: `feat|fix|refactor: <precise subject>`.
    - (b) `git merge {{branch.main}}` there; if it brought changes, fix conflicts, run
-     the tests, commit.
+     the tests, commit.{{orchestrator}}
    - (c) `git -C {{project.path}} merge <the task's branch>`, only if
      {{project.path}} is on {{branch.main}}; otherwise ask.
    - (d) Update `## Commits`, then the run `ingest`.

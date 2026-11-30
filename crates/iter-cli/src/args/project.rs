@@ -71,4 +71,30 @@ pub enum ProjectCommand {
 
     /// List every project
     List,
+
+    /// Start the orchestrator of the project: a claude that holds the vision
+    /// of the whole project, schedules its open tasks, starts a session per
+    /// task and answers their questions. With `--wait`, report instead the
+    /// next event (`question`, `result`, `awaiting`, `ended`) and exit
+    Orchestrate {
+        #[clap(flatten)]
+        name: ProjectRef,
+
+        /// Block until the next event and print it as one line
+        #[clap(long)]
+        wait: bool,
+    },
+
+    /// Ask the project's orchestrator a question from a task's session: its
+    /// answer is printed; when it cannot answer, the question is queued for
+    /// the user and you are told to end your turn
+    Ask {
+        /// The project (default: the project of the current task)
+        #[arg(long, add = ArgValueCompleter::new(project_completer))]
+        project: Option<String>,
+
+        /// The question
+        #[clap(short = 'm', long = "message")]
+        message: String,
+    },
 }

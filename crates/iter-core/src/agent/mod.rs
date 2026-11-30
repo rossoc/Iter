@@ -4,6 +4,7 @@
 pub mod exec;
 pub mod ingest_job;
 pub mod instruction;
+pub mod orchestrator;
 pub mod plan;
 pub mod prompt;
 pub mod run;

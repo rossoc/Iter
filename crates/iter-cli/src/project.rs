@@ -5,13 +5,16 @@ use crate::args::{ProjectCommand, ReportOpts};
 use crate::editor::edited;
 use crate::entity::update;
 use crate::output::{list_names, report_header};
+use iter_core::agent::orchestrator::{
+    Asked, Orchestrator, WAIT_FOR_ANSWER, ask, claude_program, next_event, poll_interval,
+};
 use iter_core::app::App;
 use iter_core::config::config;
 use iter_core::db::Db;
 use iter_core::db::Table;
 use iter_core::error::Result;
-use iter_core::locate::project_or_current;
-use iter_core::models::{Board, Named, Organization, Project};
+use iter_core::locate::{current_task, project_or_current};
+use iter_core::models::{Board, Named, Organization, Project, Task};
 use iter_core::reporting::{ProjectInfo, print_report, task_reports};
 use iter_core::tmux::{Multiplexer, TmuxClient};
 use iter_core::workspace::teardown;
@@ -151,6 +154,11 @@ impl Run for ProjectCommand {
             Self::Delete { name } => project_delete(app, &TmuxClient::system(), name.name()),
             Self::Info { name, report } => project_info(app, name.name(), report),
             Self::List => project_list(app),
+            Self::Orchestrate { name, wait } => match wait {
+                true => orchestrate_wait(app, name.name()),
+                false => orchestrate(app, name.name()),
+            },
+            Self::Ask { project, message } => project_ask(app, project.as_deref(), message),
         }
     }
 }
@@ -228,6 +236,76 @@ fn project_info(app: &App, name: Option<&str>, opts: &ReportOpts) -> Result<()> 
         tasks,
     };
     print_report(&info, opts.format)
+}
+
+/// `iter project orchestrate`: starts claude as the project's orchestrator, under a new session
+/// id kept in its folder so side questions can fork it.
+fn orchestrate(app: &App, name: Option<&str>) -> Result<()> {
+    let db = &app.db;
+    let project = project_or_current(db, name)?;
+    let tmux = TmuxClient::system();
+    let prompt =
+        iter_core::agent::task_prompt::project_prompt(app, &tmux, &project, "orchestrate")?;
+    let orchestrator = Orchestrator::of(db, &project)?;
+    let session = orchestrator.begin()?;
+    let mut command = std::process::Command::new(claude_program());
+    command.args(["--session-id", &session, &prompt]);
+    if std::path::Path::new(&project.base_path).is_dir() {
+        command.current_dir(&project.base_path);
+    }
+    let status = command
+        .status()
+        .map_err(|source| iter_core::error::IterError::Spawn {
+            tool: "claude",
+            source,
+        })?;
+    match status.success() {
+        true => Ok(()),
+        false => Err(iter_core::error::failed(format!(
+            "claude ended with {status}"
+        ))),
+    }
+}
+
+/// `iter project orchestrate --wait`: the next event, one line.
+fn orchestrate_wait(app: &App, name: Option<&str>) -> Result<()> {
+    let db = &app.db;
+    let project = project_or_current(db, name)?;
+    let orchestrator = Orchestrator::of(db, &project)?;
+    let tmux = TmuxClient::system();
+    loop {
+        if let Some(line) = next_event(db, &tmux, &project, &orchestrator)? {
+            println!("{line}");
+            return Ok(());
+        }
+        std::thread::sleep(poll_interval());
+    }
+}
+
+/// `iter project ask`: the orchestrator's answer, or the order to end the turn.
+fn project_ask(app: &App, project: Option<&str>, question: &str) -> Result<()> {
+    let db = &app.db;
+    let (project, task) = match project {
+        Some(name) => (
+            db.resolve::<Project>(name)?,
+            current_task(db).ok().map(|(_, task)| task),
+        ),
+        None => {
+            let (project, task) = current_task(db)?;
+            (project, Some(task))
+        }
+    };
+    let asker = match &task {
+        Some(task) => task.label(&project).to_string(),
+        None => project.name.clone(),
+    };
+    let id = task.as_ref().map_or(0, Task::id);
+    let orchestrator = Orchestrator::of(db, &project)?;
+    match ask(&orchestrator, id, &asker, question)? {
+        Asked::Answer(said) => println!("{said}"),
+        Asked::Queued(_) => println!("{WAIT_FOR_ANSWER}"),
+    }
+    Ok(())
 }
 
 fn project_list(app: &App) -> Result<()> {

@@ -363,12 +363,14 @@ Manage projects; with no subcommand, lists every project by name
 Usage: iter project [COMMAND]
 
 Commands:
-  new     Open a blank project in nvim; saving & quitting creates it
-  edit    Edit an existing project in nvim; saving & quitting updates it
-  delete  Delete a project (and its tasks, session-configs and sessions)
-  info    Name, description, and time spent (union of all its tasks) over a day or an interval, broken down per task
-  list    List every project
-  help    Print this message or the help of the given subcommand(s)
+  new          Open a blank project in nvim; saving & quitting creates it
+  edit         Edit an existing project in nvim; saving & quitting updates it
+  delete       Delete a project (and its tasks, session-configs and sessions)
+  info         Name, description, and time spent (union of all its tasks) over a day or an interval, broken down per task
+  list         List every project
+  orchestrate  Start the orchestrator of the project: a claude that holds the vision of the whole project, schedules its open tasks, starts a session per task and answers their questions. With `--wait`, report instead the next event (`question`, `result`, `awaiting`, `ended`) and exit
+  ask          Ask the project's orchestrator a question from a task's session: its answer is printed; when it cannot answer, the question is queued for the user and you are told to end your turn
+  help         Print this message or the help of the given subcommand(s)
 
 Options:
   -h, --help
@@ -457,6 +459,35 @@ List every project
 Usage: iter project list
 
 Options:
+  -h, --help
+          Print help
+===== iter project orchestrate
+Start the orchestrator of the project: a claude that holds the vision of the whole project, schedules its open tasks, starts a session per task and answers their questions. With `--wait`, report instead the next event (`question`, `result`, `awaiting`, `ended`) and exit
+
+Usage: iter project orchestrate [OPTIONS] [NAME]
+
+Arguments:
+  [NAME]
+          Default: the project of the tmux session you're in
+
+Options:
+      --wait
+          Block until the next event and print it as one line
+
+  -h, --help
+          Print help
+===== iter project ask
+Ask the project's orchestrator a question from a task's session: its answer is printed; when it cannot answer, the question is queued for the user and you are told to end your turn
+
+Usage: iter project ask [OPTIONS] --message <MESSAGE>
+
+Options:
+      --project <PROJECT>
+          The project (default: the project of the current task)
+
+  -m, --message <MESSAGE>
+          The question
+
   -h, --help
           Print help
 ===== iter task
@@ -1913,6 +1944,9 @@ Options:
       --no-branch
           Skip branch/worktree creation entirely
 
+      --send
+          Press Enter after the `complete` prompt is pasted, so it starts at once (an orchestrator starts its sessions this way)
+
   -h, --help
           Print help
 ===== iter session start
@@ -2029,7 +2063,7 @@ Commands:
   hook         Called by a tmux hook; see `tmux::HOOKS` for which format variable fills which argument
   kill-server  Stops the clock of every task with a tmux session, then kills the tmux server -- tmux has no hook of its own for the server exiting
   restore      Re-links iter's sessions to a freshly started tmux server: recreates the tmux sessions it lacks, installs the hooks, closes the clocks the previous server left open and starts those of attached sessions. Meant for tmux-resurrect's `@resurrect-hook-post-restore-all`
-  paste        Started detached by `session new` for a window with `paste` in `session.windows`: waits until the window's program runs, then pastes the prompt of `instruction` into it, without pressing Enter
+  paste        Started detached by `session new` for a window with `paste` in `session.windows`: waits until the window's program runs, then pastes the prompt of `instruction` into it, without pressing Enter unless `--send` is given
   agent        Called by the Claude Code hooks `session new` installs: `awaiting` when claude waits for the user (Stop, Notification), `working` when it works again (UserPromptSubmit, PreToolUse). Makes or removes the task's `awaiting` marker; never fails, so a hook never breaks claude
   help         Print this message or the help of the given subcommand(s)
 
@@ -2094,9 +2128,9 @@ Options:
   -h, --help
           Print help
 ===== iter internal paste
-Started detached by `session new` for a window with `paste` in `session.windows`: waits until the window's program runs, then pastes the prompt of `instruction` into it, without pressing Enter
+Started detached by `session new` for a window with `paste` in `session.windows`: waits until the window's program runs, then pastes the prompt of `instruction` into it, without pressing Enter unless `--send` is given
 
-Usage: iter internal paste <SESSION> <WINDOW> <INSTRUCTION>
+Usage: iter internal paste [OPTIONS] <SESSION> <WINDOW> <INSTRUCTION>
 
 Arguments:
   <SESSION>
@@ -2106,6 +2140,11 @@ Arguments:
 
 
   <INSTRUCTION>
+
+
+Options:
+      --send
+          Press Enter after the paste, so the prompt starts
 ===== iter internal agent
 Called by the Claude Code hooks `session new` installs: `awaiting` when claude waits for the user (Stop, Notification), `working` when it works again (UserPromptSubmit, PreToolUse). Makes or removes the task's `awaiting` marker; never fails, so a hook never breaks claude
 

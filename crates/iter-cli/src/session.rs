@@ -24,12 +24,14 @@ impl Run for SessionCommand {
                 task,
                 branch,
                 no_branch,
+                send,
             } => session_new(
                 app,
                 &TmuxClient::system(),
                 task,
                 branch.as_deref(),
                 *no_branch,
+                *send,
             ),
             Self::Start { task } => session_start(app, task.name()),
             Self::Stop { task, message } => session_stop(app, task.name(), message.as_deref()),
@@ -69,6 +71,7 @@ fn session_new(
     task_ref: &str,
     branch_override: Option<&str>,
     no_branch: bool,
+    send: bool,
 ) -> Result<()> {
     let db = &app.db;
     let (project, mut task) = locate::task(db, &task_ref.parse()?)?;
@@ -188,6 +191,7 @@ fn session_new(
             name,
             &cwd,
             &iter_core::config::config().session.windows,
+            send,
         );
     }
 
@@ -206,7 +210,13 @@ fn session_new(
 /// opens the others, each named, in `cwd`, running its command, and starts a paste worker for
 /// each window with `paste`. The session is already set up, so a window that will not open is
 /// a warning, not a failure.
-fn open_windows(tmux: &dyn Multiplexer, session: &str, cwd: &str, windows: &[WindowConfig]) {
+fn open_windows(
+    tmux: &dyn Multiplexer,
+    session: &str,
+    cwd: &str,
+    windows: &[WindowConfig],
+    send: bool,
+) {
     for (i, window) in windows.iter().enumerate() {
         let command = window.command.as_deref();
         let opened = match i {
@@ -218,7 +228,7 @@ fn open_windows(tmux: &dyn Multiplexer, session: &str, cwd: &str, windows: &[Win
             continue;
         }
         if let Some(instruction) = &window.paste
-            && let Err(e) = spawn_paster(session, &window.name, instruction)
+            && let Err(e) = spawn_paster(session, &window.name, instruction, send)
         {
             eprintln!(
                 "warning: couldn't paste the '{instruction}' prompt into '{}': {e}",
@@ -230,16 +240,20 @@ fn open_windows(tmux: &dyn Multiplexer, session: &str, cwd: &str, windows: &[Win
 
 /// Starts `iter internal paste` detached, so attaching does not wait for the program to start.
 #[cfg(not(test))]
-fn spawn_paster(session: &str, window: &str, instruction: &str) -> Result<()> {
+fn spawn_paster(session: &str, window: &str, instruction: &str, send: bool) -> Result<()> {
     let mut command = std::process::Command::new(iter_core::process::host()?);
-    command.args(["internal", "paste", "--", session, window, instruction]);
+    command.args(["internal", "paste"]);
+    if send {
+        command.arg("--send");
+    }
+    command.args(["--", session, window, instruction]);
     iter_core::agent::exec::spawn_detached(&mut command).map(drop)
 }
 
 /// In a test the host is the test binary, which must not be started as `iter internal paste`:
 /// the worker is recorded instead.
 #[cfg(test)]
-fn spawn_paster(session: &str, window: &str, instruction: &str) -> Result<()> {
+fn spawn_paster(session: &str, window: &str, instruction: &str, _send: bool) -> Result<()> {
     tests::PASTERS.with(|p| {
         p.borrow_mut()
             .push([session, window, instruction].map(String::from))
@@ -274,13 +288,15 @@ fn program_runs(current: Option<&str>) -> bool {
 /// `iter internal paste`: once window `window` of `session` runs its program (a window with no
 /// command is pasted into at once), puts the prompt of `instruction` for the session's task
 /// (what `iter task prompt -i <instruction>` prints) in a buffer and pastes it bracketed into
-/// the window, so the program shows it as typed text, unsent. Nothing presses Enter.
+/// the window, so the program shows it as typed text, unsent. Only with `send` is Enter pressed
+/// after it, so the prompt starts (an orchestrator starts its sessions so).
 pub fn paste(
     app: &App,
     tmux: &dyn Multiplexer,
     session: &str,
     window: &str,
     instruction: &str,
+    send: bool,
 ) -> Result<()> {
     let db = &app.db;
     let config = db
@@ -320,7 +336,11 @@ pub fn paste(
     }
     let buffer = format!("iter-paste-{}", task.id());
     tmux.set_buffer(&buffer, &text)?;
-    tmux.paste_buffer(&buffer, &target)
+    tmux.paste_buffer(&buffer, &target)?;
+    if send {
+        tmux.press_enter(&target)?;
+    }
+    Ok(())
 }
 
 /// What `session new` says once the tmux session is up; a session started in the workspace an
@@ -612,6 +632,7 @@ mod tests {
             "web/login",
             None,
             false,
+            false,
         )
         .unwrap();
 
@@ -700,6 +721,7 @@ mod tests {
             "web/login",
             None,
             false,
+            false,
         )
         .unwrap();
 
@@ -738,6 +760,7 @@ mod tests {
             "web/1 login",
             "/wt",
             &iter_core::config::SessionConfig::default().windows,
+            false,
         );
         assert_eq!(
             runner.calls(),
@@ -759,7 +782,7 @@ mod tests {
             command: Some("claude".into()),
             paste: Some("complete".into()),
         }];
-        open_windows(&TmuxClient::new(&runner, false), "s", "/wt", &only);
+        open_windows(&TmuxClient::new(&runner, false), "s", "/wt", &only, false);
         assert_eq!(
             runner.calls(),
             [
@@ -783,6 +806,47 @@ mod tests {
             (Some("2.1.3"), true),
         ] {
             assert_eq!(program_runs(current), runs, "{current:?}");
+        }
+    }
+
+    /// Task 361, R4: with `send` the worker presses Enter once, after the paste.
+    #[test]
+    fn the_paste_worker_sends_the_prompt_only_when_told_to() {
+        let notes = fixtures::scratch("session-paste-send");
+        fixtures::install_instructions(&notes);
+        let app = App::with_db(fixtures::db());
+        let project = Project {
+            tmux: true,
+            notes_path: notes.display().to_string(),
+            ..fixtures::project("web")
+        };
+        let project_id = app.db.insert(&project).unwrap();
+        let task_id = fixtures::add_task(&app.db, project_id, "login");
+        let session = format!("web/{task_id} login");
+        app.db
+            .insert(&SessionConfig {
+                id: None,
+                task_id,
+                tmux_session_name: Some(session.clone()),
+                github_branch: None,
+                worktree_path: None,
+            })
+            .unwrap();
+        for send in [false, true] {
+            let runner = FakeRunner::default();
+            runner.reply("tmux display", "claude\n");
+            runner.reply("tmux list-panes", "claude\n");
+            let tmux = TmuxClient::new(&runner, false);
+            paste(&app, &tmux, &session, "claude", "complete", send).unwrap();
+            let calls = runner.calls();
+            let pasted = calls
+                .iter()
+                .position(|c| c.starts_with("tmux paste-buffer"));
+            let enter = calls.iter().position(|c| c.starts_with("tmux send-keys"));
+            assert_eq!(enter.is_some(), send, "{calls:?}");
+            if let (Some(pasted), Some(enter)) = (pasted, enter) {
+                assert!(pasted < enter, "{calls:?}");
+            }
         }
     }
 
@@ -836,6 +900,7 @@ mod tests {
             &session,
             "claude",
             "complete",
+            false,
         )
         .unwrap();
 
@@ -897,6 +962,7 @@ mod tests {
             &TmuxClient::new(&runner, false),
             "web/login",
             None,
+            false,
             false,
         )
         .unwrap();

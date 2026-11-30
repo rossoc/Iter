@@ -127,6 +127,61 @@ pub fn prompt_for(
     )
 }
 
+/// The prompt of the instruction `name` that leads `project` as a whole (no task): the nearest
+/// `instructions/<name>.md` of the project's notes, organization or config folder, with the open
+/// tasks as `{{tasks}}`. A `{{task.*}}` in it is an error.
+pub fn project_prompt(
+    app: &App,
+    tmux: &dyn crate::tmux::Multiplexer,
+    project: &Project,
+    name: &str,
+) -> Result<String> {
+    let layers = instruction::layers_of(&app.db, project)?;
+    let found = instruction::resolve(name, &layers)?;
+    let tasks = super::orchestrator::open_tasks(&app.db, tmux, project)?;
+    let known = project_onboarding(app, project);
+    Ok(prompt::render_project(
+        &found.body,
+        name,
+        (&project.name, &project.base_path, &project.default_branch),
+        &known,
+        &tasks,
+    )?)
+}
+
+/// What the project's wiki knows, found by the project's name and description.
+fn project_onboarding(app: &App, project: &Project) -> String {
+    use crate::wiki::{retrieve, scope};
+    let spec = scope::Spec {
+        project: Some(project.name.clone()),
+        ..scope::Spec::default()
+    };
+    let Ok(wiki) = scope::wiki(&app.db, &spec) else {
+        return String::new();
+    };
+    let query = keywords(&project.name, &project.description);
+    if query.is_empty() {
+        return String::new();
+    }
+    let found = retrieve::find(&wiki, 0, &query, 600);
+    let lines: Vec<String> = found
+        .hits
+        .iter()
+        .filter(|h| h.class != "Plan")
+        .map(|h| match &h.description {
+            Some(a) => format!("- `{}` [{}]: {a}", h.id, h.class),
+            None => format!("- `{}` [{}]: {}", h.id, h.class, h.title),
+        })
+        .collect();
+    match lines.is_empty() {
+        true => String::new(),
+        false => format!(
+            "{}\n\nOpen one with `iter wiki show <id>`; look for more with `iter wiki find <words>`.",
+            lines.join("\n")
+        ),
+    }
+}
+
 /// `text`, the prompt of the instruction `name`, filled from the task and plan.
 pub fn fill(
     app: &App,
@@ -172,6 +227,10 @@ pub fn fill(
         onboarding: &known,
         branch_main: &project.default_branch,
         ingest: &ingest,
+        tasks: "",
+        orchestrated: uses(text, "orchestrator")
+            && super::orchestrator::Orchestrator::of(&app.db, project)
+                .is_ok_and(|o| o.session().is_some()),
     };
     Ok(prompt::render(text, name, &ctx)?)
 }

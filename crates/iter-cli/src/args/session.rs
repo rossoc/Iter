@@ -22,6 +22,11 @@ pub enum SessionCommand {
         /// Skip branch/worktree creation entirely
         #[clap(long = "no-branch")]
         no_branch: bool,
+
+        /// Press Enter after the `complete` prompt is pasted, so it starts
+        /// at once (an orchestrator starts its sessions this way)
+        #[clap(long)]
+        send: bool,
     },
 
     /// Manually start a session for a task (for tmux-less projects, or when
