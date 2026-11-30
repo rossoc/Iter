@@ -612,6 +612,7 @@ mod tests {
             "web/login",
             None,
             false,
+            false,
         )
         .unwrap();
 
@@ -699,6 +700,7 @@ mod tests {
             &TmuxClient::new(&runner, false),
             "web/login",
             None,
+            false,
             false,
         )
         .unwrap();
@@ -898,6 +900,7 @@ mod tests {
             "web/login",
             None,
             false,
+            false,
         )
         .unwrap();
 
@@ -924,6 +927,139 @@ mod tests {
         let task: Task = app.db.get(task_id).unwrap().unwrap();
         assert_eq!(task.status, TaskStatus::Wip);
         let _ = std::fs::remove_dir_all(&worktree);
+    }
+
+    // ---- task 367: `iter session new -d` for a picker script ----
+
+    /// R2 and R3 of task 367: with `detached`, `session new` does everything it does (the tmux
+    /// session, its windows, the row, the task `wip`) except attach, and gives back the tmux
+    /// name, the only thing it prints on stdout. Without it the client attaches as before. A
+    /// project with tmux off gives back no name. In a scratch config: the hooks are written in
+    /// the scratch home, never in a real folder.
+    #[test]
+    fn a_detached_session_is_made_but_not_attached() {
+        if fixtures::in_scratch_config(
+            module_path!(),
+            "a_detached_session_is_made_but_not_attached",
+            None,
+        ) {
+            return;
+        }
+        let home = std::path::PathBuf::from(std::env::var_os("HOME").expect("a scratch home"));
+        let app = App::open().expect("the scratch config and database open");
+        let add = |name: &str, tmux: bool| {
+            let base = home.join(name);
+            std::fs::create_dir_all(&base).unwrap();
+            let project_id = app
+                .db
+                .insert(&Project {
+                    tmux,
+                    github: false,
+                    base_path: base.display().to_string(),
+                    ..fixtures::project(name)
+                })
+                .unwrap();
+            fixtures::add_task(&app.db, project_id, "login")
+        };
+        let attached = |calls: &[String]| {
+            calls.iter().any(|c| {
+                c.starts_with("tmux attach-session") || c.starts_with("tmux switch-client")
+            })
+        };
+
+        // detached: made, windows opened, not attached; the name is the tmux name
+        let task_id = add("web", true);
+        let runner = FakeRunner::default();
+        runner.fail("tmux has-session");
+        let name = session_new(
+            &app,
+            &TmuxClient::new(&runner, false),
+            "web/login",
+            None,
+            false,
+            true,
+        )
+        .unwrap();
+        let session = format!("web/{task_id} login");
+        assert_eq!(name.as_deref(), Some(session.as_str()));
+        let project = app.db.resolve::<Project>("web").unwrap();
+        let task: Task = app.db.get(task_id).unwrap().unwrap();
+        assert_eq!(session, workspace::tmux_name(&project, &task));
+        let calls = runner.calls();
+        assert!(
+            calls
+                .iter()
+                .any(|c| c.starts_with(&format!("tmux new-session -d -s {session}"))),
+            "{calls:?}"
+        );
+        assert!(
+            calls.iter().any(|c| c.starts_with("tmux new-window")),
+            "the windows still open: {calls:?}"
+        );
+        assert!(!attached(&calls), "never attached: {calls:?}");
+        let stored = app
+            .db
+            .find_session_config_by_task(task_id)
+            .unwrap()
+            .expect("the row is written");
+        assert_eq!(stored.tmux_session_name.as_deref(), Some(session.as_str()));
+        assert_eq!(task.status, TaskStatus::Wip);
+
+        // the label `task list -F '#S'` prints is what the script hands in
+        let task_id = add("app", true);
+        let runner = FakeRunner::default();
+        runner.fail("tmux has-session");
+        let name = session_new(
+            &app,
+            &TmuxClient::new(&runner, false),
+            &format!("app/login #{task_id}"),
+            None,
+            false,
+            true,
+        )
+        .unwrap();
+        assert_eq!(name, Some(format!("app/{task_id} login")));
+        assert!(!attached(&runner.calls()), "{:?}", runner.calls());
+
+        // not detached: attached, as before
+        let task_id = add("api", true);
+        let runner = FakeRunner::default();
+        runner.fail("tmux has-session");
+        let name = session_new(
+            &app,
+            &TmuxClient::new(&runner, false),
+            "api/login",
+            None,
+            false,
+            false,
+        )
+        .unwrap();
+        assert_eq!(name, Some(format!("api/{task_id} login")));
+        assert!(attached(&runner.calls()), "{:?}", runner.calls());
+
+        // tmux off: no session, no name to print
+        let task_id = add("cli", false);
+        let runner = FakeRunner::default();
+        let name = session_new(
+            &app,
+            &TmuxClient::new(&runner, false),
+            "cli/login",
+            None,
+            false,
+            true,
+        )
+        .unwrap();
+        assert_eq!(name, None);
+        assert!(
+            !runner
+                .calls()
+                .iter()
+                .any(|c| c.starts_with("tmux new-session")),
+            "{:?}",
+            runner.calls()
+        );
+        let task: Task = app.db.get(task_id).unwrap().unwrap();
+        assert_eq!(task.status, TaskStatus::Wip);
     }
 
     // ---- task 344, round 5, decisions 3 and 4: read and answer a waiting session ----
