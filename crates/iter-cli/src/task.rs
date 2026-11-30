@@ -132,14 +132,21 @@ fn task_new(app: &App, project_name: Option<&str>, issue: Option<i64>) -> Result
         tags: Vec::new(),
         project: project.name.clone(),
     };
-    edited(&template, "task", "created", |mut edit| {
-        let tag_ids = checked_tags(db, &edit)?;
-        let project = chosen_project(db, &project, &edit.project)?;
-        edit.task.project_id = project.id();
-        let id = db.insert(&edit.task)?;
-        db.set_task_tags(id, &tag_ids)?;
-        Ok(format!("created task '{}'", edit.task.label(&project)))
+    edited(&template, "task", "created", |edit| {
+        save_new_task(db, &project, edit)
     })
+}
+
+/// Writes the task saved from `iter task new`'s buffer and says what was made. The inserted id is
+/// set on the task before it is labelled, since a label names the task by its id.
+fn save_new_task(db: &Db, opened: &Project, mut edit: TaskEdit) -> Result<String> {
+    let tag_ids = checked_tags(db, &edit)?;
+    let project = chosen_project(db, opened, &edit.project)?;
+    edit.task.project_id = project.id();
+    let id = db.insert(&edit.task)?;
+    edit.task.id = Some(id);
+    db.set_task_tags(id, &tag_ids)?;
+    Ok(format!("created task '{}'", edit.task.label(&project)))
 }
 
 /// `iter task new --name`: the task made at once, no editor (an agent's way, or a script's). The
@@ -452,6 +459,38 @@ mod tests {
         };
         let task_id = app.db.insert(&task).expect("task inserts");
         (project_id, task_id)
+    }
+
+    /// `iter task new` saves an unsaved task (no id) and labels it by the id the insert assigned,
+    /// rather than panicking on the missing id.
+    #[test]
+    fn a_new_task_from_the_editor_is_labelled_by_its_assigned_id() {
+        let app = app();
+        let project = Project {
+            tmux: false,
+            auto_branch: false,
+            ..iter_core::fixtures::project("proj")
+        };
+        let project_id = app.db.insert(&project).expect("project inserts");
+        let project: Project = app.db.get(project_id).expect("reload").expect("project exists");
+        let edit = TaskEdit {
+            task: iter_core::fixtures::task(project_id, "fresh"),
+            tags: Vec::new(),
+            project: project.name.clone(),
+        };
+        assert_eq!(edit.task.id, None, "a template task has no id yet");
+
+        let message = save_new_task(&app.db, &project, edit).expect("task saves");
+
+        let id = app
+            .db
+            .list::<Task>()
+            .expect("list")
+            .into_iter()
+            .find(|t| t.name == "fresh")
+            .expect("task stored")
+            .id();
+        assert!(message.contains(&format!("#{id}")), "{message}");
     }
 
     #[test]
