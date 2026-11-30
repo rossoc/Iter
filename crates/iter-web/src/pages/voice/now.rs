@@ -12,9 +12,6 @@
 //! thinking, a running loop with the pause flag is paused, else what the running loop wrote in
 //! `listen.state`, `listening` when it wrote nothing; with no loop, `ingesting` while a detached closing ingest
 //! holds `ingest.pid` (R32), else `idle`) and `waiting` (how many agents wait for an answer).
-//!
-//! Task 358 (R28): `GET /voice/level`, the microphone's level the running loop writes to
-//! `listen.level` (0 to 1, 0 with no file), polled every 150 ms while the chat's mic mode shows.
 
 use super::{conversation_json, send, talk, transcripts};
 use crate::{assets::json, prelude::*};
@@ -88,12 +85,5 @@ pub(super) async fn now_json(cx: &Cx) -> Result<Response> {
         "log": last_log_line(&dir),
         "error": send::last_error(),
     });
-    json(cx, body.to_string(), true)
-}
-
-#[route(GET "/voice/level")]
-pub(super) async fn level_json(cx: &Cx) -> Result<Response> {
-    let level = listen_state::level(&transcripts()?);
-    let body = serde_json::json!({ "level": (f64::from(level) * 1000.0).round() / 1000.0 });
     json(cx, body.to_string(), true)
 }

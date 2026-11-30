@@ -252,7 +252,7 @@ function page(doc) {
         "form.voice-compose",
         { "data-voice-compose": "", method: "post", action: "/voice/send" },
         e("textarea#voice-text", { rows: "1" }),
-        // task 358, round 3 (R27, R28): mic mode's state word and level meter, hidden in text mode
+        // task 358, round 3 (R27): mic mode's state word, hidden in text mode (R34: no meter)
         ...micParts(e)
       )
       // round 8 (R61): no status line (it was `p.voice-status[data-voice-status]` here)
@@ -355,7 +355,7 @@ function voicePageDom(doc, e, button, pie) {
             { "data-voice-page-send": "", method: "post", action: "/voice/send" },
             // round 4 (R36): no Send button, the AI button sends
             e("textarea#text", { name: "text" }),
-            // task 358, round 3 (R27, R28)
+            // task 358, round 3 (R27)
             ...micParts(e)
           )
         )
@@ -371,11 +371,11 @@ function voicePageDom(doc, e, button, pie) {
   return doc;
 }
 
-// Task 358, round 3 (R27, R28): what each composer holds after its field, as voice.rs and chat.rs
-// render it: the state word (`Listening`, `Thinking`, `Reading`, `Ingesting`), then the level
-// meter, both hidden until voice.js puts the chat in mic mode (and hides the field).
+// Task 358, round 3 (R27): what each composer holds after its field, as voice.rs and chat.rs
+// render it: the state word (`Listening`, `Thinking`, `Reading`, `Ingesting`), hidden until
+// voice.js puts the chat in mic mode (and hides the field). Round 5 (R34): no level meter.
 function micParts(e) {
-  return [e("span.voice-state", { "data-voice-state": "", hidden: "" }), e("span.voice-level", { "data-voice-level": "", hidden: "" })];
+  return [e("span.voice-state", { "data-voice-state": "", hidden: "" })];
 }
 
 // ---- the server ----------------------------------------------------------------------------------
@@ -513,8 +513,6 @@ function build() {
       return answer(200, HISTORY[url.searchParams.get("before") || ""] || { conversations: [], before: null });
     }
     if (method === "GET" && url.pathname === "/voice/now") return answer(200, world.now);
-    // task 358, round 3 (R28): the microphone's level, polled while mic mode shows
-    if (method === "GET" && url.pathname === "/voice/level") return answer(200, { level: world.level || 0 });
     // the palette's query (search.js): no page matches
     if (method === "GET" && url.pathname === "/search") return answer(200, []);
     if (method === "POST" && url.pathname === "/voice/send") return answer(202, { ok: true });
@@ -1011,13 +1009,11 @@ function badgeLabel() {
 
 // ---- task 358, round 3: mic mode and text mode --------------------------------------------------
 //
-// In the open bottom chat and on the chat page alike the composer is in one of two modes (R25-R28):
+// In the open bottom chat and on the chat page alike the composer is in one of two modes (R25-R27):
 // text mode (iter listen off, or paused) shows the text field; mic mode (iter listen runs and is
 // not paused) hides the field (`hidden` on it or a wrapper inside the form) and shows, in its place,
 // the agent's state in one word (`[data-voice-state]`: Listening, Thinking, Reading for talking,
-// Ingesting) and the level meter (`[data-voice-level]`), which voice.js keeps at /voice/level's
-// level (a number on the meter: a style property such as `--voice-level`, or `value`,
-// `aria-valuenow`, `data-level`; 0-1 or a percent). The form itself stays shown.
+// Ingesting). The form itself stays shown. Round 5 (R34): no level meter, R28 withdrawn.
 
 // The composer of the bottom chat, or of the chat page.
 function composerOf(onPage) {
@@ -1030,43 +1026,22 @@ function micPart(onPage, part) {
 
 function inMic(onPage, why) {
   const form = composerOf(onPage);
-  check(shown(form), why + ": the composer's form is hidden (it holds mic mode's word and meter)");
+  check(shown(form), why + ": the composer's form is hidden (it holds mic mode's word)");
   check(!shown(form.querySelector("textarea")), why + ": mic mode: the text field still shows (R27: the state word takes its place)");
   const word = micPart(onPage, "[data-voice-state]");
   check(word && shown(word), why + ": mic mode: the state word does not show");
-  const meter = micPart(onPage, "[data-voice-level]");
-  check(meter && shown(meter), why + ": mic mode: the level meter does not show (R28)");
 }
 
 function inText(onPage, why) {
   const form = composerOf(onPage);
   check(shown(form) && shown(form.querySelector("textarea")), why + ": text mode: the text field does not show (R26)");
-  for (const part of ["[data-voice-state]", "[data-voice-level]"]) {
-    const el = micPart(onPage, part);
-    check(!el || !shown(el), why + ": text mode: " + part + " still shows");
-  }
+  const el = micPart(onPage, "[data-voice-state]");
+  check(!el || !shown(el), why + ": text mode: [data-voice-state] still shows");
 }
 
 function stateWord(onPage) {
   const el = micPart(onPage, "[data-voice-state]");
   return el ? el.textContent.trim() : "";
-}
-
-// Whether the meter (or something in it) carries `level`: a number in one of its attributes or
-// style properties equal to it, or to it as a percent.
-function meterSays(level) {
-  const near = (text) =>
-    (String(text).match(/-?\d+(\.\d+)?/g) || []).some((n) => Math.abs(parseFloat(n) - level) < 0.011 || Math.abs(parseFloat(n) - level * 100) < 1.1);
-  const all = [];
-  const walk = (el) => {
-    if (!el || el.nodeType !== 1) return;
-    el.attrs.forEach((v, k) => k !== "class" && k !== "hidden" && all.push(v));
-    const st = el.style || {};
-    Object.keys(st).forEach((k) => all.push(st[k]));
-    (el.childNodes || []).forEach(walk);
-  };
-  walk(micPart(false, "[data-voice-level]"));
-  return all.some(near);
 }
 
 const slot = () => $("[data-voice-slot]");
@@ -2507,40 +2482,6 @@ const scenarios = {
         check(stateWord(onPage) === word, where + ": the word is " + JSON.stringify(stateWord(onPage)) + ", not " + word);
       }
     }
-  },
-
-  // R28: the level meter follows /voice/level, polled about every 150 ms only while mic mode
-  // shows: none in text mode, none once paused, none with the chat closed. Fails today: nothing
-  // asks /voice/level.
-  async the_level_is_polled_only_while_mic_mode_shows() {
-    const asked = () => fetchesOf("/voice/level").length;
-    world.level = 0.6;
-    await openChat();
-    await advance(2000);
-    check(asked() === 0, "text mode asked the level " + asked() + " times");
-    world.now = { ...quiet(), listening: true, activity: "listening", conversation: OPEN };
-    await advance(2000);
-    inMic(false, "listen runs");
-    let before = asked();
-    await advance(1500);
-    const polls = asked() - before;
-    check(polls >= 5 && polls <= 15, "about every 150 ms in mic mode: " + polls + " polls in 1.5 s");
-    check(meterSays(0.6), "the meter does not carry the level 0.6");
-    world.level = 0.2;
-    await advance(600);
-    check(meterSays(0.2), "the meter does not follow the level to 0.2");
-    world.now = { ...world.now, activity: "paused" };
-    await advance(2000);
-    inText(false, "paused");
-    before = asked();
-    await advance(2000);
-    check(asked() === before, "paused (text mode): the level was asked " + (asked() - before) + " times in 2 s");
-    await clickOn($("[data-voice-close]"));
-    world.now = { ...quiet(), listening: true, activity: "listening" };
-    await advance(2000);
-    before = asked();
-    await advance(2000);
-    check(asked() === before, "the chat closed: the level was asked " + (asked() - before) + " times in 2 s");
   },
 
   // R29: the chat page's log shows no "thinking" row while a reply is due (the mic mode's word

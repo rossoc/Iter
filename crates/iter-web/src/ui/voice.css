@@ -227,20 +227,13 @@
 .voice-compose textarea{flex:1;min-height:40px;max-height:8rem;padding:8px 14px;line-height:22px;border-radius:var(--r-md);resize:none;field-sizing:content}
 #voice-text{background:color-mix(in srgb,var(--bg-2) 88%,transparent);
   backdrop-filter:saturate(1.4) blur(32px);-webkit-backdrop-filter:saturate(1.4) blur(32px)}
-/* mic mode (task 358, R27, R28; voice.js): the field gives its place to the agent's state in one
-   word, in a box like the field's (its corner, border and frost), then the microphone's level,
-   five accent bars that grow with --voice-level (0 to 1, voice.js), between it and the button */
+/* mic mode (task 358, R27; voice.js): the field gives its place to the agent's state in one
+   word, in a box like the field's (its corner, border and frost), next to the button */
 .voice-state{flex:1;display:flex;align-items:center;box-sizing:border-box;min-width:0;min-height:40px;padding:8px 14px;
   border:1px solid var(--control-line);border-radius:var(--r-md);background:color-mix(in srgb,var(--bg-2) 88%,transparent);
   backdrop-filter:saturate(1.4) blur(32px);-webkit-backdrop-filter:saturate(1.4) blur(32px);
   color:var(--muted);font-size:.9375rem;line-height:22px;font-weight:550}
-.voice-level{flex:none;display:flex;align-items:center;justify-content:center;gap:3px;height:40px;--voice-level:0}
-.voice-level i{display:block;width:3px;height:22px;border-radius:2px;background:var(--accent);
-  transform:scaleY(calc(.12 + .88 * var(--voice-level) * var(--voice-k,1)))}
-.voice-level i:is(:nth-child(1),:nth-child(5)){--voice-k:.45}
-.voice-level i:is(:nth-child(2),:nth-child(4)){--voice-k:.75}
-.voice-state[hidden],.voice-level[hidden]{display:none}
-@media (prefers-reduced-motion:no-preference){.voice-level i{transition:transform 120ms linear}}
+.voice-state[hidden]{display:none}
 @media (pointer:coarse){
   .voice-tool{width:var(--touch);height:var(--touch)}
   .voice-button::before{inset:calc((var(--voice-size) - var(--touch)) / 2)}

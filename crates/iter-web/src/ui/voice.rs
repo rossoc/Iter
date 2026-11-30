@@ -79,16 +79,12 @@ pub async fn voice(covered: bool, chat: bool) -> Result<impl View> {
     })
 }
 
-/// What a composer shows in mic mode in place of its field (task 358, R27, R28): the agent's
-/// state in one word, then the microphone's level, both hidden until `voice.js` puts the chat in
-/// mic mode. The word is announced as it changes; the meter is only a picture of it.
+/// What a composer shows in mic mode in place of its field (task 358, R27): the agent's state in
+/// one word, hidden until `voice.js` puts the chat in mic mode, and announced as it changes.
 #[component]
 pub async fn mic_parts() -> Result<impl View> {
     Ok(view! {
         <span class="voice-state" data-voice-state="" aria-live="polite" hidden=""></span>
-        <span class="voice-level" data-voice-level="" aria-hidden="true" hidden="">
-            <i></i><i></i><i></i><i></i><i></i>
-        </span>
     })
 }
 

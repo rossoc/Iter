@@ -13,9 +13,8 @@
 //   does what its icon says (R28, R29): send the draft (#voice[data-draft]); with an empty
 //   composer it toggles the mode (task 358, R25): mic mode (the loop runs, not paused) → pause,
 //   paused → resume, listen off → start it; it never opens the pie there (Q does). In mic mode
-//   the composer shows the agent's state in one word (Listening, Thinking, Reading, Ingesting) and
-//   the microphone's level (/voice/level, every 150 ms while it shows) in place of the field; in
-//   text mode (off or paused) the field (R26-R28). No "thinking" row: the word says it (R29). The
+//   the composer shows the agent's state in one word (Listening, Thinking, Reading, Ingesting) in
+//   place of the field; in text mode (off or paused) the field (R26, R27). No "thinking" row: the word says it (R29). The
 //   first keystroke in the composer while the loop listens pauses it; sending the draft, or
 //   clearing it, resumes it (R31). A wheel up or a touch drag down expands it to
 //   half the page (data-expanded) with the open conversation's older lines, and older
@@ -595,10 +594,9 @@
         .then(kick);
     }
 
-    // Mic mode (R25-R28, task 358): iter listen runs and is not paused, or a conversation's closing
+    // Mic mode (R25-R27, task 358): iter listen runs and is not paused, or a conversation's closing
     // ingest still runs after it stopped (R32). The composer then shows the agent's state in one
-    // word and the microphone's level in place of the text field; text mode (listen off or
-    // paused, no ingest) shows the field.
+    // word in place of the text field; text mode (listen off or paused, no ingest) shows the field.
     function micMode() {
       return ingestOnly() || (!!(now && (now.listening || now.starting)) && activity() !== "paused");
     }
@@ -656,12 +654,9 @@
       drawMode();
     }
 
-    // ---- mic mode: the state word and the level meter ----------------------------------------------
+    // ---- mic mode: the state word ------------------------------------------------------------------
 
     var WORDS = { listening: "Listening", thinking: "Thinking", talking: "Reading", ingesting: "Ingesting" };
-    var LEVEL_MS = 150; // ms between asks of the microphone's level while mic mode shows
-    var levelTimer = null;
-    var levelAsking = false;
 
     function part(name) {
       return compose ? compose.querySelector("[data-voice-" + name + "]") : null;
@@ -678,46 +673,12 @@
       var mic = (open || onPage) && micMode();
       var box = fieldBox();
       var word = part("state");
-      var meter = part("level");
       if (box) box.hidden = mic;
       if (word) {
         word.hidden = !mic;
         var w = mic ? WORDS[activity()] || "Listening" : "";
         if (word.textContent !== w) word.textContent = w;
       }
-      if (meter) meter.hidden = !mic;
-      if (mic && meter) pollLevel(meter);
-      else stopLevel();
-    }
-
-    function pollLevel(meter) {
-      if (levelTimer) return;
-      levelTimer = setInterval(function () {
-        if (levelAsking || document.hidden) return;
-        levelAsking = true;
-        getJson("/voice/level")
-          .then(function (answer) {
-            if (levelTimer) showLevel(meter, Number(answer && answer.level) || 0);
-          })
-          .catch(function () {
-            // the next ask tries again
-          })
-          .then(function () {
-            levelAsking = false;
-          });
-      }, LEVEL_MS);
-    }
-
-    function stopLevel() {
-      if (!levelTimer) return;
-      clearInterval(levelTimer);
-      levelTimer = null;
-    }
-
-    function showLevel(meter, level) {
-      var v = Math.max(0, Math.min(1, level)).toFixed(2);
-      meter.setAttribute("data-level", v);
-      if (meter.style && typeof meter.style.setProperty === "function") meter.style.setProperty("--voice-level", v);
     }
 
     // The saved chat's draft, sent from the chat page, is not given back to the bottom chat.

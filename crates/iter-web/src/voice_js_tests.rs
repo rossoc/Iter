@@ -67,7 +67,7 @@ fn every_scenario_of_the_voice_harness_has_a_test() {
     assert_eq!(listed, tested);
 }
 
-const SCENARIOS: [&str; 66] = [
+const SCENARIOS: [&str; 65] = [
     "a_click_shows_the_dots_and_does_not_leave_the_page",
     "a_click_on_chat_opens_the_chat",
     "a_release_picks_the_nearest_dot",
@@ -130,7 +130,6 @@ const SCENARIOS: [&str; 66] = [
     "on_the_chat_page_the_button_toggles_mic_and_text",
     "a_paused_mic_shows_the_composer",
     "mic_mode_says_the_agents_state_in_one_word",
-    "the_level_is_polled_only_while_mic_mode_shows",
     "no_thinking_row_on_the_chat_page",
     "a_new_session_on_the_day_page_shows_only_its_time",
     "ingesting_shows_until_the_ingest_ends_after_listen_stopped",
@@ -621,13 +620,6 @@ fn a_paused_mic_shows_the_composer() {
 #[test]
 fn mic_mode_says_the_agents_state_in_one_word() {
     scenario("mic_mode_says_the_agents_state_in_one_word");
-}
-
-/// Task 358, R28: the level meter follows `/voice/level`, polled about every 150 ms only while mic
-/// mode shows. Fails today: the level is never asked.
-#[test]
-fn the_level_is_polled_only_while_mic_mode_shows() {
-    scenario("the_level_is_polled_only_while_mic_mode_shows");
 }
 
 /// Task 358, R29: the chat page's log shows no thinking row while a reply is due. Fails today:

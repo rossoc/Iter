@@ -1910,7 +1910,7 @@ fn the_round_6_page_reader_reads_right() {
     assert!(tags[1].1.contains("defer"));
 }
 
-// ---- task 358, round 3 (R27, R28): the mic mode's state word and level meter ---------------------
+// ---- task 358, round 3 (R27): the mic mode's state word --------------------------------------------
 
 /// R27 (task 358, round 3): while the loop runs its closing wiki ingest it writes `ingesting` in
 /// `<transcripts>/listen.state`, and `/voice/now` says `activity: "ingesting"` (the mic mode shows
@@ -1969,55 +1969,17 @@ fn now_says_ingesting_until_the_detached_ingest_ends() {
     assert_eq!(now["activity"], "idle", "the ingest is gone: {now}");
 }
 
-/// R28 (task 358, round 3): `GET /voice/level` gives the microphone's level as the loop writes it
-/// in `<transcripts>/listen.level` (one decimal number, 0 to 1): `{"level": <number>}`, JSON, not
-/// cached; 0 with no file. voice.js polls it about every 150 ms while the mic mode shows. Fails
-/// today: no such route.
-#[cfg(unix)]
-#[test]
-fn the_level_route_reads_the_microphone_level() {
-    if isolated_in(
-        module_path!(),
-        "the_level_route_reads_the_microphone_level",
-        None,
-    ) {
-        return;
-    }
-    let dir = transcripts();
-    std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("listen.pid"), std::process::id().to_string()).unwrap();
-    let level = |answer: &Answer| {
-        json(answer)["level"]
-            .as_f64()
-            .unwrap_or_else(|| panic!("a number `level`: {}", answer.body))
-    };
-    let quiet = get("/voice/level");
-    assert_eq!(level(&quiet), 0.0, "no level file is silence");
-    std::fs::write(dir.join("listen.level"), "0.6\n").unwrap();
-    let loud = get("/voice/level");
-    assert!(
-        (level(&loud) - 0.6).abs() < 1e-3,
-        "listen.level says 0.6: {}",
-        loud.body
-    );
-    let cache = loud.header("cache-control").unwrap_or_default().to_string();
-    assert!(
-        cache.contains("no-store") || cache.contains("no-cache"),
-        "a level is not cached: cache-control {cache:?}"
-    );
-}
-
-/// R27, R28 (task 358, round 3): each composer holds the mic mode's two parts, hidden until
-/// voice.js shows them in mic mode (in place of the text field): the state word
-/// (`[data-voice-state]`, `Listening`/`Thinking`/`Reading`/`Ingesting`) and, after it (between it
-/// and the AI button), the level meter (`[data-voice-level]`). In the bottom chat's composer
+/// R27 (task 358, round 3): each composer holds the mic mode's state word, hidden until voice.js
+/// shows it in mic mode (in place of the text field): `[data-voice-state]`,
+/// `Listening`/`Thinking`/`Reading`/`Ingesting`. In the bottom chat's composer
 /// (`[data-voice-compose]`, on any page but the chat) and in the chat page's band
-/// (`[data-voice-page-send]`, on `/`). Fails today: neither is there.
+/// (`[data-voice-page-send]`, on `/`). R34 (round 5): no level meter (`[data-voice-level]`)
+/// beside it; R28's meter was withdrawn.
 #[test]
-fn each_composer_holds_the_state_word_and_the_meter() {
+fn each_composer_holds_the_state_word_and_no_meter() {
     if isolated_in(
         module_path!(),
-        "each_composer_holds_the_state_word_and_the_meter",
+        "each_composer_holds_the_state_word_and_no_meter",
         None,
     ) {
         return;
@@ -2029,22 +1991,18 @@ fn each_composer_holds_the_state_word_and_the_meter() {
         let page = get(path);
         assert_eq!(page.status, StatusCode::OK, "{path}: {}", page.body);
         let form = element_with(&page.body, marker);
-        let state = form
-            .find("data-voice-state")
-            .unwrap_or_else(|| panic!("{path}: no [data-voice-state] in the composer: {form}"));
-        let meter = form
-            .find("data-voice-level")
-            .unwrap_or_else(|| panic!("{path}: no [data-voice-level] in the composer: {form}"));
         assert!(
-            state < meter,
-            "{path}: the meter comes after the state word (between it and the button): {form}"
+            form.contains("data-voice-state"),
+            "{path}: no [data-voice-state] in the composer: {form}"
         );
-        for part in ["data-voice-state", "data-voice-level"] {
-            let tag = tag_with(form, part);
-            assert!(
-                tag.contains(" hidden"),
-                "{path}: {part} shows before voice.js puts the chat in mic mode: {tag}"
-            );
-        }
+        assert!(
+            !page.body.contains("data-voice-level"),
+            "{path}: a level meter is left (R34): {form}"
+        );
+        let tag = tag_with(form, "data-voice-state");
+        assert!(
+            tag.contains(" hidden"),
+            "{path}: data-voice-state shows before voice.js puts the chat in mic mode: {tag}"
+        );
     }
 }
