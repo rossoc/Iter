@@ -59,7 +59,16 @@ impl Home {
             notes,
             db: db_path,
         };
-        home.script("claude", "#!/bin/sh\nd=\"$(dirname \"$0\")\"\nn=$(ls \"$d\"/argv.* 2>/dev/null | wc -l | tr -d ' ')\nprintf '%s\\0' \"$@\" > \"$d/argv.$((n+1))\"\npwd -P > \"$d/pwd.$((n+1))\"\n[ -f \"$d/reply\" ] && cat \"$d/reply\"\nexit 0\n");
+        home.script("claude", "#!/bin/sh\nd=\"$(dirname \"$0\")\"\nn=$(ls \"$d\"/argv.* 2>/dev/null | wc -l | tr -d ' ')\nprintf '%s\\0' \"$@\" > \"$d/argv.$((n+1))\"\npwd -P > \"$d/pwd.$((n+1))\"\necho $$ > \"$d/pid.$((n+1))\"\n[ -f \"$d/sessionpath\" ] && [ -f \"$(cat \"$d/sessionpath\")\" ] && cp \"$(cat \"$d/sessionpath\")\" \"$d/session.$((n+1))\"\n[ -f \"$d/reply\" ] && cat \"$d/reply\"\nexit 0\n");
+        std::fs::write(
+            home.root.join("bin").join("sessionpath"),
+            home.notes
+                .join("orchestrator")
+                .join("session")
+                .display()
+                .to_string(),
+        )
+        .unwrap();
         home
     }
 
@@ -168,20 +177,57 @@ impl Home {
         std::fs::write(self.root.join("bin").join("reply"), text).unwrap();
     }
 
-    /// The uuid `project orchestrate` wrote down.
+    /// The uuid in the live `orchestrator/session` (its first line; the second is the pid).
     fn session_id(&self) -> String {
-        std::fs::read_to_string(self.orchestrator().join("session"))
-            .expect("orchestrator/session is written")
-            .trim()
-            .to_string()
+        let text = std::fs::read_to_string(self.orchestrator().join("session"))
+            .expect("orchestrator/session is there");
+        text.lines().next().unwrap_or("").trim().to_string()
     }
 
-    /// `project orchestrate app` has run once: the session file and the fake's first argv exist.
+    /// The `orchestrator/session` the fake claude saw while it ran, for its call `n`: the file is
+    /// removed once claude exits (R8), so only the fake can say what it held.
+    fn recorded_session(&self, n: usize) -> String {
+        std::fs::read_to_string(self.root.join("bin").join(format!("session.{n}")))
+            .expect("the session file existed while claude ran")
+    }
+
+    /// The pid the fake claude's call `n` ran with.
+    fn recorded_pid(&self, n: usize) -> u32 {
+        std::fs::read_to_string(self.root.join("bin").join(format!("pid.{n}")))
+            .expect("the fake recorded its pid")
+            .trim()
+            .parse()
+            .unwrap()
+    }
+
+    /// `orchestrator/session` as `project orchestrate` writes it: uuid, then the pid of claude.
+    fn write_session(&self, uuid: &str, pid: u32) {
+        std::fs::create_dir_all(self.orchestrator()).unwrap();
+        std::fs::write(
+            self.orchestrator().join("session"),
+            format!("{uuid}\n{pid}\n"),
+        )
+        .unwrap();
+    }
+
+    /// A running orchestrator: `project orchestrate app` has run once (the fake's first argv
+    /// exists), and its session file is put back with the uuid it had and a live pid (this test
+    /// process), since the fake claude exited and the file went with it.
     fn orchestrated(tag: &str) -> Home {
         let home = Home::new(tag);
         home.install_orchestrate();
         ok(&home.run(&["project", "orchestrate", "app"]), "orchestrate");
+        let uuid = home.recorded_session(1).lines().next().unwrap().to_string();
+        home.write_session(&uuid, std::process::id());
         home
+    }
+
+    /// The pid of a process that has ended.
+    fn dead_pid() -> u32 {
+        let mut child = Command::new("true").spawn().unwrap();
+        let pid = child.id();
+        child.wait().unwrap();
+        pid
     }
 }
 
@@ -234,7 +280,7 @@ fn orchestrate_starts_claude_with_a_known_session_id_and_the_open_tasks() {
         "iter project orchestrate app",
     );
 
-    let uuid = home.session_id();
+    let uuid = home.recorded_session(1).lines().next().unwrap().to_string();
     assert!(is_uuid(&uuid), "a uuid: {uuid:?}");
     let argv = home.argv(1).expect("claude was started");
     let at = argv
@@ -275,12 +321,12 @@ fn orchestrate_starts_claude_with_a_known_session_id_and_the_open_tasks() {
 #[test]
 fn each_orchestrate_gets_a_new_uuid() {
     let home = Home::orchestrated("r1-uuid");
-    let first = home.session_id();
+    let first = home.recorded_session(1).lines().next().unwrap().to_string();
     ok(
         &home.run(&["project", "orchestrate", "app"]),
         "second orchestrate",
     );
-    let second = home.session_id();
+    let second = home.recorded_session(2).lines().next().unwrap().to_string();
     assert!(is_uuid(&first) && is_uuid(&second));
     assert_ne!(first, second);
 }
@@ -720,12 +766,7 @@ fn complete_without_an_orchestrator_is_byte_identical_to_before() {
 fn complete_with_an_orchestrator_asks_it_and_leaves_the_merge_to_it() {
     let home = Home::new("r5-with");
     install_shipped_complete(&home);
-    std::fs::create_dir_all(home.orchestrator()).unwrap();
-    std::fs::write(
-        home.orchestrator().join("session"),
-        "11111111-2222-3333-4444-555555555555\n",
-    )
-    .unwrap();
+    home.write_session("11111111-2222-3333-4444-555555555555", std::process::id());
     let prompt = complete_prompt(&home);
     assert!(prompt.contains("iter project ask"), "{prompt}");
     assert!(prompt.contains("git merge main"), "(b) stays: {prompt}");
@@ -739,4 +780,96 @@ fn complete_with_an_orchestrator_asks_it_and_leaves_the_merge_to_it() {
             "{gone} is the orchestrator's: {prompt}"
         );
     }
+}
+
+// ---- Round 4: R8 (an orchestrator lives while its claude lives) and R9 (`--wait --timeout`) ----
+
+/// R8: `project orchestrate` writes the uuid and the pid of the claude it started (two lines) while
+/// that claude runs, and removes the file when claude exits. Fails today: no pid is written and the
+/// file stays.
+#[test]
+fn orchestrate_records_claudes_pid_and_removes_the_file_when_it_exits() {
+    let home = Home::new("r8-pid");
+    home.install_orchestrate();
+    ok(&home.run(&["project", "orchestrate", "app"]), "orchestrate");
+
+    let seen = home.recorded_session(1);
+    let lines: Vec<&str> = seen.lines().collect();
+    assert_eq!(lines.len(), 2, "uuid and pid while claude ran: {seen:?}");
+    assert!(is_uuid(lines[0]), "{seen:?}");
+    assert_eq!(
+        lines[1].trim().parse::<u32>().ok(),
+        Some(home.recorded_pid(1)),
+        "the pid is the claude that was started: {seen:?}"
+    );
+    assert!(
+        !home.orchestrator().join("session").exists(),
+        "the file goes when claude exits"
+    );
+}
+
+/// R8: a session file whose pid is dead is no orchestrator: `complete` renders as before.
+/// Fails today: the file alone makes an orchestrator.
+#[test]
+fn complete_ignores_an_orchestrator_whose_claude_is_dead() {
+    let before = Home::new("r8-before");
+    before.put_instruction(
+        "complete",
+        &std::fs::read_to_string(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/fixtures/complete.before-orchestrator.md"),
+        )
+        .unwrap(),
+    );
+    let expected = complete_prompt(&before);
+
+    let home = Home::new("r8-dead");
+    install_shipped_complete(&home);
+    home.write_session("11111111-2222-3333-4444-555555555555", Home::dead_pid());
+    let got = complete_prompt(&home);
+    assert!(!got.contains("iter project ask"), "{got}");
+    assert_eq!(got, expected);
+}
+
+/// R8: asking a dead orchestrator forks nothing, queues nothing, and says so. Fails today: it
+/// forks the dead session.
+#[test]
+fn ask_with_a_dead_orchestrator_says_so_and_does_nothing() {
+    let home = Home::orchestrated("r8-ask-dead");
+    let uuid = home.session_id();
+    home.write_session(&uuid, Home::dead_pid());
+    home.reply("use sqlite\n");
+    let out = home
+        .command(&["project", "ask", "-m", "which database?"])
+        .env("ITER_TASK", home.task_id("Fix it").to_string())
+        .output()
+        .unwrap();
+    let both = format!("{}{}", text(&out.stdout), text(&out.stderr));
+    assert!(
+        both.contains("no orchestrator is running: ask the user yourself"),
+        "{both}"
+    );
+    assert!(!both.contains("use sqlite"), "{both}");
+    assert!(home.argv(2).is_none(), "nothing was forked");
+    let questions = home.orchestrator().join("questions");
+    assert!(
+        !questions.exists() || std::fs::read_dir(&questions).unwrap().next().is_none(),
+        "nothing was queued"
+    );
+}
+
+/// R9: `--wait --timeout 1` with nothing happening prints `timeout` and exits 0 within a few
+/// seconds. Fails today: `--timeout` is not an argument.
+#[test]
+fn wait_gives_up_after_the_timeout() {
+    let home = Home::orchestrated("r9-timeout");
+    let started = std::time::Instant::now();
+    let out = home.run(&["project", "orchestrate", "app", "--wait", "--timeout", "1"]);
+    let said = ok(&out, "--wait --timeout 1");
+    assert_eq!(said.trim(), "timeout");
+    assert!(
+        started.elapsed() < Duration::from_secs(8),
+        "{:?}",
+        started.elapsed()
+    );
 }
