@@ -157,7 +157,7 @@
 .voice-chat[data-expanded] .voice-list{pointer-events:auto;
   -webkit-mask-image:linear-gradient(transparent,#000 3rem);mask-image:linear-gradient(transparent,#000 3rem)}
 
-/* the chat's two tools at its left: close, then maximize (to /voice). voice.js sets their top
+/* the chat's two tools at its left: close, then maximize (to the chat, /). voice.js sets their top
    level with the user's latest message (its row, left of the bubble), or the list's top while
    expanded; this is the place before it does. They look like the site's .button (its border),
    frosted, and turn accent on hover and focus, so they show on any background. */
@@ -178,7 +178,7 @@
   white-space:pre-line;overflow-wrap:anywhere;pointer-events:auto;
   backdrop-filter:saturate(1.4) blur(32px);-webkit-backdrop-filter:saturate(1.4) blur(32px)}
 .voice-bubble.iter{justify-self:start;border-bottom-left-radius:4px;background:color-mix(in srgb,var(--bg-2) 88%,transparent);border:1px solid var(--line)}
-.voice-bubble.user{justify-self:end;border-bottom-right-radius:4px;background:color-mix(in srgb,var(--accent) 88%,transparent);color:var(--on-accent)}
+.voice-bubble.user{justify-self:end;border-bottom-right-radius:4px;background:color-mix(in srgb,var(--accent-tint) 88%,transparent);color:var(--fg)}
 /* the user's bubble leaves the row's left to the tools (voice.js puts them on its row): their
    two 30px, their gap and one more (a finger's two --touch on a coarse pointer, below) */
 .voice-chat .voice-bubble.user{max-width:min(85%,calc(100% - 72px))}
@@ -221,14 +221,12 @@
   .voice-chat .voice-bubble.user{max-width:min(85%,calc(100% - 2 * var(--touch) - 8px))}
 }
 
-/* the /voice page: the full chat. It fills the window below the bar, the conversation sits on
+/* the chat page (/, a day at a time, chat.css): the full chat. It fills the window below the bar, the conversation sits on
    the composer, which sticks to the window's bottom; the page has no site footer.
    voice.js scrolls the newest message into view above the composer (scroll-margin-bottom). */
 .voice-page{display:flex;flex-direction:column;min-height:calc(100vh - var(--bar-h));min-height:calc(100dvh - var(--bar-h))}
 /* the page ends at its composer: no padding of <main> under it */
 main:has(.voice-page){padding-bottom:0}
-.voice-pages{display:flex;justify-content:center;margin:16px 0}
-.voice-pages[hidden],.voice-pages [hidden]{display:none}
 .voice-log{flex:1 0 auto;margin:16px 0 24px;overflow:visible}
 .voice-log > li{scroll-margin-bottom:112px}
 /* one column: the messages and the composer span main's, the user's ending at the button's
