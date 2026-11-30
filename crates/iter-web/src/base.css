@@ -13,7 +13,7 @@
 }
 :root{
   color-scheme:light dark;
-  --bg:#fbfaf8;--bg-2:#f4f2ee;--bg-3:#ebe8e2;--line:#e4e0d8;--line-2:#d3cec4;
+  --bg:#ffffff;--bg-2:#f4f2ee;--bg-3:#ebe8e2;--line:#e4e0d8;--line-2:#d3cec4;
   --control-line:#857f76;  /* 3.5:1 on --bg-2 (WCAG 1.4.11) */
   --fg:#1d1c1a;--muted:#6f6b64;--faint:#76716a;  /* text is --muted (4.7:1 on --bg-2); --faint is decoration only */
   --accent:#3b5bd3;--ok:#14783a;--danger:#b42318;--accent-tint:color-mix(in oklab,var(--accent) 12%,var(--bg));--on-accent:#fff;
@@ -78,4 +78,3 @@ a.u:hover,a:hover>.u{color:var(--accent)}
 @media (forced-colors:active){.u{text-decoration:underline}}
 
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{transition-duration:0s!important}}
-
