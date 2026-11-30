@@ -1,20 +1,26 @@
 //! Task 358: the chat is the home page. `/` shows the voice conversations of the newest day that
 //! has any (`/chat/{YYYY-MM-DD}` any other day): a sidebar of days, the day's sessions stacked
-//! oldest first, a column of ticks to jump between them, and a composer posting to
-//! `/voice/send`. The projects grouped by organization (the old home) move to `/projects`, a nav
-//! entry; `/voice` sends to `/`.
+//! oldest first, a column of ticks to jump between them. The projects grouped by organization (the
+//! old home) move to `/projects`, a nav entry; `/voice` sends to `/`.
+//!
+//! Round 2 (after main brought task 351, R11-R13): the day page is 351's chat page: the frame's
+//! `chat_page` (the AI button says `data-page="voice"`, no bottom chat), a `[data-voice-page]`
+//! section holding the `voice_log` (`[data-voice-log]`, `.voice-bubble.user`/`.iter`) and, last,
+//! the composer band (`form.voice-dock[data-voice-page-send]`, `POST /voice/send`, field `text`).
+//! The day pages replace 351's Older/Newer paging. This branch's own composer
+//! (`form[data-chat-composer]`) is gone.
 //!
 //! Like `voice_tests`, each test runs again in a child process whose config folder (and so the
 //! transcripts folder and the database) is a scratch one; transcripts are written with
 //! `voice_tests::transcript`.
 //!
 //! The markup `chat.js` works on (and `tests/chat_js/harness.js` builds) is pinned here too: the
-//! index is a `[data-chat-index]` of `<a href="#s-…">`, each session a
-//! `<section id="s-…" class="chat-session">`, the
-//! composer a `form[data-chat-composer]`.
+//! index is a `[data-chat-index]` of `<a href="#s-…">`, each session anchored by an element with
+//! `id="s-HHMM[-n]"` and the class `chat-session`, inside the log; the session's bubbles come
+//! after its anchor and before the next one's (inside it or as its following siblings).
 
 use super::toast_tests::{Answer, get, isolated_in, post};
-use super::voice_tests::{tag_with, transcript, transcripts};
+use super::voice_tests::{element_with, tag_with, transcript, transcripts};
 use chrono::{Duration as Span, Local, NaiveDate, NaiveDateTime};
 use topcoat::router::StatusCode;
 
@@ -139,20 +145,60 @@ fn numbers(text: &str) -> Vec<String> {
         .collect()
 }
 
-/// The section `<section … id="<id>" …>…</section>`.
-fn section<'a>(html: &'a str, id: &str) -> &'a str {
+/// The session anchors of `html`, in order: every `id="s-HHMM"` or `id="s-HHMM-n"` (not, say, a
+/// heading's `id="s-0905-h"`).
+fn session_ids(html: &str) -> Vec<String> {
+    html.match_indices(r#"id="s-"#)
+        .filter_map(|(at, _)| {
+            let rest = &html[at + 4..];
+            let id = &rest[..rest.find('"')?];
+            let file = id.strip_prefix("s-")?;
+            let (time, n) = file.split_once('-').unwrap_or((file, "1"));
+            (time.len() == 4
+                && time.chars().all(|c| c.is_ascii_digit())
+                && !n.is_empty()
+                && n.chars().all(|c| c.is_ascii_digit()))
+            .then(|| id.to_string())
+        })
+        .collect()
+}
+
+/// A session of the log `log`: from the opening tag of its anchor (`id="<id>"`, which has the
+/// class `chat-session`) to the next session's anchor, or the end of the log. Its bubbles are
+/// there whether the anchor holds them or they follow it.
+fn session<'a>(log: &'a str, id: &str) -> &'a str {
     let marker = format!(r#"id="{id}""#);
-    let at = html
+    let at = log
         .find(&marker)
-        .unwrap_or_else(|| panic!("a section {marker}"));
-    let open = html[..at].rfind('<').expect("inside a tag");
+        .unwrap_or_else(|| panic!("a session {marker}: {log}"));
+    let open = log[..at].rfind('<').expect("inside a tag");
+    let tag = &log[open..=at + log[at..].find('>').expect("a closed tag")];
     assert!(
-        html[open..].starts_with("<section"),
-        "{id} is a <section>: {}",
-        &html[open..=at + marker.len()]
+        class_words(tag).iter().any(|c| c == "chat-session"),
+        "{id} is a .chat-session (chat.js watches those): {tag}"
     );
-    let close = at + html[at..].find("</section>").expect("a closed section");
-    &html[open..close]
+    let ids = session_ids(log);
+    let next = ids
+        .iter()
+        .skip_while(|i| i.as_str() != id)
+        .nth(1)
+        .map(|n| {
+            let at = log.find(&format!(r#"id="{n}""#)).expect("the next session");
+            log[..at].rfind('<').expect("inside a tag")
+        })
+        .unwrap_or(log.len());
+    &log[open..next]
+}
+
+/// The class words of an opening tag.
+fn class_words(tag: &str) -> Vec<String> {
+    tag.split("class=\"")
+        .nth(1)
+        .and_then(|c| c.split('"').next())
+        .unwrap_or("")
+        .split_whitespace()
+        .map(String::from)
+        .collect()
 }
 
 /// The positions of every `marker` in `html`.
@@ -183,8 +229,9 @@ fn who_says(section: &str, words: &str) -> &'static str {
 // ---- R1: the home is the chat ---------------------------------------------------------------------
 
 /// R1: `/` is the chat of the newest day: its sessions are there, older days' are not, and the
-/// composer posts to `/voice/send` (field `text`), marked `data-chat-composer` for `chat.js`. The
-/// old home's heading is gone. Fails today: `/` is the grid of organizations.
+/// composer posts to `/voice/send` (field `text`). The old home's heading is gone. Round 2 (R11,
+/// R12): the composer is 351's band (`form.voice-dock[data-voice-page-send]`), not this branch's
+/// `data-chat-composer`. Fails at fe77535: the composer is `data-chat-composer`.
 #[test]
 fn the_home_is_the_chat_of_the_newest_day() {
     if isolated_in(
@@ -207,11 +254,34 @@ fn the_home_is_the_chat_of_the_newest_day() {
         !home.body.contains("Where to next?"),
         "the old home's heading is gone from /"
     );
+    composer_is_the_band(main);
+}
+
+/// R11, R12: the one composer of `main`: a `form` posting to `/voice/send` (method post), 351's
+/// band (`voice-dock`, `data-voice-page-send`) with its `text` field; no `data-chat-composer`.
+fn composer_is_the_band(main: &str) {
+    let forms = all_at(main, r#"action="/voice/send""#);
+    assert_eq!(forms.len(), 1, "one composer in <main>: {main}");
     let form = tag_with(main, r#"action="/voice/send""#);
     assert!(form.starts_with("<form"), "{form}");
     assert!(form.contains(r#"method="post""#), "{form}");
-    assert!(form.contains("data-chat-composer"), "{form}");
-    assert!(main.contains(r#"name="text""#), "the composer's field");
+    assert!(
+        form.contains("data-voice-page-send"),
+        "the composer is 351's page composer (data-voice-page-send): {form}"
+    );
+    assert!(
+        form.contains("voice-dock"),
+        "the composer is the band (voice-dock): {form}"
+    );
+    assert!(
+        !main.contains("data-chat-composer"),
+        "this branch's own composer is gone (R12): {main}"
+    );
+    let at = main.find(form).expect("the form");
+    assert!(
+        main[at..].contains(r#"name="text""#),
+        "the composer's field `text`"
+    );
 }
 
 /// R1: the newest day is the newest that has transcripts, not the calendar's today: with none
@@ -240,7 +310,8 @@ fn the_home_shows_the_newest_day_with_transcripts() {
     assert!(main.contains("All done"), "{main}");
 }
 
-/// R1: no transcripts at all: an empty state, and still the composer to start one.
+/// R1: no transcripts at all: an empty state, and still the composer to start one (round 2: the
+/// band, R11).
 #[test]
 fn the_home_without_conversations_has_an_empty_state_and_the_composer() {
     if isolated_in(
@@ -257,9 +328,8 @@ fn the_home_without_conversations_has_an_empty_state_and_the_composer() {
         main.contains("No conversations"),
         "the empty state says there are no conversations: {main}"
     );
-    let form = tag_with(main, r#"action="/voice/send""#);
-    assert!(form.contains("data-chat-composer"), "{form}");
-    assert!(!main.contains(r#"<section id="s-"#), "no session");
+    composer_is_the_band(main);
+    assert!(!main.contains(r#"id="s-"#), "no session");
 }
 
 // ---- R2: a day by its URL -------------------------------------------------------------------------
@@ -367,9 +437,11 @@ fn the_sidebar_lists_the_days_newest_first_with_their_counts() {
 
 // ---- R4: the sessions -----------------------------------------------------------------------------
 
-/// R4: every session of the day, oldest first, is a `<section id="s-HHMM[-n]">` with its time as
-/// heading; its turns are bubbles, each with the class `user` or `iter`, in the order said.
-/// Fails today: no such page.
+/// R4: every session of the day, oldest first, is anchored by `id="s-HHMM[-n]"` (class
+/// `chat-session`) with its time; its turns are bubbles, each with the class `user` or `iter`, in
+/// the order said. Round 2 (R11): the sessions are 351's log (`[data-voice-log]`, its bubbles
+/// `.voice-bubble`), one anchor per transcript file. Fails at fe77535: the sessions are this
+/// branch's `<section>`s, outside any `[data-voice-log]`.
 #[test]
 fn the_days_sessions_are_sections_oldest_first_with_both_sides() {
     if isolated_in(
@@ -382,29 +454,23 @@ fn the_days_sessions_are_sections_oldest_first_with_both_sides() {
     three_days();
     let body = page("/").body;
     let main = main_of(&body);
-    let ids = ["s-0905", "s-1430", "s-1430-2"];
-    let places: Vec<usize> = ids
-        .iter()
-        .map(|id| {
-            main.find(&format!(r#"id="{id}""#))
-                .unwrap_or_else(|| panic!("a section {id}: {main}"))
-        })
-        .collect();
     assert!(
-        places[0] < places[1] && places[1] < places[2],
-        "oldest first: {places:?}"
+        main.contains("data-voice-log"),
+        "the day is 351's log ([data-voice-log]): {main}"
+    );
+    let log = element_with(main, "data-voice-log");
+    assert_eq!(
+        session_ids(log),
+        ["s-0905", "s-1430", "s-1430-2"],
+        "one anchor per session, oldest first, in the log: {log}"
     );
     assert_eq!(
-        all_at(main, "<section").len(),
+        session_ids(main).len(),
         3,
-        "one section per session: {main}"
+        "no other session anchor in <main>: {main}"
     );
 
-    let first = section(main, "s-0905");
-    assert!(
-        first[..first.find('>').unwrap()].contains("chat-session"),
-        "a session is a section.chat-session (chat.js watches those): {first}"
-    );
+    let first = session(log, "s-0905");
     assert!(text(first).contains("09:05"), "its time: {first}");
     let order: Vec<usize> = [
         "Plan the morning",
@@ -420,8 +486,19 @@ fn the_days_sessions_are_sections_oldest_first_with_both_sides() {
     assert_eq!(who_says(first, "Three tasks wait"), "iter");
     assert_eq!(who_says(first, "Start the first"), "user");
     assert_eq!(who_says(first, "Started"), "iter");
+    for words in ["Plan the morning", "Three tasks wait"] {
+        let at = first.find(words).unwrap();
+        let open = first[..at].rfind('<').unwrap();
+        assert!(
+            class_words(&first[open..at])
+                .iter()
+                .any(|c| c == "voice-bubble"),
+            "{words:?} is a 351 bubble (.voice-bubble): {}",
+            &first[open..at]
+        );
+    }
 
-    let second = section(main, "s-1430-2");
+    let second = session(log, "s-1430-2");
     assert!(text(second).contains("14:30"), "its time: {second}");
     assert_eq!(who_says(second, "One more thing"), "user");
     assert_eq!(who_says(second, "Noted"), "iter");
@@ -495,8 +572,8 @@ fn the_index_has_one_tick_per_session() {
 
 // ---- R6: the composer without script --------------------------------------------------------------
 
-/// R6: without JavaScript the composer's post is a navigation that ends back on the chat (`/`),
-/// following at most a couple of redirects.
+/// R6, R12: without JavaScript the composer's post is a navigation that ends back on the chat
+/// (`/`), following at most a couple of redirects, from `/` or from a day's page.
 #[test]
 fn a_send_from_the_chat_without_script_comes_back_to_it() {
     if isolated_in(
@@ -510,28 +587,31 @@ fn a_send_from_the_chat_without_script_comes_back_to_it() {
     std::fs::create_dir_all(&dir).unwrap();
     // `iter listen` runs (this process): the turn goes to the inbox, nothing is asked
     std::fs::write(dir.join("listen.pid"), std::process::id().to_string()).unwrap();
-    let answer = post(
-        "/voice/send",
-        "text=Hello.",
-        "navigate",
-        Some(&format!("{ORIGIN}/")),
-    );
-    assert_eq!(answer.status, StatusCode::SEE_OTHER, "{}", answer.body);
-    let mut location = answer.header("location").expect("a location").to_string();
-    for _ in 0..2 {
-        if location == "/" {
-            break;
-        }
-        let next = get(&location);
-        assert_eq!(
-            next.status,
-            StatusCode::SEE_OTHER,
-            "{location}: {}",
-            next.body
+    let yesterday = format!("/chat/{}", ymd(today() - Span::days(1)));
+    for from in ["/", yesterday.as_str()] {
+        let answer = post(
+            "/voice/send",
+            "text=Hello.",
+            "navigate",
+            Some(&format!("{ORIGIN}{from}")),
         );
-        location = next.header("location").expect("a location").to_string();
+        assert_eq!(answer.status, StatusCode::SEE_OTHER, "{}", answer.body);
+        let mut location = answer.header("location").expect("a location").to_string();
+        for _ in 0..2 {
+            if location == "/" {
+                break;
+            }
+            let next = get(&location);
+            assert_eq!(
+                next.status,
+                StatusCode::SEE_OTHER,
+                "{location}: {}",
+                next.body
+            );
+            location = next.header("location").expect("a location").to_string();
+        }
+        assert_eq!(location, "/", "a send from {from} ends back on the chat");
     }
-    assert_eq!(location, "/", "the send ends back on the chat");
 }
 
 // ---- R7: the projects -----------------------------------------------------------------------------
@@ -613,24 +693,181 @@ fn the_projects_page_groups_the_projects_by_organization() {
     assert!(!link.contains("aria-current"), "not current on /: {link}");
 }
 
-// ---- R8: /voice goes to the chat ------------------------------------------------------------------
+// ---- R8, R13: /voice goes to the chat -----------------------------------------------------------
 
-/// R8: `/voice` (the old no-JS voice page) is a 303 to `/`; the floating voice button is still on
-/// every page, the chat included, and its no-JS link still leads somewhere.
+/// R8, R13: `/voice` (351's chat page, its Older pages too) is a 303 to `/`; the AI button is on
+/// the chat (`id="voice"`, outside `<main>`), and its no-script link and the bottom chat's
+/// maximize (on any other page) lead to `/`, not through `/voice`. `/voice/history` stays (the
+/// bottom chat's scroll-back reads it). Fails at fe77535: `/voice` is 351's page (200), the
+/// button and the maximize link to `/voice`. (Round 1 asked for 347's `id="voice-panel"` on `/`,
+/// which 351 removed.)
 #[test]
 fn the_voice_page_sends_to_the_chat() {
     if isolated_in(module_path!(), "the_voice_page_sends_to_the_chat", None) {
         return;
     }
     three_days();
-    let voice = get("/voice");
-    assert_eq!(voice.status, StatusCode::SEE_OTHER, "{}", voice.body);
-    assert_eq!(voice.header("location"), Some("/"));
+    for path in ["/voice", "/voice?before=2026-11-29%2F1130"] {
+        let voice = get(path);
+        assert_eq!(
+            voice.status,
+            StatusCode::SEE_OTHER,
+            "{path}: {}",
+            voice.body
+        );
+        assert_eq!(voice.header("location"), Some("/"), "{path}");
+    }
     for path in ["/".to_string(), format!("/chat/{}", ymd(today()))] {
         let body = page(&path).body;
-        assert!(body.contains(r#"id="voice""#), "{path}: the voice button");
-        assert!(body.contains(r#"id="voice-panel""#), "{path}: its panel");
+        assert!(body.contains(r#"id="voice""#), "{path}: the AI button");
+        let button = tag_with(&body, r#"id="voice-button""#);
+        assert!(
+            button.contains(r#"href="/""#),
+            "{path}: the AI button's no-script link goes to the chat, /: {button}"
+        );
     }
+    let other = page("/settings").body;
+    let maximize = tag_with(&other, "data-voice-maximize");
+    assert!(
+        maximize.contains(r#"href="/""#),
+        "the bottom chat's maximize opens the chat, /: {maximize}"
+    );
+    let button = tag_with(&other, r#"id="voice-button""#);
+    assert!(button.contains(r#"href="/""#), "{button}");
     let history = get("/voice/history");
-    assert_eq!(history.status, StatusCode::OK, "the panel's history stays");
+    assert_eq!(
+        history.status,
+        StatusCode::OK,
+        "the bottom chat's history stays"
+    );
+}
+
+// ---- R11: the day page is 351's chat page ---------------------------------------------------------
+
+/// R11: `/` and `/chat/<day>` are 351's chat page: the frame's chat page (`#voice` says
+/// `data-page="voice"`, no bottom chat `#voice-chat`, no site footer), a `[data-voice-page]`
+/// element holding the `[data-voice-log]` with the day's sessions and, last, the band; the days
+/// sidebar and the ticks are on the page too. No Older/Newer paging: the day pages replace it.
+/// Fails at fe77535: the day page is this branch's own (`.chat`), without `data-voice-page`.
+#[test]
+fn the_day_page_is_the_chat_page_of_351() {
+    if isolated_in(module_path!(), "the_day_page_is_the_chat_page_of_351", None) {
+        return;
+    }
+    let [today, yesterday, _] = three_days();
+    for path in [
+        "/".to_string(),
+        format!("/chat/{}", ymd(today)),
+        format!("/chat/{}", ymd(yesterday)),
+    ] {
+        let body = page(&path).body;
+        let main = main_of(&body);
+        assert!(
+            main.contains("data-voice-page"),
+            "{path}: no [data-voice-page] (voice.js's page): {main}"
+        );
+        let chat = element_with(main, "data-voice-page");
+        assert!(
+            chat.contains("data-voice-log"),
+            "{path}: the log is inside [data-voice-page]: {chat}"
+        );
+        assert!(
+            !session_ids(element_with(chat, "data-voice-log")).is_empty(),
+            "{path}: the day's sessions are in the log"
+        );
+        let form = element_with(chat, "data-voice-page-send");
+        let after = chat[chat.find(form).expect("the band") + form.len()..].trim();
+        assert!(
+            after.starts_with("</") && !after[2..].contains('<'),
+            "{path}: the band is the last thing of [data-voice-page]: {after}"
+        );
+        composer_is_the_band(main);
+        let voice = tag_with(&body, r#"id="voice""#);
+        assert!(
+            voice.contains(r#"data-page="voice""#),
+            "{path}: #voice does not say it is on the chat page: {voice}"
+        );
+        assert!(
+            !body.contains(r#"id="voice-chat""#),
+            "{path}: the chat page carries the bottom chat too"
+        );
+        assert!(
+            !body.contains(r#"class="site-foot""#),
+            "{path}: the chat page shows the site footer"
+        );
+        assert!(body.contains("data-chat-index"), "{path}: the ticks");
+        assert!(body.contains(r#"aria-label="Days""#), "{path}: the days");
+        for paging in [
+            "data-voice-older",
+            "/voice?before=",
+            r#"rel="prev""#,
+            r#"rel="next""#,
+            "voice-pages",
+        ] {
+            assert!(
+                !main.contains(paging),
+                "{path}: 351's Older/Newer paging ({paging}) is still there: {main}"
+            );
+        }
+    }
+}
+
+/// R11: on the newest day the open conversation goes on live (voice.js's page renders it), on an
+/// older day it does not: the older day's `[data-voice-page]` carries `data-voice-before` (what
+/// voice.js reads as "not the newest page"), the newest day's (`/` and its own URL) does not.
+/// Fails at fe77535: no `[data-voice-page]` at all.
+#[test]
+fn only_the_newest_day_goes_on_live() {
+    if isolated_in(module_path!(), "only_the_newest_day_goes_on_live", None) {
+        return;
+    }
+    let [today, yesterday, older] = three_days();
+    for (path, newest) in [
+        ("/".to_string(), true),
+        (format!("/chat/{}", ymd(today)), true),
+        (format!("/chat/{}", ymd(yesterday)), false),
+        (format!("/chat/{}", ymd(older)), false),
+    ] {
+        let body = page(&path).body;
+        let tag = tag_with(main_of(&body), "data-voice-page");
+        assert_eq!(
+            !tag.contains("data-voice-before"),
+            newest,
+            "{path}: the newest day ({newest}) goes on live, an older one not: {tag}"
+        );
+    }
+}
+
+/// R11: a day shows all its sessions, however many (no page of ten as `/voice` had): forty
+/// conversations on one day are all on its page, oldest first.
+#[test]
+fn a_long_day_shows_every_session() {
+    if isolated_in(module_path!(), "a_long_day_shows_every_session", None) {
+        return;
+    }
+    let dir = transcripts();
+    let day = today() - Span::days(2);
+    for n in 0..40u32 {
+        let start = day.and_hms_opt(n / 4, (n % 4) * 15, 0).unwrap();
+        transcript(
+            &dir,
+            start,
+            &start.format("%H%M").to_string(),
+            None,
+            &[
+                (0, "user", &format!("words {n:02}")),
+                (2, "iter", &format!("reply {n:02}")),
+            ],
+        );
+    }
+    let body = page("/").body;
+    let main = main_of(&body);
+    let places: Vec<usize> = (0..40)
+        .map(|n| {
+            main.find(&format!("words {n:02}"))
+                .unwrap_or_else(|| panic!("words {n:02} on the day's page"))
+        })
+        .collect();
+    assert!(places.windows(2).all(|w| w[0] < w[1]), "oldest first");
+    assert_eq!(session_ids(main).len(), 40, "an anchor per session");
 }

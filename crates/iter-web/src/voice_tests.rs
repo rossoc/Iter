@@ -56,6 +56,20 @@ pub(super) fn transcript(
     path
 }
 
+/// Task 358: writes a conversation today and gives the URL of today's chat page,
+/// `/chat/<today>` (the chat page is `/` and every day's page).
+fn today_page() -> String {
+    let today = Local::now().date_naive();
+    transcript(
+        &transcripts(),
+        today.and_hms_opt(9, 5, 0).expect("a time"),
+        "0905",
+        None,
+        &[(0, "user", "Good morning"), (3, "iter", "Morning")],
+    );
+    format!("/chat/{}", today.format("%Y-%m-%d"))
+}
+
 fn json(answer: &Answer) -> serde_json::Value {
     assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
     assert!(
@@ -148,7 +162,8 @@ fn every_page_has_the_voice_button_outside_main() {
     ) {
         return;
     }
-    for path in ["/", "/settings", "/agents", "/boards"] {
+    // task 358 (R11): `/` is the chat page, without the bottom chat; the old home is /projects
+    for path in ["/projects", "/settings", "/agents", "/boards"] {
         let page = get(path);
         assert_eq!(page.status, StatusCode::OK, "{path}: {}", page.body);
         let frame = page.outside_main();
@@ -162,8 +177,13 @@ fn every_page_has_the_voice_button_outside_main() {
             at < open || at > close,
             "{path}: the button is inside <main>"
         );
+        // task 358 (R13): without script the button leads to the chat, `/`
+        let button = tag_with(&frame, r#"id="voice-button""#);
+        assert!(
+            button.contains(r#"href="/""#),
+            "{path}: the button's no-script link is not the chat, /: {button}"
+        );
         for marker in [
-            r#"href="/voice""#,
             r#"data-voice-feature="chat""#,
             r#"data-voice-feature="talk""#,
             r#"data-voice-feature="open""#,
@@ -388,12 +408,16 @@ fn forty_conversations() {
     }
 }
 
-/// R7 (351; replaces 347's history-first `/voice` page test): `/voice` is a full chat page
+/// R7 (351; replaces 347's history-first `/voice` page test): the chat page is a full chat
 /// without script: the agent's lines are `.voice-bubble.iter` and the user's `.voice-bubble.user`;
-/// the newest conversation is at the bottom and each one reads oldest to newest; one page, not all
-/// forty, with a link to the older page; the composer (a `POST /voice/send` form with its `text`
-/// field) comes after the conversations. Fails today: the page is newest first, with the form on
-/// top and no bubbles.
+/// the newest conversation is at the bottom and each one reads oldest to newest; the composer (a
+/// `POST /voice/send` form with its `text` field) comes after the conversations.
+///
+/// Task 358 (R11): the chat page is `/`, the newest day, and a day is one page: all forty
+/// conversations of the day show, with no link to an older page (351's Older/Newer paging, and
+/// its `the_older_voice_page_links_to_the_newer_one`, gave way to the days; chat_tests'
+/// `only_the_newest_day_goes_on_live` keeps what the older page's mark guarded). Fails at
+/// fe77535: `/` is not 351's page (no `.voice-bubble`).
 #[test]
 fn the_voice_page_is_a_full_chat_newest_at_the_bottom() {
     if isolated_in(
@@ -404,7 +428,7 @@ fn the_voice_page_is_a_full_chat_newest_at_the_bottom() {
         return;
     }
     forty_conversations();
-    let page = get("/voice");
+    let page = get("/");
     assert_eq!(page.status, StatusCode::OK, "{}", page.body);
     let open = page.body.find("<main").expect("main");
     let main = &page.body[open..page.body.find("</main>").expect("main")];
@@ -413,7 +437,7 @@ fn the_voice_page_is_a_full_chat_newest_at_the_bottom() {
     let before = main.find("words 38").expect("the one before");
     assert!(before < newest, "the newest conversation is at the bottom");
     assert!(newest < reply, "a conversation reads oldest to newest");
-    assert!(!main.contains("words 00"), "one page, not all forty");
+    assert!(main.contains("words 00"), "the whole day, all forty");
     for (text, who) in [("reply 39", "iter"), ("words 39", "user")] {
         let classes = classes_around(main, text);
         let classes: Vec<&str> = classes.split_whitespace().collect();
@@ -423,8 +447,8 @@ fn the_voice_page_is_a_full_chat_newest_at_the_bottom() {
         );
     }
     assert!(
-        main.contains(r#"href="/voice?before="#),
-        "a link to the older page"
+        !main.contains(r#"href="/voice?before="#) && !main.contains("data-voice-older"),
+        "no link to an older page: the days replace it"
     );
     let form = main.find(r#"action="/voice/send""#).expect("the composer");
     assert!(form > reply, "the composer comes after the conversations");
@@ -436,50 +460,22 @@ fn the_voice_page_is_a_full_chat_newest_at_the_bottom() {
     );
 }
 
-/// R7: the older page of `/voice` links back to the newer one ("Newer"), and still shows the
-/// composer. Fails today: the link says "Newest".
-#[test]
-fn the_older_voice_page_links_to_the_newer_one() {
-    if isolated_in(
-        module_path!(),
-        "the_older_voice_page_links_to_the_newer_one",
-        None,
-    ) {
-        return;
-    }
-    forty_conversations();
-    let first = get("/voice");
-    let at = first
-        .body
-        .find(r#"href="/voice?before="#)
-        .expect("a link to the older page");
-    let href = &first.body[at + 6..];
-    let href = href[..href.find('"').expect("a closed href")].replace("&amp;", "&");
-    let older = get(&href);
-    assert_eq!(older.status, StatusCode::OK, "{href}: {}", older.body);
-    let open = older.body.find("<main").expect("main");
-    let main = &older.body[open..older.body.find("</main>").expect("main")];
-    assert!(!main.contains("words 39"), "{href} is the older page");
-    assert!(main.contains("Newer"), "{href}: no link to the newer page");
-    assert!(
-        main.contains(r#"action="/voice/send""#),
-        "{href}: no composer"
-    );
-}
-
-/// R12: the `/voice` page is the chat, so it does not carry the bottom chat layer
-/// (`#voice-chat`), while every other page does. Fails today: no page has `#voice-chat`.
+/// R12: the chat page is the chat, so it does not carry the bottom chat layer (`#voice-chat`),
+/// while every other page does. Task 358 (R11): the chat page is `/` and each day's
+/// `/chat/<day>`. Fails at fe77535: `/` carries the bottom chat.
 #[test]
 fn the_voice_page_has_no_bottom_chat() {
     if isolated_in(module_path!(), "the_voice_page_has_no_bottom_chat", None) {
         return;
     }
-    let voice = get("/voice");
-    assert_eq!(voice.status, StatusCode::OK, "{}", voice.body);
-    assert!(
-        !voice.body.contains(r#"id="voice-chat""#),
-        "/voice carries the bottom chat too"
-    );
+    for path in ["/".to_string(), today_page()] {
+        let voice = get(&path);
+        assert_eq!(voice.status, StatusCode::OK, "{path}: {}", voice.body);
+        assert!(
+            !voice.body.contains(r#"id="voice-chat""#),
+            "{path} carries the bottom chat too"
+        );
+    }
     let other = get("/settings");
     assert!(
         other.body.contains(r#"id="voice-chat""#),
@@ -489,7 +485,7 @@ fn the_voice_page_has_no_bottom_chat() {
 
 /// The text of the element whose opening tag holds `marker`, up to its closing tag (same-name
 /// tags counted, so nested ones do not end it).
-fn element_with<'a>(html: &'a str, marker: &str) -> &'a str {
+pub(super) fn element_with<'a>(html: &'a str, marker: &str) -> &'a str {
     let tag = tag_with(html, marker);
     let start = html.find(tag).expect("the tag");
     let name: String = tag[1..]
@@ -550,11 +546,12 @@ fn the_chat_core_holds_the_list_the_composer_and_the_status() {
     }
 }
 
-/// R14 (round 2): on `/voice` nothing of the chat section comes after the sticky composer: it is
-/// the last thing of the section, so the scroll that lands on the newest bubble shows the
-/// composer. Passes today; the scroll is held by the harness's /voice scenarios. Round 3 (R19)
-/// adapted it: its "the footer, if any, comes after the composer" part is replaced by
-/// `the_voice_page_has_no_site_footer_and_its_button_stays_below` (no footer at all).
+/// R14 (round 2): on the chat page nothing of the chat section comes after the sticky composer:
+/// it is the last thing of the section, so the scroll that lands on the newest bubble shows the
+/// composer. Round 3 (R19) adapted it: its "the footer, if any, comes after the composer" part is
+/// replaced by `the_voice_page_has_no_site_footer_and_its_button_stays_below` (no footer at all).
+/// Task 358 (R11): the chat page is `/` (the days and the ticks may sit round the section, not
+/// after the composer inside it). Fails at fe77535: `/` has no `[data-voice-page]`.
 #[test]
 fn the_voice_page_ends_with_its_composer() {
     if isolated_in(
@@ -564,18 +561,19 @@ fn the_voice_page_ends_with_its_composer() {
     ) {
         return;
     }
-    let page = get("/voice");
+    let page = get("/");
     assert_eq!(page.status, StatusCode::OK, "{}", page.body);
     let section = element_with(&page.body, "data-voice-page");
     let form = element_with(section, "data-voice-page-send");
     let after = section[section.find(form).expect("the form") + form.len()..].trim();
-    assert_eq!(
-        after, "</section>",
+    assert!(
+        after.starts_with("</") && after.matches('<').count() == 1,
         "something follows the composer in the chat: {after}"
     );
 }
 
-/// R19 (round 3): `/voice` shows no site footer (only that page: `/settings` keeps it), and its
+/// R19 (round 3; task 358: the chat page is `/` and `/chat/<day>`, so they take this over from
+/// `/voice`; fails at fe77535): `/voice` shows no site footer (only that page: `/settings` keeps it), and its
 /// AI button says it is on the chat page (`data-page="voice"` on `#voice`), so the sheet keeps it
 /// at the bottom right; elsewhere `#voice` has no `data-page`. Fails today: the root layout adds
 /// the footer to every page and the button is the same everywhere.
@@ -588,17 +586,20 @@ fn the_voice_page_has_no_site_footer_and_its_button_stays_below() {
     ) {
         return;
     }
-    let voice = get("/voice");
-    assert_eq!(voice.status, StatusCode::OK, "{}", voice.body);
-    assert!(
-        !voice.body.contains(r#"class="site-foot""#),
-        "/voice shows the site footer"
-    );
-    let tag = tag_with(&voice.body, r#"id="voice""#);
-    assert!(
-        tag.contains(r#"data-page="voice""#),
-        "/voice: #voice does not say it is on the chat page: {tag}"
-    );
+    // task 358 (R11): the chat page is `/` and each day's page
+    for path in ["/".to_string(), today_page()] {
+        let voice = get(&path);
+        assert_eq!(voice.status, StatusCode::OK, "{path}: {}", voice.body);
+        assert!(
+            !voice.body.contains(r#"class="site-foot""#),
+            "{path} shows the site footer"
+        );
+        let tag = tag_with(&voice.body, r#"id="voice""#);
+        assert!(
+            tag.contains(r#"data-page="voice""#),
+            "{path}: #voice does not say it is on the chat page: {tag}"
+        );
+    }
     let other = get("/settings");
     assert!(
         other.body.contains(r#"class="site-foot""#),
@@ -683,8 +684,9 @@ fn a_send_while_talk_runs_goes_to_the_inbox() {
     assert_eq!(blank.status, StatusCode::BAD_REQUEST, "{}", blank.body);
 }
 
-/// R9 without JavaScript: the Send form on `/voice` posts as a navigation and comes back to
-/// `/voice` (303).
+/// R9 without JavaScript: the Send form on the chat page posts as a navigation and comes back to
+/// it (303). Task 358 (R12, R13): the chat page is `/`, so a send from `/voice` (an old tab) comes
+/// back to `/` as well. Failed at fe77535, which still asked for `/voice`.
 #[test]
 fn a_send_from_the_voice_page_comes_back_to_it() {
     if isolated_in(
@@ -704,7 +706,7 @@ fn a_send_from_the_voice_page_comes_back_to_it() {
         Some(&format!("{ORIGIN}/voice")),
     );
     assert_eq!(answer.status, StatusCode::SEE_OTHER, "{}", answer.body);
-    assert_eq!(answer.header("location"), Some("/voice"));
+    assert_eq!(answer.header("location"), Some("/"));
 }
 
 /// Installs a stand-in `claude` first on `PATH` (it sleeps `think` seconds, logs its arguments
@@ -1486,7 +1488,8 @@ fn the_voice_page_has_no_send_button() {
     if isolated_in(module_path!(), "the_voice_page_has_no_send_button", None) {
         return;
     }
-    let page = get("/voice");
+    // task 358 (R11): the chat page is `/`
+    let page = get("/");
     assert_eq!(page.status, StatusCode::OK, "{}", page.body);
     let mut form = element_with(&page.body, "data-voice-page-send").to_string();
     while let Some(start) = form.find("<noscript") {
@@ -1598,8 +1601,8 @@ fn controls(html: &str) -> Vec<&str> {
 
 /// R29, R32 (round 3): the chat's first control is the close (×, `ICON_CLOSE`), placed top left by
 /// the sheet; beside it (the next control) the maximize link to the full chat page,
-/// `a[href="/voice"][data-voice-maximize]` with `ICON_MAXIMIZE` and a label, a plain link without
-/// script. The chat has no other button: the composer has no send button of its own (the AI
+/// `a[href="/"][data-voice-maximize]` (task 358, R13: the chat page is `/`; fails at fe77535) with
+/// `ICON_MAXIMIZE` and a label, a plain link without script. The chat has no other button: the composer has no send button of its own (the AI
 /// button sends), so close and the button are its only click actions, with maximize. Fails today:
 /// no maximize link, and the composer has a send button.
 #[test]
@@ -1629,9 +1632,9 @@ fn the_chat_opens_with_close_then_maximize() {
     let maximize = found.get(1).copied().unwrap_or_default();
     assert!(
         maximize.starts_with("<a ")
-            && maximize.contains(r#"href="/voice""#)
+            && maximize.contains(r#"href="/""#)
             && maximize.contains("data-voice-maximize"),
-        "the control beside the close is not the maximize link a[href=\"/voice\"][data-voice-maximize]: {found:?}"
+        "the control beside the close is not the maximize link a[href=\"/\"][data-voice-maximize]: {found:?}"
     );
     assert!(
         maximize.contains("aria-label=") || maximize.contains("title="),
@@ -1800,7 +1803,8 @@ fn every_page_restores_the_open_chat_before_voice() {
     ) {
         return;
     }
-    for path in ["/", "/settings", "/agents", "/boards", "/voice"] {
+    // task 358: `/` is the chat page (351's `/voice`), the old home is /projects
+    for path in ["/", "/settings", "/agents", "/boards", "/projects"] {
         let page = get(path);
         assert_eq!(page.status, StatusCode::OK, "{path}: {}", page.body);
         let voice = page.body.find(r#"id="voice""#).expect("the AI button");
@@ -1850,7 +1854,8 @@ fn the_resting_button_has_its_slot_in_the_bar_after_search() {
     ) {
         return;
     }
-    for path in ["/", "/settings", "/agents", "/boards", "/voice"] {
+    // task 358: `/` is the chat page (351's `/voice`), the old home is /projects
+    for path in ["/", "/settings", "/agents", "/boards", "/projects"] {
         let page = get(path);
         assert_eq!(page.status, StatusCode::OK, "{path}: {}", page.body);
         let bar = element_with(&page.body, r#"class="bar""#);
@@ -1878,7 +1883,8 @@ fn the_composer_row_sits_in_a_band() {
     }
     for (path, composer) in [
         ("/settings", "data-voice-compose"),
-        ("/voice", "data-voice-page-send"),
+        // task 358 (R11): the chat page is `/`
+        ("/", "data-voice-page-send"),
     ] {
         let page = get(path);
         assert_eq!(page.status, StatusCode::OK, "{path}: {}", page.body);
