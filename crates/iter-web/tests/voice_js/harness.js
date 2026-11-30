@@ -251,7 +251,9 @@ function page(doc) {
       e(
         "form.voice-compose",
         { "data-voice-compose": "", method: "post", action: "/voice/send" },
-        e("textarea#voice-text", { rows: "1" })
+        e("textarea#voice-text", { rows: "1" }),
+        // task 358, round 3 (R27, R28): mic mode's state word and level meter, hidden in text mode
+        ...micParts(e)
       )
       // round 8 (R61): no status line (it was `p.voice-status[data-voice-status]` here)
     )
@@ -327,9 +329,10 @@ function voicePageDom(doc, e, button, pie) {
   const log = e(
     "ol.voice-list.voice-log",
     { "data-voice-log": "" },
-    e("li.voice-started.chat-session", { id: "s-1130", "data-voice-conversation": older.id }, older.started),
+    // task 358, round 3 (R23): a divider is the session's time only
+    e("li.voice-started.chat-session", { id: "s-1130", "data-voice-conversation": older.id }, older.started.slice(11)),
     ...older.lines.map(said),
-    e("li.voice-started.chat-session", { id: "s-1405", "data-voice-conversation": OPEN.id }, OPEN.started),
+    e("li.voice-started.chat-session", { id: "s-1405", "data-voice-conversation": OPEN.id }, OPEN.started.slice(11)),
     ...OPEN.lines.map(said)
   );
   const html = e(
@@ -351,7 +354,9 @@ function voicePageDom(doc, e, button, pie) {
             "form.voice-page-send.voice-dock",
             { "data-voice-page-send": "", method: "post", action: "/voice/send" },
             // round 4 (R36): no Send button, the AI button sends
-            e("textarea#text", { name: "text" })
+            e("textarea#text", { name: "text" }),
+            // task 358, round 3 (R27, R28)
+            ...micParts(e)
           )
         )
       ),
@@ -364,6 +369,13 @@ function voicePageDom(doc, e, button, pie) {
   html.clientHeight = 800;
   doc.appendChild(html);
   return doc;
+}
+
+// Task 358, round 3 (R27, R28): what each composer holds after its field, as voice.rs and chat.rs
+// render it: the state word (`Listening`, `Thinking`, `Reading`, `Ingesting`), then the level
+// meter, both hidden until voice.js puts the chat in mic mode (and hides the field).
+function micParts(e) {
+  return [e("span.voice-state", { "data-voice-state": "", hidden: "" }), e("span.voice-level", { "data-voice-level": "", hidden: "" })];
 }
 
 // ---- the server ----------------------------------------------------------------------------------
@@ -501,6 +513,8 @@ function build() {
       return answer(200, HISTORY[url.searchParams.get("before") || ""] || { conversations: [], before: null });
     }
     if (method === "GET" && url.pathname === "/voice/now") return answer(200, world.now);
+    // task 358, round 3 (R28): the microphone's level, polled while mic mode shows
+    if (method === "GET" && url.pathname === "/voice/level") return answer(200, { level: world.level || 0 });
     // the palette's query (search.js): no page matches
     if (method === "GET" && url.pathname === "/search") return answer(200, []);
     if (method === "POST" && url.pathname === "/voice/send") return answer(202, { ok: true });
@@ -995,6 +1009,68 @@ function badgeLabel() {
 
 // ---- scenarios -----------------------------------------------------------------------------------
 
+// ---- task 358, round 3: mic mode and text mode --------------------------------------------------
+//
+// In the open bottom chat and on the chat page alike the composer is in one of two modes (R25-R28):
+// text mode (iter listen off, or paused) shows the text field; mic mode (iter listen runs and is
+// not paused) hides the field (`hidden` on it or a wrapper inside the form) and shows, in its place,
+// the agent's state in one word (`[data-voice-state]`: Listening, Thinking, Reading for talking,
+// Ingesting) and the level meter (`[data-voice-level]`), which voice.js keeps at /voice/level's
+// level (a number on the meter: a style property such as `--voice-level`, or `value`,
+// `aria-valuenow`, `data-level`; 0-1 or a percent). The form itself stays shown.
+
+// The composer of the bottom chat, or of the chat page.
+function composerOf(onPage) {
+  return onPage ? $("[data-voice-page-send]") : compose();
+}
+
+function micPart(onPage, part) {
+  return composerOf(onPage).querySelector(part);
+}
+
+function inMic(onPage, why) {
+  const form = composerOf(onPage);
+  check(shown(form), why + ": the composer's form is hidden (it holds mic mode's word and meter)");
+  check(!shown(form.querySelector("textarea")), why + ": mic mode: the text field still shows (R27: the state word takes its place)");
+  const word = micPart(onPage, "[data-voice-state]");
+  check(word && shown(word), why + ": mic mode: the state word does not show");
+  const meter = micPart(onPage, "[data-voice-level]");
+  check(meter && shown(meter), why + ": mic mode: the level meter does not show (R28)");
+}
+
+function inText(onPage, why) {
+  const form = composerOf(onPage);
+  check(shown(form) && shown(form.querySelector("textarea")), why + ": text mode: the text field does not show (R26)");
+  for (const part of ["[data-voice-state]", "[data-voice-level]"]) {
+    const el = micPart(onPage, part);
+    check(!el || !shown(el), why + ": text mode: " + part + " still shows");
+  }
+}
+
+function stateWord(onPage) {
+  const el = micPart(onPage, "[data-voice-state]");
+  return el ? el.textContent.trim() : "";
+}
+
+// Whether the meter (or something in it) carries `level`: a number in one of its attributes or
+// style properties equal to it, or to it as a percent.
+function meterSays(level) {
+  const near = (text) =>
+    (String(text).match(/-?\d+(\.\d+)?/g) || []).some((n) => Math.abs(parseFloat(n) - level) < 0.011 || Math.abs(parseFloat(n) - level * 100) < 1.1);
+  const all = [];
+  const walk = (el) => {
+    if (!el || el.nodeType !== 1) return;
+    el.attrs.forEach((v, k) => k !== "class" && k !== "hidden" && all.push(v));
+    const st = el.style || {};
+    Object.keys(st).forEach((k) => all.push(st[k]));
+    (el.childNodes || []).forEach(walk);
+  };
+  walk(micPart(false, "[data-voice-level]"));
+  return all.some(near);
+}
+
+const slot = () => $("[data-voice-slot]");
+
 const scenarios = {
   // R1 (347 R2, kept): a click on the resting button shows the three dots (chat, talk, open) round
   // it, placed "top", and does not follow its /voice link.
@@ -1177,15 +1253,20 @@ const scenarios = {
   // R3 (new): data-open moves the button into the chat; Close closes the chat, takes data-open
   // off and gives focus back to the button. Round 3 (R29) adapted it: a click on the button in the
   // open chat (nothing to send, no listen) no longer opens the pie (placed bottom): it focuses the
-  // composer; Q still opens the pie, at the mouse, and Esc folds only the pie.
+  // composer; Q still opens the pie, at the mouse, and Esc folds only the pie. Task 358, round 3
+  // (R25) adapted it: the click on the idle button with an empty composer no longer focuses the
+  // composer, it starts the mic (one /voice/listen/start, nothing else posted).
   async the_button_moves_into_the_open_chat_and_back() {
     check(!voice().hasAttribute("data-open"), "no data-open at load");
     await openChat();
     world.document.body.focus();
     await clickOn(button());
     pieClosed("a click on the button inside the chat (R29: it never opens the pie there)");
-    check(world.document.activeElement === field(), "a click on the idle button in the chat focuses the composer, not " + describe(world.document.activeElement));
-    check(world.fetches.every((f) => f.method !== "POST"), "a click on the idle button posted something: " + JSON.stringify(world.fetches));
+    const posted = world.fetches.filter((f) => f.method === "POST").map((f) => f.path);
+    check(
+      posted.length === 1 && posted[0] === "/voice/listen/start",
+      "task 358 (R25): a click on the idle button with an empty composer starts the mic, and posts nothing else: " + JSON.stringify(posted)
+    );
     world.document.body.focus();
     hover(600, 400);
     await holdQ(80);
@@ -1272,8 +1353,11 @@ const scenarios = {
   },
 
   // R4, R5 (347 R10, adapted to bubbles): while a reply is due the chat says thinking; then the
-  // reply shows as the agent's bubble and thinking goes.
-  async the_chat_shows_thinking_then_the_reply() {
+  // reply shows as the agent's bubble and thinking goes. Task 358, round 3 (R29) rewrote it (it
+  // was the_chat_shows_thinking_then_the_reply): the list shows no "thinking" row or bubble while
+  // the reply is due (mic mode's state word says it, outside the list); the reply then shows as
+  // the agent's bubble.
+  async the_chat_shows_the_reply_and_no_thinking_row() {
     world.now = {
       ...quiet(),
       listening: true,
@@ -1282,12 +1366,15 @@ const scenarios = {
       conversation: { id: "2026-11-29/1405", lines: [{ at: "14:05:00", who: "user", text: "List my tasks." }] },
     };
     await openChat();
-    let text = textOf(chat());
+    let text = textOf(list());
     check(text.includes("List my tasks."), "the user's line shows: " + text);
-    check(/thinking/i.test(text), "a reply is due: thinking shows: " + text);
+    check(
+      !/thinking/i.test(text) && !list().querySelector(".voice-thinking"),
+      "a reply is due: the list shows a thinking row (R29: the state lives in mic mode's word only): " + text
+    );
     world.now = { ...world.now, thinking: false, activity: "listening", conversation: OPEN };
     await advance(2000);
-    text = textOf(chat());
+    text = textOf(list());
     check(textOf(bubbles("iter")[0] || chat()).includes("You have three tasks."), "the reply shows as the agent's bubble: " + text);
     check(!/thinking/i.test(text), "no thinking once it answered: " + text);
   },
@@ -1862,16 +1949,15 @@ const scenarios = {
   // off-screen, round the top place while the button sits bottom right): it does what it does in
   // the open chat. Idle with no draft it focuses the page's composer; with a draft it sends it
   // (POST /voice/send, the composer emptied); while listen listens it pauses. Q still opens the
-  // pie at the mouse. Fails today: the click opens the pie.
+  // pie at the mouse. Fails today: the click opens the pie. Task 358, round 3 (R25) adapted it:
+  // idle with an empty composer the click starts the mic (POST /voice/listen/start) instead of
+  // focusing the composer; the draft is sent first, so the click that starts the mic comes after.
   async on_the_voice_page_the_button_acts_and_never_opens_the_pie() {
     world.pageKind = "voice";
     world.now = { ...quiet(), conversation: OPEN };
     await navigate();
     await advance(100);
     const text = $("#text");
-    await clickOn(button());
-    pieClosed("a click on the /voice button, idle");
-    check(world.document.activeElement === text, "idle, the click did not focus the page's composer: " + describe(world.document.activeElement));
     text.focus();
     text.value = "Hello.";
     text.dispatchEvent(new EventStub("input", { bubbles: true }));
@@ -1883,6 +1969,15 @@ const scenarios = {
     const sent = posts("/voice/send");
     check(sent.length === 1 && /Hello\./.test(bodyText(sent[0].body)), "the button did not send the page's draft: " + JSON.stringify(world.fetches));
     check(text.value === "", "the page's composer is not emptied: " + JSON.stringify(text.value));
+    await advance(2000);
+    world.document.body.focus();
+    await clickOn(button());
+    await advance(200);
+    pieClosed("a click on the chat page's button, idle with an empty composer");
+    check(
+      posts("/voice/listen/start").length === 1,
+      "idle with an empty composer, the click did not start the mic (task 358, R25): " + JSON.stringify(world.fetches)
+    );
     world.now = { ...quiet(), conversation: OPEN, listening: true, activity: "listening" };
     await advance(2000);
     world.document.body.focus();
@@ -2296,6 +2391,191 @@ const scenarios = {
     check(!after.includes("A new day."), "today's conversation joined an older day's page: " + after);
     check(after === before, "the older day's log changed: " + after);
     check(fetchesOf("/voice/history").length === 0, "the older day asked for older conversations: " + JSON.stringify(world.fetches));
+  },
+  // ---- task 358, round 3 ------------------------------------------------------------------------
+
+  // R17: the bar's slot says data-open while the button is out of it, so the sheet collapses it
+  // and Search takes its place: from the chat's open to its close, and on the chat page (where
+  // the button never rests in the bar) from the load. Fails today: the slot is never marked.
+  async the_slot_says_open_while_the_button_is_out_of_the_bar() {
+    check(!slot().hasAttribute("data-open"), "at rest the slot says data-open");
+    await openChat();
+    check(slot().hasAttribute("data-open"), "the chat is open (the button out of the bar): the slot does not say data-open");
+    await clickOn($("[data-voice-close]"));
+    await advance(500);
+    check(!slot().hasAttribute("data-open"), "the chat is closed: the slot still says data-open");
+    world.pageKind = "voice";
+    await navigate();
+    await advance(100);
+    check(slot().hasAttribute("data-open"), "on the chat page the button is never in the bar: the slot does not say data-open");
+  },
+
+  // R25: in the open chat, with an empty composer, the AI button toggles the mode: text mode (the
+  // chat opened by Chat, listen off) → mic mode (POST /voice/listen/start); mic mode → text mode
+  // (POST /voice/listen/pause); text mode while paused → mic mode (POST /voice/listen/resume, no
+  // second start). Never the pie, never a send. Fails today: the idle click focuses the composer,
+  // and no mic mode shows.
+  async the_button_toggles_mic_and_text_on_an_empty_composer() {
+    await openChat();
+    inText(false, "the chat opened by Chat");
+    world.document.body.focus();
+    await clickOn(button());
+    pieClosed("a click in text mode");
+    check(posts("/voice/listen/start").length === 1, "text mode, listen off: the click did not start the mic: " + JSON.stringify(world.fetches));
+    await advance(2000);
+    inMic(false, "after the first click");
+    check(stateWord(false) === "Listening", "mic mode, listening: the word is " + JSON.stringify(stateWord(false)));
+    await clickOn(button());
+    pieClosed("a click in mic mode");
+    check(posts("/voice/listen/pause").length === 1, "mic mode: the click did not pause the mic: " + JSON.stringify(world.fetches));
+    await advance(2000);
+    inText(false, "after the second click (paused)");
+    await clickOn(button());
+    check(posts("/voice/listen/resume").length === 1, "text mode, paused: the click did not resume the mic: " + JSON.stringify(world.fetches));
+    check(posts("/voice/listen/start").length === 1, "text mode, paused: the click started a second loop: " + JSON.stringify(world.fetches));
+    await advance(2000);
+    inMic(false, "after the third click (resumed)");
+    check(posts("/voice/send").length === 0 && posts("/voice/listen/stop").length === 0, "the toggle sent or stopped something: " + JSON.stringify(world.fetches));
+    chatOn("chat", "the toggle leaves the chat open");
+  },
+
+  // R25 on the chat page: the same toggle on the page's composer. Fails today: the idle click
+  // focuses the composer.
+  async on_the_chat_page_the_button_toggles_mic_and_text() {
+    world.pageKind = "voice";
+    world.now = { ...quiet(), conversation: OPEN };
+    await navigate();
+    await advance(100);
+    inText(true, "the chat page at load, listen off");
+    world.document.body.focus();
+    await clickOn(button());
+    pieClosed("a click on the chat page in text mode");
+    check(posts("/voice/listen/start").length === 1, "the chat page, text mode: the click did not start the mic: " + JSON.stringify(world.fetches));
+    await advance(2000);
+    inMic(true, "the chat page after the click");
+    check(stateWord(true) === "Listening", "the chat page, listening: the word is " + JSON.stringify(stateWord(true)));
+    await clickOn(button());
+    check(posts("/voice/listen/pause").length === 1, "the chat page, mic mode: the click did not pause: " + JSON.stringify(world.fetches));
+    await advance(2000);
+    inText(true, "the chat page after the second click");
+  },
+
+  // R26: the mode follows the mic however it changes: paused from elsewhere (another page, the
+  // CLI) the chat is in text mode, the composer shows; resumed, mic mode again. On the chat page
+  // too. Fails today: no mic mode shows.
+  async a_paused_mic_shows_the_composer() {
+    world.now = { ...quiet(), listening: true, activity: "listening", conversation: OPEN };
+    await openChat();
+    inMic(false, "listen runs");
+    world.now = { ...world.now, activity: "paused" };
+    await advance(2000);
+    inText(false, "paused elsewhere");
+    world.now = { ...world.now, activity: "listening" };
+    await advance(2000);
+    inMic(false, "resumed elsewhere");
+    world.pageKind = "voice";
+    await navigate();
+    await advance(2000);
+    inMic(true, "the chat page, listen runs");
+    world.now = { ...world.now, activity: "paused" };
+    await advance(2000);
+    inText(true, "the chat page, paused elsewhere");
+  },
+
+  // R27: in mic mode the composer says the agent's state in one word: Listening, Thinking,
+  // Reading (talking), Ingesting (the closing wiki ingest), in the bottom chat and on the chat
+  // page. Fails today: no word shows.
+  async mic_mode_says_the_agents_state_in_one_word() {
+    const words = [
+      ["listening", "Listening"],
+      ["thinking", "Thinking"],
+      ["talking", "Reading"],
+      ["ingesting", "Ingesting"],
+    ];
+    world.now = { ...quiet(), listening: true, activity: "listening", conversation: OPEN };
+    await openChat();
+    for (const onPage of [false, true]) {
+      if (onPage) {
+        world.pageKind = "voice";
+        await navigate();
+      }
+      for (const [activity, word] of words) {
+        world.now = { ...world.now, activity };
+        await advance(2000);
+        const where = (onPage ? "the chat page, " : "the bottom chat, ") + activity;
+        inMic(onPage, where);
+        check(stateWord(onPage) === word, where + ": the word is " + JSON.stringify(stateWord(onPage)) + ", not " + word);
+      }
+    }
+  },
+
+  // R28: the level meter follows /voice/level, polled about every 150 ms only while mic mode
+  // shows: none in text mode, none once paused, none with the chat closed. Fails today: nothing
+  // asks /voice/level.
+  async the_level_is_polled_only_while_mic_mode_shows() {
+    const asked = () => fetchesOf("/voice/level").length;
+    world.level = 0.6;
+    await openChat();
+    await advance(2000);
+    check(asked() === 0, "text mode asked the level " + asked() + " times");
+    world.now = { ...quiet(), listening: true, activity: "listening", conversation: OPEN };
+    await advance(2000);
+    inMic(false, "listen runs");
+    let before = asked();
+    await advance(1500);
+    const polls = asked() - before;
+    check(polls >= 5 && polls <= 15, "about every 150 ms in mic mode: " + polls + " polls in 1.5 s");
+    check(meterSays(0.6), "the meter does not carry the level 0.6");
+    world.level = 0.2;
+    await advance(600);
+    check(meterSays(0.2), "the meter does not follow the level to 0.2");
+    world.now = { ...world.now, activity: "paused" };
+    await advance(2000);
+    inText(false, "paused");
+    before = asked();
+    await advance(2000);
+    check(asked() === before, "paused (text mode): the level was asked " + (asked() - before) + " times in 2 s");
+    await clickOn($("[data-voice-close]"));
+    world.now = { ...quiet(), listening: true, activity: "listening" };
+    await advance(2000);
+    before = asked();
+    await advance(2000);
+    check(asked() === before, "the chat closed: the level was asked " + (asked() - before) + " times in 2 s");
+  },
+
+  // R29: the chat page's log shows no "thinking" row while a reply is due (the mic mode's word
+  // says it); the user's new line does go on. Fails today: voice.js adds "thinking…" to the log.
+  async no_thinking_row_on_the_chat_page() {
+    world.pageKind = "voice";
+    world.now = {
+      ...quiet(),
+      listening: true,
+      thinking: true,
+      activity: "thinking",
+      conversation: { ...OPEN, lines: OPEN.lines.concat([{ at: "14:07:00", who: "user", text: "And tomorrow?" }]) },
+    };
+    await navigate();
+    await advance(2000);
+    const log = $("[data-voice-log]");
+    const text = textOf(log);
+    check(text.includes("And tomorrow?"), "the user's new line did not go on: " + text);
+    check(!log.querySelector(".voice-thinking") && !/thinking/i.test(text), "the log shows a thinking row: " + text);
+  },
+
+  // R23: a new conversation that joins the newest day's page is headed by its time alone, as the
+  // server's dividers are (`16:00`, not `2026-11-29 16:00`). Fails today: the heading is the date
+  // and the time.
+  async a_new_session_on_the_day_page_shows_only_its_time() {
+    world.pageKind = "voice";
+    world.now = {
+      ...quiet(),
+      conversation: { id: "2026-11-29/1600", started: "2026-11-29 16:00", lines: [{ at: "16:00:00", who: "user", text: "Hello again." }] },
+    };
+    await navigate();
+    await advance(2000);
+    const head = $('[data-voice-conversation="2026-11-29/1600"]');
+    check(!!head, "the new conversation has no heading in the log: " + textOf($("[data-voice-log]")));
+    check(head.textContent.trim() === "16:00", "the new conversation's divider says " + JSON.stringify(head.textContent.trim()) + ", not its time 16:00");
   },
 };
 

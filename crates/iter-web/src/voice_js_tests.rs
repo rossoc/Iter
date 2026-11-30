@@ -67,7 +67,7 @@ fn every_scenario_of_the_voice_harness_has_a_test() {
     assert_eq!(listed, tested);
 }
 
-const SCENARIOS: [&str; 57] = [
+const SCENARIOS: [&str; 65] = [
     "a_click_shows_the_dots_and_does_not_leave_the_page",
     "a_click_on_chat_opens_the_chat",
     "a_release_picks_the_nearest_dot",
@@ -85,7 +85,7 @@ const SCENARIOS: [&str; 57] = [
     "chat_posts_the_typed_line_and_stays",
     "talk_starts_listen_and_talk_or_close_stops_it",
     "talk_shows_why_the_loop_did_not_start",
-    "the_chat_shows_thinking_then_the_reply",
+    "the_chat_shows_the_reply_and_no_thinking_row",
     "scrolling_back_expands_the_chat_and_loads_older_conversations",
     "a_touch_drag_down_expands_the_chat",
     "an_expanded_chat_fills_itself_when_it_does_not_overflow",
@@ -125,6 +125,14 @@ const SCENARIOS: [&str; 57] = [
     "closing_the_chat_stops_listening",
     "a_day_page_loads_no_older_conversations",
     "an_older_day_does_not_take_the_open_conversation",
+    "the_slot_says_open_while_the_button_is_out_of_the_bar",
+    "the_button_toggles_mic_and_text_on_an_empty_composer",
+    "on_the_chat_page_the_button_toggles_mic_and_text",
+    "a_paused_mic_shows_the_composer",
+    "mic_mode_says_the_agents_state_in_one_word",
+    "the_level_is_polled_only_while_mic_mode_shows",
+    "no_thinking_row_on_the_chat_page",
+    "a_new_session_on_the_day_page_shows_only_its_time",
 ];
 
 /// R1 (347 R2, kept): a click on the resting button shows the three dots (chat, talk, open) round
@@ -215,7 +223,8 @@ fn q_in_a_field_types_normally() {
 /// R3 (new): data-open moves the button into the chat; Close closes the chat, takes data-open off
 /// and gives focus back to the button. Round 3 (R29) adapted it: a click on the idle button in the
 /// open chat focuses the composer and opens no pie (it was placed bottom); Q opens it at the mouse.
-/// Fails today: the click opens the pie.
+/// Fails today: the click opens the pie. Task 358, round 3 (R25): that click starts the mic now,
+/// instead of focusing the composer (fails at round 2: it posts nothing).
 #[test]
 fn the_button_moves_into_the_open_chat_and_back() {
     scenario("the_button_moves_into_the_open_chat_and_back");
@@ -254,10 +263,12 @@ fn talk_shows_why_the_loop_did_not_start() {
 }
 
 /// R4, R5 (347 R10, adapted to bubbles): while a reply is due the chat says thinking; then the
-/// reply shows as the agent's bubble and thinking goes.
+/// reply shows as the agent's bubble and thinking goes. Task 358, round 3 (R29) rewrote it (it was
+/// `the_chat_shows_thinking_then_the_reply`): no thinking row in the list while the reply is due,
+/// then the reply. Fails today: the list shows "thinking…".
 #[test]
-fn the_chat_shows_thinking_then_the_reply() {
-    scenario("the_chat_shows_thinking_then_the_reply");
+fn the_chat_shows_the_reply_and_no_thinking_row() {
+    scenario("the_chat_shows_the_reply_and_no_thinking_row");
 }
 
 /// R6 (new; replaces 347's history_is_newest_first_and_loads_older_pages_on_scroll): a wheel up
@@ -467,7 +478,9 @@ fn a_list_that_does_not_grow_stops_the_fill() {
 
 /// R36 (round 4): on /voice a click on the AI button never opens the pie: idle it focuses the
 /// page's composer, with a draft it sends it, while listening it pauses; Q still opens the pie at
-/// the mouse. Fails today: the click opens the pie (off-screen, round the top place).
+/// the mouse. Fails today: the click opens the pie (off-screen, round the top place). Task 358,
+/// round 3 (R25): idle with an empty composer the click starts the mic instead of focusing the
+/// composer (fails at round 2).
 #[test]
 fn on_the_voice_page_the_button_acts_and_never_opens_the_pie() {
     scenario("on_the_voice_page_the_button_acts_and_never_opens_the_pie");
@@ -567,4 +580,65 @@ fn a_day_page_loads_no_older_conversations() {
 #[test]
 fn an_older_day_does_not_take_the_open_conversation() {
     scenario("an_older_day_does_not_take_the_open_conversation");
+}
+
+// ---- task 358, round 3 ----------------------------------------------------------------------------
+
+/// Task 358, R17: the bar's slot says `data-open` while the button is out of it (the open chat,
+/// and the chat page from its load), so the sheet collapses it and Search takes its place. Fails
+/// today: the slot is never marked.
+#[test]
+fn the_slot_says_open_while_the_button_is_out_of_the_bar() {
+    scenario("the_slot_says_open_while_the_button_is_out_of_the_bar");
+}
+
+/// Task 358, R25: with an empty composer the button toggles text mode → mic mode (start, or
+/// resume when paused) → text mode (pause); never the pie, never a send. Fails today: the idle
+/// click focuses the composer.
+#[test]
+fn the_button_toggles_mic_and_text_on_an_empty_composer() {
+    scenario("the_button_toggles_mic_and_text_on_an_empty_composer");
+}
+
+/// Task 358, R25: the same toggle on the chat page's composer. Fails today: the idle click
+/// focuses the composer.
+#[test]
+fn on_the_chat_page_the_button_toggles_mic_and_text() {
+    scenario("on_the_chat_page_the_button_toggles_mic_and_text");
+}
+
+/// Task 358, R26: a mic paused from elsewhere puts the chat in text mode (the field shows); a
+/// resume puts it back in mic mode; in the bottom chat and on the chat page. Fails today: no mic
+/// mode.
+#[test]
+fn a_paused_mic_shows_the_composer() {
+    scenario("a_paused_mic_shows_the_composer");
+}
+
+/// Task 358, R27: mic mode says the agent's state in one word: Listening, Thinking, Reading,
+/// Ingesting. Fails today: no word shows.
+#[test]
+fn mic_mode_says_the_agents_state_in_one_word() {
+    scenario("mic_mode_says_the_agents_state_in_one_word");
+}
+
+/// Task 358, R28: the level meter follows `/voice/level`, polled about every 150 ms only while mic
+/// mode shows. Fails today: the level is never asked.
+#[test]
+fn the_level_is_polled_only_while_mic_mode_shows() {
+    scenario("the_level_is_polled_only_while_mic_mode_shows");
+}
+
+/// Task 358, R29: the chat page's log shows no thinking row while a reply is due. Fails today:
+/// voice.js adds "thinking…".
+#[test]
+fn no_thinking_row_on_the_chat_page() {
+    scenario("no_thinking_row_on_the_chat_page");
+}
+
+/// Task 358, R23: a new conversation joining the newest day's page is headed by its time alone.
+/// Fails today: the heading says the date too.
+#[test]
+fn a_new_session_on_the_day_page_shows_only_its_time() {
+    scenario("a_new_session_on_the_day_page_shows_only_its_time");
 }
