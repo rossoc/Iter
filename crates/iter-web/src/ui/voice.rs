@@ -78,9 +78,10 @@ pub async fn voice(covered: bool, chat: bool) -> Result<impl View> {
     })
 }
 
-/// When a conversation began, as its heading says it.
+/// When a conversation began, as its heading on the chat page says it: the time alone, the page
+/// being one day (task 358, R23).
 fn started(c: &Conversation) -> String {
-    c.started.format("%Y-%m-%d %H:%M").to_string()
+    c.started.format("%H:%M").to_string()
 }
 
 /// One line as a chat bubble: the agent's on the left (`iter`), the user's on the right (`user`).

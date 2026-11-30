@@ -71,10 +71,19 @@
     return li;
   }
 
-  function heading(c) {
-    var li = el("li", "voice-started");
+  // On the chat page a day's sessions are headed by their time alone, as ui/voice.rs's voice_log
+  // writes them (task 358, R23), and anchored the same; the bottom chat spans days, so there the
+  // heading keeps its date.
+  function heading(c, onDay) {
+    var li = el("li", onDay ? "voice-started chat-session" : "voice-started");
     li.setAttribute("data-voice-conversation", c.id);
-    li.appendChild(el("time", null, c.started || c.id));
+    var started = String(c.started || c.id);
+    if (onDay) {
+      li.setAttribute("id", "s-" + String(c.id).split("/").pop());
+      var m = /(\d\d:\d\d)$/.exec(started);
+      if (m) started = m[1];
+    }
+    li.appendChild(el("time", null, started));
     return li;
   }
 
@@ -136,6 +145,8 @@
     var pageForm = chat ? null : document.querySelector("form[data-voice-page-send]");
     var onPage = !!pageForm;
     if (onPage) {
+      // the button is never in the bar here: Search has its slot from the first paint (R17)
+      if (slot) slot.setAttribute("data-open", "");
       compose = pageForm;
       field = pageForm.querySelector("textarea");
     }
@@ -546,6 +557,8 @@
       var first = open || how.restore || how.jump ? null : measure();
       open = true;
       root.setAttribute("data-open", "");
+      // the button is out of the bar: its slot goes and Search takes it (R17, task 358)
+      if (slot) slot.setAttribute("data-open", "");
       seat(true, first);
       chat.hidden = false;
       setMode(m);
@@ -644,6 +657,7 @@
       expand(false);
       chat.hidden = true;
       root.removeAttribute("data-open");
+      if (slot) slot.removeAttribute("data-open");
       html.classList.remove(EARLY);
       seat(false, first);
       showPie(false);
@@ -1054,7 +1068,7 @@
               x = next;
             }
           } else {
-            log.appendChild(heading(c));
+            log.appendChild(heading(c, true));
           }
           c.lines.forEach(function (l) {
             log.appendChild(bubble(l));
