@@ -213,7 +213,7 @@ pub enum Command {
         task: TaskRef,
 
         /// The comment body
-        #[clap(short = 'm', long = "message")]
+        #[clap(short = 'm', long = "message", allow_hyphen_values = true)]
         message: String,
     },
 
