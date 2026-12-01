@@ -365,3 +365,69 @@ fn session_new_takes_detached() {
         ("web/x".to_string(), false, false)
     );
 }
+
+/// R1 of task 350: `iter session say <task> -m "-- In the morning"` takes the text as the
+/// message, whatever spelling of the flag; a script answering a session may start with a dash.
+/// `-m` with no value at all is still refused (R3).
+#[test]
+fn session_say_takes_a_message_that_starts_with_a_dash() {
+    use super::args::SessionCommand;
+    let say = |argv: &[&str]| {
+        let argv = [&["iter", "session", "say", "app/t"][..], argv].concat();
+        let parsed = Args::try_parse_from(&argv).unwrap_or_else(|e| panic!("{argv:?}: {e}"));
+        let Command::Session {
+            action: SessionCommand::Say { task, message },
+        } = parsed.command
+        else {
+            panic!("{argv:?} is not `session say`");
+        };
+        (task.name().map(str::to_string), message)
+    };
+    for (argv, message) in [
+        (&["-m", "-- In the morning"][..], "-- In the morning"),
+        (&["-m", "-x"], "-x"),
+        (&["-m", "--flag-like"], "--flag-like"),
+        (&["--message", "-- x"], "-- x"),
+        (&["--message=-- x"], "-- x"),
+        (&["-m", "plain words"], "plain words"),
+    ] {
+        assert_eq!(
+            say(argv),
+            (Some("app/t".to_string()), message.to_string()),
+            "{argv:?}"
+        );
+    }
+    assert!(Args::try_parse_from(["iter", "session", "say", "app/t", "-m"]).is_err());
+}
+
+/// R2 of task 350: every free-text `-m/--message` of iter takes a value that starts with a
+/// dash, so a new `-m` cannot forget it; the failure names each command that does not.
+#[test]
+fn every_message_takes_a_leading_dash() {
+    use clap::CommandFactory;
+    fn walk(cmd: &clap::Command, path: &str, found: &mut usize, refused: &mut Vec<String>) {
+        for arg in cmd.get_arguments() {
+            if arg.get_short() == Some('m') || arg.get_long() == Some("message") {
+                *found += 1;
+                if !arg.is_allow_hyphen_values_set() {
+                    refused.push(format!("{path} -m"));
+                }
+            }
+        }
+        for sub in cmd.get_subcommands() {
+            walk(sub, &format!("{path} {}", sub.get_name()), found, refused);
+        }
+    }
+    let mut cmd = Args::command();
+    cmd.build();
+    let (mut found, mut refused) = (0, Vec::new());
+    walk(&cmd, "iter", &mut found, &mut refused);
+    assert!(found >= 7, "only {found} -m found: the walk misses some");
+    assert!(
+        refused.is_empty(),
+        "-m refuses a leading dash in: {refused:?}"
+    );
+    // a sample outside `session say`
+    let parsed = Args::try_parse_from(["iter", "project", "ask", "-m", "-x"]);
+    assert!(parsed.is_ok(), "project ask -m -x: {:?}", parsed.err());
+}
