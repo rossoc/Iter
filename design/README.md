@@ -16,6 +16,7 @@ sheet. Page 04 records what was built and how it differs from the proposal.
 | [03 – Scheduling apps](03-scheduling-apps.md)         | How Linear, Sunsama, Amie, Cal.com, Things and others present time and tasks   |
 | [04 – Direction for Iter](04-direction-for-iter.md)   | The design system as proposed and as built: tokens, type, motion, components   |
 | [05 – SVG icons](05-svg-icons.md)                     | Where to copy icons from (licenses checked), how to inline them, a starter set |
+| [06 – Voice orchestrator](06-voice-orchestrator.md)   | A voice assistant for iter: local ears, a cloud brain, iter commands as tools  |
 
 ## The short version
 
