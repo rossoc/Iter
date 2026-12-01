@@ -207,7 +207,13 @@ pub enum WikiCommand {
         revert: bool,
 
         /// With --accept: the commit message (default `wiki: ingest`)
-        #[clap(long, short = 'm', requires = "accept", conflicts_with = "revert", allow_hyphen_values = true)]
+        #[clap(
+            long,
+            short = 'm',
+            requires = "accept",
+            conflicts_with = "revert",
+            allow_hyphen_values = true
+        )]
         message: Option<String>,
     },
 }
