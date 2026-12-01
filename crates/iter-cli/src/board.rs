@@ -100,10 +100,16 @@ fn markers(priority: Priority) -> String {
 mod tests {
     use super::*;
     use chrono::NaiveDateTime;
-    use iter_core::models::{Duration, Task, TaskStatus};
+    use iter_core::models::{Duration, Task, TaskState, TaskStatus};
+    use std::collections::HashMap;
+    use std::sync::atomic::{AtomicI64, Ordering};
 
+    static NEXT_ID: AtomicI64 = AtomicI64::new(1);
+
+    /// A queue card with a fresh id, so a state map can name it.
     fn task(name: &str, start: Option<&str>, minutes: Option<i64>) -> Card {
         let mut t = Task::template(1, String::new(), TaskStatus::Queue);
+        t.id = Some(NEXT_ID.fetch_add(1, Ordering::Relaxed));
         t.name = name.to_string();
         t.start_time =
             start.map(|s| NaiveDateTime::parse_from_str(s, START_TIME_FMT).expect("valid"));
@@ -115,25 +121,126 @@ mod tests {
         }
     }
 
-    #[test]
-    fn agenda_orders_by_start_and_lists_unscheduled_last() {
-        let mut late = task("late", Some("2026-09-29 10:00"), Some(90));
-        late.priority = Priority {
+    fn with_status(mut card: Card, status: TaskStatus) -> Card {
+        card.task.status = status;
+        card
+    }
+
+    fn urgent_important(mut card: Card) -> Card {
+        card.priority = Priority {
             urgent: true,
             important: true,
         };
-        let mut done = task("done", Some("2026-09-27 08:00"), None);
-        done.task.status = TaskStatus::Done;
-        let out = render_agenda(&[
-            late,
-            task("early", Some("2026-09-28 23:30"), Some(60)),
-            task("floating", None, None),
-            done,
+        card
+    }
+
+    /// The derived state of every card, as `board_info` computes it with `task_states`.
+    fn states_of(cards: &[(&Card, TaskState)]) -> HashMap<i64, TaskState> {
+        cards.iter().map(|(c, s)| (c.task.id(), *s)).collect()
+    }
+
+    // R1, R2, R3: order kept, queue prints no suffix even urgent+important, done absent
+    #[test]
+    fn agenda_orders_by_start_and_lists_unscheduled_last() {
+        let late = urgent_important(task("late", Some("2026-09-29 10:00"), Some(90)));
+        let early = task("early", Some("2026-09-28 23:30"), Some(60));
+        let floating = task("floating", None, None);
+        let done = with_status(task("done", Some("2026-09-27 08:00"), None), TaskStatus::Done);
+        let states = states_of(&[
+            (&late, TaskState::Queue),
+            (&early, TaskState::Queue),
+            (&floating, TaskState::Queue),
+            (&done, TaskState::Done),
         ]);
+        let out = render_agenda(&[late, early, floating, done], &states);
         assert_eq!(
             out,
             "\nagenda:\n  2026-09-28 23:30-2026-09-29 00:30  p/early\n  \
-             2026-09-29 10:00-11:30  p/late [UI]\n\nunscheduled:\n  p/floating\n"
+             2026-09-29 10:00-11:30  p/late\n\nunscheduled:\n  p/floating\n"
         );
+    }
+
+    // R2: the urgent/important flags never print as [U], [I] or [UI]
+    #[test]
+    fn agenda_prints_no_priority_markers() {
+        let mut urgent = task("urgent", None, None);
+        urgent.priority.urgent = true;
+        let mut important = task("important", None, None);
+        important.priority.important = true;
+        let both = urgent_important(with_status(task("both", None, None), TaskStatus::Wip));
+        let states = states_of(&[
+            (&urgent, TaskState::Queue),
+            (&important, TaskState::Queue),
+            (&both, TaskState::Wip),
+        ]);
+        let out = render_agenda(&[urgent, important, both], &states);
+        for marker in ["[U]", "[I]", "[UI]"] {
+            assert!(!out.contains(marker), "{marker} in {out:?}");
+        }
+        assert_eq!(
+            out,
+            "\nagenda:\n  (none)\n\nunscheduled:\n  p/both [wip]\n  p/important\n  p/urgent\n"
+        );
+    }
+
+    // R1: every derived state but Queue is appended as ` [<state>]`, on both sections
+    #[test]
+    fn agenda_appends_every_state_but_queue() {
+        let wip = with_status(task("a-wip", Some("2026-09-28 09:00"), None), TaskStatus::Wip);
+        let live = task("b-live", None, None);
+        let running = task("c-running", None, None);
+        let awaiting = with_status(task("d-awaiting", None, None), TaskStatus::Wip);
+        let queue = task("e-queue", None, None);
+        let states = states_of(&[
+            (&wip, TaskState::Wip),
+            (&live, TaskState::Live),
+            (&running, TaskState::Running),
+            (&awaiting, TaskState::Awaiting),
+            (&queue, TaskState::Queue),
+        ]);
+        let out = render_agenda(&[wip, live, running, awaiting, queue], &states);
+        assert_eq!(
+            out,
+            "\nagenda:\n  2026-09-28 09:00  p/a-wip [wip]\n\nunscheduled:\n  \
+             p/b-live [live]\n  p/c-running [running]\n  p/d-awaiting [awaiting]\n  p/e-queue\n"
+        );
+    }
+
+    // R4: the derived state wins over the stored status: a stored queue task with a working
+    // run prints ` [running]`
+    #[test]
+    fn agenda_prints_the_derived_state_not_the_stored_status() {
+        let running = urgent_important(task("busy", Some("2026-09-28 09:00"), Some(30)));
+        let states = states_of(&[(&running, TaskState::Running)]);
+        let out = render_agenda(&[running], &states);
+        assert_eq!(
+            out,
+            "\nagenda:\n  2026-09-28 09:00-09:30  p/busy [running]\n"
+        );
+    }
+
+    // R4 fallback: a card missing from the map prints its stored status
+    #[test]
+    fn agenda_falls_back_to_the_stored_status() {
+        let wip = with_status(task("stored-wip", None, None), TaskStatus::Wip);
+        let queue = urgent_important(task("stored-queue", None, None));
+        let out = render_agenda(&[wip, queue], &HashMap::new());
+        assert_eq!(
+            out,
+            "\nagenda:\n  (none)\n\nunscheduled:\n  p/stored-queue\n  p/stored-wip [wip]\n"
+        );
+    }
+
+    // R3: a done task is absent whatever the map says, and even with no entry
+    #[test]
+    fn agenda_leaves_done_tasks_out() {
+        let done = urgent_important(with_status(
+            task("finished", Some("2026-09-28 09:00"), None),
+            TaskStatus::Done,
+        ));
+        let unmapped = with_status(task("unmapped", None, None), TaskStatus::Done);
+        let states = states_of(&[(&done, TaskState::Done)]);
+        let out = render_agenda(&[done, unmapped], &states);
+        assert_eq!(out, "\nagenda:\n  (none)\n");
     }
 }
