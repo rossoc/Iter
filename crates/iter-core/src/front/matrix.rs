@@ -127,6 +127,21 @@ mod tests {
         assert_eq!(targets, ["both", "important", "urgent", "neither"]);
     }
 
+    /// The quadrants have no names (Do first, Plan, ...): each is headed by its label alone.
+    #[test]
+    fn the_quadrants_are_named_by_their_label_in_reading_order() {
+        let labels: Vec<_> = QUADRANTS.iter().map(|q| q.label).collect();
+        assert_eq!(
+            labels,
+            [
+                "Important, urgent",
+                "Important, not urgent",
+                "Not important, urgent",
+                "Not important, not urgent",
+            ]
+        );
+    }
+
     #[test]
     fn the_waiting_list_puts_work_in_progress_first() {
         let mut started = card("started", false, false, false);
@@ -169,9 +184,7 @@ mod tests {
         Quadrant {
             target,
             flags: Priority { urgent, important },
-            name: "",
-            rule: "",
-            empty: "",
+            label: "",
         }
     }
 
