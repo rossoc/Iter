@@ -259,3 +259,105 @@ fn the_folder_picker_button_draws_no_line_of_its_own() {
         [".a:is(.b,.c):focus", ".d"]
     );
 }
+
+// ---- task 331: the remaining focus rings lie on their element's own edge ----
+
+/// R1: the notice's focus line lies on its own border. Fails today: `outline-offset:2px`.
+#[test]
+fn a_focused_notice_draws_its_line_on_its_border() {
+    let focus = rule("ui/notice.css", ".notice:focus");
+    assert_line_on_the_border(".notice:focus", &focus);
+}
+
+/// R2: the day picker's label draws its line on its own edge while the picker has focus. Fails
+/// today: `outline-offset:2px`.
+#[test]
+fn a_focused_day_pick_draws_its_line_on_its_label() {
+    let focus = rule("ui/day_nav.css", ".day-pick:focus-within .day-label");
+    assert_line_on_the_border(".day-pick:focus-within .day-label", &focus);
+}
+
+/// R3: the side rail's focus line lies on its own border. Fails today: `outline-offset:2px`.
+#[test]
+fn a_focused_side_rail_draws_its_line_on_its_border() {
+    let focus = rule("ui/side_rail.css", ".side-rail:focus-visible");
+    assert_line_on_the_border(".side-rail:focus-visible", &focus);
+}
+
+/// The inline (left, right) paddings of a `padding` shorthand value, in px.
+fn inline_padding(padding: &str) -> (f64, f64) {
+    let parts: Vec<f64> = padding.split_whitespace().map(px).collect();
+    match parts.as_slice() {
+        [all] => (*all, *all),
+        [_, inline] | [_, inline, _] => (*inline, *inline),
+        [_, right, _, left] => (*left, *right),
+        _ => panic!("unreadable padding: {padding}"),
+    }
+}
+
+/// R4: the folded summary's inset line lies on its edge, and the summary has inline padding
+/// (pulled back by an equal negative margin) so the line clears the chevron and label. Fails
+/// today: `outline-offset:2px` and `padding:2px 0`.
+#[test]
+fn a_focused_folded_summary_draws_its_line_on_its_edge_clear_of_its_content() {
+    let focus = rule("ui/folded_list.css", ".collapsible>summary:focus-visible");
+    assert_line_on_the_border(".collapsible>summary:focus-visible", &focus);
+
+    let summary = rule("ui/folded_list.css", ".collapsible>summary");
+    let (left, right) = match (
+        value(&summary, "padding-inline"),
+        value(&summary, "padding"),
+    ) {
+        (Some(p), _) => inline_padding(p),
+        (None, Some(p)) => inline_padding(p),
+        _ => panic!("the summary has no padding: {summary}"),
+    };
+    assert!(
+        left >= 4.0 && right >= 4.0,
+        "the summary's inline padding ({left}px, {right}px) leaves the inset line on its content"
+    );
+    let margin = value(&summary, "margin-inline")
+        .unwrap_or_else(|| panic!("the summary's padding is not offset by a margin: {summary}"));
+    assert!(
+        px(margin) <= -4.0,
+        "the summary's inline margin {margin} does not undo its padding"
+    );
+
+    assert_eq!(inline_padding("2px 4px"), (4.0, 4.0));
+    assert_eq!(inline_padding("2px 0"), (0.0, 0.0));
+}
+
+/// R5: the share-modes radio card draws its line on its own border, like a form control. Fails
+/// today: `outline-offset:2px`.
+#[test]
+fn a_focused_share_mode_card_draws_its_line_on_its_border() {
+    let focus = rule("org.css", ".share-modes .mode:has(input:focus-visible)");
+    assert_line_on_the_border(".share-modes .mode:has(input:focus-visible)", &focus);
+}
+
+/// R6: no focus rule of the five stylesheets draws outside its element (a positive
+/// `outline-offset`) or a shadow ring. Fails today: each has `outline-offset:2px`.
+#[test]
+fn no_focus_rule_of_these_stylesheets_draws_a_ring_outside_its_element() {
+    for path in [
+        "ui/notice.css",
+        "ui/day_nav.css",
+        "ui/side_rail.css",
+        "ui/folded_list.css",
+        "org.css",
+    ] {
+        let mut outside = Vec::new();
+        for (selector, declarations) in rules(&source(path)) {
+            if !selector.contains(":focus") {
+                continue;
+            }
+            if value(&declarations, "outline-offset").is_some_and(|o| px(o) > 0.0) {
+                outside.push(format!("`{selector}` has a positive outline-offset"));
+            }
+            if value(&declarations, "box-shadow").is_some() {
+                outside.push(format!("`{selector}` has a box-shadow ring"));
+            }
+        }
+        assert!(outside.is_empty(), "{path}: {outside:?}");
+    }
+}
