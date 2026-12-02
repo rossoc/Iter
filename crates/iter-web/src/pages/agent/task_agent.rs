@@ -554,7 +554,7 @@ async fn agents_table(task_id: i64, roster: &Roster) -> Result<impl View> {
     Ok(view! {
         data_table(caption: "Agents of this task, the latest first", columns: &["Agent", "Status"], actions: true,
             class: "tasks agents", add: Some(AddRow::link(&new, "New agent\u{2026}")),
-            empty: roster.runs.is_empty().then_some("No agent has worked on this task yet."),
+            empty: roster.runs.is_empty().then_some("No agents yet."),
             for run in roster.runs.iter() {
                 agent_row(task_id: task_id, run: run, current: roster.current == Some(run.n))
             }

@@ -68,7 +68,7 @@ fn element<'a>(page: &'a str, tag: &str, marker: &str) -> &'a str {
 
 /// R2/R4: each quadrant is a section labelled by its `<h2>`, which reads number, label, count
 /// (in that order) and nothing else names it; no rule paragraph described by the section, no
-/// old name, and an empty quadrant says "Nothing placed here.".
+/// old name, and an empty quadrant says "No tasks in this quadrant." (design/04 P9).
 #[test]
 fn a_quadrant_is_headed_by_its_number_label_and_count() {
     if isolated_in(
@@ -117,7 +117,7 @@ fn a_quadrant_is_headed_by_its_number_label_and_count() {
         );
         if n > 0 {
             assert!(
-                section.contains("Nothing placed here."),
+                section.contains("No tasks in this quadrant."),
                 "the one empty line: {section}"
             );
         }

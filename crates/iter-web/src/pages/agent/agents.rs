@@ -64,7 +64,7 @@ async fn list_screen(uses: &[Use]) -> Result<impl View> {
         frame(title: &["Agents"], current: "/agents",
             page_header(title: "Agents")
             data_table(caption: "Agents of every task, the latest first", columns: &["Agent", "Task", "Status"],
-                class: "tasks agents", empty: uses.is_empty().then_some("No agent has worked on any task yet."),
+                class: "tasks agents", empty: uses.is_empty().then_some("No agents yet."),
                 for u in uses.iter() {
                     use_row(u: u)
                 }

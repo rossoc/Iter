@@ -3,7 +3,7 @@
 
 use super::{all::*, kit::*};
 
-/// The screen-reader name: "Show Backlog, 3 tasks, 1 overdue" (`total` includes overdue).
+/// The screen-reader name: "Show Unscheduled, 3 tasks, 1 overdue" (`total` includes overdue).
 fn name(label: &str, total: usize, overdue: usize) -> String {
     let mut name = format!("Show {label}, {total} tasks");
     if overdue > 0 {
@@ -50,7 +50,10 @@ mod tests {
 
     #[test]
     fn the_name_says_the_count_and_what_is_overdue() {
-        assert_eq!(name("Backlog", 3, 0), "Show Backlog, 3 tasks");
-        assert_eq!(name("Backlog", 3, 1), "Show Backlog, 3 tasks, 1 overdue");
+        assert_eq!(name("Unplaced", 3, 0), "Show Unplaced, 3 tasks");
+        assert_eq!(
+            name("Unscheduled", 3, 1),
+            "Show Unscheduled, 3 tasks, 1 overdue"
+        );
     }
 }
