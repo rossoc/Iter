@@ -293,4 +293,126 @@ mod tests {
         assert!(!branch.status.success(), "the branch is gone");
         let _ = std::fs::remove_dir_all(&project.base_path);
     }
+
+    // ---- task 343, R3: the last session of a folder takes iter's claude hooks out ----
+
+    /// A project (no github, so no worktree) in a scratch folder, and the session-config rows
+    /// of `n` tasks with no worktree: every session works in the project's folder.
+    fn shared_folder(tag: &str, n: usize) -> (Db, Project, Vec<SessionConfig>) {
+        let dir = fixtures::scratch(&format!("ws343-{tag}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = fixtures::db();
+        let mut project = Project {
+            base_path: dir.display().to_string(),
+            ..fixtures::project("web")
+        };
+        project.id = Some(db.insert(&project).unwrap());
+        let configs = (0..n)
+            .map(|i| {
+                let task_id = fixtures::add_task(&db, project.id.unwrap(), &format!("t{i}"));
+                let mut config = SessionConfig {
+                    id: None,
+                    task_id,
+                    tmux_session_name: Some(format!("web/{task_id} t{i}")),
+                    github_branch: None,
+                    worktree_path: None,
+                };
+                config.id = Some(db.insert(&config).unwrap());
+                config
+            })
+            .collect();
+        (db, project, configs)
+    }
+
+    fn settings(project: &Project) -> std::path::PathBuf {
+        Path::new(&project.base_path)
+            .join(".claude")
+            .join("settings.local.json")
+    }
+
+    fn has_our_hooks(project: &Project) -> bool {
+        std::fs::read_to_string(settings(project)).is_ok_and(|t| t.contains(" internal agent "))
+    }
+
+    /// R3 of task 343: two sessions share the project's folder; tearing down the first leaves
+    /// the hooks for the second (its claude still reports), tearing down the last takes them
+    /// out, and a file iter alone made is deleted. Fails today: teardown never touches the
+    /// file, the hooks stay after `task done`.
+    #[test]
+    fn the_last_session_of_a_folder_takes_the_claude_hooks_out() {
+        let (db, project, configs) = shared_folder("last", 2);
+        assert_eq!(
+            crate::agent::claude_hooks::install(Path::new(&project.base_path)),
+            None
+        );
+        let _ = teardown(&db, &project, &configs[0]);
+        assert!(
+            has_our_hooks(&project),
+            "the other session still shares the folder: the hooks stay"
+        );
+        let _ = teardown(&db, &project, &configs[1]);
+        assert!(
+            !settings(&project).exists(),
+            "the last session is gone, and the file held only iter's hooks: deleted"
+        );
+        let _ = std::fs::remove_dir_all(&project.base_path);
+    }
+
+    /// R3 of task 343: the user's own settings in the file outlive the last session.
+    #[test]
+    fn the_last_teardown_keeps_the_users_settings() {
+        let (db, project, configs) = shared_folder("kept", 1);
+        std::fs::create_dir_all(settings(&project).parent().unwrap()).unwrap();
+        std::fs::write(
+            settings(&project),
+            r#"{"permissions":{"allow":["Bash(ls:*)"]}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            crate::agent::claude_hooks::install(Path::new(&project.base_path)),
+            None
+        );
+        let _ = teardown(&db, &project, &configs[0]);
+        let text = std::fs::read_to_string(settings(&project)).expect("the user's file stays");
+        assert!(!text.contains(" internal agent "), "hooks gone: {text}");
+        let value: serde_json::Value = serde_json::from_str(&text).expect("JSON");
+        assert_eq!(
+            value,
+            serde_json::json!({"permissions":{"allow":["Bash(ls:*)"]}}),
+            "{text}"
+        );
+        let _ = std::fs::remove_dir_all(&project.base_path);
+    }
+
+    /// R3 of task 343: a session with a worktree works there, not in the project's folder:
+    /// tearing it down leaves the hooks of a session that still works in the project's folder.
+    #[test]
+    fn tearing_down_a_worktree_session_leaves_the_project_folders_hooks() {
+        let (db, project, configs) = shared_folder("worktree", 1);
+        let worktree = Path::new(&project.base_path)
+            .join(".iter-worktrees")
+            .join("9-x");
+        std::fs::create_dir_all(&worktree).unwrap();
+        let task_id = fixtures::add_task(&db, project.id.unwrap(), "x");
+        let mut in_worktree = SessionConfig {
+            id: None,
+            task_id,
+            tmux_session_name: None,
+            github_branch: None,
+            worktree_path: Some(worktree.display().to_string()),
+        };
+        in_worktree.id = Some(db.insert(&in_worktree).unwrap());
+        assert_eq!(
+            crate::agent::claude_hooks::install(Path::new(&project.base_path)),
+            None
+        );
+        let _ = teardown(&db, &project, &in_worktree);
+        assert!(
+            has_our_hooks(&project),
+            "the project folder's session is still there"
+        );
+        let _ = teardown(&db, &project, &configs[0]);
+        assert!(!settings(&project).exists(), "now it is the last: deleted");
+        let _ = std::fs::remove_dir_all(&project.base_path);
+    }
 }
