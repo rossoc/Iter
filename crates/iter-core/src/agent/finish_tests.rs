@@ -334,7 +334,10 @@ fn a_merge_commit_is_not_pickable() {
     let w = World::new("pick-merge");
     let a = commit(&w.worktree, "a.txt", "a\n", "A");
     commit(&w.base, "m.txt", "m\n", "M");
-    git(&w.worktree, &["merge", "-q", "--no-ff", "--no-edit", "main"]);
+    git(
+        &w.worktree,
+        &["merge", "-q", "--no-ff", "--no-edit", "main"],
+    );
     let merge = git(&w.worktree, &["rev-parse", "HEAD"]);
     let head = w.main_head();
 
