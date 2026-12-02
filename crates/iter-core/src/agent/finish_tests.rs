@@ -374,3 +374,37 @@ fn a_merge_commit_is_not_pickable() {
         w.assert_untouched(&head, why);
     }
 }
+
+/// Task 436 R3: a pick of every commit of the branch leaves nothing of it unmerged by patch, so
+/// the teardown deletes `feat/x` (no "unmerged" warning); a partial pick keeps it. Fails before
+/// 436: cherry-picks get new shas, so `is_merged` says no and the fully picked branch is kept.
+#[test]
+fn a_pick_of_every_commit_deletes_the_branch_and_a_partial_one_keeps_it() {
+    let branch_exists = |w: &World| !git(&w.base, &["branch", "--list", "feat/x"]).is_empty();
+
+    let all = World::new("pick-all");
+    let a = commit(&all.worktree, "a.txt", "a\n", "A");
+    let b = commit(&all.worktree, "b.txt", "b\n", "B");
+    // main moves on, so the picks get new shas (on the same parent in the same second, git would
+    // make the very same commits, merged by ancestry)
+    commit(&all.base, "m.txt", "m\n", "M");
+    all.done(&Finish {
+        land: Land::Pick(vec![a, b]),
+        keep: false,
+    })
+    .expect("picked");
+    assert_eq!(all.main_subjects(), ["M", "A", "B"]);
+    assert!(!branch_exists(&all), "every commit picked: the branch is deleted");
+
+    let part = World::new("pick-part");
+    let a = commit(&part.worktree, "a.txt", "a\n", "A");
+    commit(&part.worktree, "b.txt", "b\n", "B");
+    commit(&part.base, "m.txt", "m\n", "M");
+    part.done(&Finish {
+        land: Land::Pick(vec![a]),
+        keep: false,
+    })
+    .expect("picked");
+    assert_eq!(part.main_subjects(), ["M", "A"]);
+    assert!(branch_exists(&part), "B is only on the branch: it is kept");
+}

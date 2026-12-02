@@ -196,6 +196,8 @@ mod tests {
     /// A throwaway repo with one commit on `main`; `None` when git is not installed.
     fn repo(name: &str) -> Option<std::path::PathBuf> {
         let dir = crate::fixtures::scratch(name);
+        // `scratch` does not make the folder: without this, git fails and the test passes unrun
+        std::fs::create_dir_all(&dir).ok()?;
         (git_in(&dir, &["init", "-q", "-b", "main"])
             && git_in(&dir, &["commit", "-q", "--allow-empty", "-m", "a"]))
         .then_some(dir)
@@ -230,6 +232,38 @@ mod tests {
         let base = dir.to_str().unwrap();
         run(&dir, &["branch", "feat/y"]);
         assert!(delete_branch(base, "feat/y").unwrap());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Task 436 R3: a branch whose commits are all on `main` by patch (cherry-picked, so with
+    /// other shas) counts as merged and is deleted; one with a commit `main` lacks is kept.
+    /// Fails before 436: `is_merged` asks only whether the branch's tip is an ancestor.
+    #[test]
+    fn a_branch_whose_commits_are_all_cherry_picked_is_deleted() {
+        // not `repo`: it gives up (and the test passes) when the folder is missing
+        let dir = crate::fixtures::git_repo("git-picked");
+        let base = dir.to_str().unwrap();
+        let commit = |file: &str| {
+            std::fs::write(dir.join(file), file).unwrap();
+            run(&dir, &["add", file]);
+            run(&dir, &["commit", "-q", "-m", file]);
+        };
+        run(&dir, &["checkout", "-q", "-b", "feat/x"]);
+        commit("a.txt");
+        commit("b.txt");
+        run(&dir, &["checkout", "-q", "main"]);
+        // main moves on, so a pick gets a new parent and a new sha (in the same second, on the
+        // same parent, git would make the very same commit, merged by ancestry)
+        commit("m.txt");
+
+        run(&dir, &["cherry-pick", "feat/x~1"]);
+        assert!(!is_merged(base, "feat/x"), "b.txt is only on the branch");
+        assert!(!delete_branch(base, "feat/x").unwrap());
+
+        run(&dir, &["cherry-pick", "feat/x"]);
+        assert!(is_merged(base, "feat/x"), "every commit is on main by patch");
+        assert!(delete_branch(base, "feat/x").unwrap());
+        assert!(!exists("feat/x", base));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
