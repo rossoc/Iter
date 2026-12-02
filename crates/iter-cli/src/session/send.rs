@@ -146,8 +146,9 @@ fn wait_for_program(
 }
 
 /// Pastes `text` into `target`; with `send`, sends it as [`send_text`] does, and pastes it once more
-/// when the first paste was lost (claude idle at an empty input box after Enter: sessions 345
-/// and 424 sat so). Sent at neither try, the task is left the question [`not_sent`] leaves.
+/// when the first paste was lost (claude idle at an empty input box after Enter, seen so on
+/// [`LOST_POLLS`] more reads: sessions 345 and 424 sat so). Sent at neither try, the task is left
+/// the question [`not_sent`] leaves.
 fn paste_and_send(
     app: &App,
     tmux: &dyn Multiplexer,
@@ -167,7 +168,7 @@ fn paste_and_send(
     let before = tmux.capture_pane(target);
     let mut entered = send_text(tmux, target, &buffer, text, before)?;
     let mut outcome = Outcome::Sent;
-    if entered.pane.as_deref().is_some_and(input_box_is_empty) {
+    if lost(tmux, target, entered.pane.as_deref()) {
         entered = send_text(tmux, target, &buffer, text, entered.pane)?;
         outcome = Outcome::SentAgain;
     }
@@ -176,6 +177,23 @@ fn paste_and_send(
         return Err(not_sent(app, project, task, &label, target)?);
     }
     Ok(outcome)
+}
+
+/// How many more reads after Enter's last one must show the box empty and claude idle before
+/// the paste counts as lost (1 s): a box empty for a read while claude starts is not.
+const LOST_POLLS: usize = 4;
+
+/// Whether the paste was lost: `pane`, the last read after Enter, shows an empty input box with
+/// claude idle, and so do [`LOST_POLLS`] further reads. Any read showing claude working, a paste
+/// or typed text (or none) says it was not; only a pane already looking lost is read again.
+fn lost(tmux: &dyn Multiplexer, target: &str, pane: Option<&str>) -> bool {
+    pane.is_some_and(input_box_is_empty)
+        && (0..LOST_POLLS).all(|_| {
+            std::thread::sleep(SEND_POLL);
+            tmux.capture_pane(target)
+                .as_deref()
+                .is_some_and(input_box_is_empty)
+        })
 }
 
 /// How often the pane is read while a paste lands and after Enter.
