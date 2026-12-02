@@ -135,7 +135,7 @@ impl Run for InternalCommand {
                 instruction,
                 send,
             } => {
-                let outcome = crate::session::paste(
+                let outcome = crate::session::send::paste(
                     app,
                     &TmuxClient::system(),
                     session,
