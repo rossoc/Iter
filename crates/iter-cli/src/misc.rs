@@ -327,6 +327,21 @@ mod tests {
         assert_eq!(dir.asked(), asked(AskedKind::Question, ""));
     }
 
+    /// Task 342 R2: an idle input prompt means no dialog is open, so a notice still in the
+    /// marker is stale (Esc on a menu, a denied permission, an interrupt): it gives way to a
+    /// question with nothing recorded, and the task reads as waiting for an answer, not for a
+    /// dialog. Fails today: `idle_prompt` keeps whatever marker is there.
+    #[test]
+    fn an_idle_notification_replaces_a_stale_notice_with_a_question() {
+        let (app, task, dir) = world("hook-idle-notice");
+        let notice = r#"{"hook_event_name":"Notification","message":"Claude needs your permission to use Bash","notification_type":"permission_prompt"}"#;
+        agent_cmd(&app, task, AgentState::Awaiting, notice);
+        assert_eq!(dir.asked().map(|a| a.kind), Some(AskedKind::Notice));
+        let idle = r#"{"hook_event_name":"Notification","message":"Claude is waiting for your input","notification_type":"idle_prompt"}"#;
+        agent_cmd(&app, task, AgentState::Awaiting, idle);
+        assert_eq!(dir.asked(), asked(AskedKind::Question, ""));
+    }
+
     /// A notification replaces a notice (a second dialog), and a stop replaces a notice.
     #[test]
     fn a_notice_gives_way_to_a_newer_notice_and_to_a_stop() {
