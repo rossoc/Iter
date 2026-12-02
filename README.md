@@ -545,6 +545,20 @@ set -g @resurrect-hook-post-restore-all '~/bin/iter internal restore'
 It's safe to run by hand too: a clock the running server opened is left
 alone.
 
+Resurrect brings a claude window back as a plain shell: claude itself is
+not running. `iter internal restore` types nothing into it; it names each
+such session whose worktree is still there, on stderr:
+
+```text
+note: claude is not running in '=Iter/431 Fix it:claude': `iter session say 'Iter/Fix it'` resumes it (claude --continue)
+```
+
+`iter session say <task> [-m <message>]` to such a session starts
+`claude --continue` in that window, in its worktree (the conversation
+comes back), waits for its input box, and sends the `resume` instruction
+with the message after it. A session whose worktree is gone is refused as
+before: the text would run in the shell.
+
 `iter task done` closes any open session, kills the tmux session (if any),
 removes the worktree (if any), deletes its branch (if any), and deletes the
 session-config -- the task's past sessions aren't touched, since they're
@@ -868,8 +882,10 @@ What claude asked is recorded by the hooks `iter session new` installs (its
 last message when it stops; the pending command, or a menu's questions and
 options, when a dialog opens). `session say` sends whenever claude idles at its
 input (waiting on a question, or done with its turn), only into the window
-running `claude`, never while a dialog is open and never when that window is
-back at its shell. It presses Enter once the text shows, checks claude started
+running `claude`, never while a dialog is open. When that window is back at
+its shell (a reboot's restore), it starts `claude --continue` there and sends
+the `resume` instruction before the message, if the worktree is still there;
+otherwise it refuses. It presses Enter once the text shows, checks claude started
 and presses it once more if not. With no `-m` it sends a prompt pasted into the
 input box but left unsent (`iter session new --send` leaves a question saying
 so when its Enter is lost twice). The hooks call

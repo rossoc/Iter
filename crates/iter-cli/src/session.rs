@@ -292,7 +292,7 @@ fn runs_claude(command: &str) -> bool {
 /// The command that brings back the conversation a claude window's `command` held in its
 /// worktree: a session the reboot killed (task 444) and a claude window tmux-resurrect restored
 /// as a shell (task 449) both run it.
-pub(crate) fn resumed_command(command: &str) -> String {
+fn resumed_command(command: &str) -> String {
     format!("{command} --continue")
 }
 
@@ -425,7 +425,7 @@ fn session_last(app: &App, tmux: &dyn Multiplexer, task_ref: Option<&str>) -> Re
 
 /// The window of `session.windows` claude runs in: the first whose command's first word is
 /// `claude`.
-pub(crate) fn claude_window() -> Option<WindowConfig> {
+fn claude_window() -> Option<WindowConfig> {
     iter_core::config::config()
         .session
         .windows
@@ -528,12 +528,42 @@ fn session_say(
 }
 
 /// The worktree of the task's session row, when it names one that is there.
-pub(crate) fn live_worktree(app: &App, task: &Task) -> Result<Option<String>> {
+fn live_worktree(app: &App, task: &Task) -> Result<Option<String>> {
     Ok(app
         .db
         .find_session_config_by_task(task.id())?
         .and_then(|c| c.worktree_path)
         .filter(|path| std::path::Path::new(path).is_dir()))
+}
+
+/// The note `iter internal restore` prints for the tmux session `session` of `task` when its
+/// claude window runs only its shell and its worktree lives (task 449): which pane, and the
+/// `iter session say` that resumes claude there. Nothing is typed: a restore never starts
+/// claude in many sessions at once without the user asking.
+pub(crate) fn restored_shell_note(
+    app: &App,
+    tmux: &dyn Multiplexer,
+    project: &Project,
+    task: &Task,
+    session: &str,
+) -> Result<Option<String>> {
+    let Some(window) = claude_window() else {
+        return Ok(None);
+    };
+    let target = iter_core::tmux::window_target(session, &window.name);
+    // none: no such window (or no tmux), nothing to say
+    let shell = tmux
+        .pane_command(&target)
+        .is_some_and(|c| !program_runs(Some(&c)));
+    if !shell || live_worktree(app, task)?.is_none() {
+        return Ok(None);
+    }
+    let label = task.label(project).to_string();
+    let command = resumed_command(window.command.as_deref().unwrap_or("claude"));
+    Ok(Some(format!(
+        "note: claude is not running in '{target}': `iter session say {}` resumes it ({command})",
+        iter_core::process::shell_word(&label)
+    )))
 }
 
 /// A claude window tmux-resurrect restored as a shell, in a session whose worktree lives.
@@ -587,7 +617,9 @@ fn resume_in_shell(
         Some(_) => format!(
             "resumed claude in '{target}' ({command}) and sent it the resume prompt and the message for {label}"
         ),
-        None => format!("resumed claude in '{target}' ({command}) and sent it the resume prompt for {label}"),
+        None => format!(
+            "resumed claude in '{target}' ({command}) and sent it the resume prompt for {label}"
+        ),
     })
 }
 

@@ -86,10 +86,12 @@ fn restore_cmd(app: &App, tmux: &dyn Multiplexer) -> Result<()> {
         .collect();
 
     // a session newer than resurrect's last save is started again
+    let mut recreated = Vec::new();
     for (config, name) in &tracked {
         if tmux.session_exists(name) {
             continue;
         }
+        recreated.push(name.clone());
         let base_path = match db.get::<Task>(config.task_id)? {
             Some(task) => db.get::<Project>(task.project_id)?.map(|p| p.base_path),
             None => None,
@@ -118,6 +120,23 @@ fn restore_cmd(app: &App, tmux: &dyn Multiplexer) -> Result<()> {
     for (_, name) in &tracked {
         if tmux.any_client_attached(name) {
             start_for_tmux_session(db, name)?;
+        }
+    }
+
+    // resurrect brings a claude window back as a shell (task 449): each is named with what
+    // resumes it, nothing is typed (a session started again above has no claude window)
+    for (config, name) in &tracked {
+        if recreated.contains(name) || !tmux.session_exists(name) {
+            continue;
+        }
+        let Some(task) = db.get::<Task>(config.task_id)? else {
+            continue;
+        };
+        let Some(project) = db.get::<Project>(task.project_id)? else {
+            continue;
+        };
+        if let Some(note) = crate::session::restored_shell_note(app, tmux, &project, &task, name)? {
+            eprintln!("{note}");
         }
     }
     Ok(())
