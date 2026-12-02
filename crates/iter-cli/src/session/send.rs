@@ -12,7 +12,8 @@ use iter_core::tmux::Multiplexer;
 const PASTE_WAIT: std::time::Duration = std::time::Duration::from_secs(15);
 /// How often it asks what the pane runs.
 const PASTE_POLL: std::time::Duration = std::time::Duration::from_millis(250);
-/// How long a program that just started is given to draw its input box.
+/// How long a program that just started is given to draw its input box, without `send` (the
+/// pane is not read then; with `send` the worker waits for the box itself, [`wait_for_box`]).
 const PASTE_SETTLE: std::time::Duration = if cfg!(test) {
     std::time::Duration::ZERO
 } else {
@@ -33,7 +34,8 @@ pub(super) fn program_runs(current: Option<&str>) -> bool {
 }
 
 /// `iter internal paste`: once window `window` of `session` runs its program (a window with no
-/// command is pasted into at once), puts the prompt of `instruction` for the session's task
+/// command is pasted into at once) and, with `send`, shows claude's empty input box (pasted
+/// anyway after [`BOX_POLLS`] reads without it), puts the prompt of `instruction` for the session's task
 /// (what `iter task prompt -i <instruction>` prints) in a buffer and pastes it bracketed into
 /// the window, so the program shows it as typed text, unsent. Only with `send` is Enter pressed
 /// after it, so the prompt starts (an orchestrator starts its sessions so): once the pane shows
@@ -68,8 +70,14 @@ pub fn paste(
         let label = task.label(&project).to_string();
         let text =
             iter_core::agent::task_prompt::prompt_text(app, Some(&label), instruction, None, true)?;
-        wait_for_program(tmux, &target, window, instruction)?;
-        paste_and_send(app, tmux, &project, &task, &target, &text, send)
+        let before = wait_until_ready(tmux, &target, window, instruction, send)?;
+        if !send {
+            let buffer = paste_buffer_of(&task);
+            tmux.set_buffer(&buffer, &text)?;
+            tmux.paste_buffer(&buffer, &target)?;
+            return Ok(Outcome::Pasted);
+        }
+        paste_and_send(app, tmux, &project, &task, &target, &text, before)
     })();
     log_paste(app, &project, &task, &target, &outcome);
     outcome
@@ -116,14 +124,17 @@ fn log_paste(app: &App, project: &Project, task: &Task, target: &str, outcome: &
         .and_then(|mut file| file.write_all(line.as_bytes()));
 }
 
-/// Waits until `target` (window `window`) runs its program; a window with no command is ready
-/// at once.
-fn wait_for_program(
+/// Waits until `target` (window `window`) runs its program (a window with no command is ready
+/// at once) and is ready for the paste: with `send`, until it shows claude's input box
+/// ([`wait_for_box`]); without, [`PASTE_SETTLE`] more, the pane never read. Gives back the pane
+/// last read, the `before` of the paste (none without `send`, or when it cannot be read).
+fn wait_until_ready(
     tmux: &dyn Multiplexer,
     target: &str,
     window: &str,
     instruction: &str,
-) -> Result<()> {
+    send: bool,
+) -> Result<Option<String>> {
     let has_command = iter_core::config::config()
         .session
         .windows
@@ -140,16 +151,50 @@ fn wait_for_program(
             }
             std::thread::sleep(PASTE_POLL);
         }
-        std::thread::sleep(PASTE_SETTLE);
     }
-    Ok(())
+    Ok(match (send, has_command) {
+        (false, true) => {
+            std::thread::sleep(PASTE_SETTLE);
+            None
+        }
+        (false, false) => None,
+        (true, true) => wait_for_box(tmux, target),
+        // a shell draws no input box: read once, so the paste can be seen landing
+        (true, false) => tmux.capture_pane(target),
+    })
 }
 
-/// Pastes `text` into `target`; with `send`, sends it as [`send_text`] does, and pastes it once more
-/// when the first paste was lost (claude idle at an empty input box after Enter, seen so on
-/// [`LOST_POLLS`] more reads: sessions 345 and 424 sat so). Sent at neither try, the task is left
-/// the question [`not_sent`] leaves (the paste is still in the box) or, lost twice, the one
-/// [`lost_twice`] leaves.
+/// How many reads a program that just started is given to show claude's input box (15 s),
+/// before the prompt is pasted anyway (a trust dialog, a program other than claude: never
+/// worse than not waiting).
+const BOX_POLLS: usize = 60;
+
+/// Reads `target` until it shows claude's empty input box (Claude Code takes a moment after it
+/// starts before it takes input: a paste before that is lost, as every new session's first
+/// was), at most [`BOX_POLLS`] times. Gives back the last read (the box, or what showed
+/// instead), none when the pane cannot be read (nothing to wait for).
+fn wait_for_box(tmux: &dyn Multiplexer, target: &str) -> Option<String> {
+    let mut pane = tmux.capture_pane(target);
+    for _ in 1..BOX_POLLS {
+        if pane.as_deref().is_none_or(input_box_is_empty) {
+            break;
+        }
+        std::thread::sleep(SEND_POLL);
+        pane = tmux.capture_pane(target);
+    }
+    pane
+}
+
+/// The tmux buffer the paste worker puts the task's prompt in.
+fn paste_buffer_of(task: &Task) -> String {
+    format!("iter-paste-{}", task.id())
+}
+
+/// Pastes `text` into `target`, which showed `before`, sends it as [`send_text`] does, and pastes
+/// it once more when the first paste was lost (claude idle at an empty input box after Enter,
+/// seen so on [`LOST_POLLS`] more reads: sessions 345 and 424 sat so). Sent at neither try, the
+/// task is left the question [`not_sent`] leaves (the paste is still in the box) or, lost twice,
+/// the one [`lost_twice`] leaves.
 fn paste_and_send(
     app: &App,
     tmux: &dyn Multiplexer,
@@ -157,16 +202,9 @@ fn paste_and_send(
     task: &Task,
     target: &str,
     text: &str,
-    send: bool,
+    before: Option<String>,
 ) -> Result<Outcome> {
-    let buffer = format!("iter-paste-{}", task.id());
-    if !send {
-        tmux.set_buffer(&buffer, text)?;
-        tmux.paste_buffer(&buffer, target)?;
-        return Ok(Outcome::Pasted);
-    }
-    // read before the paste, so the paste can be seen landing
-    let before = tmux.capture_pane(target);
+    let buffer = paste_buffer_of(task);
     let mut entered = send_text(tmux, target, &buffer, text, before)?;
     let mut outcome = Outcome::Sent;
     if lost(tmux, target, entered.pane.as_deref()) {
