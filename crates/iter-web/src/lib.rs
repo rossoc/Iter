@@ -26,6 +26,8 @@ mod live_js_tests;
 mod live_tests;
 mod load;
 #[cfg(test)]
+mod matrix_view_tests;
+#[cfg(test)]
 mod modal_tests;
 mod pages;
 mod parts;
