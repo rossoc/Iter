@@ -2276,10 +2276,11 @@ fn what_was_said_is_kept_while_an_echo_turn_is_open() {
     );
 }
 
-/// The known limit of 402, pinned: a "Stop." that whisper merges into the reply's echo is
-/// one foreign word in five, so the turn is echo and dropped; the reply goes on.
+/// Task 442, R3 (#418), changing 402's pin on purpose: a "Stop." that whisper merges into the
+/// reply's echo (one foreign word in five) stops the reply at those words, about a second after
+/// it was said. Fails today: the words are taken for echo and the reply goes on.
 #[test]
-fn a_lone_stop_merged_into_echo_is_dropped() {
+fn a_stop_merged_into_echo_stops_the_reply() {
     let dir = scratch("echo-lone-stop");
     let out = go(
         &dir,
@@ -2288,16 +2289,18 @@ fn a_lone_stop_merged_into_echo_is_dropped() {
                 (1500, turn(0, FIRST)),
                 (5000, speech(5000)),
                 (6000, said_words(6000, "R1 one.")),
-                (7000, turn(4900, "R1 one. R1 two. Stop.")),
+                (7000, said_words(7000, "R1 one. R1 two. Stop.")),
             ],
             25_000,
         ),
         Run::default(),
     );
-    assert!(out.mouth.stops.is_empty(), "{:?}", out.mouth.stops);
-    assert_eq!(out.mouth.all(), reply_sentences(1));
-    assert_eq!(out.brain.messages(), [FIRST]);
-    assert_eq!(turn_lines(&out.closed[0]), ["- 14:05:00 List my tasks."]);
+    assert_eq!(
+        out.mouth.stops.first().map(|s| s.0),
+        Some(ms(7000)),
+        "the stop said over the reply did not stop it: {:?}",
+        out.mouth.stops
+    );
 }
 
 // ---- R7: recorded echo through the real ears and whisper ----

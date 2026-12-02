@@ -4,6 +4,10 @@
 //! fix it"); a heard word is foreign when no spoken word equals it; the words are echo iff fewer
 //! than 2 are foreign and the foreign ones are under half of them. Nothing heard is echo.
 //!
+//! Task 442, R3 (#418): a foreign word that is a stop word (stop, wait, hold, pause, quiet,
+//! enough, iter) makes the words not echo, however long the echo around it: a "stop" said over
+//! iter must stop it. A stop word iter itself said is no foreign word, so still echo.
+//!
 //! The API these tests expect, in `src/echo.rs`:
 //!
 //! - `pub fn is_echo(heard: &str, spoken: &[String]) -> bool`
@@ -112,6 +116,31 @@ fn an_announced_label_heard_as_separate_words_is_echo() {
     let announcement = spoken(&["iter/fix-the-build is waiting for you."]);
     assert!(is_echo(
         "Iter fix the build is waiting for you.",
+        &announcement
+    ));
+}
+
+/// Task 442, R3 (#418): "stop" merged by whisper into a long echo (one foreign word in nine) is
+/// not echo, so it stops iter; so is each stop word. Fails today: one foreign word under half is
+/// echo, and the stop is dropped.
+#[test]
+fn a_stop_word_in_a_long_echo_is_not_echo() {
+    assert!(!is_echo(
+        "The first one fixes the build, stop, the second writes the docs.",
+        &reply()
+    ));
+    for word in ["stop", "Wait", "hold", "pause", "quiet", "enough", "iter"] {
+        let heard = format!("The first one fixes the build, {word}. The second writes the docs.");
+        assert!(!is_echo(&heard, &reply()), "{heard:?} is echo");
+    }
+}
+
+/// A stop word iter says itself, heard back, is still echo: it is no foreign word.
+#[test]
+fn a_stop_word_iter_says_is_echo() {
+    let announcement = spoken(&["Please wait, the build is still running."]);
+    assert!(is_echo(
+        "please wait the build is still running",
         &announcement
     ));
 }
