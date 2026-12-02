@@ -887,6 +887,261 @@ mod tests {
         let _ = std::fs::remove_dir_all(&worktree);
     }
 
+    // ---- task 444: restart a session after a reboot ----
+
+    /// A task's row as a reboot leaves it: it names the tmux session `web/<id> login` (gone with
+    /// the server) and a worktree holding an uncommitted file. The project wants branches, so a
+    /// `session new` that made a fresh workspace would call git on `base_path` (no repository).
+    /// Gives back the app, the task id, the worktree and the uncommitted file.
+    fn rebooted(tag: &str) -> (App, i64, std::path::PathBuf, std::path::PathBuf) {
+        let worktree = fixtures::scratch(tag);
+        std::fs::create_dir_all(&worktree).unwrap();
+        let file = worktree.join("half-done.rs");
+        std::fs::write(&file, "fn wip() {}\n").unwrap();
+        let app = App::with_db(fixtures::db());
+        let project = Project {
+            github: true,
+            tmux: true,
+            auto_branch: true,
+            base_path: fixtures::scratch(&format!("{tag}-base"))
+                .display()
+                .to_string(),
+            ..fixtures::project("web")
+        };
+        let project_id = app.db.insert(&project).unwrap();
+        let task_id = fixtures::add_task(&app.db, project_id, "login");
+        app.db
+            .insert(&SessionConfig {
+                id: None,
+                task_id,
+                tmux_session_name: Some(format!("web/{task_id} login")),
+                github_branch: Some(format!("feat/{task_id}-login")),
+                worktree_path: Some(worktree.display().to_string()),
+            })
+            .unwrap();
+        (app, task_id, worktree, file)
+    }
+
+    /// R1, R2, R4 of task 444: the reboot killed the tmux server; the row names a session that
+    /// is gone (`has-session` fails) and a worktree that is there. `session new -d` adopts the
+    /// row (same id, branch and worktree), starts the tmux session in the worktree, names it in
+    /// the row, moves the task to Wip and leaves the uncommitted file as it was; on stderr it
+    /// says it resumes the session and why. Run again in a child of the test binary (scratch
+    /// HOME and config, no TMUX) so its stderr can be read. Fails today: SessionAlreadyExists.
+    #[test]
+    fn session_new_resumes_a_session_the_reboot_killed() {
+        const CHILD: &str = "ITER_TEST_444_RESUMED_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            let home = fixtures::scratch("session-resume-home");
+            std::fs::create_dir_all(home.join("config")).unwrap();
+            let module = module_path!().split_once("::").map_or("", |(_, m)| m);
+            let test = format!("{module}::session_new_resumes_a_session_the_reboot_killed");
+            let out = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([test.as_str(), "--exact", "--nocapture", "--test-threads=1"])
+                .env(CHILD, "1")
+                .env("HOME", &home)
+                .env("XDG_CONFIG_HOME", home.join("config"))
+                .env("TMUX_TMPDIR", &home)
+                .env_remove("TMUX")
+                .output()
+                .expect("the test binary runs");
+            let _ = std::fs::remove_dir_all(&home);
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            assert!(
+                out.status.success() && stdout.contains("1 passed"),
+                "the child failed:\n--- stdout\n{stdout}\n--- stderr\n{stderr}"
+            );
+            let note = stderr
+                .lines()
+                .find(|l| l.starts_with("note: resuming 'web/login'"))
+                .unwrap_or_else(|| panic!("no resume note on stderr:\n{stderr}"));
+            for piece in ["tmux session 'web/", "is gone", "worktree", "kept"] {
+                assert!(note.contains(piece), "`{piece}` in {note}");
+            }
+            assert!(
+                stderr
+                    .lines()
+                    .any(|l| l.starts_with("session 'web/") && l.contains("again")),
+                "the started line says it was started again:\n{stderr}"
+            );
+            return;
+        }
+
+        let (app, task_id, worktree, file) = rebooted("session-resume");
+        let before = app
+            .db
+            .find_session_config_by_task(task_id)
+            .unwrap()
+            .unwrap();
+        let runner = FakeRunner::default();
+        runner.fail("tmux has-session");
+
+        let name = session_new(
+            &app,
+            &TmuxClient::new(&runner, false),
+            "web/login",
+            None,
+            false,
+            true,
+            true,
+        )
+        .expect("a row whose tmux session is gone and whose worktree lives is resumed");
+
+        let session = format!("web/{task_id} login");
+        assert_eq!(name.as_deref(), Some(session.as_str()));
+        let calls = runner.calls();
+        let new_session = format!("tmux new-session -d -s {session} -c {}", worktree.display());
+        assert!(calls.contains(&new_session), "{calls:?}");
+        let stored = app
+            .db
+            .find_session_config_by_task(task_id)
+            .unwrap()
+            .expect("the row is kept");
+        assert_eq!(stored.id, before.id, "the same row, adopted");
+        assert_eq!(stored.github_branch, before.github_branch);
+        assert_eq!(stored.worktree_path, before.worktree_path);
+        assert_eq!(stored.tmux_session_name.as_deref(), Some(session.as_str()));
+        assert_eq!(
+            std::fs::read_to_string(&file).expect("the uncommitted file survives"),
+            "fn wip() {}\n"
+        );
+        let task: Task = app.db.get(task_id).unwrap().unwrap();
+        assert_eq!(task.status, TaskStatus::Wip);
+        let _ = std::fs::remove_dir_all(&worktree);
+    }
+
+    /// R3 of task 444: with the default windows, a resumed session's claude window runs
+    /// `claude --continue` (the conversation in that worktree comes back) and its paste worker
+    /// pastes the short `resume` instruction, not `complete`. In a scratch config: the default
+    /// windows, never the user's. Fails today: the row is refused.
+    #[test]
+    fn a_resumed_session_continues_claude_and_pastes_resume() {
+        if fixtures::in_scratch_config(
+            module_path!(),
+            "a_resumed_session_continues_claude_and_pastes_resume",
+            None,
+        ) {
+            return;
+        }
+        let (app, task_id, worktree, _) = rebooted("session-resume-claude");
+        let runner = FakeRunner::default();
+        runner.fail("tmux has-session");
+        PASTERS.with(|p| p.borrow_mut().clear());
+
+        session_new(
+            &app,
+            &TmuxClient::new(&runner, false),
+            "web/login",
+            None,
+            false,
+            true,
+            true,
+        )
+        .expect("resumed");
+
+        let session = format!("web/{task_id} login");
+        let calls = runner.calls();
+        let claude = format!(
+            "tmux new-window -t ={session}: -n claude -c {} claude --continue",
+            worktree.display()
+        );
+        assert!(calls.contains(&claude), "{calls:?}");
+        assert_eq!(
+            PASTERS.with(|p| p.borrow().clone()),
+            [[session.as_str(), "claude", "resume"].map(String::from)]
+        );
+        let _ = std::fs::remove_dir_all(&worktree);
+    }
+
+    /// R6 of task 444: a row whose tmux session is still alive is still refused, and nothing is
+    /// started nor the worktree touched; a row whose tmux session and worktree are both gone is
+    /// still dropped, and the new session gets a fresh row.
+    #[test]
+    fn a_live_session_is_still_refused_and_a_dead_one_still_dropped() {
+        // alive: `has-session` succeeds
+        let (app, task_id, worktree, file) = rebooted("session-resume-live");
+        let before = app
+            .db
+            .find_session_config_by_task(task_id)
+            .unwrap()
+            .unwrap();
+        let runner = FakeRunner::default();
+        let e = session_new(
+            &app,
+            &TmuxClient::new(&runner, false),
+            "web/login",
+            None,
+            false,
+            false,
+            true,
+        )
+        .unwrap_err();
+        assert!(matches!(e, IterError::SessionAlreadyExists(_)), "{e}");
+        let calls = runner.calls();
+        assert!(
+            !calls.iter().any(|c| c.starts_with("tmux new-session")),
+            "{calls:?}"
+        );
+        let after = app
+            .db
+            .find_session_config_by_task(task_id)
+            .unwrap()
+            .unwrap();
+        assert_eq!(after.id, before.id);
+        assert_eq!(after.tmux_session_name, before.tmux_session_name);
+        assert!(file.exists(), "the worktree is left alone");
+        let _ = std::fs::remove_dir_all(&worktree);
+
+        // both gone: the stale row is dropped and the session made afresh (no branches here,
+        // so no git)
+        let app = App::with_db(fixtures::db());
+        let base = fixtures::scratch("session-resume-gone-base");
+        let project_id = app
+            .db
+            .insert(&Project {
+                github: false,
+                tmux: true,
+                base_path: base.display().to_string(),
+                ..fixtures::project("web")
+            })
+            .unwrap();
+        let task_id = fixtures::add_task(&app.db, project_id, "login");
+        let stale = app
+            .db
+            .insert(&SessionConfig {
+                id: None,
+                task_id,
+                tmux_session_name: Some(format!("web/{task_id} login")),
+                github_branch: None,
+                worktree_path: Some(
+                    fixtures::scratch("session-resume-gone")
+                        .display()
+                        .to_string(),
+                ),
+            })
+            .unwrap();
+        let runner = FakeRunner::default();
+        runner.fail("tmux has-session");
+        session_new(
+            &app,
+            &TmuxClient::new(&runner, false),
+            "web/login",
+            None,
+            false,
+            false,
+            true,
+        )
+        .expect("the stale row is dropped");
+        let fresh = app
+            .db
+            .find_session_config_by_task(task_id)
+            .unwrap()
+            .unwrap();
+        assert_ne!(fresh.id, Some(stale), "a fresh row");
+        assert_eq!(fresh.worktree_path, None);
+    }
+
     // ---- task 367: `iter session new -d` for a picker script ----
 
     /// R2 and R3 of task 367: with `detached`, `session new` does everything it does (the tmux
