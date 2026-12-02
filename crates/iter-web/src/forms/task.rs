@@ -313,6 +313,34 @@ mod tests {
         assert_eq!(db.tasks_for_project(project).expect("rows").len(), 1);
     }
 
+    /// Task 428 R2: the edit form's move to another project is part of the save's transaction,
+    /// so a save that fails at its tags leaves the task in its old project.
+    #[test]
+    fn a_form_move_that_fails_at_its_tags_leaves_the_old_project() {
+        let db = fixtures::db();
+        let project = fixtures::add_project(&db, "p");
+        let other = fixtures::add_project(&db, "other");
+        let id = db
+            .insert(&fixtures::task(project, "t"))
+            .expect("task inserts");
+        db.fail_task_tag_writes();
+        let mut form = task_form("t", "", "wip");
+        form.tags = "Urgent".into();
+        form.move_to = other.to_string();
+
+        let stored: Task = db.get(id).expect("reload").expect("task");
+        let (task, valid) = form.apply(stored);
+        valid.expect("the form is valid");
+        form.save(&db, id, &task).expect_err("the tag step fails");
+
+        let task: Task = db.get(id).expect("reload").expect("task");
+        assert_eq!(task.project_id, project, "the move is not half-saved");
+        assert!(
+            db.tasks_for_project(other).expect("rows").is_empty(),
+            "nothing landed in the other project"
+        );
+    }
+
     #[test]
     fn task_form_keeps_the_project_and_normalizes_newlines() {
         let (t, valid) = task_form(" x ", "12", "wip").apply(task());
