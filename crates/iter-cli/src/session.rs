@@ -306,7 +306,9 @@ fn program_runs(current: Option<&str>) -> bool {
 /// command is pasted into at once), puts the prompt of `instruction` for the session's task
 /// (what `iter task prompt -i <instruction>` prints) in a buffer and pastes it bracketed into
 /// the window, so the program shows it as typed text, unsent. Only with `send` is Enter pressed
-/// after it, so the prompt starts (an orchestrator starts its sessions so).
+/// after it, so the prompt starts (an orchestrator starts its sessions so): once the pane shows
+/// the paste, then checked and pressed once more when lost; lost twice, the task is left waiting
+/// on a question saying so (`iter session say` sends it) and the worker fails.
 pub fn paste(
     app: &App,
     tmux: &dyn Multiplexer,
@@ -351,13 +353,97 @@ pub fn paste(
         }
         std::thread::sleep(PASTE_SETTLE);
     }
+    // read before the paste, so the paste can be seen landing (nothing to read without send)
+    let before = send.then(|| tmux.capture_pane(&target)).flatten();
     let buffer = format!("iter-paste-{}", task.id());
     tmux.set_buffer(&buffer, &text)?;
     tmux.paste_buffer(&buffer, &target)?;
     if send {
-        tmux.press_enter(&target)?;
+        let shown = before.and_then(|before| paste_shown(tmux, &target, &before));
+        if !enter_taken(tmux, &target, shown)? {
+            return Err(not_sent(app, &project, &task, &label, &target)?);
+        }
     }
     Ok(())
+}
+
+/// How often the pane is read while a paste lands and after Enter.
+const SEND_POLL: std::time::Duration = if cfg!(test) {
+    std::time::Duration::ZERO
+} else {
+    std::time::Duration::from_millis(250)
+};
+/// How many reads a paste is given to show and hold still (10 s), before Enter is pressed anyway.
+const SETTLE_POLLS: usize = 40;
+/// How many reads claude is given to show it took an Enter (3 s).
+const TAKEN_POLLS: usize = 12;
+
+/// Waits until the pane `target` shows something other than `before` (the paste landed; Claude
+/// Code folds a long one to `[Pasted text #1 +N lines]`, so the text itself is not looked for)
+/// and holds still for two reads in a row (it is no longer being taken). Gives back the pane
+/// then, or the last one read when it never held still (Enter is pressed anyway, never worse
+/// than not waiting); none when the pane cannot be read.
+fn paste_shown(tmux: &dyn Multiplexer, target: &str, before: &str) -> Option<String> {
+    let mut last: Option<String> = None;
+    for _ in 0..SETTLE_POLLS {
+        std::thread::sleep(SEND_POLL);
+        let now = tmux.capture_pane(target);
+        if now.is_some() && now.as_deref() != Some(before) && now == last {
+            return now;
+        }
+        last = now;
+    }
+    last
+}
+
+/// Presses Enter in `target`, which shows `shown`, and checks claude took it: the pane
+/// changes. Unchanged, Enter is pressed once more; still unchanged, false. A pane that cannot
+/// be read (`shown` none) cannot be checked: one Enter, true.
+fn enter_taken(tmux: &dyn Multiplexer, target: &str, shown: Option<String>) -> Result<bool> {
+    let Some(shown) = shown else {
+        tmux.press_enter(target)?;
+        return Ok(true);
+    };
+    for _ in 0..2 {
+        tmux.press_enter(target)?;
+        let changed = (0..TAKEN_POLLS).any(|_| {
+            std::thread::sleep(SEND_POLL);
+            // a pane that can no longer be read cannot say the Enter was lost
+            tmux.capture_pane(target).is_none_or(|now| now != shown)
+        });
+        if changed {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// How the awaiting marker iter leaves on a twice-lost Enter starts: `session say` reads it as
+/// an unsent paste in the input box.
+const UNSENT: &str = "iter: Enter was pressed twice but claude did not start: the text pasted into";
+
+/// Whether the task's marker is the one [`not_sent`] leaves.
+fn is_unsent_note(asked: &Asked) -> bool {
+    asked.kind == AskedKind::Question && asked.text.trim_start().starts_with(UNSENT)
+}
+
+/// A twice-lost Enter: the task is marked waiting on a question naming the pane and what sends
+/// it (a question, not a notice: `session say` answers questions, never dialogs), so the board,
+/// `project watch` and `session last` show it; and the error saying so.
+fn not_sent(
+    app: &App,
+    project: &Project,
+    task: &Task,
+    label: &str,
+    target: &str,
+) -> Result<IterError> {
+    let say = format!("iter session say {}", iter_core::process::shell_word(label));
+    let note = format!("{UNSENT} '{target}' is still unsent: `{say}` sends it, or press Enter there");
+    iter_core::agent::taskdir::of(&app.db, project, task)?
+        .set_awaiting(Some(&Asked::new(AskedKind::Question, &note)))?;
+    Ok(IterError::CommandFailed(format!(
+        "the text pasted into '{target}' was not sent (Enter was pressed twice, claude did not start): `{say}` sends it"
+    )))
 }
 
 /// What `session new` says once the tmux session is up; a session started in the workspace an
