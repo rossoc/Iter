@@ -895,10 +895,13 @@ only once it is reinstalled (`cargo install --path crates/iter-cli`).
 It always listens, also while the agent thinks and speaks, so you can think
 aloud and talk over it. No headphones needed: through loudspeakers the
 microphone hears the agent too, but while it talks (and for a second after) it
-stops only when the words it hears are not the ones it is saying, and its own
-words heard back are never taken for yours. Talking over a reply therefore
-stops it about a second after you begin, once your words are heard; a single
-short word ("stop") stops it when your turn ends. When you speak
+stops only when the words it hears are not the ones it is saying, or hold a
+stop word (stop, wait, hold, pause, quiet, enough, iter). What the microphone
+hears while the agent talks is never turned into your text: its own voice never
+becomes a turn of yours, and the words you say over it only stop it. Talking
+over a reply therefore stops it about a second after you begin, once your
+words are heard; what you say after it fell silent is your turn. Saying only
+"stop" leaves it stopped, and your next turn tells it what was cut. When you speak
 while it thinks, or in the first 5 seconds of its spoken reply, it falls silent
 at once, the reply is thrown away, and everything you said before and after
 goes to it as one request after your next 1.5 s of quiet. When you speak later
