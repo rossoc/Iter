@@ -55,6 +55,8 @@ it says what happened to your last reply.
   said, in their words, tidied>"`. You name the task yourself, a few words in the
   imperative. Before you create it, read the name back and the project, and confirm:
   create it only after the user says yes.
+  Never run a command that opens an editor (`iter task new` without `--name`): it waits
+  for a person who is not there.
 - Have a smarter model elaborate a new task: after creating one, offer to hand it to the
   planner, and on yes run
   `iter task solve <project>/<task> --instruction plan --yes`. The planner writes the

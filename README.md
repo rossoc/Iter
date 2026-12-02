@@ -71,9 +71,18 @@ iter task new [myproj] [--issue 42]   # opens a blank (or issue-prefilled) task 
                                     # start_time (yyyy-mm-dd hh:mm) and duration (hh:mm)
 iter task new myproj --name "Retry per route" [--description "..."] [--tag bug]... [--status wip]
                                     # no editor: made at once, its label printed (a piped stdin
-                                    # is the description); a tag that does not exist is made
+                                    # is the description); a tag that does not exist is made;
+                                    # also --description-file, --start-time, --duration,
+                                    # --branch-prefix; a title the project has is refused
+                                    # (naming that task) unless --duplicate
 iter task edit myproj/mytask
 iter task edit myproj/mytask --tag bug --untag idea   # only the tags change, no editor
+iter task edit '#42' --status wip --duration 1:30     # only the fields given change, no editor
+                                    # (--name, -d, --description-file, --status, --start-time,
+                                    # --duration, --branch-prefix, --issue; `none` clears the
+                                    # optional ones)
+iter task edit '#42' --from-file - < buffer.md        # the whole buffer, without the editor
+                                    # (task/project/org new and edit all take --from-file)
 iter task delete myproj/mytask
 iter task info myproj/mytask [--date d]
 iter task list [--project myproj] [--status wip]
@@ -722,6 +731,16 @@ claude mcp add iter -- iter mcp
 
 It is the `mcp` feature of `iter-cli`, on by default. See `doc/mcp_server.md`.
 
+An agent without the MCP server uses the command line the same way, never the
+editor: `iter task new <project> --name ...` and `iter task edit <task>
+--status wip --tag urgent ...` change only the fields given (`--from-file -`
+hands over the whole buffer instead), `-f json` answers `{id, task, name,
+project, status, tags, changed}`, `--dry-run` says what would be saved, and the
+exit code is 0 saved, 1 error (a bad value's message starts with its flag; with
+`-f json` the error is `{"error", "field"}` on stderr), 2 nothing changed.
+`ITER_EDITOR` picks the editor for one call. Priority is the `urgent` and
+`important` tags; starting a task is `--status wip`.
+
 ## Talking to iter: `iter listen`
 
 ```sh
@@ -865,7 +884,9 @@ pause_gap_minutes: 17
 
 # Opened to fill in a new/edited organization, project or task. It's handed
 # one argument, the path of a temporary markdown file, and quitting it
-# without saving aborts the create/edit.
+# without saving aborts the create/edit (exit code 2). `ITER_EDITOR` in the
+# environment wins over it; without this key, `$VISUAL`, then `$EDITOR`,
+# then nvim.
 editor: nvim
 
 # What `iter project new` -- and `iter init`/`new`, and `iter clone` of a git
@@ -916,7 +937,8 @@ ignored, so a typo can't leave you with a setting you think you set.
 
 ## Requirements
 
-- `nvim`, or whatever `editor` in the config file names -- used to fill in a
+- `nvim`, or whatever `$ITER_EDITOR`, `editor` in the config file, `$VISUAL`
+  or `$EDITOR` names (the first set) -- used to fill in a
   new/edited organization, project or task. It opens a temporary `.md` file:
   the fields as YAML front matter at the top, the description as the
   markdown body below it -- so the editor highlights and lints it the way it

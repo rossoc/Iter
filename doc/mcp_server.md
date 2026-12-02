@@ -20,7 +20,7 @@ JSON-RPC 2.0, one message per line, written by hand. Methods: `initialize`, `pin
 
 ## Tools
 
-Each tool calls the core function the CLI command of the same name calls. An error of the core (`IterError`, `AgentError`) is a tool result with `isError: true` and the error's message, not a protocol error. **No tool falls back to a "current" task or project** (`ITER_TASK`, the working directory and tmux are never asked): every task and project is an argument. A task is named as `iter task` reads it: `#12`, `12` or `project/title`.
+Each tool calls the core function the CLI command of the same name calls. An error of the core (`IterError`, `AgentError`) is a tool result with `isError: true` and the error's message, not a protocol error; a value that does not parse starts with its field (`duration: Duration 'abc' is not valid...`) and nothing is written. **No tool falls back to a "current" task or project** (`ITER_TASK`, the working directory and tmux are never asked): every task and project is an argument. A task is named as `iter task` reads it: `#12`, `12` or `project/title`.
 
 | Tool | Arguments | Does what |
 | --- | --- | --- |
@@ -32,9 +32,9 @@ Each tool calls the core function the CLI command of the same name calls. An err
 | `wiki_show` | `project`, `id`, `depth?` | `iter wiki show --format json` |
 | `instruction_list` | `task` or `project` | `iter instruction list` |
 | `instruction_show` | `name`, `task` or `project` | `iter instruction show` |
-| `task_create` | `project`, `name`, `description?`, `tags?`, `status?` | `iter task new --name`: tags that do not exist are made, a refused task leaves no tag |
-| `task_edit` | `task`, `name?`, `description?` | the name and description; the tags stay |
-| `task_tag` | `task`, `add?`, `remove?` | `iter task edit --tag --untag` |
+| `task_create` | `project`, `name`, `description?`, `tags?`, `status?`, `start_time?`, `duration?`, `branch_prefix?`, `duplicate?`, `dry_run?` | `iter task new --name`: tags that do not exist are made, a refused task leaves no tag; a title the project already has is refused, naming that task, unless `duplicate`. Answers `{id, task, name, project, status, tags, changed}` |
+| `task_edit` | `task`, `name?`, `description?`, `status?`, `start_time?`, `duration?`, `branch_prefix?`, `issue?`, `dry_run?` | `iter task edit` with field flags: only the fields given change (`none` clears `start_time`, `duration`, `issue`), the tags stay; starting a task is `status: wip`. Same answer; `changed` empty is no change |
+| `task_tag` | `task`, `add?`, `remove?` | `iter task edit --tag --untag`; priority is the `urgent` and `important` tags |
 | `plan_write` | `task`, `text` | `iter task plan --stdin`: the steps are numbered; empty is refused; a missing Goal or Checklist is saved and reported in `problems` |
 | `run_queue` | `task`, `instruction`, `model?`, `effort?`, `agent?`, `prompt?` | writes a run down, `queued`, and returns its number |
 | `run_start` | `task`, `run` | begins a queued run: its agent works in the background |
@@ -66,7 +66,7 @@ Not pushed: changes made outside iter (a tmux session killed by hand, notes edit
 
 ## In the core
 
-- `agent::task`: `create`, `retag`, `edit_fields`, `list` (with `Listed`), `refuse_if_running` and `done`, which return values and print nothing; the CLI prints.
+- `agent::task`: `create_with` and `edit` (a `TaskChanges` of fields as typed, checked by `TaskChanges::apply` into `InvalidField` errors, written with the tags in one transaction, answered as a `Saved`, a dry run writing nothing), `create`, `retag`, `list` (with `Listed`), `refuse_if_running` and `done`, which return values and print nothing; the CLI (`task new --name`, `task edit --status ...`) prints.
 - `TaskDir::read_log` (CLI and web) and `instruction::layers_for` (explicit task or project).
 - `bus`: `dir_of`, `publish`, `Listener` (std only).
 - `observe`: `Scope`, `Snap`, `snapshot`, `refresh`, `diff`, `Change`.

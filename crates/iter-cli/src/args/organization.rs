@@ -18,7 +18,7 @@ impl OrgRef {
 
 #[derive(clap::Subcommand, Debug)]
 pub enum OrganizationCommand {
-    /// Open a blank organization in the editor; saving & quitting creates it
+    /// Open a blank organization in nvim; saving & quitting creates it
     New {
         /// Take the whole buffer (front matter and description, as the
         /// editor shows it) from this file, `-` for standard input, instead
@@ -28,7 +28,7 @@ pub enum OrganizationCommand {
     },
 
     /// Edit an existing organization (and which projects are in it) in
-    /// the editor; saving & quitting updates it
+    /// nvim; saving & quitting updates it
     Edit {
         #[clap(flatten)]
         name: OrgRef,
