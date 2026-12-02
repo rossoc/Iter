@@ -213,7 +213,8 @@ fn task_edit(app: &App, task_ref: Option<&str>) -> Result<()> {
 }
 
 /// Writes the task saved from `iter task edit`'s buffer, row and tags in one transaction, and says
-/// what was saved. A move to another project runs first, outside that transaction, as on the web.
+/// what was saved. A move to another project is part of that transaction, as on the web:
+/// `move_task` only points the task at the new project, and `save_task` writes it.
 fn save_edited_task(db: &Db, id: i64, opened: &Project, mut edit: TaskEdit) -> Result<String> {
     let tag_ids = db.checked_tag_ids(&edit.task, &edit.tags)?;
     let target = chosen_project(db, opened, &edit.project)?;
@@ -534,6 +535,33 @@ mod tests {
         save_edited_task(&app.db, task_id, &project, edit).expect_err("the tag step fails");
         let task: Task = app.db.get(task_id).expect("reload").expect("task");
         assert_eq!(task.name, "a task", "the edit is not half-saved");
+    }
+
+    /// Task 428 R1: moving a task to another project is part of the save's transaction, so a
+    /// save that fails at its tags leaves the task in its old project.
+    #[test]
+    fn an_editor_move_that_fails_at_its_tags_leaves_the_old_project() {
+        let app = app();
+        let (project_id, task_id) = seed(&app);
+        let project: Project = app.db.get(project_id).expect("reload").expect("project");
+        let other_id = iter_core::fixtures::add_project(&app.db, "other");
+        app.db.fail_task_tag_writes();
+
+        let task: Task = app.db.get(task_id).expect("reload").expect("task");
+        let edit = TaskEdit {
+            task,
+            tags: vec!["Urgent".to_string()],
+            project: "other".to_string(),
+        };
+        save_edited_task(&app.db, task_id, &project, edit).expect_err("the tag step fails");
+
+        let task: Task = app.db.get(task_id).expect("reload").expect("task");
+        assert_eq!(task.project_id, project_id, "the move is not half-saved");
+        assert_ne!(task.project_id, other_id);
+        assert!(
+            app.db.tasks_for_project(other_id).expect("rows").is_empty(),
+            "nothing landed in the other project"
+        );
     }
 
     #[test]
