@@ -1,6 +1,7 @@
 //! A task's folder (`tasks/<id>/` in the project's notes): plan, notes, sketches. Kept with the notes so discarding a branch keeps them.
 
 use crate::agent::plan::{self, Progress, State};
+use crate::claude_transcript::{self, Mark};
 use crate::db::{Db, Table};
 use crate::error::{AgentError, AgentResult};
 use crate::error::{IterError, Result};
@@ -153,6 +154,62 @@ impl TaskDir {
                 }
             },
         }
+    }
+
+    /// The record of the transcript the task's claude writes (task 425).
+    pub fn transcript_record_path(&self) -> PathBuf {
+        self.root.join(claude_transcript::RECORD)
+    }
+
+    /// What a hook does with its payload's `transcript_path`: remembers the path, and where the
+    /// transcript ends now, so an interrupt written after it reads as claude waiting. Not told
+    /// to the bus: a hook runs on every tool call.
+    pub fn record_transcript(&self, path: &Path) -> std::io::Result<()> {
+        std::fs::create_dir_all(&self.root)?;
+        let text = Mark::now(path).text();
+        write_whole(&self.root, &self.transcript_record_path(), &text)
+    }
+
+    /// The recorded transcript recorded again where it ends now (a hook that names none, an
+    /// answer sent): an interrupt before now no longer counts. Nothing recorded: nothing done.
+    pub fn restamp_transcript(&self) -> std::io::Result<()> {
+        match self.transcript() {
+            Some(path) => self.record_transcript(&path),
+            None => Ok(()),
+        }
+    }
+
+    /// Forgets the recorded transcript (a new session: its claude writes another one).
+    pub fn forget_transcript(&self) -> std::io::Result<()> {
+        match std::fs::remove_file(self.transcript_record_path()) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+            _ => Ok(()),
+        }
+    }
+
+    /// The transcript the task's claude writes, as its last hook recorded it.
+    pub fn transcript(&self) -> Option<PathBuf> {
+        Mark::read(&self.transcript_record_path()).map(|m| m.path)
+    }
+
+    /// Whether the user interrupted claude (Esc) after its last hook: no hook fires on it, but
+    /// the recorded transcript ends on the interrupt entry.
+    pub fn is_interrupted(&self) -> bool {
+        Mark::read(&self.transcript_record_path()).is_some_and(|m| m.interrupted())
+    }
+
+    /// What claude waits for: the marker, or, when it was interrupted after its last hook, a
+    /// question: the marker's when it holds one, else with nothing recorded (a dialog's notice
+    /// went with the Esc). Nothing is written. [`TaskDir::asked`] stays the raw marker.
+    pub fn waiting(&self) -> Option<Asked> {
+        let asked = self.asked();
+        if !self.is_interrupted() {
+            return asked;
+        }
+        Some(match asked {
+            Some(asked) if asked.kind == AskedKind::Question => asked,
+            _ => Asked::new(AskedKind::Question, ""),
+        })
     }
 
     pub fn ensure(&self) -> AgentResult<()> {

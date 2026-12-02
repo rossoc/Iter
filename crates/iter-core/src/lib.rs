@@ -5,6 +5,7 @@
 pub mod agent;
 pub mod app;
 pub mod bus;
+pub mod claude_transcript;
 pub mod config;
 pub mod db;
 pub mod error;

@@ -204,6 +204,12 @@ fn agent_cmd(app: &App, task_id: i64, state: AgentState, payload: &str) {
             return Ok(false);
         };
         let dir = iter_core::agent::taskdir::of(&app.db, &project, &task)?;
+        // task 425: where the transcript stands now, so an Esc after this hook (which fires
+        // none) reads as claude waiting; a hook naming none moves the recorded one's mark on
+        match crate::claude_hooks::transcript_path(payload) {
+            Some(path) => dir.record_transcript(&path)?,
+            None => dir.restamp_transcript()?,
+        }
         match state {
             AgentState::Working => dir.set_awaiting(None)?,
             AgentState::Awaiting => {
