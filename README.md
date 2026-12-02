@@ -81,8 +81,10 @@ iter task edit '#42' --status wip --duration 1:30     # only the fields given ch
                                     # (--name, -d, --description-file, --status, --start-time,
                                     # --duration, --branch-prefix, --issue; `none` clears the
                                     # optional ones)
-iter task edit '#42' --from-file - < buffer.md        # the whole buffer, without the editor
-                                    # (task/project/org new and edit all take --from-file)
+iter task edit '#42' --print > buffer.md              # the buffer the editor would open
+iter task edit '#42' --from-file - < buffer.md        # ...changed, and saved without the editor
+                                    # (task/project/org new and edit take --from-file, their
+                                    # edit --print; a usage error exits 1, no change 2)
 iter task delete myproj/mytask
 iter task info myproj/mytask [--date d]
 iter task list [--project myproj] [--status wip]
@@ -733,11 +735,13 @@ It is the `mcp` feature of `iter-cli`, on by default. See `doc/mcp_server.md`.
 
 An agent without the MCP server uses the command line the same way, never the
 editor: `iter task new <project> --name ...` and `iter task edit <task>
---status wip --tag urgent ...` change only the fields given (`--from-file -`
-hands over the whole buffer instead), `-f json` answers `{id, task, name,
-project, status, tags, changed}`, `--dry-run` says what would be saved, and the
-exit code is 0 saved, 1 error (a bad value's message starts with its flag; with
-`-f json` the error is `{"error", "field"}` on stderr), 2 nothing changed.
+--status wip --tag urgent ...` change only the fields given (`iter task edit
+<task> --print` gives the whole buffer, and `--from-file -` hands it back
+changed), `-f json` answers `{id, task, name, project, status, tags, changed}`
+(also when nothing changed, with `changed` empty), `--dry-run` says what would
+be saved, and the exit code is 0 saved, 1 error (a usage error too; a bad
+value's message starts with its flag; with `-f json` the error is `{"error",
+"field"}` on stderr), 2 nothing changed.
 `ITER_EDITOR` picks the editor for one call. Priority is the `urgent` and
 `important` tags; starting a task is `--status wip`.
 
