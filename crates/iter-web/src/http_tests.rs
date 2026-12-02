@@ -281,6 +281,30 @@ fn hostile_text_is_escaped_on_every_page() {
             );
         }
     }
+
+    // the style check above passes on a page with no chip at all: the task page draws the
+    // hostile tag's chip, named and escaped, with no style
+    let page = get(&format!("/task/{task}"));
+    let chips: Vec<&str> = page
+        .body
+        .match_indices("<span class=\"tag\"")
+        .map(|(at, _)| {
+            let rest = &page.body[at..];
+            &rest[..rest.find("</span>").expect("a closed chip")]
+        })
+        .collect();
+    let [chip] = chips[..] else {
+        panic!("one tag chip on the task page: {chips:?}");
+    };
+    let (open, name) = chip.split_once('>').expect("a chip with text");
+    assert!(
+        name.starts_with("&lt;img src=x onerror=1&gt;"),
+        "the chip shows the tag's name, escaped: {chip}"
+    );
+    assert!(
+        !open.contains("style="),
+        "a colour that is not #rrggbb gives the chip no style: {chip}"
+    );
 }
 
 /// R4: the matrix and agenda drops refuse a missing task and a task of another board (404) and a
@@ -369,8 +393,7 @@ fn board_drops_refuse_and_store() {
 }
 
 /// R3, through the router: HEAD is a GET (a cross-site origin does not matter, a foreign host
-/// does), OPTIONS is not served to a foreign or `null` origin (refused by the guard, or by the
-/// router's 405 before it: either way nothing runs), and a POST under `Origin: null` (what
+/// does), OPTIONS from a foreign or `null` origin is the router's 405 (nothing runs), and a POST under `Origin: null` (what
 /// `no-referrer` makes a browser send) is refused. Isolated: a refused POST passes through the
 /// flash layer, which reads the config.
 #[test]
@@ -395,13 +418,11 @@ fn head_is_a_get_and_options_is_not() {
             &[host, ("origin", origin)],
             "",
         );
-        assert!(
-            matches!(
-                options.status,
-                StatusCode::FORBIDDEN | StatusCode::METHOD_NOT_ALLOWED
-            ),
-            "OPTIONS from {origin}: {}",
-            options.status
+        // pinned: the router answers 405 (no route takes OPTIONS) before the guard looks
+        assert_eq!(
+            options.status,
+            StatusCode::METHOD_NOT_ALLOWED,
+            "OPTIONS from {origin}"
         );
         let post = send(
             Method::POST,

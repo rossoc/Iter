@@ -29,6 +29,16 @@ pub(crate) const FROM_A_TAB: [(&str, &str); 6] = [
 /// it passed, and returns `true` (the caller then returns). In the child: `false`, and the caller
 /// runs its body.
 pub(crate) fn isolated_in(module: &str, name: &str, yaml: Option<&str>) -> bool {
+    isolated_with(module, name, yaml, &[])
+}
+
+/// [`isolated_in`] with `env` also set in the child (a `TZ`, say).
+pub(crate) fn isolated_with(
+    module: &str,
+    name: &str,
+    yaml: Option<&str>,
+    env: &[(&str, &str)],
+) -> bool {
     if std::env::var_os(CHILD).is_some() {
         iter_core::config::load().expect("the scratch config loads");
         return false;
@@ -51,6 +61,7 @@ pub(crate) fn isolated_in(module: &str, name: &str, yaml: Option<&str>) -> bool 
         // socket would be in the scratch home, never the user's
         .env("TMUX_TMPDIR", &home)
         .env_remove("TMUX")
+        .envs(env.iter().copied())
         .output()
         .expect("the test binary runs");
     let stdout = String::from_utf8_lossy(&out.stdout);
