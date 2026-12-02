@@ -222,3 +222,39 @@ pub async fn screen(
         )
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use iter_core::{fixtures, models::Settings};
+
+    /// Task 171 R6: off the Tasks tab there is nothing to filter, so `?q=` with a tag term runs
+    /// no tag query: with the tags table gone, every other tab still loads. Fails today:
+    /// `filter_named` asks for the (empty) rows' tags.
+    #[test]
+    fn only_the_tasks_tab_filters() {
+        let db = fixtures::db();
+        let org = db
+            .insert(&Organization {
+                name: "acme".into(),
+                ..Organization::template(&Settings::default())
+            })
+            .expect("org");
+        let mut p = fixtures::project("app");
+        p.organization_id = Some(org);
+        let project = db.insert(&p).expect("project");
+        fixtures::add_task(&db, project, "Fix it");
+        db.drop_task_tags();
+        let now = fixtures::dt("2026-09-04 18:00");
+        // (the Notes tab reads a folder: left out, it reads no tasks either)
+        for section in [Section::Info, Section::Report, Section::Projects] {
+            let page = load(&db, org, section, None, None, Some("tag:x"), now);
+            assert!(
+                page.is_ok(),
+                "{section:?} read the tags: {:?}",
+                page.as_ref().err()
+            );
+            assert_eq!(page.expect("loads").task_count, 1);
+        }
+    }
+}

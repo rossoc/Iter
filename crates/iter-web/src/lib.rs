@@ -41,6 +41,8 @@ mod pages;
 mod parts;
 mod prelude;
 #[cfg(test)]
+mod report_copy_tests;
+#[cfg(test)]
 mod script_tests;
 #[cfg(test)]
 mod serve_tests;

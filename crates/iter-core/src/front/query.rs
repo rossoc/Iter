@@ -390,11 +390,10 @@ mod tests {
         ("tag:x tag:ärger", &[]),
     ];
 
-    /// The organization's Tasks tab for `q`, by the SQL path.
+    /// The organization's Tasks tab for `q`, by the SQL path (the table was checked against the
+    /// old `tasks_in` + `filter_named` first).
     fn org_rows(db: &Db, org: i64, q: &str) -> Vec<String> {
-        let rows = db.tasks_in::<crate::models::Organization>(org).expect("rows");
-        TaskQuery::parse(q)
-            .filter_named(&|ids| db.tag_names_for_tasks(ids), rows)
+        db.tasks_matching::<crate::models::Organization>(org, &TaskQuery::parse(q))
             .expect("rows")
             .into_iter()
             .map(|(_, t)| t.name)
@@ -403,9 +402,7 @@ mod tests {
 
     /// The project's Tasks tab for `q`, by the SQL path.
     fn project_rows(db: &Db, project: i64, q: &str) -> Vec<String> {
-        let rows = db.tasks_for_project(project).expect("rows");
-        TaskQuery::parse(q)
-            .filter_tasks(&|ids| db.tag_names_for_tasks(ids), rows, "app")
+        db.project_tasks_matching(project, &TaskQuery::parse(q))
             .expect("rows")
             .into_iter()
             .map(|t| t.name)
@@ -433,7 +430,6 @@ mod tests {
     }
 
     /// Task 171 R2: the list reads only what a row shows, not the long text of a task.
-    #[cfg(any())]
     #[test]
     fn the_listed_tasks_come_without_their_long_text() {
         let db = fixtures::db();

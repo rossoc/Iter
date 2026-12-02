@@ -433,4 +433,12 @@ impl Db {
             )
             .expect("the failure trigger installs");
     }
+
+    /// Test support: drops the table of the tasks' tags, so any later query that reads it
+    /// errors; a test proves a path never reads tags this way (task 171 R6).
+    pub fn drop_task_tags(&self) {
+        self.conn
+            .execute_batch("DROP TABLE task_tags")
+            .expect("the tag table drops");
+    }
 }

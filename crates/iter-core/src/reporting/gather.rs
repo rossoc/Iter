@@ -346,7 +346,6 @@ mod tests {
 
     /// Task 171 R4: one query hands the tasks of the projects with a session starting in the
     /// range, each once however many sessions it has, by project then name, description read.
-    #[cfg(any())]
     #[test]
     fn the_tasks_with_a_session_in_range_come_once_each() {
         let db = fixtures::db();
