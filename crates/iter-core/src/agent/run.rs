@@ -521,6 +521,7 @@ mod tests {
             effort: "",
             dirs: &dirs,
             allowed: &allowed,
+            disallowed: &[],
             extra: &extra,
         };
         let (program, args) = Harness::Claude.command(&job);
@@ -685,6 +686,7 @@ mod tests {
             effort: "low",
             dirs: &[dir],
             allowed: &["Bash(git *)".into()],
+            disallowed: &[],
             extra: &["--verbose".into()],
         });
         assert_eq!(program, "claude");
@@ -697,5 +699,36 @@ mod tests {
         assert_eq!(args.last().map(String::as_str), Some("--verbose"));
         let (_, bare) = Harness::Claude.command(&Invocation::default());
         assert!(!bare.contains(&"--model".to_string()) && !bare.contains(&"--effort".to_string()));
+    }
+
+    /// R3 of task 245: what the instruction denies goes to `--disallowedTools`, after the allowed
+    /// list and before the extra arguments; nothing denied, no flag.
+    #[test]
+    fn what_is_denied_goes_to_disallowed_tools() {
+        let allowed = ["Bash(cargo test *)".to_string()];
+        let disallowed = ["Bash".to_string(), "WebFetch".to_string()];
+        let extra = ["--verbose".to_string()];
+        let (_, args) = Harness::Claude.command(&Invocation {
+            allowed: &allowed,
+            disallowed: &disallowed,
+            extra: &extra,
+            ..Invocation::default()
+        });
+        assert_eq!(
+            args[args.len() - 6..],
+            [
+                "--allowedTools",
+                "Bash(cargo test *)",
+                "--disallowedTools",
+                "Bash",
+                "WebFetch",
+                "--verbose",
+            ]
+        );
+        let (_, bare) = Harness::Claude.command(&Invocation {
+            allowed: &allowed,
+            ..Invocation::default()
+        });
+        assert!(!bare.contains(&"--disallowedTools".to_string()), "{bare:?}");
     }
 }

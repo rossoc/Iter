@@ -706,6 +706,45 @@ mod tests {
         }
     }
 
+    /// R4 of task 245: the harness a run starts may run the project's commands, and is denied
+    /// what the run's instruction denies. `harness_command(&Db, &Project, &Task, &TaskDir,
+    /// &RunRecord, extra) -> Result<(&'static str, Vec<String>)>` is what `launch` runs.
+    /// Fails today: there is no `harness_command`, and launch passes only the config's list.
+    #[test]
+    fn a_run_may_run_the_project_commands_and_not_what_its_instruction_denies() {
+        crate::config::load_defaults();
+        let app = world("permissions");
+        let name = "app/Fix it";
+        let (mut project, task, dir) = locate(&app, Some(name)).unwrap();
+        project.agent_commands = vec!["cargo test".into()];
+        app.db.update(project.id(), &project).unwrap();
+        let notes = std::path::PathBuf::from(&project.notes_path);
+        std::fs::write(
+            notes.join("instructions").join("review.md"),
+            "---\ndescription: Reviews\npermission:\n  webfetch: deny\n---\n\nReview it.\n",
+        )
+        .unwrap();
+        let n = create(&app, name, "review", &spec("haiku"), "", Some("Review it.")).unwrap();
+        let run = dir.run(n).unwrap();
+
+        let (program, args) =
+            harness_command(&app.db, &project, &task, &dir, &run, &["--verbose".into()]).unwrap();
+        assert_eq!(program, "claude");
+        let at = args.iter().position(|a| a == "--allowedTools").expect("allowed");
+        let config = &crate::config::config().agent.allowed_tools;
+        assert_eq!(
+            args[at + 1..at + 1 + config.len()],
+            config[..],
+            "the config's list first: {args:?}"
+        );
+        assert_eq!(args[at + 1 + config.len()], "Bash(cargo test *)", "{args:?}");
+        assert!(
+            args.windows(2).any(|w| w == ["--disallowedTools", "WebFetch"]),
+            "{args:?}"
+        );
+        assert_eq!(args.last().map(String::as_str), Some("--verbose"));
+    }
+
     /// Characterisation: a run's stamp is the local time as `YYYY-MM-DD HH:MM:SS`.
     #[test]
     fn a_run_is_stamped_with_the_local_time_and_a_space() {
