@@ -64,8 +64,8 @@
 
 ## `/board/{id}/matrix` Board: Eisenhower matrix
 - Header: breadcrumb `Boards / Eisenhower matrix`, board name, Edit button, tabs Agenda / Eisenhower matrix / Info.
-- Four numbered quadrants on the left (1 Do first: important, urgent; 2 Plan: important, not urgent; 3 Delegate: urgent, not important; 4 Eliminate: neither), each with its name, rule, task count and a top edge in the priority colors; "Backlog" list on the right (below, with a skip link, when narrow). Cards as on the agenda (chips only in Backlog).
-- Drag a card to a quadrant or back to Backlog (`board.js` posts to `/board/{id}/matrix`, flags follow the quadrant); without a mouse, Place / Move opens a pick mode (`?pick=`) with "Place here" / "Move here" per quadrant (a placed task is moved, as on the agenda) and Unplace; a form post is answered with a redirect back to the card, and a status line says "Moved X to Plan" (drag too). The agenda says the same ("Moved X to Tue 29 Sep, 10:00").
+- Four numbered quadrants on the left (1 Important, urgent; 2 Important, not urgent; 3 Not important, urgent; 4 Not important, not urgent), each headed by its number, that label and its task count and a top edge in the priority colors; "Backlog" list on the right (below, with a skip link, when narrow). Cards as on the agenda (chips only in Backlog).
+- Drag a card to a quadrant or back to Backlog (`board.js` posts to `/board/{id}/matrix`, flags follow the quadrant); without a mouse, Place / Move opens a pick mode (`?pick=`) with "Place here" / "Move here" per quadrant (a placed task is moved, as on the agenda) and Unplace; a form post is answered with a redirect back to the card, and a status line says "Moved X to Important, not urgent" (drag too). The agenda says the same ("Moved X to Tue 29 Sep, 10:00").
 - Plan and checks: `doc/web_board_matrix.md`.
 
 ## `/board/{id}/info` Board: info
@@ -78,7 +78,7 @@
 - Plan and checks: `doc/web_board_edit.md`.
 
 ## Messages
-- Empty lists say "No X yet." (projects, tasks, sessions, boards); the matrix zones say "Nothing to do first." / "Nothing to plan." / "Nothing to delegate." / "Nothing to eliminate."; the agenda lists say "No important tasks waiting." / "No other tasks waiting."; the org report says "No sessions in this period." (a real filter).
+- Empty lists say "No X yet." (projects, tasks, sessions, boards); the matrix quadrants say "Nothing placed here."; the agenda lists say "No important tasks waiting." / "No other tasks waiting."; the org report says "No sessions in this period." (a real filter).
 - A refused form reads as capitalised sentences with a period ("Start time '2026-9' is not valid. Use 2026-09-29 14:30."). The web layer maps the messages (`FormError::new`, `sentence`); the CLI keeps its own wording. Hints end "Leave empty for none." unless the meaning differs (branch prefix).
 
 ## Notifications (toasts)
