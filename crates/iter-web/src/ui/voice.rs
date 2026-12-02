@@ -8,8 +8,9 @@
 //! and never moves. Open chat goes to `/`, the full chat page (task 358: a day at a time), which
 //! carries the button (`data-page="voice"`) in its own field but not the bottom chat (it is the
 //! chat). The badge counts the agents waiting for an answer while the chat is closed; `#voice`'s
-//! `data-activity` follows what `iter listen` does and its `data-mode` the chat's mode ("text" or
-//! "mic", `voice.js`); the button holds one icon per mode. In mic mode the composer shows the
+//! `data-activity` follows what `iter listen` does and its `data-mode` the chat's mode ("text",
+//! "mic", or "ingest" while only a closed conversation's ingest runs, task 422; `voice.js`); the
+//! button holds one icon per mode. In mic mode the composer shows the
 //! agent's state as a status ("Listening…"), not as a field.
 
 use super::{all::*, kit::*};
@@ -25,7 +26,7 @@ pub const FEATURES: [(&str, &str, &str); 3] = [
 
 /// The button's icons, one per mode (`data-voice-icon`, task 403, R4): `voice.css` shows the AI's
 /// at rest, and in the open chat and on the chat page what a click does by `#voice`'s `data-mode`
-/// and `data-draft`: the mic (text mode, empty composer), send (a draft) or stop (mic mode). None
+/// and `data-draft`: the mic (text mode or ingest mode, empty composer), send (a draft) or stop (mic mode). None
 /// moves, and hover changes none.
 pub const BUTTON_ICONS: [(&str, &str); 4] = [
     ("ai", ICON_AI),

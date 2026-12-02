@@ -1624,11 +1624,28 @@ const ACTIVITIES: [&str; 6] = [
 
 /// The mode an activity puts the chat in (task 358, R25-R27; task 403's `#voice[data-mode]`): mic
 /// while the loop listens, thinks, talks or ingests; text while it is off or paused.
+/// Task 422: [`INGEST_ONLY`] (only listen's closing ingest runs) puts it in the ingest mode.
 fn mode_of(activity: &str) -> &'static str {
-    if matches!(activity, "listening" | "thinking" | "talking" | "ingesting") {
+    if activity == INGEST_ONLY {
+        "ingest"
+    } else if matches!(activity, "listening" | "thinking" | "talking" | "ingesting") {
         "mic"
     } else {
         "text"
+    }
+}
+
+/// Task 422: the state in which only listen's closing ingest runs (`/voice/now`: listening false,
+/// activity "ingesting"), taken as an [`IconState`] activity: `#voice` says
+/// `data-activity="ingesting"` and `data-mode="ingest"`.
+const INGEST_ONLY: &str = "ingesting, listen off";
+
+/// The `data-activity` `#voice` says in `activity`.
+fn activity_attr(activity: &str) -> &str {
+    if activity == INGEST_ONLY {
+        "ingesting"
+    } else {
+        activity
     }
 }
 
@@ -1729,7 +1746,7 @@ fn simple_holds(simple: &str, state: IconState, role: &str) -> Option<(bool, (u3
             None => (inner.trim(), None),
         };
         let holds = match (name, wanted) {
-            ("data-activity", Some(v)) => v == state.activity,
+            ("data-activity", Some(v)) => v == activity_attr(state.activity),
             ("data-activity", None) => true,
             ("data-draft", _) => state.draft,
             ("data-open", _) => state.open,
@@ -1858,6 +1875,36 @@ fn the_button_shows_the_icon_of_its_mode() {
     assert!(
         wrong.is_empty(),
         "{SHEET}: the button's icon does not follow its mode:\n{}",
+        wrong.join("\n")
+    );
+}
+
+/// Task 422, R2: while only listen's closing ingest runs (`#voice[data-mode="ingest"]`, the
+/// field hidden, so no draft) the button shows the mic, not the stop: a click starts listen, and
+/// the detached ingest cannot be stopped from the chat. In the open chat and on the chat page,
+/// hovered or not. Fails today: no rule shows an icon for the ingest mode.
+#[test]
+fn the_closing_ingest_alone_shows_the_mic() {
+    let sheet = source(SHEET);
+    let mut wrong = Vec::new();
+    for (open, page) in [(true, false), (false, true)] {
+        for hover in [false, true] {
+            let state = IconState {
+                activity: INGEST_ONLY,
+                draft: false,
+                hover,
+                open,
+                page,
+            };
+            let shown = icons_shown(&sheet, state);
+            if shown != ["mic"] {
+                wrong.push(format!("{state:?}: shows {shown:?}, not [\"mic\"]"));
+            }
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "{SHEET}: the closing ingest alone does not show the mic:\n{}",
         wrong.join("\n")
     );
 }
