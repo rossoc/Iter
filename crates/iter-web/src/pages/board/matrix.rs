@@ -197,7 +197,7 @@ mod tests {
         let placed = task(true, true, false);
         assert_eq!(pick_words(&placed), PickWords::MOVING);
         assert_eq!(quadrant_of(&placed), Some(2));
-        assert_eq!(place_name(&placed), "Delegate");
+        assert_eq!(place_name(&placed), "Not important, urgent");
     }
 
     #[test]
@@ -205,7 +205,7 @@ mod tests {
         let plan = task(true, false, true);
         assert_eq!(
             moved_note(&plan.title, place_name(&plan)),
-            "Moved p/t to Plan"
+            "Moved p/t to Important, not urgent"
         );
         let left = task(false, false, true);
         assert_eq!(
