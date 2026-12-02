@@ -159,7 +159,9 @@ pub enum IterError {
     /// A create without the editor of a title the project already has (task `id`). The message
     /// ends "make another": each interface adds its own way past it (`--duplicate`, `duplicate:
     /// true`).
-    #[error("task '{title}' already exists in project '{project}' (#{id}): edit it, or make another")]
+    #[error(
+        "task '{title}' already exists in project '{project}' (#{id}): edit it, or make another"
+    )]
     DuplicateTitle {
         title: String,
         project: String,
