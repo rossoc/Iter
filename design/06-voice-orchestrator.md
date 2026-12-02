@@ -540,8 +540,8 @@ Built:
   folder.
 - **Mouth.** macOS `say` rather than KittenTTS, one run per sentence, so what the user
   heard is known to the sentence.
-- **Barge-in** (round 4). The microphone is heard all the time; headphones are assumed
-  (with loudspeakers, `--quiet`). The loop is one thread that never blocks: the brain and
+- **Barge-in** (round 4). The microphone is heard all the time (with loudspeakers too since
+  task 402, below). The loop is one thread that never blocks: the brain and
   the mouth are started, polled at least every 0.1 s and stopped. Speech (the gate's 0.15 s
   of loud audio) while claude thinks kills the run (SIGKILL: a trial showed the session
   then resumes and the agent knows what it ran, which SIGINT hides); in the first 5 s of
@@ -551,6 +551,18 @@ Built:
   words resumes the reply where it was cut. The session is kept (no `--fork-session`; a
   headless `/undo` does not exist), so the agent remembers its commands; it looks before
   creating, and commands already run stay run.
+- **No headphones** (task 402). Through loudspeakers the microphone hears `say`. No echo
+  cancellation: macOS voice-processing I/O (AUVoiceProcessingIO) cancels only what plays
+  through its own unit, and `say` is another process, so it would mean synthesizing in
+  process and replacing cpal and the mouth. A higher gate threshold alone fails (the echo
+  is as loud as a voice at arm's length) and a tail alone fails too. Instead a word match:
+  while iter talks and for `ECHO_TAIL` (1 s) after, speech does not stop it; the loop sets a
+  `talking` flag the ears share, the ears then transcribe the open turn's last 3 s every
+  second (`Heard::Words`), and only words that are not what iter said (`echo::is_echo`: under
+  2 foreign words and under half of them is echo) interrupt. A turn begun while iter talked
+  whose text is only echo is dropped (not written, not sent). The cost: a barge-in on a
+  reply about a second later, and a one-word "stop" mixed into loud echo stops only at its
+  turn's end.
 - **Awaiting.** A poll every 10 s of `agent::state::task_states`; a task newly awaiting
   is said once.
 - **Answering a waiting session** (round 5, item 3). The claude hooks record what was
@@ -578,7 +590,7 @@ small.en only), 2 (`iter mcp`), 4 (`iter events`: push instead of the poll), 5, 
 model before the task exists: today the agent offers the `plan` instruction after creating
 it) and 8. Also: KittenTTS or any neural voice, a long-lived stream-json agent instead of
 one `claude` process per turn (lower latency, and a reply spoken while it is written),
-echo cancellation (barge-in through loudspeakers), a neural VAD for the interruption
+echo cancellation (task 402 chose a word match instead), a neural VAD for the interruption
 instead of the energy gate (typing interrupts today), undoing a command already run, choosing in a menu or a permission prompt by voice, push-to-talk or a wake word, and languages
 other than English.
 

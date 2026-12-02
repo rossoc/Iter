@@ -789,8 +789,12 @@ the installed `iter`, so after updating iter, open sessions record questions
 only once it is reinstalled (`cargo install --path crates/iter-cli`).
 
 It always listens, also while the agent thinks and speaks, so you can think
-aloud and talk over it. **Use headphones** (or `--quiet`): through loudspeakers
-the microphone hears the agent, which then interrupts itself. When you speak
+aloud and talk over it. No headphones needed: through loudspeakers the
+microphone hears the agent too, but while it talks (and for a second after) it
+stops only when the words it hears are not the ones it is saying, and its own
+words heard back are never taken for yours. Talking over a reply therefore
+stops it about a second after you begin, once your words are heard; a single
+short word ("stop") stops it when your turn ends. When you speak
 while it thinks, or in the first 5 seconds of its spoken reply, it falls silent
 at once, the reply is thrown away, and everything you said before and after
 goes to it as one request after your next 1.5 s of quiet. When you speak later
