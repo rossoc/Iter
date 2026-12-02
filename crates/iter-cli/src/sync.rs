@@ -63,6 +63,9 @@ pub(crate) fn task_pull(
     let mut tasks = sync::Tasks::new(db.tasks_for_project(project_id)?);
 
     let (mut created, mut updated) = (0, 0);
+    // tasks the pull made done, bridged after the batch: the ingest may start an agent, which
+    // has no place inside a database transaction
+    let mut became_done = Vec::new();
     db.batched(|| {
         for issue in &issues {
             match sync::plan_pull(&tasks, issue, body) {
@@ -102,6 +105,9 @@ pub(crate) fn task_pull(
                         issue.number,
                         pull_changes(link, status, description)
                     );
+                    if status == Some(TaskStatus::Done) {
+                        became_done.push(tasks[task].clone());
+                    }
                     updated += 1;
                 }
                 sync::Pull::Unchanged => {}
@@ -109,6 +115,13 @@ pub(crate) fn task_pull(
         }
         Ok(())
     })?;
+
+    // a plan sets a status only when it changes, so these were not done before the pull
+    for task in &became_done {
+        let finished = iter_core::agent::task::on_done(app, &project, task);
+        let whose = format!("'{}'", task.label(&project));
+        crate::task::say_finished(&project, &whose, &finished.bridged, &finished.ingest);
+    }
 
     println!(
         "pulled {} issue(s) from '{}': {created} created, {updated} updated",
@@ -349,7 +362,8 @@ mod tests {
         assert_eq!(task.status, TaskStatus::Done);
         let text = todays_note(&notes);
         assert!(
-            text.contains(&format!("## Task: Fix it #{task_id}")) && text.contains("Maybe per route."),
+            text.contains(&format!("## Task: Fix it #{task_id}"))
+                && text.contains("Maybe per route."),
             "the task's notes are not in today's note: {text:?}"
         );
         let _ = std::fs::remove_dir_all(&notes);
@@ -360,8 +374,14 @@ mod tests {
     #[test]
     fn a_pull_of_an_open_issue_bridges_nothing() {
         let (app, notes, task_id) = tracked("pull-open");
-        task_pull(&app, &Recorder::default(), Some("app"), Some("Fix it"), false)
-            .expect("the pull");
+        task_pull(
+            &app,
+            &Recorder::default(),
+            Some("app"),
+            Some("Fix it"),
+            false,
+        )
+        .expect("the pull");
         let task: Task = app.db.get(task_id).unwrap().unwrap();
         assert_eq!(task.status, TaskStatus::Wip);
         assert!(
