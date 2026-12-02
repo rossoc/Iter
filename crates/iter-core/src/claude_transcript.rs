@@ -51,7 +51,10 @@ impl Mark {
     fn parse(raw: &str) -> Option<Mark> {
         let mut lines = raw.lines();
         let path = lines.next().filter(|p| !p.is_empty())?;
-        let len = lines.next().and_then(|n| n.trim().parse().ok()).unwrap_or(0);
+        let len = lines
+            .next()
+            .and_then(|n| n.trim().parse().ok())
+            .unwrap_or(0);
         Some(Mark {
             path: PathBuf::from(path),
             len,
@@ -114,10 +117,11 @@ mod tests {
 
     #[test]
     fn the_interrupt_entry_is_a_user_text_starting_with_the_words() {
-        let interrupt = |kind: &str, text: &str| {
-            json!({"type": kind, "message": {"role": "user", "content": [{"type": "text", "text": text}]}})
-        };
-        assert!(is_interrupt(&interrupt("user", "[Request interrupted by user]")));
+        let interrupt = |kind: &str, text: &str| json!({"type": kind, "message": {"role": "user", "content": [{"type": "text", "text": text}]}});
+        assert!(is_interrupt(&interrupt(
+            "user",
+            "[Request interrupted by user]"
+        )));
         assert!(is_interrupt(&interrupt(
             "user",
             "[Request interrupted by user for tool use]"
