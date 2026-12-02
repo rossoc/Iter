@@ -6,7 +6,7 @@ use super::{all::*, kit::*};
 /// in `url.rs`). The brand links to `/`, the chat.
 pub const NAV: [(&str, &str, &str); 5] = [
     ("Projects", "/projects", FOLDER),
-    ("Board", "/boards", KANBAN),
+    ("Boards", "/boards", KANBAN),
     ("Agents", "/agents", ICON_AGENTS),
     ("Instructions", "/instructions", FILE_TEXT),
     ("Settings", "/settings", SLIDERS),

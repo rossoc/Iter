@@ -163,12 +163,12 @@ fn the_project_page_shows_its_agent_commands() {
     }
     let db = db();
     let project = add_project(&db);
-    let page = ok(&format!("/project/{project}"));
+    let page = ok(&format!("/project/{project}?tab=info"));
     assert!(page.contains("Agent commands"), "{page}");
     for command in ["cargo test", "npm run build"] {
         assert!(mono(&page, command).is_some(), "{command}: {page}");
     }
     let bare = fixtures::add_project(&db, "bare");
-    let page = ok(&format!("/project/{bare}"));
+    let page = ok(&format!("/project/{bare}?tab=info"));
     assert!(!page.contains("Agent commands"), "{page}");
 }

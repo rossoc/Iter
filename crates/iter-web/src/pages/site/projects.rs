@@ -38,7 +38,7 @@ async fn overview(orgs: &[(Organization, Vec<Project>)], loose: &[Project]) -> R
         frame(
             title: &["Projects"],
             current: PROJECTS,
-            page_header(title: "Projects", kicker: Kicker::Eyebrow("By organization"))
+            page_header(title: "Projects")
             lede("Select an organization or a project.")
             if empty {
                 empty_state(

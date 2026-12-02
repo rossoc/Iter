@@ -152,7 +152,7 @@ pub async fn screen(
     );
     // The page has tabs, so the current tab is the current item and the
     // page's own crumb is plain text.
-    let crumbs = trail(&parents.org, Some(&parents.project), Crumb::label("Task"));
+    let crumbs = trail(&parents.org, Some(&parents.project));
     let parts = [section.title("Task"), task.name.as_str()];
     let dialog = if add_session && section == TaskSection::Sessions {
         Some(Child::new(view! { session_modal(task_id: task.id()) }))

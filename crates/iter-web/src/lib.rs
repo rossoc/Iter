@@ -92,7 +92,7 @@ fn router() -> Router {
         .layer(layers::flash::flash)
         .layer(LayerFn::new(
             None::<&'static str>,
-            layers::errors::error_pages,
+            pages::site::error_page::error_pages,
         ));
     [
         pages::site::routes,

@@ -197,11 +197,8 @@ async fn detail_screen(
     let heading = label_of(name);
     let crumbs = match &scope.project {
         Some(p) => {
-            let mut c = trail(
-                &scope.org,
-                Some(p),
-                Crumb::link("Instructions", instructions_target(scope)),
-            );
+            let mut c = trail(&scope.org, Some(p));
+            c.push(Crumb::link("Instructions", instructions_target(scope)));
             c.push(Crumb::label(heading.as_str()));
             c
         }

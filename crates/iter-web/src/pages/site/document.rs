@@ -29,6 +29,12 @@ fn no_footer(path: &str) -> bool {
 #[layout("/")]
 async fn root(cx: &Cx, slot: Slot<'_>) -> Result<impl View> {
     let footer = !no_footer(uri(cx).path());
+    Ok(view! { document(footer: footer, (slot)) })
+}
+
+/// The `<html>` around a page; the error pages (`error_page.rs`) use it too, outside the layout.
+#[component]
+pub(crate) async fn document(footer: bool, child: Child<'_>) -> Result<impl View> {
     Ok(view! {
         <!DOCTYPE html>
         <html lang="en">
@@ -38,7 +44,7 @@ async fn root(cx: &Cx, slot: Slot<'_>) -> Result<impl View> {
                 <link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48">
                 <link rel="stylesheet" href="/style.css">
             </head>
-            <body>(slot) if footer { site_footer_for() }</body>
+            <body>(child) if footer { site_footer_for() }</body>
         </html>
     })
 }

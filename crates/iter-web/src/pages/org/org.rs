@@ -78,9 +78,10 @@ pub(super) async fn show(cx: &Cx) -> Result<impl View> {
     let query = query_params::<TabQuery>(cx)?;
     // an organization has no Wiki tab (its wiki is read with `iter wiki -o`)
     let section = match Section::of(query.tab.as_deref()) {
-        Section::Wiki => Section::Info,
+        Section::Wiki => Section::Tasks,
         other => other,
     };
+    let q = landing_query(query.tab.as_deref(), query.q.as_deref());
     let now = now();
     let db = fresh_db()?;
     let recorded = match (section, query.pushed.as_deref()) {
@@ -93,10 +94,9 @@ pub(super) async fn show(cx: &Cx) -> Result<impl View> {
         section,
         query.from.as_deref(),
         query.to.as_deref(),
-        query.q.as_deref(),
+        q,
         now,
     )?;
-    let q = query.q.as_deref();
     let task_create = match (section, query.new.as_deref()) {
         (Section::Tasks, Some("task")) => TaskCreate::in_org(id, &page.projects, q),
         _ => None,
@@ -178,6 +178,7 @@ pub async fn screen(
         tab_url(&base, today),
     );
     let parts = [section.title("Organization"), org.name.as_str()];
+    let crumbs = trail(&None, None);
     let rows = group_rows(tasks, states);
     // the first row of Tasks opens New task, when there is a project to put it in
     let add_task = (!projects.is_empty()).then(|| TaskHome::Org(org.id()).open_url(q));
@@ -206,7 +207,7 @@ pub async fn screen(
             title: &parts,
             error: refused,
             dialog: dialog,
-            page_header(title: &org.name, kicker: Kicker::Eyebrow("Organization"))
+            page_header(title: &org.name, kicker: Kicker::Crumbs(&crumbs))
             tabs(label: "Sections", items: &items)
             if section == Section::Tasks {
                 tasks_tab(rows: &rows, caption: "Tasks in this organization", total: *task_count, search: search(&base, q), add: add_task)

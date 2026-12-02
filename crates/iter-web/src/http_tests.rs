@@ -45,7 +45,7 @@ fn assert_error_document(page: &Answer, status: StatusCode, title: &str, what: &
     }
 }
 
-/// R1: the error documents of `layers/errors.rs` for GET (and HEAD's status), a foreign origin
+/// R1: the error pages of `pages/site/error_page.rs` for GET (and HEAD's status), a foreign origin
 /// refused, and a failing POST that keeps topcoat's bare answer (not rewritten into a page).
 #[test]
 fn the_http_surface_answers_pages_and_statuses() {
@@ -229,8 +229,10 @@ fn hostile_text_is_escaped_on_every_page() {
         "/projects".to_string(),
         "/boards".into(),
         format!("/org/{org}"),
+        format!("/org/{org}?tab=info"),
         format!("/org/{org}/edit"),
         format!("/project/{project}"),
+        format!("/project/{project}?tab=info"),
         format!("/project/{project}/edit"),
         format!("/task/{task}"),
         format!("/task/{task}/edit"),

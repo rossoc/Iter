@@ -21,11 +21,7 @@ fn options(values: &[String]) -> Vec<(String, String)> {
 /// The form that writes an agent's run: new (`c.run` is `None`) or a queued one being amended.
 /// In the pop-up its ✕ closes it: the form has no Close of its own (design/04 P1).
 #[component]
-pub async fn compose_form(
-    task_id: i64,
-    c: &Compose,
-    harness: Harness,
-) -> Result<impl View> {
+pub async fn compose_form(task_id: i64, c: &Compose, harness: Harness) -> Result<impl View> {
     let agents = vec![(harness.key().to_string(), "Claude".to_string())];
     let mut models = harness.models(&config().agent.models);
     // a queued run keeps its model even if the list changed since

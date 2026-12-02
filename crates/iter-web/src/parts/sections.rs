@@ -38,11 +38,12 @@ pub struct InfoQuery {
     pub base_path: Option<String>,
 }
 
-/// The tabs of an organization or project page. A project has no Report.
+/// The tabs of an organization or project page. A project has no Report. Tasks, the work, is
+/// the first tab and the page's default; Info sits just before Settings (design/04 P2).
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Section {
-    Info,
     Tasks,
+    Info,
     Notes,
     Report,
     Projects,
@@ -54,12 +55,12 @@ pub enum Section {
 impl Section {
     pub fn of(tab: Option<&str>) -> Section {
         match tab {
-            Some("tasks") => Section::Tasks,
+            Some("info") => Section::Info,
             Some("notes") => Section::Notes,
             Some("report") => Section::Report,
             Some("projects") => Section::Projects,
             Some("wiki") => Section::Wiki,
-            _ => Section::Info,
+            _ => Section::Tasks,
         }
     }
 
@@ -74,6 +75,15 @@ impl Section {
             Section::Wiki => "Wiki",
             Section::Settings => "Settings",
         }
+    }
+}
+
+/// The search of the Tasks tab: the bare page URL lands on it with the default search its tab
+/// link spells out (`tasks_tab_url`); a `?tab=tasks` without `q` stays unfiltered.
+pub fn landing_query<'a>(tab: Option<&str>, q: Option<&'a str>) -> Option<&'a str> {
+    match (tab, q) {
+        (None, None) => Some(iter_core::front::query::DEFAULT),
+        _ => q,
     }
 }
 
@@ -95,7 +105,7 @@ pub struct Counts {
     pub wiki: bool,
 }
 
-/// Info, Projects, Tasks, Notes, Report, Wiki, Settings: those `counts` names.
+/// Tasks, Projects, Notes, Report, Wiki, Info, Settings: those `counts` names.
 pub fn section_tabs(base: &str, current: Section, counts: Counts) -> Vec<Tab> {
     let Counts {
         projects,
@@ -105,7 +115,10 @@ pub fn section_tabs(base: &str, current: Section, counts: Counts) -> Vec<Tab> {
         wiki,
     } = counts;
     let entries = [
-        Some((Section::Info, Tab::link("Info", base.to_string()))),
+        Some((
+            Section::Tasks,
+            Tab::link("Tasks", tasks_tab_url(base)).count(tasks),
+        )),
         projects.map(|n| {
             (
                 Section::Projects,
@@ -113,15 +126,12 @@ pub fn section_tabs(base: &str, current: Section, counts: Counts) -> Vec<Tab> {
             )
         }),
         Some((
-            Section::Tasks,
-            Tab::link("Tasks", tasks_tab_url(base)).count(tasks),
-        )),
-        Some((
             Section::Notes,
             Tab::link("Notes", notes_tab_url(base)).count(notes),
         )),
         report.map(|href| (Section::Report, Tab::link("Report", href))),
         wiki.then(|| (Section::Wiki, Tab::link("Wiki", wiki_tab_url(base)))),
+        Some((Section::Info, Tab::link("Info", info_tab_url(base)))),
         Some((Section::Settings, Tab::link("Settings", edit_url(base)))),
     ];
     tabs_for(current, entries.into_iter().flatten())
@@ -252,11 +262,12 @@ mod tests {
 
     #[test]
     fn a_query_value_picks_a_section() {
-        assert_eq!(Section::of(None), Section::Info);
+        assert_eq!(Section::of(None), Section::Tasks);
+        assert_eq!(Section::of(Some("info")), Section::Info);
         assert_eq!(Section::of(Some("tasks")), Section::Tasks);
         assert_eq!(Section::of(Some("report")), Section::Report);
         assert_eq!(Section::of(Some("notes")), Section::Notes);
-        assert_eq!(Section::of(Some("x")), Section::Info);
+        assert_eq!(Section::of(Some("x")), Section::Tasks);
         assert_eq!(Section::Info.title("Project"), "Project");
         assert_eq!(Section::Tasks.title("Project"), "Tasks");
     }
@@ -284,11 +295,13 @@ mod tests {
         };
         let items = section_tabs("/project/1", Section::Tasks, counts(None, None, None));
         assert_eq!(items.len(), 4);
-        assert!(!items[0].is_current() && items[1].is_current());
+        assert!(items[0].is_current() && !items[1].is_current());
         assert_eq!(
-            (items[1].href(), items[1].badge()),
+            (items[0].href(), items[0].badge()),
             ("/project/1?tab=tasks&q=is%3Aopen", Some(4))
         );
+        // Info sits just before Settings, at an address of its own
+        assert_eq!(items[2].href(), "/project/1?tab=info");
         let org = section_tabs(
             "/org/1",
             Section::Settings,

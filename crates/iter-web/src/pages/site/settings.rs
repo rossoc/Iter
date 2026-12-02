@@ -166,7 +166,7 @@ async fn screen(values: &Values, #[default] error: Option<&FormError>) -> Result
             title: &["Settings"],
             error: error,
             current: SETTINGS,
-            page_header(title: "Settings", kicker: Kicker::Eyebrow("Global"))
+            page_header(title: "Settings")
             form_shell(action: SETTINGS, error: error, cancel: Some("/"),
                 field(name: EDITOR, label: "Editor", value: &values.editor, required: true, identifier: true, error: error,
                     hint: "Opened to fill in a new or edited organization, project or task in the terminal.")
