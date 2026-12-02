@@ -103,8 +103,23 @@ pub fn spawn_transcript_ingest(
 ) -> Result<()> {
     let mut command = std::process::Command::new(crate::process::host()?);
     command.args(ingest_transcript_args(project, transcript, opts));
-    exec::spawn_detached(&mut command)?;
+    spawn_handed(&mut command, &crate::config::config().transcripts_dir()?)?;
     Ok(())
+}
+
+/// Starts `command` (a closing ingest) as a process that outlives this one and writes its pid in
+/// the ingest marker of `transcripts` before it returns (task 373): the chat says Ingesting from
+/// the spawn on, not only once the child has started up. A marker that cannot be written is a
+/// warning: the ingest runs all the same, and its own hold writes the line.
+pub fn spawn_handed(
+    command: &mut std::process::Command,
+    transcripts: &std::path::Path,
+) -> Result<u32> {
+    let pid = exec::spawn_detached(command)?;
+    if let Err(e) = crate::voice::listen_state::hand_ingest(transcripts, pid) {
+        eprintln!("warning: could not mark the ingest as running: {e}");
+    }
+    Ok(pid)
 }
 
 /// Starts an ingest of the project (and `task`'s sketches) in the background.

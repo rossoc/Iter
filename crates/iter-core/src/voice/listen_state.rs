@@ -155,9 +155,8 @@ impl Drop for IngestHold {
 /// beyond those is one its parent handed it at spawn (task 373), which a new hold adopts. The
 /// lock also keeps this process's writes of the marker one at a time.
 fn holds() -> std::sync::MutexGuard<'static, std::collections::HashMap<PathBuf, usize>> {
-    static HOLDS: std::sync::OnceLock<
-        std::sync::Mutex<std::collections::HashMap<PathBuf, usize>>,
-    > = std::sync::OnceLock::new();
+    static HOLDS: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<PathBuf, usize>>> =
+        std::sync::OnceLock::new();
     HOLDS
         .get_or_init(Default::default)
         .lock()
