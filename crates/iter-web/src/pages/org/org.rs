@@ -49,9 +49,14 @@ pub fn load(
     let org = db.get::<Organization>(id)?.ok_or_not_found()?;
     let projects = db.projects_in::<Organization>(id)?;
     // only the Tasks tab lists (and filters) tasks; the badge is the total, the rows the ones
-    // the search lets by
+    // the search lets by: its status and tag terms in SQL, the rest here
     let (tasks, task_count) = match section {
-        Section::Tasks => db.tasks_matching_counted::<Organization>(id, &TaskQuery::of(q))?,
+        Section::Tasks => {
+            let query = TaskQuery::of(q);
+            let (rows, total) =
+                db.tasks_matching_counted::<Organization>(id, &query.list_filter())?;
+            (query.keep(rows), total)
+        }
         _ => (Vec::new(), db.count_tasks_in::<Organization>(id)?),
     };
     let states = states_of(db, tasks.iter().map(|(_, t)| t))?;

@@ -4,7 +4,7 @@
 use crate::error::{IterError, Result};
 use crate::models::Organization;
 use crate::models::{
-    Board, Card, IMPORTANT_TAG, Named, Priority, Project, ProjectGroup, Push, Session,
+    Board, Card, IMPORTANT_TAG, ListFilter, Named, Priority, Project, ProjectGroup, Push, Session,
     SessionConfig, Tag, Task, TaskLabel, TaskStatus, URGENT_TAG,
 };
 use chrono::NaiveDate;
@@ -27,7 +27,6 @@ mod tasks;
 mod tests;
 
 pub use crate::models::Table;
-pub use tasks::ListFilter;
 
 /// Names bound per `ids_by_name` query (older SQLite allows 999 variables).
 const NAME_CHUNK: usize = 500;

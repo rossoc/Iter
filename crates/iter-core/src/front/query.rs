@@ -1,9 +1,8 @@
 //! The query box of a task list (`?q=`): a few GitHub-style terms in one
 //! text field, parsed here and matched against tasks. Pure, no markup.
 
-use crate::db::{Db, ListFilter};
 use crate::error::Result;
-use crate::models::{ProjectGroup, Task, TaskStatus};
+use crate::models::{ListFilter, Task, TaskStatus};
 use std::collections::HashMap;
 
 /// The tags of the tasks with the given ids (what `Db::tag_names_for_tasks` answers): handed in by
@@ -141,8 +140,8 @@ impl TaskQuery {
         self.holds(task, project, Some(tags))
     }
 
-    /// [`Self::matches`] on the terms SQL does not decide (name, `project:`, `#n`): what is left
-    /// once a query has kept only the rows its [`Self::statuses`] and [`Self::tags`] let by.
+    /// [`Self::matches`] on the terms the database does not decide (name, `project:`, `#n`): what
+    /// is left once a query has kept only the rows its [`Self::list_filter`] let by.
     pub fn matches_rest(&self, task: &Task, project: &str) -> bool {
         self.holds(task, project, None)
     }
@@ -227,17 +226,18 @@ impl TaskQuery {
         self.filter(tags_of, rows, |(p, t)| (t, p))
     }
 
-    /// The terms SQL decides ([`Self::statuses`] and [`Self::tags`]), for the list queries.
-    pub fn sql_part(&self) -> ListFilter<'_> {
+    /// The terms the database decides ([`Self::statuses`] and [`Self::tags`]), for the list
+    /// queries (`Db::tasks_matching`, `Db::project_tasks_matching`).
+    pub fn list_filter(&self) -> ListFilter<'_> {
         ListFilter {
             statuses: self.statuses().collect(),
             tags: self.tags().collect(),
         }
     }
 
-    /// Of the rows the [`Self::sql_part`] let by, those the other terms match, by project, name
-    /// and id: the few that are kept are sorted, not every row read.
-    fn keep_rest(&self, rows: Vec<(String, Task)>) -> Vec<(String, Task)> {
+    /// Of the rows (project name, task) the [`Self::list_filter`] let by, those the other terms
+    /// match, by project, name and id: the few that are kept are sorted, not every row read.
+    pub fn keep(&self, rows: Vec<(String, Task)>) -> Vec<(String, Task)> {
         let mut kept: Vec<(String, Task)> = rows
             .into_iter()
             .filter(|(project, task)| self.matches_rest(task, project))
@@ -247,53 +247,29 @@ impl TaskQuery {
     }
 }
 
-/// The Tasks tabs' lists: the status and tag terms of a query are a SQL `WHERE`
-/// ([`Db::listed_tasks_in`]), name, `project:` and `#n` terms are matched here.
-impl Db {
-    /// The Tasks tab of group `id` (an organization): the tasks of its projects that `query` lets
-    /// by, each with its project's name, by project, name and id.
-    pub fn tasks_matching<G: ProjectGroup>(
-        &self,
-        id: i64,
-        query: &TaskQuery,
-    ) -> Result<Vec<(String, Task)>> {
-        Ok(self.tasks_matching_counted::<G>(id, query)?.0)
-    }
-
-    /// [`Self::tasks_matching`] with how many tasks group `id` holds (the tab's badge): the rows
-    /// read when SQL filtered none out, else one `COUNT`.
-    pub fn tasks_matching_counted<G: ProjectGroup>(
-        &self,
-        id: i64,
-        query: &TaskQuery,
-    ) -> Result<(Vec<(String, Task)>, usize)> {
-        let filter = query.sql_part();
-        let rows = self.listed_tasks_in::<G>(id, &filter)?;
-        let total = match filter.is_empty() {
-            true => rows.len(),
-            false => self.count_tasks_in::<G>(id)?,
-        };
-        Ok((query.keep_rest(rows), total))
-    }
-
-    /// The Tasks tab of a project: its tasks that `query` lets by, by name and id. No tag row of
-    /// a task is read, and a listed task comes without its long text (`description`,
-    /// `branch_prefix`).
-    pub fn project_tasks_matching(&self, project_id: i64, query: &TaskQuery) -> Result<Vec<Task>> {
-        let rows = self.listed_project_tasks(project_id, &query.sql_part())?;
-        Ok(query
-            .keep_rest(rows)
-            .into_iter()
-            .map(|(_, task)| task)
-            .collect())
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::db::Table;
+    use crate::db::{Db, Table};
     use crate::fixtures;
+    use crate::models::Organization;
+
+    /// The organization's Tasks tab as the web composes it: the database filters by
+    /// [`TaskQuery::list_filter`], [`TaskQuery::keep`] does the rest.
+    fn org_tasks(db: &Db, org: i64, query: &TaskQuery) -> Vec<(String, Task)> {
+        let rows = db.tasks_matching::<Organization>(org, &query.list_filter());
+        query.keep(rows.expect("rows"))
+    }
+
+    /// The project's Tasks tab as the web composes it.
+    fn project_tasks(db: &Db, project: i64, query: &TaskQuery) -> Vec<Task> {
+        let rows = db.project_tasks_matching(project, &query.list_filter());
+        query
+            .keep(rows.expect("rows"))
+            .into_iter()
+            .map(|(_, t)| t)
+            .collect()
+    }
 
     fn task(name: &str, status: TaskStatus, issue: Option<i64>) -> Task {
         Task {
@@ -516,8 +492,7 @@ mod tests {
     /// The organization's Tasks tab for `q`, by the SQL path (the table was checked against the
     /// old `tasks_in` + `filter_named` first).
     fn org_rows(db: &Db, org: i64, q: &str) -> Vec<String> {
-        db.tasks_matching::<crate::models::Organization>(org, &TaskQuery::parse(q))
-            .expect("rows")
+        org_tasks(db, org, &TaskQuery::parse(q))
             .into_iter()
             .map(|(_, t)| t.name)
             .collect()
@@ -525,8 +500,7 @@ mod tests {
 
     /// The project's Tasks tab for `q`, by the SQL path.
     fn project_rows(db: &Db, project: i64, q: &str) -> Vec<String> {
-        db.project_tasks_matching(project, &TaskQuery::parse(q))
-            .expect("rows")
+        project_tasks(db, project, &TaskQuery::parse(q))
             .into_iter()
             .map(|t| t.name)
             .collect()
@@ -558,12 +532,10 @@ mod tests {
         let db = fixtures::db();
         let (org, app) = query_world(&db);
         let query = TaskQuery::parse("");
-        let listed = db
-            .tasks_matching::<crate::models::Organization>(org, &query)
-            .expect("rows")
+        let listed = org_tasks(&db, org, &query)
             .into_iter()
             .map(|(_, t)| t)
-            .chain(db.project_tasks_matching(app, &query).expect("rows"));
+            .chain(project_tasks(&db, app, &query));
         let mut seen = 0;
         for task in listed {
             seen += 1;

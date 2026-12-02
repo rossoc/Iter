@@ -36,9 +36,13 @@ pub struct Loaded {
 pub fn load(db: &Db, id: i64, section: Section, q: Option<&str>) -> Result<Loaded> {
     let parents = parents_of(db, id)?;
     // only the Tasks tab lists (and filters) tasks; the badge is the total, the rows the ones
-    // the search lets by
+    // the search lets by: its status and tag terms in SQL, the rest here
     let tasks = match section {
-        Section::Tasks => db.project_tasks_matching(id, &TaskQuery::of(q))?,
+        Section::Tasks => {
+            let query = TaskQuery::of(q);
+            let rows = db.project_tasks_matching(id, &query.list_filter())?;
+            query.keep(rows).into_iter().map(|(_, task)| task).collect()
+        }
         _ => Vec::new(),
     };
     let task_count = db.count_tasks_for_project(id)?;

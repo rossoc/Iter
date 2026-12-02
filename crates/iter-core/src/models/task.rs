@@ -39,6 +39,23 @@ impl TaskStatus {
     }
 }
 
+/// What the database decides of a task list's search (`?q=`): its status and tag terms, as
+/// `front::query::TaskQuery` hands them over; the other terms are matched by the caller.
+#[derive(Debug, Default)]
+pub struct ListFilter<'a> {
+    /// Each (negated, statuses): the task's status is (not) one of them.
+    pub statuses: Vec<(bool, &'a [TaskStatus])>,
+    /// Each (negated, name lowercased): the task carries (not) a tag whose name lowercases to it.
+    pub tags: Vec<(bool, &'a str)>,
+}
+
+impl ListFilter<'_> {
+    /// Whether the filter keeps every task (no status nor tag term).
+    pub fn is_empty(&self) -> bool {
+        self.statuses.is_empty() && self.tags.is_empty()
+    }
+}
+
 /// A unit of work under a project. `project_id` is set by the caller (`--project` or the
 /// existing row), so it is skipped in serde.
 #[derive(Debug, Clone, Serialize, Deserialize, Table, MarkdownBody)]

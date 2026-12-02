@@ -2,23 +2,6 @@
 
 use super::*;
 
-/// What SQL decides of a task list's search (`?q=`): its status and tag terms, as
-/// `front::query::TaskQuery` hands them down; the other terms are matched by the caller.
-#[derive(Debug, Default)]
-pub struct ListFilter<'a> {
-    /// Each (negated, statuses): the task's status is (not) one of them.
-    pub statuses: Vec<(bool, &'a [TaskStatus])>,
-    /// Each (negated, name lowercased): the task carries (not) a tag whose name lowercases to it.
-    pub tags: Vec<(bool, &'a str)>,
-}
-
-impl ListFilter<'_> {
-    /// Whether the filter keeps every task (no status nor tag term).
-    pub fn is_empty(&self) -> bool {
-        self.statuses.is_empty() && self.tags.is_empty()
-    }
-}
-
 impl Db {
     /// Task `id` with its project, or `None` when there is no such task.
     pub fn task_with_project(&self, id: i64) -> Result<Option<(Project, Task)>> {
@@ -344,7 +327,7 @@ impl Db {
 
     /// The tasks of group `id` (an organization) that `filter` lets by, each with its project's
     /// name, unordered. See [`Self::listed_tasks`].
-    pub fn listed_tasks_in<G: ProjectGroup>(
+    pub fn tasks_matching<G: ProjectGroup>(
         &self,
         id: i64,
         filter: &ListFilter,
@@ -352,9 +335,24 @@ impl Db {
         self.listed_tasks(&format!("p.{} = ?", G::MEMBER_COLUMN), id, filter)
     }
 
+    /// [`Self::tasks_matching`] with how many tasks group `id` holds (a Tasks tab's badge): the
+    /// rows read when `filter` keeps every task, else one `COUNT`.
+    pub fn tasks_matching_counted<G: ProjectGroup>(
+        &self,
+        id: i64,
+        filter: &ListFilter,
+    ) -> Result<(Vec<(String, Task)>, usize)> {
+        let rows = self.tasks_matching::<G>(id, filter)?;
+        let total = match filter.is_empty() {
+            true => rows.len(),
+            false => self.count_tasks_in::<G>(id)?,
+        };
+        Ok((rows, total))
+    }
+
     /// The tasks of project `project_id` that `filter` lets by, each with its project's name,
     /// unordered. See [`Self::listed_tasks`].
-    pub fn listed_project_tasks(
+    pub fn project_tasks_matching(
         &self,
         project_id: i64,
         filter: &ListFilter,
