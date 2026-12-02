@@ -72,6 +72,7 @@ fn at_of(heard: &Heard) -> NaiveDateTime {
         Heard::Turn { at, .. }
         | Heard::Typed { at, .. }
         | Heard::Words { at, .. }
+        | Heard::Draft { at, .. }
         | Heard::Speech { at }
         | Heard::Quiet { at } => *at,
     }
@@ -2407,5 +2408,114 @@ fn recorded_other_words_interrupt() {
         messages[1].to_lowercase().contains("calendar"),
         "{:?}",
         messages[1]
+    );
+}
+
+// ---- task 357, R3: the draft of what the user says, for the web ----------------------------------
+//
+// The API these tests expect: `Heard::Draft { at, text }` (the ears' words heard so far); the loop
+// writes its text whole to `<transcripts>/listen.heard` (write then rename, as listen.state), and
+// removes the file when a Turn is handled, when the loop pauses and when it ends. Drafts are
+// ignored while paused.
+
+fn draft(at: i64, text: &str) -> Heard {
+    Heard::Draft {
+        at: ms(at),
+        text: text.into(),
+    }
+}
+
+/// Runs the loop (no agent) over `heard`, the pause flag created at the ms of `pause_at` if given;
+/// before each item reaches the loop, what `listen.heard` holds (`None`: no file), each change
+/// with the ms it was seen at.
+fn heard_seen(dir: &Path, heard: Vec<Heard>, pause_at: Option<i64>) -> Vec<(i64, Option<String>)> {
+    std::fs::create_dir_all(dir).unwrap();
+    let file = dir.join("listen.heard");
+    let flag = paused_flag(dir);
+    let mut seen: Vec<(i64, Option<String>)> = Vec::new();
+    let observe = |h: &Heard| {
+        let at = (at_of(h) - t0()).num_milliseconds();
+        let text = std::fs::read_to_string(&file)
+            .ok()
+            .map(|t| t.trim().to_string());
+        if seen.last().is_none_or(|(_, t)| *t != text) {
+            seen.push((at, text));
+        }
+        if pause_at.is_some_and(|p| at >= p) && !flag.exists() {
+            std::fs::write(&flag, "").unwrap();
+        }
+    };
+    go(dir, heard, Run::default().observe(observe));
+    seen
+}
+
+/// R3: each Draft replaces the text of `listen.heard`; the turn's arrival removes it (its own
+/// line in the transcript takes over); a Draft with no turn after it is gone when the loop ends.
+/// Fails today: no `Heard::Draft`, nothing writes the file.
+#[test]
+fn the_draft_is_in_listen_heard_until_its_turn_comes_or_the_loop_ends() {
+    let dir = scratch("heard-turn");
+    let seen = heard_seen(
+        &dir,
+        script(
+            vec![
+                (1000, draft(1000, "what are")),
+                (2000, draft(2000, "what are my tasks")),
+                (3000, turn(0, "What are my tasks?")),
+                (5000, draft(5000, "and the")),
+            ],
+            6000,
+        ),
+        None,
+    );
+    let texts: Vec<Option<&str>> = seen.iter().map(|(_, t)| t.as_deref()).collect();
+    assert_eq!(
+        texts,
+        [
+            None,
+            Some("what are"),
+            Some("what are my tasks"),
+            None,
+            Some("and the")
+        ],
+        "{seen:?}"
+    );
+    let gone = seen[3].0;
+    assert!(
+        (3000..=3100).contains(&gone),
+        "the draft went when its turn came (3 s), not at {gone} ms: {seen:?}"
+    );
+    assert!(
+        !dir.join("listen.heard").exists(),
+        "the draft outlived the loop"
+    );
+    let written = transcripts_text(&dir);
+    assert!(
+        written.contains("What are my tasks?") && !written.contains("and the"),
+        "only the turn is written, not the drafts: {written}"
+    );
+}
+
+/// R3: a pause removes the draft, and a Draft while paused writes nothing.
+#[test]
+fn a_pause_clears_the_draft_and_drafts_while_paused_are_ignored() {
+    let dir = scratch("heard-paused");
+    let seen = heard_seen(
+        &dir,
+        script(
+            vec![
+                (1000, draft(1000, "what are")),
+                (3000, draft(3000, "what are my tasks")),
+            ],
+            5000,
+        ),
+        Some(2000),
+    );
+    let texts: Vec<Option<&str>> = seen.iter().map(|(_, t)| t.as_deref()).collect();
+    assert_eq!(texts, [None, Some("what are"), None], "{seen:?}");
+    assert!(
+        seen[2].0 <= 2200,
+        "the pause (2 s) removed the draft only at {} ms: {seen:?}",
+        seen[2].0
     );
 }
