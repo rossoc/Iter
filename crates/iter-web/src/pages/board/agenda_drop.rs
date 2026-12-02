@@ -8,7 +8,7 @@ use crate::{
     prelude::*,
 };
 use iter_core::{
-    models::{Duration, Task, parse_start_time},
+    models::{Duration, Task, parse_start_time, start_time_error},
     reporting::parse_day,
 };
 use topcoat::router::content::Json;
@@ -20,8 +20,7 @@ fn schedule(task: &mut Task, target: &str) -> std::result::Result<(), String> {
         task.start_time = None;
         return Ok(());
     }
-    let start =
-        parse_start_time(target).ok_or_else(|| format!("Start time '{target}' is not valid."))?;
+    let start = parse_start_time(target).ok_or_else(|| start_time_error(target))?;
     task.start_time = Some(start);
     task.duration.get_or_insert(Duration(60));
     Ok(())

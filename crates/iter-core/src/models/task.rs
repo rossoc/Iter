@@ -102,8 +102,58 @@ pub fn parse_start_time(text: &str) -> Option<NaiveDateTime> {
     NaiveDateTime::parse_from_str(text.trim(), START_TIME_FMT).ok()
 }
 
+// The wording of the schedule fields, the one place the web form, its hints, the agenda drop and
+// the editor buffer take it from. Each example is a fixed value rendered by the parser's own
+// format, so it always parses.
+
+/// A start time as it is typed, rendered with [`START_TIME_FMT`].
+pub fn start_time_example() -> String {
+    chrono::NaiveDate::from_ymd_opt(2026, 9, 29)
+        .and_then(|day| day.and_hms_opt(14, 30, 0))
+        .expect("a valid example date")
+        .format(START_TIME_FMT)
+        .to_string()
+}
+
+/// The start-time field's hint.
+pub fn start_time_hint() -> String {
+    format!(
+        "When the task starts, as year-month-day hours:minutes, for example {}. Leave empty for none.",
+        start_time_example()
+    )
+}
+
+/// The refusal of a start time `raw` that does not parse.
+pub fn start_time_error(raw: &str) -> String {
+    format!(
+        "Start time '{raw}' is not valid. Use year-month-day hours:minutes, such as {}.",
+        start_time_example()
+    )
+}
+
+/// A duration as it is typed, rendered by [`Duration`]'s `Display`.
+pub fn duration_example() -> String {
+    Duration(90).to_string()
+}
+
+/// The duration field's hint.
+pub fn duration_hint() -> String {
+    format!(
+        "How long the task takes, as hours:minutes, for example {}. Leave empty for none.",
+        duration_example()
+    )
+}
+
+/// The refusal of a duration `raw` that does not parse.
+pub fn duration_error(raw: &str) -> String {
+    format!(
+        "Duration '{raw}' is not valid. Use hours:minutes, such as {}.",
+        duration_example()
+    )
+}
+
 mod datetime_opt {
-    use super::{START_TIME_FMT, parse_start_time};
+    use super::{START_TIME_FMT, parse_start_time, start_time_error};
     use chrono::NaiveDateTime;
     use serde::{Deserialize, Deserializer, Serializer};
 
@@ -123,11 +173,9 @@ mod datetime_opt {
         let raw = Option::<String>::deserialize(deserializer)?;
         match raw.as_deref().map(str::trim) {
             None | Some("") => Ok(None),
-            Some(text) => parse_start_time(text).map(Some).ok_or_else(|| {
-                serde::de::Error::custom(format!(
-                    "invalid start_time `{text}`, expected yyyy-mm-dd hh:mm"
-                ))
-            }),
+            Some(text) => parse_start_time(text)
+                .map(Some)
+                .ok_or_else(|| serde::de::Error::custom(start_time_error(text))),
         }
     }
 }
@@ -171,9 +219,7 @@ impl Serialize for Duration {
 impl<'de> Deserialize<'de> for Duration {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let text = String::deserialize(deserializer)?;
-        Duration::parse(&text).ok_or_else(|| {
-            serde::de::Error::custom(format!("invalid duration `{text}`, expected hh:mm"))
-        })
+        Duration::parse(&text).ok_or_else(|| serde::de::Error::custom(duration_error(text.trim())))
     }
 }
 

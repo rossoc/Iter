@@ -8,7 +8,10 @@ use crate::{
 use iter_core::{
     db::Db,
     error::{IterError, Result},
-    models::{Duration, Project, Task, TaskStatus, parse_start_time, require_name},
+    models::{
+        Duration, Project, Task, TaskStatus, duration_error, parse_start_time, require_name,
+        start_time_error,
+    },
 };
 use serde::Deserialize;
 
@@ -102,7 +105,7 @@ impl EditForm for TaskForm {
             parse_start_time,
             |raw| IterError::InvalidField {
                 field: Self::START_TIME,
-                message: format!("Start time '{raw}' is not valid. Use 2026-09-29 14:30."),
+                message: start_time_error(raw),
             },
         ));
         valid = valid.and(optional(
@@ -111,9 +114,7 @@ impl EditForm for TaskForm {
             Duration::parse,
             |raw| IterError::InvalidField {
                 field: Self::DURATION,
-                message: format!(
-                    "Duration '{raw}' is not valid. Use hours:minutes, such as 01:30."
-                ),
+                message: duration_error(raw),
             },
         ));
         task.name = self.name.trim().to_string();
