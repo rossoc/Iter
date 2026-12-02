@@ -351,4 +351,32 @@ mod tests {
         let stored: Task = app.db.get(task.id()).unwrap().unwrap();
         assert_eq!(stored.status, TaskStatus::Done);
     }
+
+    /// R1 of task 241: one core function bridges a task that became done (and runs the ingest
+    /// trigger), so the web form and `task pull` can call what `task done` calls.
+    #[test]
+    fn on_done_bridges_the_notes_of_a_task_into_todays_note() {
+        let notes = fixtures::scratch("task-on-done");
+        let app = App::with_db(fixtures::db());
+        let mut project = fixtures::project("proj");
+        project.notes_path = notes.display().to_string();
+        let id = app.db.insert(&project).unwrap();
+        let project: Project = app.db.get(id).unwrap().unwrap();
+        let task = create(&app, &project, "Fix it", "", &[], TaskStatus::Done).unwrap();
+        let dir = taskdir::of(&app.db, &project, &task).unwrap();
+        dir.ensure().unwrap();
+        std::fs::write(dir.notes_dir().join("thought.md"), "Maybe per route.\n").unwrap();
+
+        let finished = on_done(&app, &project, &task);
+        assert_eq!(finished.bridged, Ok(1));
+        assert!(matches!(finished.ingest, Auto::Idle));
+        let today = chrono::Local::now().date_naive();
+        let text = std::fs::read_to_string(notes.join(format!("{}.md", today.format("%Y-%m-%d"))))
+            .unwrap();
+        assert!(
+            text.contains(&format!("## Task: Fix it #{}", task.id())),
+            "{text}"
+        );
+        let _ = std::fs::remove_dir_all(&notes);
+    }
 }
