@@ -3,7 +3,7 @@
 use crate::args::HarnessOpts;
 use iter_core::agent::ingest_job::{
     Auto, HarnessChoice, JobText, Target, Trigger, auto as wiki_auto, busy, changes, run_agent,
-    settle_with, spawn_ingest, spawn_transcript_ingest,
+    settle_with, spawn_ingest,
 };
 use iter_core::app::App;
 use iter_core::db::Table;
@@ -11,6 +11,7 @@ use iter_core::error::AgentError;
 use iter_core::error::{IterError, Result};
 use iter_core::locate::{self, project_or_current};
 use iter_core::models::{Project, Task};
+use iter_core::voice::closing_ingest::spawn_transcript_ingest;
 use iter_core::wiki::ingest;
 use std::path::{Path, PathBuf};
 

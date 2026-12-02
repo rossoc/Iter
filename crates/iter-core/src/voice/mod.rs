@@ -1,10 +1,11 @@
 //! What `iter listen` and the web's voice panel share, with no whisper in it: the transcripts
 //! (both sides and the session, read back a page at a time), the brain (one Claude session per
-//! conversation), the `voice` instruction, the pid file of a running listen, the inbox a typed
+//! conversation), the closing ingest of a conversation, the `voice` instruction, the pid file of a running listen, the inbox a typed
 //! turn waits in, and a turn asked when no listen runs.
 
 pub mod ask;
 pub mod brain;
+pub mod closing_ingest;
 pub mod inbox;
 pub mod listen_state;
 pub mod transcript;
