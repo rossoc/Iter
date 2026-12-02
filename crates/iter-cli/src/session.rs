@@ -1245,6 +1245,26 @@ mod tests {
         assert!(!a.dir.awaiting_path().exists(), "the marker is removed");
     }
 
+    /// Task 429, R7: `say -m` whose Enter claude took (the hook fired) reports sent and clears
+    /// the marker, even though the pane still shows the unsent text when it is read (claude
+    /// has not redrawn): one Enter, never "Enter was pressed twice". Fails today: an unchanged
+    /// pane is a lost Enter, pressed again and then an error.
+    #[test]
+    fn session_say_with_a_hook_is_sent_whatever_the_pane_shows() {
+        for after in [FX_MESSAGE, FX_WORKING_START] {
+            let a = arrange_here("say-429-hook", Some(QUESTION), "claude", true);
+            pane_after_enters(&a.runner, FX_EMPTY, FX_MESSAGE, 1, after);
+            hook_on_enter(&a, 1);
+            let tmux = TmuxClient::new(&a.runner, false);
+            let out = session_say(&a.app, &tmux, Some("app/Fix it"), Some("Reply with YES."));
+
+            let calls = a.runner.calls();
+            assert_eq!(out.ok(), Some(format!("sent to {}", a.label)), "{calls:?}");
+            assert_eq!(positions(&calls, "tmux send-keys").len(), 1, "{calls:?}");
+            assert!(!a.dir.awaiting_path().exists(), "the marker is cleared");
+        }
+    }
+
     /// The refusals of decision 4, each one line, and no key typed in any of them: no tmux
     /// session (none named, or gone); a notice (typed letters would pick an option); the pane
     /// runs a shell (claude exited: the text would run as a command). Task 412 (R7): not

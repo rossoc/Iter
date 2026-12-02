@@ -1,0 +1,40 @@
+  Line 36 of filler text that makes this prompt long.
+  Line 37 of filler text that makes this prompt long.
+  Line 38 of filler text that makes this prompt long.
+  Line 39 of filler text that makes this prompt long.
+  Line 40 of filler text that makes this prompt long.
+  Line 41 of filler text that makes this prompt long.
+  Line 42 of filler text that makes this prompt long.
+  Line 43 of filler text that makes this prompt long.
+  Line 44 of filler text that makes this prompt long.
+  Line 45 of filler text that makes this prompt long.
+  Line 46 of filler text that makes this prompt long.
+  Line 47 of filler text that makes this prompt long.
+  Line 48 of filler text that makes this prompt long.
+  Line 49 of filler text that makes this prompt long.
+  Line 50 of filler text that makes this prompt long.
+  Line 51 of filler text that makes this prompt long.
+  Line 52 of filler text that makes this prompt long.
+  Line 53 of filler text that makes this prompt long.
+  Line 54 of filler text that makes this prompt long.
+  Line 55 of filler text that makes this prompt long.
+  Line 56 of filler text that makes this prompt long.
+  Line 57 of filler text that makes this prompt long.
+  Line 58 of filler text that makes this prompt long.
+  Line 59 of filler text that makes this prompt long.
+
+⏺ OK
+
+✻ Churned for 0s · done 7:23 AM
+
+❯ Reply with the word YES.
+
+⏺ YES
+
+✻ Cogitated for 0s · done 7:23 AM
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ctx:[░░░░░░░░░░] | 5h:[████░░░░░░] reset:2h36m | 7d:[████░░░░░░]
+  -- INSERT -- ⏵⏵ auto mode on (shift+tab to cycle) · ← 3 agents

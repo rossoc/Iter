@@ -820,4 +820,233 @@ mod tests {
             "typed text is not the placeholder"
         );
     }
+
+    // ---- task 429: taken = a hook fired, panes are the real ones ----
+
+    /// R4: the pane predicates over the panes captured from a real Claude Code. Fails today:
+    /// a working claude has an empty box (and no `esc to interrupt`), so it reads as empty and
+    /// idle.
+    #[test]
+    fn the_pane_predicates_match_what_real_claude_code_shows() {
+        // (name, pane, box empty and idle, unsent paste)
+        let panes = [
+            ("trust-dialog", FX_TRUST, false, false),
+            ("booting", FX_BOOTING, true, false),
+            ("empty-box", FX_EMPTY, true, false),
+            ("pasted-unsent", FX_PASTED, false, true),
+            ("message-unsent", FX_MESSAGE, false, false),
+            ("working-start", FX_WORKING_START, false, false),
+            ("working", FX_WORKING, false, false),
+            ("working-tip", FX_WORKING_TIP, false, false),
+            ("idle-after-turn", FX_IDLE, true, false),
+        ];
+        for (name, pane, empty, unsent) in panes {
+            assert_eq!(
+                input_box_is_empty(pane),
+                empty,
+                "{name}: box empty and idle"
+            );
+            assert_eq!(shows_an_unsent_paste(pane), unsent, "{name}: unsent paste");
+        }
+    }
+
+    /// The task's paste.log lines.
+    fn log_of(a: &Arranged) -> Vec<String> {
+        std::fs::read_to_string(a.dir.root().join("paste.log"))
+            .unwrap_or_default()
+            .lines()
+            .map(String::from)
+            .collect()
+    }
+
+    /// R1/R2: the pane changes after Enter (claude working) but no hook ever fires: that is not
+    /// taken. The worker fails, paste.log says `error:` and never `sent`. Fails today: any pane
+    /// change counts as taken, so Ok and `sent`.
+    #[test]
+    fn a_pane_change_without_a_hook_is_not_sent() {
+        let a = arrange_paste("paste-429-nohook");
+        // the box holds other text after Enter: the pane changed, claude is not idle at an
+        // empty box (so not a lost paste either), and no hook fired
+        pane_after_enters(&a.runner, FX_EMPTY, FX_PASTED, 1, FX_MESSAGE);
+        let tmux = TmuxClient::new(&a.runner, false);
+        let result = paste(&a.app, &tmux, &a.session, "claude", "complete", true);
+
+        assert!(result.is_err(), "no hook, no sent: {result:?}");
+        let log = log_of(&a);
+        assert_eq!(log.len(), 1, "{log:?}");
+        assert!(log[0].contains("error:"), "{log:?}");
+        assert!(!log[0].contains("sent"), "never says sent: {log:?}");
+    }
+
+    /// R1/R2/R3: the hook fires on the first Enter and the pane afterwards shows what a claude
+    /// that took the prompt shows, an empty box with a spinner, or idle after a short turn. One
+    /// paste, one Enter, `sent`, no marker. Fails today: the empty box with claude "idle" reads
+    /// as a lost paste and the prompt is pasted again (SentAgain).
+    #[test]
+    fn a_claude_that_took_the_prompt_is_never_pasted_again() {
+        for (name, after) in [
+            ("working-start", FX_WORKING_START),
+            ("working", FX_WORKING),
+            ("working-tip", FX_WORKING_TIP),
+            ("idle-after-turn", FX_IDLE),
+        ] {
+            let a = arrange_paste(&format!("paste-429-took-{name}"));
+            pane_after_enters(&a.runner, FX_EMPTY, FX_PASTED, 1, after);
+            hook_on_enter(&a, 1);
+            let tmux = TmuxClient::new(&a.runner, false);
+            let outcome = paste(&a.app, &tmux, &a.session, "claude", "complete", true);
+
+            let calls = a.runner.calls();
+            assert_eq!(outcome.ok(), Some(Outcome::Sent), "{name}: {calls:?}");
+            assert_eq!(positions(&calls, "tmux paste-buffer").len(), 1, "{name}");
+            assert_eq!(positions(&calls, "tmux send-keys").len(), 1, "{name}");
+            assert!(!a.dir.is_awaiting(), "{name}");
+            let log = log_of(&a);
+            assert_eq!(log.len(), 1, "{log:?}");
+            assert!(log[0].ends_with(": sent"), "{name}: {log:?}");
+        }
+    }
+
+    /// R1: the hook fired but the pane still shows the unsent text (claude took it, and
+    /// redrew nothing yet): taken all the same, one Enter. This is the false "Enter was pressed
+    /// twice" seen live. Fails today: an unchanged pane is a lost Enter.
+    #[test]
+    fn a_hook_with_an_unchanged_pane_is_taken() {
+        let a = arrange_paste("paste-429-unchanged");
+        pane_after_enters(&a.runner, FX_EMPTY, FX_PASTED, 99, FX_PASTED);
+        hook_on_enter(&a, 1);
+        let tmux = TmuxClient::new(&a.runner, false);
+        let outcome = paste(&a.app, &tmux, &a.session, "claude", "complete", true);
+
+        let calls = a.runner.calls();
+        assert_eq!(outcome.ok(), Some(Outcome::Sent), "{calls:?}");
+        assert_eq!(positions(&calls, "tmux send-keys").len(), 1, "{calls:?}");
+    }
+
+    /// R5: with `--send` the first paste waits for the empty input box: the pane shows the
+    /// trust dialog, then booting twice, then the box. Fails today: pasted at once.
+    #[test]
+    fn the_first_paste_waits_for_the_input_box() {
+        let a = arrange_paste("paste-429-wait-box");
+        a.runner.reply_with("tmux capture-pane", |calls| {
+            let reads = positions(calls, "tmux capture-pane").len();
+            match positions(calls, "tmux paste-buffer").last() {
+                Some(_) => FX_PASTED,
+                None if reads <= 1 => FX_TRUST,
+                None if reads <= 3 => FX_BOOTING_NO_BOX,
+                None => FX_EMPTY,
+            }
+            .to_string()
+        });
+        hook_on_enter(&a, 1);
+        let tmux = TmuxClient::new(&a.runner, false);
+        paste(&a.app, &tmux, &a.session, "claude", "complete", true).unwrap();
+
+        let calls = a.runner.calls();
+        let pasted = positions(&calls, "tmux paste-buffer");
+        assert_eq!(pasted.len(), 1, "{calls:?}");
+        assert!(
+            positions(&calls[..pasted[0]], "tmux capture-pane").len() >= 4,
+            "pasted only after a read showed the box: {calls:?}"
+        );
+    }
+
+    /// The booting pane before its box is drawn: the splash with no input box line.
+    const FX_BOOTING_NO_BOX: &str = "\n  Welcome to Claude Code\n";
+
+    /// R5: no box ever shows (the trust dialog stays): the paste still comes, once, and the
+    /// worker does not hang. Fails today: nothing waits, so it passes only for the paste; the
+    /// hook makes it `sent`.
+    #[test]
+    fn a_box_that_never_shows_does_not_hang_the_first_paste() {
+        let a = arrange_paste("paste-429-no-box");
+        pane_after_enters(&a.runner, FX_TRUST, FX_TRUST, 99, FX_TRUST);
+        hook_on_enter(&a, 1);
+        let tmux = TmuxClient::new(&a.runner, false);
+        let outcome = paste(&a.app, &tmux, &a.session, "claude", "complete", true);
+
+        let calls = a.runner.calls();
+        assert_eq!(outcome.ok(), Some(Outcome::Sent), "{calls:?}");
+        assert_eq!(positions(&calls, "tmux paste-buffer").len(), 1, "{calls:?}");
+        assert!(
+            positions(&calls, "tmux capture-pane").len() >= 2,
+            "the box was looked for before pasting: {calls:?}"
+        );
+    }
+
+    /// R6: the first Enter takes nothing (the paste stays in the box, no hook); the second does
+    /// (the hook fires on it). Two Enters, one paste, `sent`. Fails today: the pane never
+    /// changes after the first Enter... and the hook is ignored, so after two Enters, an error.
+    #[test]
+    fn a_lost_enter_is_pressed_once_more_when_no_hook_fired() {
+        let a = arrange_paste("paste-429-enter-again");
+        pane_after_enters(&a.runner, FX_EMPTY, FX_PASTED, 99, FX_PASTED);
+        hook_on_enter(&a, 2);
+        let tmux = TmuxClient::new(&a.runner, false);
+        let outcome = paste(&a.app, &tmux, &a.session, "claude", "complete", true);
+
+        let calls = a.runner.calls();
+        assert_eq!(outcome.ok(), Some(Outcome::Sent), "{calls:?}");
+        assert_eq!(positions(&calls, "tmux send-keys").len(), 2, "{calls:?}");
+        assert_eq!(positions(&calls, "tmux paste-buffer").len(), 1, "{calls:?}");
+        assert!(!a.dir.is_awaiting());
+    }
+
+    /// R6: no hook after two Enters and the paste still in the box: not sent; the unsent
+    /// marker, paste.log `error:`, one paste, two Enters. Fails today only through the pane
+    /// change rule: the real pane stays as it is, which already fails; kept to pin R6 with the
+    /// real pasted-unsent fixture and the log.
+    #[test]
+    fn no_hook_and_the_paste_still_there_leaves_the_unsent_marker() {
+        let a = arrange_paste("paste-429-unsent");
+        pane_after_enters(&a.runner, FX_EMPTY, FX_PASTED, 99, FX_PASTED);
+        let tmux = TmuxClient::new(&a.runner, false);
+        let result = paste(&a.app, &tmux, &a.session, "claude", "complete", true);
+
+        let calls = a.runner.calls();
+        assert!(result.is_err(), "{calls:?}");
+        assert_eq!(positions(&calls, "tmux send-keys").len(), 2, "{calls:?}");
+        assert_eq!(positions(&calls, "tmux paste-buffer").len(), 1, "{calls:?}");
+        let asked = a.dir.asked().expect("the task waits");
+        assert!(is_unsent_note(&asked), "{asked:?}");
+        let log = log_of(&a);
+        assert!(log.len() == 1 && log[0].contains("error:"), "{log:?}");
+    }
+
+    /// R6: no hook and the real empty box (claude idle) after Enter: the paste was lost, it is
+    /// pasted once more; the hook fires on the Enter after the second paste: SentAgain, two
+    /// pastes. Fails today: the hook is not what decides, and the pane here is not "working".
+    #[test]
+    fn no_hook_and_an_empty_idle_box_pastes_again_once() {
+        let a = arrange_paste("paste-429-lost-real");
+        pane_after_enters(&a.runner, FX_EMPTY, FX_PASTED, 1, FX_EMPTY);
+        hook_after(&a, "tmux send-keys", |calls| {
+            positions(calls, "tmux paste-buffer").len() == 2
+        });
+        let tmux = TmuxClient::new(&a.runner, false);
+        let outcome = paste(&a.app, &tmux, &a.session, "claude", "complete", true);
+
+        let calls = a.runner.calls();
+        assert_eq!(outcome.ok(), Some(Outcome::SentAgain), "{calls:?}");
+        assert_eq!(positions(&calls, "tmux paste-buffer").len(), 2, "{calls:?}");
+        assert!(!a.dir.is_awaiting());
+    }
+
+    /// R6: no hook, the box empty and idle after both pastes: two pastes, then the lost-twice
+    /// error and marker (not the unsent one), paste.log `error:`.
+    #[test]
+    fn no_hook_and_an_empty_idle_box_twice_is_lost_twice() {
+        let a = arrange_paste("paste-429-lost-twice-real");
+        pane_after_enters(&a.runner, FX_EMPTY, FX_PASTED, 1, FX_EMPTY);
+        let tmux = TmuxClient::new(&a.runner, false);
+        let result = paste(&a.app, &tmux, &a.session, "claude", "complete", true);
+
+        let calls = a.runner.calls();
+        assert!(result.is_err(), "{calls:?}");
+        assert_eq!(positions(&calls, "tmux paste-buffer").len(), 2, "{calls:?}");
+        let asked = a.dir.asked().expect("the task waits");
+        assert!(!is_unsent_note(&asked), "{asked:?}");
+        assert!(asked.text.contains("lost"), "{asked:?}");
+        assert!(log_of(&a)[0].contains("error:"));
+    }
 }
