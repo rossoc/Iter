@@ -101,7 +101,40 @@ pub fn teardown<'a>(
     {
         eprintln!("warning: failed to delete session-config row: {e}");
     }
+    take_claude_hooks_out(db, project, session_config);
     session_config.tmux_session_name.as_deref()
+}
+
+/// The folder a session works in: its worktree, else the project's.
+fn session_cwd<'a>(project: &'a Project, config: &'a SessionConfig) -> &'a str {
+    config
+        .worktree_path
+        .as_deref()
+        .unwrap_or(&project.base_path)
+}
+
+/// Task 343: once no other session of the project works in `gone`'s folder, iter's Claude hooks
+/// leave its settings file (they name no task, so they stay while one session is left there).
+/// A folder that is gone (a removed worktree) has nothing to take out.
+fn take_claude_hooks_out(db: &Db, project: &Project, gone: &SessionConfig) {
+    let cwd = session_cwd(project, gone);
+    if !Path::new(cwd).is_dir() {
+        return;
+    }
+    let others = match project.id.map(|id| db.session_configs_for_project(id)) {
+        Some(Ok(configs)) => configs,
+        Some(Err(e)) => {
+            eprintln!("warning: kept the claude hooks in {cwd}: {e}");
+            return;
+        }
+        None => Vec::new(),
+    };
+    let shared = others
+        .iter()
+        .any(|c| c.id != gone.id && session_cwd(project, c) == cwd);
+    if !shared && let Some(warning) = crate::agent::claude_hooks::remove(Path::new(cwd)) {
+        eprintln!("warning: the claude hooks were not taken out: {warning}");
+    }
 }
 
 /// The on-disk half of teardown, shared with [`unwind`] and [`open`]'s undo (no row yet). Failures

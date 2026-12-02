@@ -74,6 +74,46 @@ pub fn merge(dir: &str, branch: &str) -> Result<bool> {
     Git(Some(dir)).run_status(&["merge", branch])
 }
 
+/// Keeps `file` (relative to `dir`) out of git without touching anything tracked: unless git
+/// already ignores it, a line for it goes into the repository's `info/exclude`, which every
+/// worktree of the repository shares. Outside a repository nothing is done.
+pub fn exclude(dir: &str, file: &str) -> Result<()> {
+    let git = Git(Some(dir));
+    let Some(exclude) = git.output_trimmed(&["rev-parse", "--git-path", "info/exclude"]) else {
+        return Ok(()); // not a repository (or no git): nothing to keep out
+    };
+    if process::succeeds(Git::BIN, Some(dir), &["check-ignore", "-q", "--", file]) {
+        return Ok(());
+    }
+    // the line is anchored at the repository's top, `dir` may be below it
+    let prefix = git
+        .output_trimmed(&["rev-parse", "--show-prefix"])
+        .unwrap_or_default();
+    let line = format!("/{prefix}{file}");
+    let exclude = Path::new(dir).join(exclude); // relative to `dir`, or absolute in a worktree
+    let fail = |e: std::io::Error| {
+        IterError::CommandFailed(format!("couldn't write {}: {e}", exclude.display()))
+    };
+    let before = match std::fs::read_to_string(&exclude) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(fail(e)),
+    };
+    if before.lines().any(|l| l.trim() == line) {
+        return Ok(());
+    }
+    if let Some(parent) = exclude.parent() {
+        std::fs::create_dir_all(parent).map_err(fail)?;
+    }
+    let mut text = before;
+    if !text.is_empty() && !text.ends_with('\n') {
+        text.push('\n');
+    }
+    text.push_str(&line);
+    text.push('\n');
+    std::fs::write(&exclude, text).map_err(fail)
+}
+
 /// Clones like `git clone`: `source` is a URL or local path; `dest` must not exist or be empty.
 pub fn clone_repo(source: &str, dest: &str) -> Result<()> {
     Git(None).run(&["clone", "--", source, dest])

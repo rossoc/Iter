@@ -24,6 +24,9 @@ const EVENTS: [(&str, &str); 4] = [
 /// What marks a command as one of iter's hooks.
 const MARK: &str = " internal agent ";
 
+/// The settings file, relative to the folder claude runs in.
+const FILE: &str = ".claude/settings.local.json";
+
 fn settings_path(cwd: &Path) -> PathBuf {
     cwd.join(".claude").join("settings.local.json")
 }
@@ -80,6 +83,10 @@ pub fn install(cwd: &Path) -> Option<String> {
         && let Err(warning) = write(&path, &settings)
     {
         return Some(warning);
+    }
+    // also when the hooks were already there: an older iter wrote them without this
+    if let Err(e) = crate::git::exclude(&cwd.display().to_string(), FILE) {
+        eprintln!("warning: couldn't keep {FILE} out of git: {e}");
     }
     None
 }
