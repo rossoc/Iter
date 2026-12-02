@@ -1337,14 +1337,14 @@ mod tests {
 
     /// Decision 4: the answer is pasted bracketed into the `claude` window of exactly that
     /// session and submitted with Enter, in that order; a text starting with `-` and holding
-    /// two lines arrives whole; the marker is removed, so a second `say` is refused and nothing
-    /// is sent twice.
+    /// two lines arrives whole; the marker is removed. (Task 412: a second `say` is no longer
+    /// refused, claude idling at its input takes a message; the pane may be read after Enter.)
     #[test]
     fn session_say_pastes_the_answer_and_presses_enter_once() {
         let a = arrange_here("say-goes", Some(QUESTION), "claude", true);
         let tmux = TmuxClient::new(&a.runner, false);
         let text = "-yes, use SQLite\nand keep the tests";
-        let out = session_say(&a.app, &tmux, Some("app/Fix it"), text).unwrap();
+        let out = session_say(&a.app, &tmux, Some("app/Fix it"), Some(text)).unwrap();
         assert_eq!(out.trim_end(), format!("sent to {}", a.label));
 
         let calls = a.runner.calls();
@@ -1390,33 +1390,23 @@ mod tests {
         }
         assert_eq!(calls[entered], format!("tmux send-keys -t {target} Enter"));
         assert_eq!(
-            entered,
-            calls.len() - 1,
-            "Enter is the last call: {calls:?}"
+            typed(&calls).last(),
+            Some(&&calls[entered]),
+            "Enter is the last key typed, once: {calls:?}"
         );
         assert!(!a.dir.awaiting_path().exists(), "the marker is removed");
-
-        let again = session_say(&a.app, &tmux, Some("app/Fix it"), text).unwrap_err();
-        assert!(one_line(&again).contains("not waiting"), "{again}");
-        let sent = a
-            .runner
-            .calls()
-            .iter()
-            .filter(|c| c.starts_with("tmux send-keys"))
-            .count();
-        assert_eq!(sent, 1, "never sent twice: {:?}", a.runner.calls());
     }
 
     /// The refusals of decision 4, each one line, and no key typed in any of them: no tmux
-    /// session (none named, or gone); not waiting; a notice (typed letters would pick an option);
-    /// the pane runs a shell (claude exited: the text would run as a command).
+    /// session (none named, or gone); a notice (typed letters would pick an option); the pane
+    /// runs a shell (claude exited: the text would run as a command). Task 412 (R7): not
+    /// waiting is no longer one, see [`say_sends_to_an_idle_claude_that_is_not_waiting`].
     #[test]
     #[allow(clippy::type_complexity)]
     fn session_say_refuses_and_types_nothing() {
-        let cases: [(&str, Option<&str>, &str, bool, Option<&str>); 5] = [
+        let cases: [(&str, Option<&str>, &str, bool, Option<&str>); 4] = [
             ("say-no-name", Some(QUESTION), "claude", false, None),
             ("say-gone", Some(QUESTION), "claude", true, None),
-            ("say-not-waiting", None, "claude", true, Some("not waiting")),
             (
                 "say-notice",
                 Some("notice\nClaude needs your permission to use Bash"),
@@ -1436,7 +1426,7 @@ mod tests {
                 &a.app,
                 &TmuxClient::new(&a.runner, false),
                 Some("app/Fix it"),
-                "Use SQLite.",
+                Some("Use SQLite."),
             )
             .expect_err(tag);
             let text = one_line(&e).to_lowercase();
@@ -1466,7 +1456,7 @@ mod tests {
             &a.app,
             &TmuxClient::new(&a.runner, false),
             Some("app/Fix it"),
-            "Use SQLite.",
+            Some("Use SQLite."),
         )
         .unwrap_err();
         let text = one_line(&e).to_lowercase();
@@ -1493,7 +1483,7 @@ mod tests {
             &a.app,
             &TmuxClient::new(&a.runner, false),
             Some("app/Fix it"),
-            "Use SQLite.",
+            Some("Use SQLite."),
         )
         .unwrap();
         let target = iter_core::tmux::window_target(&a.session, "agent");
@@ -1528,7 +1518,7 @@ mod tests {
             &a.app,
             &TmuxClient::new(&a.runner, false),
             Some("app/Fix it"),
-            "Use SQLite.",
+            Some("Use SQLite."),
         )
         .unwrap_err();
         assert!(one_line(&e).contains("claude"), "{e}");
@@ -1703,7 +1693,8 @@ mod tests {
         }
     }
 
-    /// clap: `session say [task] -m <text>` and `session last [task]`.
+    /// clap: `session say [task] [-m <text>]` and `session last [task]`; task 412 (R8): `-m` is
+    /// optional, `say <task>` alone sends a pasted, unsent prompt.
     #[test]
     fn clap_parses_session_say_and_session_last() {
         use crate::args::{Args, Command};
@@ -1721,19 +1712,24 @@ mod tests {
             panic!("say")
         };
         assert_eq!(
-            (task.name(), message.as_str()),
-            (Some("app/Fix it"), "Use SQLite.")
+            (task.name(), message.as_deref()),
+            (Some("app/Fix it"), Some("Use SQLite."))
         );
         let SessionCommand::Say { task, message } =
             parse(&["iter", "session", "say", "--message", "two\nlines"])
         else {
             panic!("say with no task")
         };
-        assert_eq!((task.name(), message.as_str()), (None, "two\nlines"));
-        assert!(
-            Args::try_parse_from(["iter", "session", "say", "app/Fix it"]).is_err(),
-            "-m is required"
+        assert_eq!(
+            (task.name(), message.as_deref()),
+            (None, Some("two\nlines"))
         );
+        let SessionCommand::Say { task, message } =
+            parse(&["iter", "session", "say", "app/Fix it"])
+        else {
+            panic!("say with no message")
+        };
+        assert_eq!((task.name(), message), (Some("app/Fix it"), None));
         let SessionCommand::Last { task } = parse(&["iter", "session", "last", "app/Fix it"])
         else {
             panic!("last")
@@ -1835,7 +1831,11 @@ mod tests {
 
         let calls = a.runner.calls();
         let enters = positions(&calls, "tmux send-keys");
-        assert_eq!(enters.len(), 2, "the lost Enter is pressed again: {calls:?}");
+        assert_eq!(
+            enters.len(),
+            2,
+            "the lost Enter is pressed again: {calls:?}"
+        );
         assert!(
             positions(&calls, "tmux capture-pane")
                 .iter()
@@ -1869,11 +1869,211 @@ mod tests {
         let text = err.to_string();
         assert!(text.contains(&target), "names the pane: {text}");
         let asked = a.dir.asked().expect("the task waits for the user");
-        assert_eq!(asked.kind, AskedKind::Question, "say can answer it: {asked:?}");
+        assert_eq!(
+            asked.kind,
+            AskedKind::Question,
+            "say can answer it: {asked:?}"
+        );
         assert!(asked.text.contains(&target), "{asked:?}");
         assert!(
             asked.text.contains("iter session say"),
             "says what sends it: {asked:?}"
         );
+    }
+
+    // ---- task 412, revision 1: `session say` sends whenever claude idles at its input ----
+
+    /// A pane that shows what was typed into it: `before` until paste-buffer, `typed` after it
+    /// until the `taken`-th Enter, then claude working.
+    fn pane_taking(runner: &FakeRunner, before: &'static str, typed: &'static str, taken: usize) {
+        runner.reply_with("tmux capture-pane", move |calls| {
+            let pasted = calls.iter().any(|c| c.starts_with("tmux paste-buffer"));
+            let enters = calls
+                .iter()
+                .filter(|c| c.starts_with("tmux send-keys"))
+                .count();
+            match (pasted, enters) {
+                (_, n) if n >= taken => WORKING,
+                (false, _) => before,
+                (true, _) => typed,
+            }
+            .to_string()
+        });
+    }
+
+    /// R7/R8: no marker (claude idles at an empty input box after its turn): a message is
+    /// pasted and sent, read back as R6 does (the pane before the paste, and after Enter), and
+    /// `sent to <label>` is printed. Fails today: refused, "not waiting".
+    #[test]
+    fn say_sends_to_an_idle_claude_that_is_not_waiting() {
+        let a = arrange_here("say-412-idle", None, "claude", true);
+        pane_taking(&a.runner, EMPTY_BOX, "> Use SQLite.", 1);
+        let tmux = TmuxClient::new(&a.runner, false);
+        let out = session_say(&a.app, &tmux, Some("app/Fix it"), Some("Use SQLite.")).unwrap();
+        assert_eq!(out.trim_end(), format!("sent to {}", a.label));
+
+        let calls = a.runner.calls();
+        let target = iter_core::tmux::window_target(&a.session, "claude");
+        let set = positions(&calls, "tmux set-buffer");
+        let pasted = positions(&calls, "tmux paste-buffer");
+        let enters = positions(&calls, "tmux send-keys");
+        let captures = positions(&calls, "tmux capture-pane");
+        assert_eq!((set.len(), pasted.len()), (1, 1), "{calls:?}");
+        assert!(
+            calls[set[0]].ends_with(" -- Use SQLite."),
+            "{}",
+            calls[set[0]]
+        );
+        assert_eq!(enters.len(), 1, "one Enter: claude took it: {calls:?}");
+        assert_eq!(
+            calls[enters[0]],
+            format!("tmux send-keys -t {target} Enter")
+        );
+        assert!(pasted[0] < enters[0], "{calls:?}");
+        assert!(
+            captures.iter().any(|&c| c < pasted[0]),
+            "the pane is read before the paste: {calls:?}"
+        );
+        assert!(
+            captures.iter().any(|&c| c > enters[0]),
+            "the pane is read after Enter: {calls:?}"
+        );
+        assert!(!a.dir.is_awaiting());
+    }
+
+    /// R6 in `say`: Enter lost twice: an error naming the pane, two Enters, and the marker set
+    /// as R4 sets it (a question naming the pane and `iter session say`). Fails today: refused
+    /// as not waiting.
+    #[test]
+    fn say_with_a_twice_lost_enter_is_an_error_and_a_question() {
+        let a = arrange_here("say-412-lost", None, "claude", true);
+        pane_taking(&a.runner, EMPTY_BOX, "> Use SQLite.", usize::MAX);
+        let tmux = TmuxClient::new(&a.runner, false);
+        let err = session_say(&a.app, &tmux, Some("app/Fix it"), Some("Use SQLite."))
+            .expect_err("an unsent message is not success");
+        let calls = a.runner.calls();
+        let target = iter_core::tmux::window_target(&a.session, "claude");
+        assert_eq!(positions(&calls, "tmux send-keys").len(), 2, "{calls:?}");
+        assert!(err.to_string().contains(&target), "{err}");
+        let asked = a.dir.asked().expect("the task waits for the user");
+        assert_eq!(asked.kind, AskedKind::Question, "{asked:?}");
+        assert!(asked.text.contains(&target), "{asked:?}");
+        assert!(asked.text.contains("iter session say"), "{asked:?}");
+    }
+
+    /// R8: the input box shows an unsent paste (`[Pasted text ...`) and no message is given:
+    /// only Enter is pressed (nothing pasted), `sent the pasted prompt to <label>`. Fails today:
+    /// no message is no call at all (`-m` is required), and not waiting is refused.
+    #[test]
+    fn say_without_a_message_presses_enter_on_a_pasted_prompt() {
+        let a = arrange_here("say-412-pasted", None, "claude", true);
+        pane_taking(&a.runner, PASTED, PASTED, 1);
+        let tmux = TmuxClient::new(&a.runner, false);
+        let out = session_say(&a.app, &tmux, Some("app/Fix it"), None).unwrap();
+        assert_eq!(
+            out.trim_end(),
+            format!("sent the pasted prompt to {}", a.label)
+        );
+        let calls = a.runner.calls();
+        let target = iter_core::tmux::window_target(&a.session, "claude");
+        assert_eq!(
+            typed(&calls),
+            vec![&format!("tmux send-keys -t {target} Enter")],
+            "Enter only, once: {calls:?}"
+        );
+        assert!(!a.dir.is_awaiting());
+    }
+
+    /// R4 + R8: the paste worker lost Enter twice and left its question; the pane shows the
+    /// prompt as text (no `[Pasted text`), so only the marker says it is unsent. `say` with no
+    /// message presses Enter, pastes nothing more, and clears the marker. Fails today: the
+    /// worker leaves no marker and `say` needs a message.
+    #[test]
+    fn say_without_a_message_sends_the_prompt_the_paste_worker_left_unsent() {
+        let a = arrange_paste("say-412-resend");
+        pane_taking(&a.runner, EMPTY_BOX, "> You lead the task \"Fix it\"", 3);
+        let tmux = TmuxClient::new(&a.runner, false);
+        paste(&a.app, &tmux, &a.session, "claude", "complete", true).expect_err("Enter lost twice");
+        assert!(a.dir.is_awaiting(), "the worker left its question");
+
+        let out = session_say(&a.app, &tmux, Some("app/Fix it"), None).unwrap();
+        assert_eq!(
+            out.trim_end(),
+            format!("sent the pasted prompt to {}", a.label)
+        );
+        let calls = a.runner.calls();
+        assert_eq!(positions(&calls, "tmux send-keys").len(), 3, "{calls:?}");
+        assert_eq!(
+            positions(&calls, "tmux set-buffer").len(),
+            1,
+            "the prompt is not pasted again: {calls:?}"
+        );
+        assert!(!a.dir.is_awaiting(), "sent: the marker goes");
+    }
+
+    /// R8: a message while the box holds an unsent paste is refused (it would be appended to
+    /// the prompt), one line pointing at `iter session say <task>` with no message; nothing
+    /// typed. Fails today: refused as "not waiting", which does not say so.
+    #[test]
+    fn say_with_a_message_refuses_while_a_paste_is_unsent() {
+        let a = arrange_here("say-412-busy", None, "claude", true);
+        a.runner.reply("tmux capture-pane", PASTED);
+        let e = session_say(
+            &a.app,
+            &TmuxClient::new(&a.runner, false),
+            Some("app/Fix it"),
+            Some("Use SQLite."),
+        )
+        .unwrap_err();
+        let text = one_line(&e);
+        assert!(text.contains("iter session say"), "{text}");
+        assert!(
+            typed(&a.runner.calls()).is_empty(),
+            "{:?}",
+            a.runner.calls()
+        );
+    }
+
+    /// R8: an empty input box and no message: nothing to send, refused, nothing typed. And R7: a
+    /// dialog refuses a message-less say too.
+    #[test]
+    fn say_with_nothing_to_send_refuses() {
+        let a = arrange_here("say-412-nothing", None, "claude", true);
+        a.runner.reply("tmux capture-pane", EMPTY_BOX);
+        let e = session_say(
+            &a.app,
+            &TmuxClient::new(&a.runner, false),
+            Some("app/Fix it"),
+            None,
+        )
+        .unwrap_err();
+        assert!(one_line(&e).to_lowercase().contains("nothing"), "{e}");
+        assert!(
+            typed(&a.runner.calls()).is_empty(),
+            "{:?}",
+            a.runner.calls()
+        );
+
+        let a = arrange_here(
+            "say-412-dialog",
+            Some("notice\nClaude needs your permission to use Bash"),
+            "claude",
+            true,
+        );
+        a.runner.reply("tmux capture-pane", PASTED);
+        let e = session_say(
+            &a.app,
+            &TmuxClient::new(&a.runner, false),
+            Some("app/Fix it"),
+            None,
+        )
+        .unwrap_err();
+        assert!(one_line(&e).to_lowercase().contains("dialog"), "{e}");
+        assert!(
+            typed(&a.runner.calls()).is_empty(),
+            "{:?}",
+            a.runner.calls()
+        );
+        assert!(a.dir.is_awaiting());
     }
 }
