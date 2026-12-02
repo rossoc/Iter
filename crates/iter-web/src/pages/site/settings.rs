@@ -144,10 +144,7 @@ pub(super) async fn save(Form(page): Form<SettingsPage>) -> Result<impl View> {
 }
 
 #[component]
-async fn screen(
-    values: &Values,
-    #[default] error: Option<&FormError>,
-) -> Result<impl View> {
+async fn screen(values: &Values, #[default] error: Option<&FormError>) -> Result<impl View> {
     let path = config_file()
         .map(|p| crate::parts::project_rows::tilde(&p.to_string_lossy()))
         .unwrap_or_default();

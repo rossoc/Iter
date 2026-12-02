@@ -4,8 +4,6 @@
 
 ### Changed
 - **Voice is built by default** (task 351): `voice` joins `web` and `mcp` in `iter-cli`'s default features, so a plain `cargo install --path crates/iter-cli` has `iter listen` and the web's Talk works out of the box. The first build compiles whisper.cpp (cmake needed, a minute or more); `--no-default-features --features web,mcp` leaves it out. `--features voice` is no longer needed.
-
-### Changed
 - **No inline notifications** (task 333): a board move on the Agenda or the Matrix (pick form or drag) no longer puts a full-width "Moved X to Y" banner between the tabs and the board; the reloaded page hands that text to the toast region (`data-say`), one blue toast (no second "Task moved."). A failed drop is a red toast, also with notifications off. The settings page's inline "Saved." is gone. Toasts are translucent (85% fill, backdrop blur) with a solid 1px border of their own color. **Notifications off** now silences only the success toasts, visually: they are still said to a screen reader, and error toasts always show (the region and `toast.js` are always in the frame; the flash cookie is set whatever the setting; a refused form is still sent back only when on).
 
 ### Added
