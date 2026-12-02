@@ -73,6 +73,13 @@ impl Gate {
         self.turn.is_some()
     }
 
+    /// The open turn's last `max` samples at most (with its pre-roll); `None` when no turn is open.
+    pub fn open_audio(&self, max: usize) -> Option<&[f32]> {
+        self.turn
+            .as_deref()
+            .map(|turn| &turn[turn.len().saturating_sub(max)..])
+    }
+
     /// True once per turn, at the first call after its loud audio reached [`MIN_SPEECH`] (what
     /// makes it worth transcribing, so a click never says it). The report waits for the caller: a
     /// turn begun and ended inside one push still says it.

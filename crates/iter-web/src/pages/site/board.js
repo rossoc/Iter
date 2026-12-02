@@ -8,13 +8,11 @@
 //                 card-<task>, what a link (#card-7) or a focus lands on.
 //   [data-target] a drop zone; what is POSTed as `target`.
 //   .dragging     on the card while dragged; .over on the zone above it.
-//   .board-notes  (optional, a role=status region in the root) where a done move
-//                 is said, and a failed drop (as an alert) when the toasts are off;
-//                 made if missing. With them on, a failed drop is a red toast and a
-//                 done one a blue toast on the reloaded page (ui/toast.js).
-// The server decides where a card belongs, so after a good drop the page reloads
-// (?moved=<task>, as a pick form's redirect): the keyboard lands on #card-<task>
-// and the status says "Moved <task> to <place>". A failed drop says so and stays.
+// A done or failed move is a toast (ui/toast.js), never a note in the board. The server
+// decides where a card belongs, so after a good drop the page reloads (?moved=<task>, as a
+// pick form's redirect): the keyboard lands on #card-<task> and the server hands the toasts
+// "Moved <task> to <place>" (a blue toast, or only said when the toasts are off). A failed
+// drop is a red toast, whatever the setting, and the page stays.
 // Agenda extra, only when the page has the pieces: the day title opens the date
 // picker; a typed or stepped date goes on Enter or when focus leaves the form, not per
 // keystroke (Chrome reports a change after every digit of a year); a year from
@@ -72,18 +70,7 @@
     arm();
   });
 
-  // A live region reads a change, not what was there on load: write the note again once the page is up.
-  var notes = board.querySelector(".board-notes");
-  if (notes && notes.textContent.trim()) {
-    var said = notes.firstElementChild;
-    var text = said.textContent;
-    said.textContent = "";
-    setTimeout(function () {
-      said.textContent = text;
-    }, 100);
-  }
-
-  // The note is for that one load: drop `moved` from the URL.
+  // The move's toast is for that one load: drop `moved` from the URL.
   var here = new URL(location.href);
   if (here.searchParams.has("moved")) {
     here.searchParams.delete("moved");
@@ -144,21 +131,10 @@
     if (board.contains(form) || (form.closest && form.closest(".pickbar"))) saveScroll();
   });
 
-  // A failed drop is a red toast (ui/toast.js); with the toasts off, a note in the board.
+  // A failed drop is a red toast (ui/toast.js), also with the toasts off.
   function fail(what) {
     var text = "The task could not be moved (" + what + "). Nothing changed.";
-    if (window.iterToast) return window.iterToast("error", text);
-    var notes = board.querySelector(".board-notes");
-    if (!notes) {
-      notes = document.createElement("div");
-      notes.className = "board-notes";
-      board.insertBefore(notes, board.firstChild);
-    }
-    var note = document.createElement("p");
-    note.className = "notice error";
-    note.setAttribute("role", "alert");
-    note.textContent = text;
-    notes.replaceChildren(note);
+    if (window.iterToast) window.iterToast("error", text);
   }
 
   document.addEventListener("dragstart", function (e) {
@@ -205,8 +181,6 @@
         next.searchParams.set("moved", task);
         next.hash = "card-" + task;
         saveScroll();
-        // the blue toast on the reloaded page, as a pick form's redirect gets from the server
-        if (window.iterToast) window.iterToast.next("ok", "Task moved.");
         location.replace(next);
       })
       .catch(function () {

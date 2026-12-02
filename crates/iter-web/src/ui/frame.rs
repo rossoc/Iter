@@ -29,6 +29,7 @@ pub(super) fn document_title(parts: &[&str], error: bool) -> String {
 /// `title` parts feed [`document_title`]. The `<title>` is written first in the
 /// body because the layout renders before the page knows its title. `error` is the
 /// form's refusal: it prefixes the title and is raised as a toast too (`toast.rs`).
+/// `said` is a success the page hands to the toasts (a board move): no banner in the page.
 /// `current` is the nav `href` that gets `aria-current`. `dialog` is a pop-up
 /// (`modal.rs`): the rest becomes `inert` and `modal.js` is loaded for Esc and the focus trap.
 /// `<main>` is a live region (`data-live`): `live.js` swaps it for a fresh copy of the page when
@@ -38,6 +39,7 @@ pub(super) fn document_title(parts: &[&str], error: bool) -> String {
 pub async fn frame(
     title: &[&str],
     #[default] error: Option<&FormError>,
+    #[default] said: &str,
     #[default] current: &str,
     #[default] dialog: Option<Child<'_>>,
     #[default] chat_page: bool,
@@ -69,7 +71,7 @@ pub async fn frame(
             <main id="main" tabindex="-1" data-live="" if covered { inert="" }>(child)</main>
             palette()
             voice(covered: covered, chat: !chat_page)
-            toasts(error: error)
+            toasts(error: error, say: said)
             if let Some(dialog) = dialog {
                 (dialog)
             }

@@ -15,6 +15,8 @@ use crate::listen::Heard;
 use chrono::{NaiveDate, NaiveDateTime};
 use std::cell::Cell;
 use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 fn t0() -> NaiveDateTime {
@@ -84,7 +86,13 @@ fn hear(audio: Vec<f32>) -> Out {
     let clock: Box<dyn FnMut() -> NaiveDateTime> =
         Box::new(move || at(clock_fed.get() as f64 / f64::from(SAMPLE_RATE)));
     let calls = Rc::new(Cell::new(0));
-    let ears = Ears::new(source, THRESHOLD, fake_transcriber(calls.clone()), clock);
+    let ears = Ears::new(
+        source,
+        THRESHOLD,
+        fake_transcriber(calls.clone()),
+        clock,
+        Arc::new(AtomicBool::new(false)),
+    );
     let mut turns = Vec::new();
     for heard in ears {
         let when = fed.get() as f64 / f64::from(SAMPLE_RATE);
@@ -236,6 +244,7 @@ fn items(audio: Vec<f32>, chunk: f32) -> Vec<(Kind, NaiveDateTime, f64)> {
         THRESHOLD,
         fake_transcriber(Rc::new(Cell::new(0))),
         clock,
+        Arc::new(AtomicBool::new(false)),
     );
     ears.map(|heard| {
         let when = fed.get() as f64 / f64::from(SAMPLE_RATE);
@@ -243,6 +252,7 @@ fn items(audio: Vec<f32>, chunk: f32) -> Vec<(Kind, NaiveDateTime, f64)> {
             Heard::Turn { at, text } => (Kind::Turn(text), at, when),
             Heard::Speech { at } => (Kind::Speech, at, when),
             Heard::Quiet { at } => (Kind::Quiet, at, when),
+            Heard::Words { .. } => unreachable!("no Words while iter is not talking"),
             Heard::Typed { .. } => unreachable!("the ears never type"),
         }
     })
@@ -351,4 +361,158 @@ fn an_item_comes_at_least_every_tenth_of_a_second_of_audio() {
             "chunks of {chunk} s: a Quiet went back in time"
         );
     }
+}
+
+// ---- Task 402 (no headphones), R2: while iter talks the ears give the open turn's words ----
+//
+// The API these tests expect: `Ears::new` takes a fifth argument, `talking: Arc<AtomicBool>`,
+// the flag the loop sets while iter speaks (and for `ECHO_TAIL` after). While it is set and the
+// gate is open, every `WORDS_EVERY` (1 s) of audio the ears transcribe the open turn's last 3 s
+// at most and give `Heard::Words { at, text }`, so the loop can tell iter's own echo from the
+// user. Not set: no extra transcription, exactly as before.
+
+/// One item the ears gave, for the R2 tests.
+#[derive(Debug, PartialEq)]
+enum Item {
+    Words(String),
+    Turn(String),
+    Speech,
+    Quiet,
+    Typed,
+}
+
+/// What the ears gave over `audio` (0.1 s chunks) with the `talking` flag as given: each item
+/// with the audio fed (in seconds) when it was handed out, and the length (in samples) of each
+/// audio the transcriber was given.
+fn hear_talking(audio: Vec<f32>, talking: bool) -> (Vec<(Item, f64)>, Vec<usize>) {
+    let fed = Rc::new(Cell::new(0usize));
+    let mut chunks = audio
+        .chunks(SAMPLE_RATE as usize / 10)
+        .map(<[f32]>::to_vec)
+        .collect::<Vec<_>>()
+        .into_iter();
+    let counter = fed.clone();
+    let source = move || match chunks.next() {
+        Some(chunk) => {
+            counter.set(counter.get() + chunk.len());
+            Chunk::Samples(chunk)
+        }
+        None => Chunk::End,
+    };
+    let clock_fed = fed.clone();
+    let clock: Box<dyn FnMut() -> NaiveDateTime> =
+        Box::new(move || at(clock_fed.get() as f64 / f64::from(SAMPLE_RATE)));
+    let lengths = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let seen = lengths.clone();
+    let transcribe: Transcribe = Box::new(move |samples: &[f32]| {
+        seen.borrow_mut().push(samples.len());
+        let loud = crate::gate::rms(samples) > 0.1;
+        Ok(if loud { "Make a task" } else { "for the web." }.to_string())
+    });
+    let ears = Ears::new(
+        source,
+        THRESHOLD,
+        transcribe,
+        clock,
+        Arc::new(AtomicBool::new(talking)),
+    );
+    let items = ears
+        .map(|heard| {
+            let when = fed.get() as f64 / f64::from(SAMPLE_RATE);
+            let item = match heard {
+                Heard::Words { text, .. } => Item::Words(text),
+                Heard::Turn { text, .. } => Item::Turn(text),
+                Heard::Speech { .. } => Item::Speech,
+                Heard::Quiet { .. } => Item::Quiet,
+                Heard::Typed { .. } => Item::Typed,
+            };
+            (item, when)
+        })
+        .collect();
+    let lengths = lengths.borrow().clone();
+    (items, lengths)
+}
+
+/// R2: told that iter talks, 3 s of speech give its words about every second while the gate is
+/// open (the first about 1 s after it opened at 0.5 s), each the transcript of the open turn,
+/// all before the turn's own text, which comes as before. Each transcription for words is of 3 s
+/// of audio at most. Fails today: `Ears::new` takes no flag and there is no `Heard::Words`.
+#[test]
+fn while_iter_talks_the_open_turn_gives_its_words_every_second() {
+    let (items, lengths) = hear_talking([hush(0.5), tone(3.0, 0.3), hush(3.0)].concat(), true);
+    let words: Vec<_> = items
+        .iter()
+        .filter_map(|(item, when)| match item {
+            Item::Words(text) => Some((text.as_str(), *when)),
+            _ => None,
+        })
+        .collect();
+    assert!(words.len() >= 2, "words every second of speech: {items:?}");
+    assert!(
+        words.iter().all(|(text, _)| *text == "Make a task"),
+        "{words:?}"
+    );
+    assert!(
+        words[0].1 >= 1.3 && words[0].1 <= 1.75,
+        "the first words came {} s in, expected about 1.5 s",
+        words[0].1
+    );
+    for pair in words.windows(2) {
+        let gap = pair[1].1 - pair[0].1;
+        assert!(
+            (0.85..=1.2).contains(&gap),
+            "words {gap} s apart, expected about 1 s: {words:?}"
+        );
+    }
+    let turn = items
+        .iter()
+        .position(|(item, _)| matches!(item, Item::Turn(_)))
+        .expect("the turn's text still comes");
+    assert_eq!(items[turn].0, Item::Turn("Make a task".into()));
+    let last_words = items
+        .iter()
+        .rposition(|(item, _)| matches!(item, Item::Words(_)))
+        .unwrap();
+    assert!(last_words < turn, "words after the turn: {items:?}");
+    let three_seconds = 3 * SAMPLE_RATE as usize;
+    let for_words = &lengths[..lengths.len() - 1];
+    assert_eq!(
+        for_words.len(),
+        words.len(),
+        "one transcription per words item, then the turn's: {lengths:?}"
+    );
+    assert!(
+        for_words.iter().all(|n| *n <= three_seconds && *n > 0),
+        "words are of the open turn's last 3 s at most: {lengths:?}"
+    );
+}
+
+/// R2/R6: not told that iter talks, the same speech gives no words and is transcribed once, as
+/// before; told, silence alone is never transcribed.
+#[test]
+fn without_the_flag_no_words_and_one_transcription_per_turn() {
+    let (items, lengths) = hear_talking([hush(0.5), tone(3.0, 0.3), hush(3.0)].concat(), false);
+    assert!(
+        !items.iter().any(|(item, _)| matches!(item, Item::Words(_))),
+        "{items:?}"
+    );
+    assert_eq!(
+        lengths.len(),
+        1,
+        "one transcription for one turn: {lengths:?}"
+    );
+    assert_eq!(
+        items
+            .iter()
+            .filter(|(item, _)| matches!(item, Item::Turn(_)))
+            .count(),
+        1
+    );
+
+    let (items, lengths) = hear_talking(hush(5.0), true);
+    assert!(lengths.is_empty(), "silence transcribed: {lengths:?}");
+    assert!(
+        items.iter().all(|(item, _)| *item == Item::Quiet),
+        "{items:?}"
+    );
 }

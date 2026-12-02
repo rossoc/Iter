@@ -9,8 +9,15 @@
 //! every item: while it is there what the ears give is dropped, the mouth is stopped with its
 //! unspoken sentences kept, and a reply that comes is written but held; the resume speaks what
 //! was held, then the loop listens again.
+//!
+//! No headphones needed (task 402): while iter talks and for [`ECHO_TAIL`] after, speech that
+//! begins does not stop it at once, since it may be iter's own voice from the speakers. The loop
+//! sets `Parts::talking` meanwhile, the ears then give the open turn's words every second, and
+//! only words that are not what iter said ([`crate::echo::is_echo`]) interrupt; a turn of only
+//! iter's words heard back is dropped. Barge-in on a reply costs about a second more.
 
 use crate::awaiting::Announcer;
+use crate::echo::{ECHO_TAIL, is_echo};
 use crate::mouth::{Mouth, sentences};
 use chrono::NaiveDateTime;
 use iter_core::voice::brain::{Brain, inspect_line};
@@ -19,6 +26,8 @@ use iter_core::voice::listen_state::{self, Activity};
 use iter_core::voice::transcript::Transcript;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 /// The silence that closes a conversation (shared with the web's typed turn).
@@ -62,6 +71,12 @@ pub enum Heard {
     Speech {
         at: NaiveDateTime,
     },
+    /// While iter talks (task 402): the words of the turn still open, given about every second so
+    /// the loop can tell iter's own echo from the user speaking over it.
+    Words {
+        at: NaiveDateTime,
+        text: String,
+    },
     Turn {
         at: NaiveDateTime,
         text: String,
@@ -82,6 +97,7 @@ impl Heard {
         match self {
             Heard::Turn { at, .. }
             | Heard::Typed { at, .. }
+            | Heard::Words { at, .. }
             | Heard::Speech { at }
             | Heard::Quiet { at } => *at,
         }
@@ -120,6 +136,9 @@ pub struct Parts<'a> {
     /// lines of the agent's answer to [`PROJECTS_QUESTION`] (none without an agent or when it
     /// failed).
     pub on_close: &'a mut dyn FnMut(&Path, &[String]),
+    /// Shared with the ears (task 402): set while iter talks and for [`ECHO_TAIL`] after, so they
+    /// give the open turn's words.
+    pub talking: Arc<AtomicBool>,
 }
 
 struct Conversation {
@@ -140,10 +159,10 @@ enum Flight {
         sentences: Vec<String>,
         since: NaiveDateTime,
     },
-    /// `count` sentences that are no reply are spoken (an announcement, a failure): speech just
-    /// stops them.
+    /// `sentences` that are no reply are spoken (an announcement, a failure): speech that is not
+    /// their echo just stops them.
     Announcing {
-        count: usize,
+        sentences: Vec<String>,
     },
     /// The user spoke over the agent and their turn has not come yet.
     Interrupted(Cut),
@@ -177,9 +196,24 @@ struct State {
     typed: Vec<String>,
     /// The web paused the loop (R30): nothing heard, nothing said.
     paused: bool,
+    /// The time the items have reached.
+    now: NaiveDateTime,
+    /// When iter last stopped talking (a reply or an announcement ended or was stopped).
+    hushed: Option<NaiveDateTime>,
+    /// Task 402: the speech whose turn has not come yet began while iter talked (or within
+    /// [`ECHO_TAIL`] after), so it may be iter's own voice heard back.
+    echo_turn: bool,
+    /// The sentences iter said in the talk that is going on or just ended, from its start: what
+    /// an echo turn is compared with. Kept until that turn resolves.
+    said: Vec<String>,
 }
 
 impl Flight {
+    /// iter's voice is coming out of the speakers.
+    fn talks(&self) -> bool {
+        matches!(self, Flight::Speaking { .. } | Flight::Announcing { .. })
+    }
+
     /// What the web's button shows for this flight (task 351): an interrupted reply listens to
     /// the user who spoke over it.
     fn activity(&self) -> Activity {
@@ -223,6 +257,10 @@ impl State {
     fn pause(&mut self, parts: &mut Parts) {
         self.paused = true;
         self.speaking = false;
+        self.echo_turn = false;
+        if self.flight.talks() {
+            self.hushed = Some(self.now);
+        }
         self.flight = match std::mem::replace(&mut self.flight, Flight::Idle) {
             Flight::Speaking { sentences, .. } => {
                 let done = parts.mouth.stop();
@@ -257,6 +295,9 @@ impl State {
     /// needs.
     fn interrupt(&mut self, at: NaiveDateTime, parts: &mut Parts) {
         let heard_after = chrono::Duration::from_std(HEARD_AFTER).expect("five seconds");
+        if self.flight.talks() {
+            self.hushed = Some(self.now);
+        }
         self.flight = match std::mem::replace(&mut self.flight, Flight::Idle) {
             Flight::Thinking { message } => {
                 if let Some(brain) = parts.brain.as_deref_mut() {
@@ -313,9 +354,48 @@ impl State {
 
     fn announce(&mut self, sentences: Vec<String>, parts: &mut Parts) {
         parts.mouth.speak(&sentences);
-        self.flight = Flight::Announcing {
-            count: sentences.len(),
-        };
+        self.talk(&sentences);
+        self.flight = Flight::Announcing { sentences };
+    }
+
+    /// iter talks now, or did less than [`ECHO_TAIL`] ago: speech heard may be its own voice.
+    fn talking(&self) -> bool {
+        let tail = chrono::Duration::from_std(ECHO_TAIL).expect("one second");
+        self.flight.talks() || self.hushed.is_some_and(|h| self.now - h < tail)
+    }
+
+    /// iter begins to say `sentences`: what is heard back is compared with them, and with what
+    /// it said just before while that talk's echo may still come (its tail, or its echo turn not
+    /// resolved yet).
+    fn talk(&mut self, sentences: &[String]) {
+        if !self.echo_turn && !self.talking() {
+            self.said.clear();
+        }
+        self.said.extend_from_slice(sentences);
+    }
+
+    /// Speech began (task 402): while iter talks it may be its own voice, so nothing is stopped
+    /// yet (its words decide); else the user speaks over the agent.
+    fn speech(&mut self, at: NaiveDateTime, parts: &mut Parts) {
+        let first = !self.speaking;
+        self.speaking = true;
+        if self.talking() {
+            self.echo_turn = true;
+        } else {
+            if first {
+                self.echo_turn = false;
+            }
+            self.interrupt(at, parts);
+        }
+    }
+
+    /// The open turn's words while iter talks (task 402): words that are not what iter said are
+    /// the user speaking over it, and interrupt; from then on the turn is the user's.
+    fn words(&mut self, at: NaiveDateTime, text: &str, parts: &mut Parts) {
+        if self.echo_turn && !is_echo(text, &self.said) {
+            self.echo_turn = false;
+            self.interrupt(at, parts);
+        }
     }
 
     /// The user's turn, written already: what it does depends on what it cut (decision 3).
@@ -355,6 +435,7 @@ impl State {
 
     fn speak(&mut self, sentences: Vec<String>, at: NaiveDateTime, parts: &mut Parts) {
         parts.mouth.speak(&sentences);
+        self.talk(&sentences);
         self.flight = Flight::Speaking {
             sentences,
             since: at,
@@ -393,9 +474,11 @@ impl State {
         match &self.flight {
             Flight::Speaking { sentences, .. } if parts.mouth.poll() >= sentences.len() => {
                 self.pending.clear();
+                self.hushed = Some(now);
                 self.flight = Flight::Idle;
             }
-            Flight::Announcing { count } if parts.mouth.poll() >= *count => {
+            Flight::Announcing { sentences } if parts.mouth.poll() >= sentences.len() => {
+                self.hushed = Some(now);
                 self.flight = Flight::Idle;
             }
             _ => {}
@@ -479,6 +562,10 @@ pub fn run(heard: impl IntoIterator<Item = Heard>, mut parts: Parts) -> crate::R
         speaking: false,
         typed: Vec::new(),
         paused: false,
+        now: NaiveDateTime::default(),
+        hushed: None,
+        echo_turn: false,
+        said: Vec::new(),
     };
     let mut now: Option<NaiveDateTime> = None;
     let mut shown: Option<Activity> = None;
@@ -488,6 +575,7 @@ pub fn run(heard: impl IntoIterator<Item = Heard>, mut parts: Parts) -> crate::R
         // a turn is stamped when its words were said, before the items around it
         let current = now.map_or(at, |n| n.max(at));
         now = Some(current);
+        state.now = current;
         if conversation
             .as_ref()
             .is_some_and(|c| at - c.last >= close_after)
@@ -525,16 +613,19 @@ pub fn run(heard: impl IntoIterator<Item = Heard>, mut parts: Parts) -> crate::R
         match item {
             Heard::Quiet { .. } => {}
             // paused: the ears' audio is dropped, the loop hears nothing
-            Heard::Speech { .. } | Heard::Turn { .. } if state.paused => {}
-            Heard::Speech { at } => {
-                state.speaking = true;
-                state.interrupt(at, &mut parts);
-            }
+            Heard::Speech { .. } | Heard::Words { .. } | Heard::Turn { .. } if state.paused => {}
+            Heard::Speech { at } => state.speech(at, &mut parts),
+            Heard::Words { at, text } => state.words(at, &text, &mut parts),
             Heard::Turn { at, text } => {
                 state.speaking = false;
                 let text = text.trim();
-                said(&mut conversation, at, text, &mut parts)?;
-                state.turn(at, text, &mut parts)?;
+                // a turn begun while iter talked that is only its words heard back is dropped:
+                // not written, not sent, nothing cut
+                let echo = std::mem::take(&mut state.echo_turn) && is_echo(text, &state.said);
+                if !echo {
+                    said(&mut conversation, at, text, &mut parts)?;
+                    state.turn(at, text, &mut parts)?;
+                }
             }
             Heard::Typed { at, text } => {
                 let text = text.trim();
@@ -554,8 +645,10 @@ pub fn run(heard: impl IntoIterator<Item = Heard>, mut parts: Parts) -> crate::R
             state.turn(current, &typed, &mut parts)?;
             state.advance(current, &mut conversation, &mut parts)?;
         }
+        parts.talking.store(state.talking(), Ordering::SeqCst);
         show(&mut shown, &state, parts.transcripts);
     }
+    parts.talking.store(false, Ordering::SeqCst);
     // the end of the input: a reply being thought is waited for and printed, nothing more spoken
     match state.flight {
         Flight::Thinking { .. } => {

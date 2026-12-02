@@ -782,15 +782,23 @@ iter session open myproj/mytask            # show the session (switch inside tmu
 
 What claude asked is recorded by the hooks `iter session new` installs (its
 last message when it stops; the pending command, or a menu's questions and
-options, when a dialog opens). `session say` sends only to a task waiting on a
-question, only into the window running `claude`, and never when that window is
-back at its shell; it sends once, so a second `say` is refused. The hooks call
+options, when a dialog opens). `session say` sends whenever claude idles at its
+input (waiting on a question, or done with its turn), only into the window
+running `claude`, never while a dialog is open and never when that window is
+back at its shell. It presses Enter once the text shows, checks claude started
+and presses it once more if not. With no `-m` it sends a prompt pasted into the
+input box but left unsent (`iter session new --send` leaves a question saying
+so when its Enter is lost twice). The hooks call
 the installed `iter`, so after updating iter, open sessions record questions
 only once it is reinstalled (`cargo install --path crates/iter-cli`).
 
 It always listens, also while the agent thinks and speaks, so you can think
-aloud and talk over it. **Use headphones** (or `--quiet`): through loudspeakers
-the microphone hears the agent, which then interrupts itself. When you speak
+aloud and talk over it. No headphones needed: through loudspeakers the
+microphone hears the agent too, but while it talks (and for a second after) it
+stops only when the words it hears are not the ones it is saying, and its own
+words heard back are never taken for yours. Talking over a reply therefore
+stops it about a second after you begin, once your words are heard; a single
+short word ("stop") stops it when your turn ends. When you speak
 while it thinks, or in the first 5 seconds of its spoken reply, it falls silent
 at once, the reply is thrown away, and everything you said before and after
 goes to it as one request after your next 1.5 s of quiet. When you speak later

@@ -49,7 +49,8 @@ the `iter` commands below start, answer or stop a session.
      way. Delete the file once answered.
    - `awaiting <task>`: the session waits for something that is not a question to you
      (`iter session last <task>` shows it): answer it with `iter session say`, or tell
-     the user.
+     the user. When it says the prompt was pasted but not sent, send it with
+     `iter session say <task>` (no `-m`); never ask the user to press Enter.
    - `result <task>`: the session wrote its sketch `result`. Read it (`iter note sketch
      read result -t <task>`) and the diff of its branch. Fix what is wrong by telling the
      session (`iter session say`), or go to step 5.

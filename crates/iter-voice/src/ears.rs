@@ -102,6 +102,38 @@ pub const JOIN_WITHIN: Duration = Duration::from_millis(1500);
 /// What turns audio into words: whisper, or a stand-in in the tests.
 pub type Transcribe = Box<dyn FnMut(&[f32]) -> crate::Result<String>>;
 
+/// While iter talks, how often (in audio) the open turn's words are given (task 402).
+pub const WORDS_EVERY: Duration = Duration::from_secs(1);
+
+/// While iter talks, how much of the open turn's end is transcribed for its words.
+const WORDS_OF: Duration = Duration::from_secs(3);
+
+/// `duration` in samples.
+fn samples_in(duration: Duration) -> usize {
+    duration.as_millis() as usize * SAMPLE_RATE as usize / 1000
+}
+
+/// The words in `audio`; a failure is a warning and no words. With `ITER_LISTEN_TIMING` set, how
+/// long whisper took is printed.
+fn transcribed(transcribe: &mut Transcribe, audio: &[f32]) -> String {
+    let started = Instant::now();
+    let text = match transcribe(audio) {
+        Ok(text) => text,
+        Err(e) => {
+            eprintln!("warning: {e}");
+            String::new()
+        }
+    };
+    if std::env::var_os("ITER_LISTEN_TIMING").is_some() {
+        eprintln!(
+            "(whisper: {:.1} s of audio in {:.2} s)",
+            audio.len() as f32 / SAMPLE_RATE as f32,
+            started.elapsed().as_secs_f32()
+        );
+    }
+    text
+}
+
 /// A transcribed turn waiting for [`JOIN_WITHIN`] to pass.
 struct Held {
     at: NaiveDateTime,
@@ -122,6 +154,11 @@ pub struct Ears<S: FnMut() -> Chunk> {
     /// The audio time (samples) of the last item handed out.
     last_item: usize,
     ended: bool,
+    /// Set by the loop while iter talks (and for `ECHO_TAIL` after): the open turn's words are
+    /// then given every [`WORDS_EVERY`].
+    talking: Arc<AtomicBool>,
+    /// While a turn is open, the audio time (samples) its next words are due.
+    words_due: Option<usize>,
 }
 
 /// The ears hand out an item (a Quiet when nothing else) at least this often in audio time, so
@@ -130,12 +167,14 @@ const ITEM_EVERY: usize = SAMPLE_RATE as usize / 10;
 
 impl<S: FnMut() -> Chunk> Ears<S> {
     /// Ears over `source`, cutting turns at `threshold`, transcribing each with `transcribe`
-    /// and stamping them with `clock`.
+    /// and stamping them with `clock`; while `talking` is set, the open turn's words are also
+    /// given every [`WORDS_EVERY`] of audio (task 402).
     pub fn new(
         source: S,
         threshold: f32,
         transcribe: impl FnMut(&[f32]) -> crate::Result<String> + 'static,
         clock: impl FnMut() -> NaiveDateTime + 'static,
+        talking: Arc<AtomicBool>,
     ) -> Self {
         Ears {
             source,
@@ -146,27 +185,37 @@ impl<S: FnMut() -> Chunk> Ears<S> {
             ready: VecDeque::new(),
             last_item: 0,
             ended: false,
+            talking,
+            words_due: None,
         }
+    }
+
+    /// While a turn is open and iter talks, the open turn's last [`WORDS_OF`] transcribed every
+    /// [`WORDS_EVERY`] of audio since it opened, so the loop can tell iter's echo from the user.
+    /// Not talking: nothing transcribed.
+    fn words(&mut self) -> Option<Heard> {
+        if !self.gate.is_open() {
+            self.words_due = None;
+            return None;
+        }
+        let seen = self.gate.seen();
+        let due = *self.words_due.get_or_insert(seen + samples_in(WORDS_EVERY));
+        if seen < due || !self.talking.load(Ordering::SeqCst) {
+            return None;
+        }
+        self.words_due = Some(seen + samples_in(WORDS_EVERY));
+        let audio = self.gate.open_audio(samples_in(WORDS_OF))?;
+        let text = transcribed(&mut self.transcribe, audio);
+        Some(Heard::Words {
+            at: (self.clock)(),
+            text,
+        })
     }
 
     /// Transcribes a turn of the gate at once and holds it, joined to the one already held (which
     /// keeps its time).
     fn hold(&mut self, turn: Vec<f32>) {
-        let started = Instant::now();
-        let text = match (self.transcribe)(&turn) {
-            Ok(text) => text,
-            Err(e) => {
-                eprintln!("warning: {e}");
-                String::new()
-            }
-        };
-        if std::env::var_os("ITER_LISTEN_TIMING").is_some() {
-            eprintln!(
-                "(whisper: {:.1} s of audio in {:.2} s)",
-                turn.len() as f32 / SAMPLE_RATE as f32,
-                started.elapsed().as_secs_f32()
-            );
-        }
+        let text = transcribed(&mut self.transcribe, &turn);
         let end = self.gate.speech_end();
         match &mut self.held {
             Some(held) => {
@@ -218,6 +267,8 @@ impl<S: FnMut() -> Chunk> Iterator for Ears<S> {
                         let at = (self.clock)();
                         self.ready.push_back(Heard::Speech { at });
                     }
+                    let words = self.words();
+                    self.ready.extend(words);
                     let ripe = self.ripe();
                     self.ready.extend(ripe);
                     if self.ready.is_empty() && self.gate.seen() >= self.last_item + ITEM_EVERY {
@@ -252,6 +303,7 @@ pub fn from_wav(
     file: &Path,
     mut whisper: Whisper,
     paced: bool,
+    talking: Arc<AtomicBool>,
 ) -> crate::Result<impl Iterator<Item = Heard>> {
     let samples = crate::audio::read_wav(&std::fs::read(file)?)
         .map_err(|e| failed(format!("{}: {e}", file.display())))?;
@@ -284,15 +336,18 @@ pub fn from_wav(
         THRESHOLD,
         move |turn: &[f32]| whisper.transcribe(turn),
         clock,
+        talking,
     ))
 }
 
 /// The microphone, live until `stop` is raised (Ctrl-C), heard all the time, also while the
-/// agent speaks (headphones are assumed). The returned stream must be kept alive while the
-/// iterator is used.
+/// agent speaks: on loudspeakers it hears iter too, and `talking` (set by the loop while iter
+/// talks) makes the ears give the open turn's words so the loop can tell that echo from the user
+/// (task 402). The returned stream must be kept alive while the iterator is used.
 pub fn from_microphone(
     mut whisper: Whisper,
     stop: Arc<AtomicBool>,
+    talking: Arc<AtomicBool>,
 ) -> crate::Result<(cpal::Stream, impl Iterator<Item = Heard>)> {
     let host = cpal::default_host();
     let device = host
@@ -337,6 +392,7 @@ pub fn from_microphone(
         THRESHOLD,
         move |turn: &[f32]| whisper.transcribe(turn),
         || Local::now().naive_local(),
+        talking,
     );
     Ok((stream, ears))
 }

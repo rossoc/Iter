@@ -75,6 +75,10 @@ pub trait Multiplexer {
     /// Presses Enter in the pane `target`, once: submits what was pasted there.
     fn press_enter(&self, target: &str) -> Result<()>;
 
+    /// What the pane `target` shows now (`capture-pane -p`), trimmed; none when it cannot be
+    /// asked or shows nothing.
+    fn capture_pane(&self, target: &str) -> Option<String>;
+
     /// Session plus hooks: the part of `session new` that can fail, so its unwind guards this call.
     fn start_tracked_session(&self, name: &str, cwd: &str) -> Result<()> {
         self.create_session(name, cwd)?;
@@ -297,6 +301,10 @@ impl Multiplexer for TmuxClient<'_> {
 
     fn press_enter(&self, target: &str) -> Result<()> {
         self.run(&["send-keys", "-t", target, "Enter"])
+    }
+
+    fn capture_pane(&self, target: &str) -> Option<String> {
+        self.output_trimmed(&["capture-pane", "-p", "-t", target])
     }
 }
 
@@ -529,6 +537,28 @@ mod tests {
         let runner = FakeRunner::default();
         runner.fail("tmux send-keys");
         assert!(client(&runner, false).press_enter("=gone:claude").is_err());
+    }
+
+    /// Task 412, R1: the paste worker reads what a pane shows with `capture-pane -p` (printed,
+    /// not into a buffer) in exactly that pane; a pane tmux cannot read is `None`. Fails today:
+    /// there is no `capture_pane`.
+    #[test]
+    fn a_pane_is_read_with_capture_pane() {
+        let runner = FakeRunner::default();
+        runner.reply("tmux capture-pane", "> [Pasted text #1 +40 lines]\n");
+        let target = window_target("web/1 login", "claude");
+        let shown = client(&runner, false).capture_pane(&target);
+        assert_eq!(
+            shown.as_deref().map(str::trim_end),
+            Some("> [Pasted text #1 +40 lines]")
+        );
+        assert_eq!(
+            runner.calls(),
+            ["tmux capture-pane -p -t =web/1 login:claude"]
+        );
+        let runner = FakeRunner::default();
+        runner.fail("tmux capture-pane");
+        assert_eq!(client(&runner, false).capture_pane("=gone:claude"), None);
     }
 
     /// R4c, the edge: a prompt that starts with `-` (a list, front matter) is the buffer's data,

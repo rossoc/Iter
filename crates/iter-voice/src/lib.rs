@@ -6,6 +6,7 @@
 mod audio;
 mod awaiting;
 mod ears;
+mod echo;
 mod gate;
 mod ingest;
 mod listen;
@@ -18,6 +19,8 @@ mod audio_tests;
 mod brain_tests;
 #[cfg(test)]
 mod ears_tests;
+#[cfg(test)]
+mod echo_tests;
 #[cfg(test)]
 mod ingest_tests;
 #[cfg(test)]
@@ -92,6 +95,8 @@ pub fn listen(app: &App, options: Options) -> Result<()> {
     let mut watch = Tasks { db: &app.db };
     let mut out = std::io::stdout();
     let mut on_close = |path: &Path, names: &[String]| ingest_conversation(&app.db, path, names);
+    // set by the loop while iter talks, read by the ears (task 402: no headphones needed)
+    let talking = Arc::new(AtomicBool::new(false));
     let parts = listen::Parts {
         transcripts: &transcripts,
         brain,
@@ -99,13 +104,14 @@ pub fn listen(app: &App, options: Options) -> Result<()> {
         watch: &mut watch,
         out: &mut out,
         on_close: &mut on_close,
+        talking: talking.clone(),
     };
     println!("transcripts go to {}", transcripts.display());
     match &options.wav {
         // paced when an agent answers, so it has the time to answer and be interrupted
         Some(file) => listen::run(
             listen::with_inbox(
-                ears::from_wav(file, whisper, !options.no_agent)?,
+                ears::from_wav(file, whisper, !options.no_agent, talking)?,
                 &transcripts,
             ),
             parts,
@@ -113,7 +119,7 @@ pub fn listen(app: &App, options: Options) -> Result<()> {
         // a WAV file never calls `loaded`: any Ctrl-C leaves at once
         None => {
             let stop = interrupts.loaded();
-            let (_stream, heard) = ears::from_microphone(whisper, stop)?;
+            let (_stream, heard) = ears::from_microphone(whisper, stop, talking)?;
             println!("listening (Ctrl-C to stop)");
             listen::run(listen::with_inbox(heard, &transcripts), parts)
         }

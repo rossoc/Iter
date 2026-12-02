@@ -1,6 +1,7 @@
 //! The mouth: macOS `say`, or nothing (`--quiet`). It speaks a sentence per `say`, so what the
 //! user heard is known to the sentence, and it never blocks: `speak` starts, `poll` moves on to
-//! the next sentence, `stop` cuts it. The microphone stays open meanwhile (headphones assumed).
+//! the next sentence, `stop` cuts it. The microphone stays open meanwhile: on loudspeakers it
+//! hears this voice, which the loop tells from the user by its words (task 402, `echo`).
 
 use std::io::Write;
 use std::path::PathBuf;

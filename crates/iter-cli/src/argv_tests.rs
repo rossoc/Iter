@@ -393,7 +393,7 @@ fn session_say_takes_a_message_that_starts_with_a_dash() {
     ] {
         assert_eq!(
             say(argv),
-            (Some("app/t".to_string()), message.to_string()),
+            (Some("app/t".to_string()), Some(message.to_string())),
             "{argv:?}"
         );
     }

@@ -111,7 +111,7 @@ async fn screen(page: &BoardPage<Matrix>, lead: &str, folded: bool) -> Result<im
     // the side's view owns its own (`ctx` is copied)
     let side_links = links.clone();
     Ok(view! {
-        board_screen(board: board, section: BoardSection::Matrix, title: &title, post: &base, style: &style, note: &note, folded: folded, empty: matrix.is_empty(),
+        board_screen(board: board, section: BoardSection::Matrix, title: &title, post: &base, style: &style, said: &note, folded: folded, empty: matrix.is_empty(),
             side: Child::new(view! {
                 if folded {
                     side_rail(href: here.as_str(), label: "Backlog", total: matrix.waiting.len(), overdue: 0, target: "left")
