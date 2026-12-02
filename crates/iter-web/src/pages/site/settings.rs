@@ -37,9 +37,21 @@ fn number<T: std::str::FromStr>(text: &str, fits: impl Fn(&T) -> bool) -> Option
 }
 
 impl SettingsPage {
+    /// The field a refusal of [`Self::apply`] is about, told by the error's variant.
+    fn field(error: &IterError) -> Option<&'static str> {
+        match error {
+            IterError::InvalidField { field: name, .. } => Some(name),
+            IterError::InvalidStatus(_) => Some(STATUS),
+            _ => None,
+        }
+    }
+
     /// Nothing is changed when it is refused.
-    fn apply(&self, mut config: Config) -> std::result::Result<Config, (IterError, &'static str)> {
-        let bad = |about: &'static str, message: String| (IterError::CommandFailed(message), about);
+    fn apply(&self, mut config: Config) -> std::result::Result<Config, IterError> {
+        let bad = |name: &'static str, message: String| IterError::InvalidField {
+            field: name,
+            message,
+        };
         let editor = self.editor.trim();
         if editor.is_empty() {
             return Err(bad(EDITOR, "Editor cannot be empty.".into()));
@@ -54,7 +66,7 @@ impl SettingsPage {
             )
         })?;
         let status = TaskStatus::parse(&self.status)
-            .ok_or_else(|| (IterError::InvalidStatus(self.status.clone()), STATUS))?;
+            .ok_or_else(|| IterError::InvalidStatus(self.status.clone()))?;
         let settings = self.settings.settings();
         if settings.default_branch.is_empty() {
             return Err(bad(
@@ -135,8 +147,8 @@ pub(super) async fn save(Form(page): Form<SettingsPage>) -> Result<impl View> {
             replace(config);
             Err(see_other(settings_saved_url()).into())
         }
-        Err((error, about)) => {
-            let error = FormError::new(&error, Some(about));
+        Err(error) => {
+            let error = FormError::new(&error, SettingsPage::field(&error));
             let values = Values::typed(&page);
             Ok(view! { screen(values: &values, error: Some(&error)) })
         }
@@ -210,7 +222,11 @@ mod tests {
 
     #[test]
     fn a_bad_value_is_refused_on_its_field() {
-        let refused = |p: SettingsPage| p.apply(Config::default()).err().map(|(_, f)| f);
+        let refused = |p: SettingsPage| {
+            p.apply(Config::default())
+                .err()
+                .and_then(|e| SettingsPage::field(&e))
+        };
         assert_eq!(refused(page("", "17", "queue", "main")), Some(EDITOR));
         assert_eq!(refused(page("vim", "x", "queue", "main")), Some(PAUSE_GAP));
         assert_eq!(refused(page("vim", "-1", "queue", "main")), Some(PAUSE_GAP));
@@ -220,6 +236,30 @@ mod tests {
             Some(DEFAULT_BRANCH)
         );
         assert_eq!(refused(page("vim", "17", "queue", "main")), None);
+    }
+
+    /// Task 174 R5: a refusal is an `IterError` carrying its field (`InvalidField`), not a
+    /// `(error, field)` pair; its text is only the message, and the lookup goes by the variant.
+    #[test]
+    fn a_bad_pause_gap_is_an_invalid_field_error_on_its_field() {
+        let error = page("vim", "x", "queue", "main")
+            .apply(Config::default())
+            .expect_err("refused");
+        match &error {
+            IterError::InvalidField {
+                field: got,
+                message,
+            } => {
+                assert_eq!(*got, PAUSE_GAP);
+                assert_eq!(error.to_string(), *message);
+            }
+            other => panic!("not an InvalidField: {other:?}"),
+        }
+        assert_eq!(SettingsPage::field(&error), Some(PAUSE_GAP));
+        let status = IterError::InvalidStatus("nope".into());
+        assert_eq!(SettingsPage::field(&status), Some(STATUS));
+        let failed = IterError::CommandFailed("Pause gap 'x' is not valid.".into());
+        assert_eq!(SettingsPage::field(&failed), None);
     }
 
     /// The `name` of the "Seconds shown" field. A literal, so the tests compile before it exists.
@@ -271,7 +311,7 @@ mod tests {
             let refused = posted(&[("notifications", "on"), (SECONDS, bad)])
                 .apply(Config::default())
                 .err()
-                .map(|(_, f)| f);
+                .and_then(|e| SettingsPage::field(&e));
             assert_eq!(refused, Some(SECONDS), "seconds {bad:?}");
         }
         for good in ["1", "60"] {
