@@ -102,11 +102,43 @@ pub fn activity(transcripts: &Path) -> Option<Activity> {
     Activity::parse(text.trim())
 }
 
-/// Removes the state file and the pause flag (a listen ending: the next one does not start
-/// paused).
+/// Removes the state file, the draft and the pause flag (a listen ending: the next one does not
+/// start paused).
 pub fn clear_activity(transcripts: &Path) {
     let _ = std::fs::remove_file(state_file(transcripts));
+    clear_heard(transcripts);
     resume(transcripts);
+}
+
+/// The words heard so far of the user's turn to come, in `<transcripts>/listen.heard` (task 357):
+/// written by the loop on each draft, removed when the turn comes, on a pause and at the end.
+pub fn heard_file(transcripts: &Path) -> PathBuf {
+    transcripts.join("listen.heard")
+}
+
+/// Writes the draft (written whole, then renamed, so a reader never sees half of it).
+pub fn write_heard(transcripts: &Path, text: &str) -> Result<()> {
+    std::fs::create_dir_all(transcripts)?;
+    let tmp = transcripts.join(".listen.heard");
+    std::fs::write(&tmp, format!("{text}\n"))?;
+    std::fs::rename(&tmp, heard_file(transcripts))?;
+    Ok(())
+}
+
+/// The draft of the running listen, trimmed; `""` when none runs, it is paused, or it has no
+/// draft.
+pub fn heard(transcripts: &Path) -> String {
+    if running(transcripts).is_none() || is_paused(transcripts) {
+        return String::new();
+    }
+    std::fs::read_to_string(heard_file(transcripts))
+        .map(|t| t.trim().to_string())
+        .unwrap_or_default()
+}
+
+/// Removes the draft (none is no error).
+pub fn clear_heard(transcripts: &Path) {
+    let _ = std::fs::remove_file(heard_file(transcripts));
 }
 
 /// The marker of the closing wiki ingests (task 358, R32): one process id per line, each line

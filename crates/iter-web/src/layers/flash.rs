@@ -167,13 +167,14 @@ pub async fn flash(cx: &Cx, body: Body, next: Next<'_>) -> Result<Response> {
         }
         return Ok(response);
     }
-    // read after the handler, which may have changed it; off, a refused form stays on its
-    // page with its own error box (and the frame's error toast)
-    if !config().notifications.enabled
-        || !matches!(
-            status,
-            StatusCode::BAD_REQUEST | StatusCode::INTERNAL_SERVER_ERROR
-        )
+    // only a 400 or a 500 can become a toast, so any other answer (a guard's 403, a 404)
+    // passes before the config is read. The config is read after the handler, which may
+    // have changed it; off, a refused form stays on its page with its own error box (and
+    // the frame's error toast)
+    if !matches!(
+        status,
+        StatusCode::BAD_REQUEST | StatusCode::INTERNAL_SERVER_ERROR
+    ) || !config().notifications.enabled
     {
         return Ok(response);
     }

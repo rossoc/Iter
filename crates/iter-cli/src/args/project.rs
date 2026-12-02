@@ -18,7 +18,7 @@ impl ProjectRef {
 
 #[derive(clap::Subcommand, Debug)]
 pub enum ProjectCommand {
-    /// Open a blank project in nvim; saving & quitting creates it
+    /// Open a blank project in the editor; saving & quitting creates it
     New {
         /// Organization to put the project in; its settings become the
         /// project's starting defaults (optional -- a project need not
@@ -31,44 +31,33 @@ pub enum ProjectCommand {
         #[clap(long, short = 'b', add = ArgValueCompleter::new(board_completer))]
         board: Option<String>,
 
-        /// Take the whole buffer (front matter and description, as the
-        /// editor shows it) from this file, `-` for standard input, instead
-        /// of opening the editor
-        #[clap(long, value_name = "PATH")]
-        from_file: Option<String>,
+        #[clap(flatten)]
+        from_file: FromFile,
     },
 
-    /// Edit an existing project in nvim; saving & quitting updates it
+    /// Edit an existing project in the editor; saving & quitting updates it
     Edit {
         #[clap(flatten)]
         name: ProjectRef,
 
         /// Move the project into this organization (its current
         /// organization, if any, is kept when this isn't given)
-        #[clap(long = "organization", short = 'o',
+        #[clap(long = "organization", short = 'o', conflicts_with = "print",
                add = ArgValueCompleter::new(organization_completer))]
         organization: Option<String>,
 
         /// Bind the project to this board (its current board, if any, is
         /// kept when this isn't given)
-        #[clap(long, short = 'b', add = ArgValueCompleter::new(board_completer))]
+        #[clap(long, short = 'b', conflicts_with = "print",
+               add = ArgValueCompleter::new(board_completer))]
         board: Option<String>,
 
         /// Unbind the project from its board
-        #[clap(long, conflicts_with = "board")]
+        #[clap(long, conflicts_with_all = ["board", "print"])]
         no_board: bool,
 
-        /// Take the whole buffer (front matter and description, as the
-        /// editor shows it) from this file, `-` for standard input, instead
-        /// of opening the editor
-        #[clap(long, value_name = "PATH")]
-        from_file: Option<String>,
-
-        /// Print the buffer the editor would open (front matter and
-        /// description) and change nothing: edit it and hand it back with
-        /// --from-file
-        #[clap(long, conflicts_with_all = ["organization", "board", "no_board", "from_file"])]
-        print: bool,
+        #[clap(flatten)]
+        buffer: EditBuffer,
     },
 
     /// Delete a project (and its tasks, session-configs and sessions)

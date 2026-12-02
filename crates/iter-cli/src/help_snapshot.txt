@@ -79,8 +79,8 @@ Manage tags: coloured labels shared by every task
 Usage: iter tag <COMMAND>
 
 Commands:
-  new     Open a blank tag in nvim; saving & quitting creates it
-  edit    Edit an existing tag in nvim; saving & quitting updates it
+  new     Open a blank tag in the editor; saving & quitting creates it
+  edit    Edit an existing tag in the editor; saving & quitting updates it
   delete  Delete a tag; it's removed from every task that had it
   info    A tag's color and description
   list    List every tag
@@ -90,7 +90,7 @@ Options:
   -h, --help
           Print help
 ===== iter tag new
-Open a blank tag in nvim; saving & quitting creates it
+Open a blank tag in the editor; saving & quitting creates it
 
 Usage: iter tag new
 
@@ -98,7 +98,7 @@ Options:
   -h, --help
           Print help
 ===== iter tag edit
-Edit an existing tag in nvim; saving & quitting updates it
+Edit an existing tag in the editor; saving & quitting updates it
 
 Usage: iter tag edit <NAME>
 
@@ -147,8 +147,8 @@ Manage boards: calendars that hold projects
 Usage: iter board <COMMAND>
 
 Commands:
-  new     Open a blank board in nvim; saving & quitting creates it
-  edit    Edit an existing board in nvim; saving & quitting updates it
+  new     Open a blank board in the editor; saving & quitting creates it
+  edit    Edit an existing board in the editor; saving & quitting updates it
   delete  Delete a board; its projects are kept, no longer bound to one
   info    A board's description and the projects bound to it
   list    List every board
@@ -158,7 +158,7 @@ Options:
   -h, --help
           Print help
 ===== iter board new
-Open a blank board in nvim; saving & quitting creates it
+Open a blank board in the editor; saving & quitting creates it
 
 Usage: iter board new
 
@@ -166,7 +166,7 @@ Options:
   -h, --help
           Print help
 ===== iter board edit
-Edit an existing board in nvim; saving & quitting updates it
+Edit an existing board in the editor; saving & quitting updates it
 
 Usage: iter board edit [NAME]
 
@@ -215,8 +215,8 @@ Manage organizations: groups of projects that share defaults
 Usage: iter organization <COMMAND>
 
 Commands:
-  new     Open a blank organization in nvim; saving & quitting creates it
-  edit    Edit an existing organization (and which projects are in it) in nvim; saving & quitting updates it
+  new     Open a blank organization in the editor; saving & quitting creates it
+  edit    Edit an existing organization (and which projects are in it) in the editor; saving & quitting updates it
   delete  Delete an organization; its projects are kept, no longer in one
   info    Time spent across the organization over a day or an interval, broken down per project and per task
   key     Set (read from stdin) or clear the API key of the organization's time platform; it is kept in the OS keychain, never in the database
@@ -228,7 +228,7 @@ Options:
   -h, --help
           Print help
 ===== iter organization new
-Open a blank organization in nvim; saving & quitting creates it
+Open a blank organization in the editor; saving & quitting creates it
 
 Usage: iter organization new [OPTIONS]
 
@@ -239,7 +239,7 @@ Options:
   -h, --help
           Print help
 ===== iter organization edit
-Edit an existing organization (and which projects are in it) in nvim; saving & quitting updates it
+Edit an existing organization (and which projects are in it) in the editor; saving & quitting updates it
 
 Usage: iter organization edit [OPTIONS] [NAME]
 
@@ -373,8 +373,8 @@ Manage projects; with no subcommand, lists every project by name
 Usage: iter project [COMMAND]
 
 Commands:
-  new          Open a blank project in nvim; saving & quitting creates it
-  edit         Edit an existing project in nvim; saving & quitting updates it
+  new          Open a blank project in the editor; saving & quitting creates it
+  edit         Edit an existing project in the editor; saving & quitting updates it
   delete       Delete a project (and its tasks, session-configs and sessions)
   info         Name, description, and time spent (union of all its tasks) over a day or an interval, broken down per task
   list         List every project
@@ -386,7 +386,7 @@ Options:
   -h, --help
           Print help
 ===== iter project new
-Open a blank project in nvim; saving & quitting creates it
+Open a blank project in the editor; saving & quitting creates it
 
 Usage: iter project new [OPTIONS]
 
@@ -403,7 +403,7 @@ Options:
   -h, --help
           Print help
 ===== iter project edit
-Edit an existing project in nvim; saving & quitting updates it
+Edit an existing project in the editor; saving & quitting updates it
 
 Usage: iter project edit [OPTIONS] [NAME]
 
@@ -553,34 +553,34 @@ Options:
           Pre-fill name/description/github_issue from this issue number
 
       --name <NAME>
-          Make the task with this name, without the editor
+          The name; on `task new` it makes the task at once, without the editor
 
   -d, --description <DESCRIPTION>
-          With --name: the description (else standard input when it is not a terminal)
+          The description (`task new --name`: else standard input when it is not a terminal)
 
       --description-file <PATH>
-          With --name: the description from this file (`-` for standard input)
-
-      --tag <TAGS>
-          With --name: a tag, made if it does not exist (repeatable)
+          The description from this file (`-` for standard input)
 
       --status <STATUS>
-          With --name: queue, wip or done (default: the configured status)
+          queue, wip (started) or done (`task new`: default the configured status)
 
       --start-time <WHEN>
-          With --name: when it starts, `yyyy-mm-dd hh:mm`
+          When it starts, `yyyy-mm-dd hh:mm`; `none` for none
 
       --duration <HH:MM>
-          With --name: how long it takes, `hh:mm`
+          How long it takes, `hh:mm`; `none` for none
 
       --branch-prefix <PREFIX>
-          With --name: put before the branch's name, e.g. `fix/`
+          Put before the branch's name, e.g. `fix/`
+
+      --tag <TAGS>
+          A tag to add, made if it does not exist (repeatable)
 
       --duplicate
           With --name: make it even if the project has a task of that title (else that is refused, naming the task)
 
       --from-file <PATH>
-          Take the whole buffer (front matter and description, as `iter task edit` opens it) from this file, `-` for standard input, instead of opening the editor
+          Take the whole buffer (front matter and description, as the editor shows it) from this file, `-` for standard input, instead of opening the editor
 
       --dry-run
           With --name: check and print what would be made, make nothing
@@ -614,16 +614,16 @@ Arguments:
 
 Options:
       --name <NAME>
-          The new name
+          The name; on `task new` it makes the task at once, without the editor
 
   -d, --description <DESCRIPTION>
-          The new description
+          The description (`task new --name`: else standard input when it is not a terminal)
 
       --description-file <PATH>
-          The new description from this file (`-` for standard input)
+          The description from this file (`-` for standard input)
 
       --status <STATUS>
-          queue, wip (started) or done
+          queue, wip (started) or done (`task new`: default the configured status)
 
       --start-time <WHEN>
           When it starts, `yyyy-mm-dd hh:mm`; `none` for none
@@ -634,11 +634,11 @@ Options:
       --branch-prefix <PREFIX>
           Put before the branch's name, e.g. `fix/`
 
+      --tag <TAGS>
+          A tag to add, made if it does not exist (repeatable)
+
       --issue <N>
           The GitHub issue number the task tracks; `none` for none
-
-      --tag <TAGS>
-          Add a tag, made if it does not exist (repeatable)
 
       --untag <UNTAGS>
           Take a tag off; the tag itself stays (repeatable)
@@ -646,11 +646,11 @@ Options:
       --from-file <PATH>
           Take the whole buffer (front matter and description, as the editor shows it) from this file, `-` for standard input, instead of opening the editor
 
-      --dry-run
-          Check and print what would be saved, save nothing (exit 2 when nothing would change)
-
       --print
           Print the buffer the editor would open (front matter and description) and change nothing: edit it and hand it back with --from-file
+
+      --dry-run
+          Check and print what would be saved, save nothing (exit 2 when nothing would change)
 
   -f, --format <FORMAT>
           Output format of what was saved
@@ -2045,7 +2045,7 @@ Commands:
   stop    Manually end the open session for a task
   elapse  Time spent so far on the currently open session of the task of the tmux session you're in
   last    What the claude in the task's session is waiting for: its last question, or the dialog (a permission, a menu) open in it
-  say     Send to the claude in the task's session whenever it idles at its input: a message is pasted into its window and sent; with no message, a prompt pasted there but left unsent is sent. Checks claude started and presses Enter once more if not. Refused when a dialog is open (the user answers it in the session) or claude no longer runs there
+  say     Send to the claude in the task's session whenever it idles at its input: a message is pasted into its window and sent; with no message, a prompt pasted there but left unsent is sent. Checks claude started and presses Enter once more if not. Refused when a dialog is open (the user answers it in the session) or claude no longer runs there and its worktree is gone; a window back at its shell (a reboot) with its worktree gets `claude --continue` and the resume prompt first
   open    Bring the task's tmux session in front of you: switches to it inside tmux, else opens a terminal window attached to it (macOS), else prints the command that attaches
   help    Print this message or the help of the given subcommand(s)
 
@@ -2124,7 +2124,7 @@ Options:
   -h, --help
           Print help
 ===== iter session say
-Send to the claude in the task's session whenever it idles at its input: a message is pasted into its window and sent; with no message, a prompt pasted there but left unsent is sent. Checks claude started and presses Enter once more if not. Refused when a dialog is open (the user answers it in the session) or claude no longer runs there
+Send to the claude in the task's session whenever it idles at its input: a message is pasted into its window and sent; with no message, a prompt pasted there but left unsent is sent. Checks claude started and presses Enter once more if not. Refused when a dialog is open (the user answers it in the session) or claude no longer runs there and its worktree is gone; a window back at its shell (a reboot) with its worktree gets `claude --continue` and the resume prompt first
 
 Usage: iter session say [OPTIONS] [TASK]
 

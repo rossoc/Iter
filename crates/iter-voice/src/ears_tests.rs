@@ -254,6 +254,7 @@ fn items(audio: Vec<f32>, chunk: f32) -> Vec<(Kind, NaiveDateTime, f64)> {
             Heard::Quiet { at } => (Kind::Quiet, at, when),
             Heard::Words { .. } => unreachable!("no Words while iter is not talking"),
             Heard::Typed { .. } => unreachable!("the ears never type"),
+            Heard::Draft { .. } => unreachable!("no Draft without `with_drafts`"),
         }
     })
     .collect()
@@ -379,6 +380,7 @@ enum Item {
     Speech,
     Quiet,
     Typed,
+    Draft(String),
 }
 
 /// What the ears gave over `audio` (0.1 s chunks) with the `talking` flag raised once
@@ -425,6 +427,7 @@ fn hear_talking(audio: Vec<f32>, talking_from: f64) -> (Vec<(Item, f64)>, Vec<us
                 Heard::Speech { .. } => Item::Speech,
                 Heard::Quiet { .. } => Item::Quiet,
                 Heard::Typed { .. } => Item::Typed,
+                Heard::Draft { text, .. } => Item::Draft(text),
             };
             (item, when)
         })
@@ -547,6 +550,188 @@ fn a_flag_raised_over_a_long_open_turn_gives_its_words_at_once() {
         assert!(
             (0.85..=1.2).contains(&gap),
             "words {gap} s apart, expected about 1 s: {words:?}"
+        );
+    }
+}
+
+// ---- Task 357 (a live transcript), R1/R2: drafts of the words heard so far ----
+//
+// The API these tests expect: `Ears::with_drafts(self, draft) -> Self`, `draft` a second
+// transcriber (whisper tiny.en) with the main one's signature. With it, while the gate's stretch
+// is open and iter is not talking, every `DRAFT_EVERY` (1 s) of audio the ears give
+// `Heard::Draft { at, text }`: the held stretches' text (the main model's), then the draft
+// transcriber's words for the open stretch; and when a stretch closes and is held, a Draft of the
+// held text at once, before its Turn. Without `with_drafts`, nothing changes.
+
+/// What the ears gave over `audio` (0.1 s chunks) with a main transcriber that hears "good" and,
+/// when `drafts`, a draft one that hears "rough"; `talking` raised from the start or never. Each
+/// item with the audio fed (in seconds) when it was handed out, and how often each transcriber
+/// was called.
+fn hear_drafts(audio: Vec<f32>, talking: bool, drafts: bool) -> (Vec<(Item, f64)>, usize, usize) {
+    let fed = Rc::new(Cell::new(0usize));
+    let mut chunks = audio
+        .chunks(SAMPLE_RATE as usize / 10)
+        .map(<[f32]>::to_vec)
+        .collect::<Vec<_>>()
+        .into_iter();
+    let counter = fed.clone();
+    let source = move || match chunks.next() {
+        Some(chunk) => {
+            counter.set(counter.get() + chunk.len());
+            Chunk::Samples(chunk)
+        }
+        None => Chunk::End,
+    };
+    let clock_fed = fed.clone();
+    let clock: Box<dyn FnMut() -> NaiveDateTime> =
+        Box::new(move || at(clock_fed.get() as f64 / f64::from(SAMPLE_RATE)));
+    let main_calls = Rc::new(Cell::new(0usize));
+    let draft_calls = Rc::new(Cell::new(0usize));
+    let main = main_calls.clone();
+    let transcribe: Transcribe = Box::new(move |_: &[f32]| {
+        main.set(main.get() + 1);
+        Ok("good".to_string())
+    });
+    let mut ears = Ears::new(
+        source,
+        THRESHOLD,
+        transcribe,
+        clock,
+        Arc::new(AtomicBool::new(talking)),
+    );
+    if drafts {
+        let calls = draft_calls.clone();
+        ears = ears.with_drafts(move |samples: &[f32]| {
+            assert!(!samples.is_empty(), "a draft of no audio");
+            calls.set(calls.get() + 1);
+            Ok("rough".to_string())
+        });
+    }
+    let items = ears
+        .map(|heard| {
+            let when = fed.get() as f64 / f64::from(SAMPLE_RATE);
+            let item = match heard {
+                Heard::Words { text, .. } => Item::Words(text),
+                Heard::Turn { text, .. } => Item::Turn(text),
+                Heard::Speech { .. } => Item::Speech,
+                Heard::Quiet { .. } => Item::Quiet,
+                Heard::Typed { .. } => Item::Typed,
+                Heard::Draft { text, .. } => Item::Draft(text),
+            };
+            (item, when)
+        })
+        .collect();
+    (items, main_calls.get(), draft_calls.get())
+}
+
+/// Two stretches 1.2 s apart (the gate cuts them, the join holds them as one turn): the first is
+/// open from 0.5 s, loud to 3.0 s, closed at 3.8 s; the second opens at 4.2 s, loud to 5.7 s,
+/// closes at 6.5 s; the turn is released at 7.2 s.
+fn two_stretches() -> Vec<f32> {
+    [
+        hush(0.5),
+        tone(2.5, 0.3),
+        hush(1.2),
+        tone(1.5, 0.3),
+        hush(3.0),
+    ]
+    .concat()
+}
+
+/// R1/R2: with drafts, the open stretch gives the draft transcriber's words about every second
+/// (the first about 1 s after it opened); its close gives the main model's text at once; the
+/// next stretch's drafts put the held text first; the last Draft is the whole held text and
+/// comes before the Turn, none after it. The main model still transcribes each stretch once.
+/// Fails today: no `Ears::with_drafts`, no `Heard::Draft`.
+#[test]
+fn while_the_user_speaks_drafts_come_every_second_and_each_pause_refreshes_them() {
+    let (items, main_calls, draft_calls) = hear_drafts(two_stretches(), false, true);
+    let drafts: Vec<(&str, f64)> = items
+        .iter()
+        .filter_map(|(item, when)| match item {
+            Item::Draft(text) => Some((text.as_str(), *when)),
+            _ => None,
+        })
+        .collect();
+    let first: Vec<_> = drafts.iter().filter(|(_, w)| *w < 3.75).collect();
+    assert!(
+        first.len() >= 2,
+        "drafts while the first stretch is open: {items:?}"
+    );
+    assert!(first.iter().all(|(t, _)| *t == "rough"), "{first:?}");
+    assert!(
+        (1.3..=1.75).contains(&first[0].1),
+        "the first draft came {} s in, expected about 1.5 s",
+        first[0].1
+    );
+    for pair in first.windows(2) {
+        let gap = pair[1].1 - pair[0].1;
+        assert!(
+            (0.85..=1.2).contains(&gap),
+            "drafts {gap} s apart: {first:?}"
+        );
+    }
+    assert!(
+        drafts
+            .iter()
+            .any(|(t, w)| *t == "good" && (3.75..=3.95).contains(w)),
+        "the first pause gives the main model's text at once (about 3.8 s): {drafts:?}"
+    );
+    let second: Vec<_> = drafts
+        .iter()
+        .filter(|(_, w)| (4.3..6.45).contains(w))
+        .collect();
+    assert!(
+        !second.is_empty(),
+        "drafts while the second stretch is open: {drafts:?}"
+    );
+    assert!(
+        second.iter().all(|(t, _)| *t == "good rough"),
+        "the held text, then the open stretch's draft: {second:?}"
+    );
+    let turn = items
+        .iter()
+        .position(|(item, _)| matches!(item, Item::Turn(_)))
+        .expect("the turn still comes");
+    assert_eq!(items[turn].0, Item::Turn("good good".into()));
+    let last_draft = items
+        .iter()
+        .rposition(|(item, _)| matches!(item, Item::Draft(_)))
+        .unwrap();
+    assert!(last_draft < turn, "a draft after the turn: {items:?}");
+    assert_eq!(items[last_draft].0, Item::Draft("good good".into()));
+    assert!(
+        (6.45..=6.65).contains(&items[last_draft].1),
+        "the second pause's draft came {} s in, expected about 6.5 s",
+        items[last_draft].1
+    );
+    assert_eq!(main_calls, 2, "the main model once per stretch");
+    assert_eq!(
+        draft_calls,
+        drafts.iter().filter(|(t, _)| t.ends_with("rough")).count(),
+        "one draft transcription per rough draft"
+    );
+}
+
+/// R1: while iter talks (its own voice may be what is heard) and without `with_drafts`, no
+/// Draft at all and the draft transcriber is never called; the turn comes as before.
+#[test]
+fn no_drafts_while_iter_talks_or_without_a_draft_transcriber() {
+    for (talking, drafts) in [(true, true), (false, false)] {
+        let (items, main_calls, draft_calls) = hear_drafts(two_stretches(), talking, drafts);
+        assert!(
+            !items.iter().any(|(item, _)| matches!(item, Item::Draft(_))),
+            "talking {talking}, drafts {drafts}: {items:?}"
+        );
+        assert_eq!(draft_calls, 0);
+        if !talking {
+            assert_eq!(main_calls, 2);
+        }
+        assert!(
+            items
+                .iter()
+                .any(|(item, _)| *item == Item::Turn("good good".into())),
+            "{items:?}"
         );
     }
 }

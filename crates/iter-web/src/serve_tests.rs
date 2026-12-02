@@ -6,7 +6,7 @@
 //! are a scratch folder; there the real [`crate::serve`] runs on a free port, a `/live` stream is
 //! opened over TCP, and the child sends itself SIGINT (the terminal's Ctrl-C).
 
-use super::toast_tests::isolated_in;
+use super::testutil::isolated_in;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::mpsc;

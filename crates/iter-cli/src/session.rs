@@ -99,37 +99,38 @@ fn session_new(
     let (project, mut task) = locate::task(db, &task_ref.parse()?)?;
     let task_id = task.id();
 
-    // an agent's workspace (`iter task solve`) has a worktree and no tmux session: give it one
+    // an agent's workspace (`iter task solve`) has a worktree and no tmux session: give it one;
+    // a reboot (task 444) leaves a worktree and a tmux name that is gone: resume it
     let mut adopted = None;
+    let mut resumed = false;
     if let Some(existing) = db.find_session_config_by_task(task_id)? {
         let worktree_exists = |path: &str| std::path::Path::new(path).exists();
-        if project.tmux
-            && existing.tmux_session_name.is_none()
-            && existing
-                .worktree_path
-                .as_deref()
-                .is_some_and(worktree_exists)
-        {
-            adopted = Some(existing);
-        } else {
-            // a restart or kill leaves a row with nothing to tear down; only a row whose tmux session and worktree are both gone is dropped
-            let tmux_gone = existing
-                .tmux_session_name
-                .as_deref()
-                .is_some_and(|name| !tmux.session_exists(name));
-            let worktree_gone = !existing
-                .worktree_path
-                .as_deref()
-                .is_some_and(worktree_exists);
-            match (tmux_gone, worktree_gone, existing.id) {
-                (true, true, Some(id)) => {
-                    db.delete::<SessionConfig>(id)?;
-                    eprintln!(
-                        "note: dropped a stale session for '{task_ref}' (its tmux session and worktree are gone)"
-                    );
-                }
-                _ => return Err(IterError::SessionAlreadyExists(task_ref.to_string())),
+        let worktree = existing
+            .worktree_path
+            .as_deref()
+            .filter(|path| worktree_exists(path));
+        // a restart or kill leaves a row with nothing to tear down
+        let tmux_gone = existing
+            .tmux_session_name
+            .as_deref()
+            .is_some_and(|name| !tmux.session_exists(name));
+        match (&existing.tmux_session_name, worktree, existing.id) {
+            (None, Some(_), _) if project.tmux => adopted = Some(existing),
+            (Some(old), Some(path), _) if project.tmux && tmux_gone => {
+                eprintln!(
+                    "note: resuming '{task_ref}': its tmux session '{old}' is gone, its worktree {path} is kept"
+                );
+                resumed = true;
+                adopted = Some(existing);
             }
+            // only a row whose tmux session and worktree are both gone is dropped
+            (_, None, Some(id)) if tmux_gone => {
+                db.delete::<SessionConfig>(id)?;
+                eprintln!(
+                    "note: dropped a stale session for '{task_ref}' (its tmux session and worktree are gone)"
+                );
+            }
+            _ => return Err(IterError::SessionAlreadyExists(task_ref.to_string())),
         }
     }
     let adopt = adopted.is_some();
@@ -171,7 +172,10 @@ fn session_new(
     if project.tmux {
         tmux.start_tracked_session(&tmux_session_name, &cwd)
             .inspect_err(|_| undo(&config, None))?;
-        say(started_line(&tmux_session_name, adopt));
+        say(match resumed {
+            true => format!("session '{tmux_session_name}' started again in its worktree"),
+            false => started_line(&tmux_session_name, adopt),
+        });
         config.tmux_session_name = Some(tmux_session_name);
     } else {
         say(format!(
@@ -211,13 +215,12 @@ fn session_new(
 
     // the other windows once the row is written: the paste worker finds the task by the tmux name
     if let Some(name) = &config.tmux_session_name {
-        open_windows(
-            tmux,
-            name,
-            &cwd,
-            &iter_core::config::config().session.windows,
-            send,
-        );
+        let windows = &iter_core::config::config().session.windows;
+        let windows = match resumed {
+            true => resumed_windows(windows),
+            false => windows.clone(),
+        };
+        open_windows(tmux, name, &cwd, &windows, send);
     }
 
     // attach last, once every row is written: the `client-attached` hook looks the session-config up by tmux name
@@ -262,6 +265,35 @@ fn open_windows(
             );
         }
     }
+}
+
+/// The windows of a session the reboot killed (task 444): each claude window runs `claude
+/// --continue`, so the conversation in that worktree comes back, and pastes the short `resume`
+/// instruction in place of its own; a window without a paste still gets none.
+fn resumed_windows(windows: &[WindowConfig]) -> Vec<WindowConfig> {
+    windows
+        .iter()
+        .map(|window| match window.command.as_deref() {
+            Some(command) if runs_claude(command) => WindowConfig {
+                name: window.name.clone(),
+                command: Some(resumed_command(command)),
+                paste: window.paste.as_ref().map(|_| "resume".to_string()),
+            },
+            _ => window.clone(),
+        })
+        .collect()
+}
+
+/// Whether a window's command starts claude: its first word is `claude`.
+fn runs_claude(command: &str) -> bool {
+    command.split_whitespace().next() == Some("claude")
+}
+
+/// The command that brings back the conversation a claude window's `command` held in its
+/// worktree: a session the reboot killed (task 444) and a claude window tmux-resurrect restored
+/// as a shell (task 449) both run it.
+fn resumed_command(command: &str) -> String {
+    format!("{command} --continue")
 }
 
 /// Starts `iter internal paste` detached, so attaching does not wait for the program to start.
@@ -393,18 +425,13 @@ fn session_last(app: &App, tmux: &dyn Multiplexer, task_ref: Option<&str>) -> Re
 
 /// The window of `session.windows` claude runs in: the first whose command's first word is
 /// `claude`.
-fn claude_window() -> Option<String> {
+fn claude_window() -> Option<WindowConfig> {
     iter_core::config::config()
         .session
         .windows
         .iter()
-        .find(|w| {
-            w.command
-                .as_deref()
-                .and_then(|c| c.split_whitespace().next())
-                == Some("claude")
-        })
-        .map(|w| w.name.clone())
+        .find(|w| w.command.as_deref().is_some_and(runs_claude))
+        .cloned()
 }
 
 /// `iter session say`: sends to the claude of the task's session whenever it idles at its
@@ -412,9 +439,11 @@ fn claude_window() -> Option<String> {
 /// with none, presses Enter on a prompt pasted there but unsent (iter's own lost-Enter marker,
 /// or the box showing `[Pasted text`). Enter is checked and pressed once more when lost (a
 /// twice-lost one leaves the marker and fails); sent, the marker goes, so the same answer is
-/// never sent twice. Refused, with nothing typed, when the session is gone, a dialog is open
-/// (typed letters would pick a choice), no window runs claude or claude no longer runs in it
-/// (the text would run in its shell), a message would be added to an unsent paste, or there is
+/// never sent twice. A claude window that runs only its shell (tmux-resurrect restored it) in a
+/// session whose worktree lives gets claude back first, resumed ([`resume_in_shell`]). Refused,
+/// with nothing typed, when the session is gone, a dialog is open (typed letters would pick a
+/// choice), no window runs claude or claude no longer runs in it and its worktree is gone (the
+/// text would run in its shell), a message would be added to an unsent paste, or there is
 /// nothing to send.
 fn session_say(
     app: &App,
@@ -438,11 +467,26 @@ fn session_say(
     let window = claude_window().ok_or_else(|| {
         refused("no window of session.windows runs claude: nothing was sent".to_string())
     })?;
-    let target = iter_core::tmux::window_target(&session, &window);
+    let target = iter_core::tmux::window_target(&session, &window.name);
     if !program_runs(tmux.pane_command(&target).as_deref()) {
-        return Err(refused(format!(
-            "claude no longer runs in '{target}': the text would run in its shell, so nothing was sent"
-        )));
+        // tmux-resurrect restored the window as a shell (task 449): claude comes back in a
+        // worktree that lives, else the text would run in the shell
+        return match live_worktree(app, &task)? {
+            Some(worktree) => {
+                let resumed = Resumed {
+                    project: &project,
+                    task: &task,
+                    label: &label,
+                    window: &window,
+                    target: &target,
+                    worktree: &worktree,
+                };
+                resume_in_shell(app, tmux, &resumed, message)
+            }
+            None => Err(refused(format!(
+                "claude no longer runs in '{target}': the text would run in its shell, so nothing was sent"
+            ))),
+        };
     }
     let dir = iter_core::agent::taskdir::of(&app.db, &project, &task)?;
     let before = tmux.capture_pane(&target);
@@ -481,6 +525,102 @@ fn session_say(
     // answered: an Esc before it no longer counts (task 425), before the prompt's hook says so
     dir.restamp_transcript()?;
     Ok(done)
+}
+
+/// The worktree of the task's session row, when it names one that is there.
+fn live_worktree(app: &App, task: &Task) -> Result<Option<String>> {
+    Ok(app
+        .db
+        .find_session_config_by_task(task.id())?
+        .and_then(|c| c.worktree_path)
+        .filter(|path| std::path::Path::new(path).is_dir()))
+}
+
+/// The note `iter internal restore` prints for the tmux session `session` of `task` when its
+/// claude window runs only its shell and its worktree lives (task 449): which pane, and the
+/// `iter session say` that resumes claude there. Nothing is typed: a restore never starts
+/// claude in many sessions at once without the user asking.
+pub(crate) fn restored_shell_note(
+    app: &App,
+    tmux: &dyn Multiplexer,
+    project: &Project,
+    task: &Task,
+    session: &str,
+) -> Result<Option<String>> {
+    let Some(window) = claude_window() else {
+        return Ok(None);
+    };
+    let target = iter_core::tmux::window_target(session, &window.name);
+    // none: no such window (or no tmux), nothing to say
+    let shell = tmux
+        .pane_command(&target)
+        .is_some_and(|c| !program_runs(Some(&c)));
+    if !shell || live_worktree(app, task)?.is_none() {
+        return Ok(None);
+    }
+    let label = task.label(project).to_string();
+    let command = resumed_command(window.command.as_deref().unwrap_or("claude"));
+    Ok(Some(format!(
+        "note: claude is not running in '{target}': `iter session say {}` resumes it ({command})",
+        iter_core::process::shell_word(&label)
+    )))
+}
+
+/// A claude window tmux-resurrect restored as a shell, in a session whose worktree lives.
+struct Resumed<'a> {
+    project: &'a Project,
+    task: &'a Task,
+    label: &'a str,
+    window: &'a WindowConfig,
+    target: &'a str,
+    worktree: &'a str,
+}
+
+/// `session say` to a claude window that runs only its shell (task 449): replaces the shell with
+/// the window's command resumed (`claude --continue`, as a session the reboot killed runs it) in
+/// the worktree, waits for claude and its input box, then pastes ONE prompt, the `resume`
+/// instruction with `message` after it (a blank line between), and sends it as `say` sends.
+fn resume_in_shell(
+    app: &App,
+    tmux: &dyn Multiplexer,
+    resumed: &Resumed,
+    message: Option<&str>,
+) -> Result<String> {
+    let Resumed {
+        project,
+        task,
+        label,
+        window,
+        target,
+        worktree,
+    } = *resumed;
+    // rendered first: an instruction that will not render leaves the shell as it was
+    let resume =
+        iter_core::agent::task_prompt::prompt_text(app, Some(label), "resume", None, true)?;
+    let text = match message {
+        Some(message) => format!("{}\n\n{message}", resume.trim_end()),
+        None => resume.trim_end().to_string(),
+    };
+    let command = resumed_command(window.command.as_deref().unwrap_or("claude"));
+    let dir = iter_core::agent::taskdir::of(&app.db, project, task)?;
+    tmux.respawn_window(target, worktree, &command)?;
+    send::wait_for_program(tmux, target, &window.name, "resume")?;
+    let before = send::wait_for_box(tmux, target);
+    let buffer = format!("iter-say-{}", task.id());
+    let entered = send_text(tmux, target, &buffer, &text, before, &dir)?;
+    if !entered.taken {
+        return Err(not_sent(app, project, task, label, target)?);
+    }
+    dir.set_awaiting(None)?;
+    dir.restamp_transcript()?;
+    Ok(match message {
+        Some(_) => format!(
+            "resumed claude in '{target}' ({command}) and sent it the resume prompt and the message for {label}"
+        ),
+        None => format!(
+            "resumed claude in '{target}' ({command}) and sent it the resume prompt for {label}"
+        ),
+    })
 }
 
 /// The shell command that attaches to exactly `session`, on the tmux server this process
@@ -885,6 +1025,261 @@ mod tests {
         let task: Task = app.db.get(task_id).unwrap().unwrap();
         assert_eq!(task.status, TaskStatus::Wip);
         let _ = std::fs::remove_dir_all(&worktree);
+    }
+
+    // ---- task 444: restart a session after a reboot ----
+
+    /// A task's row as a reboot leaves it: it names the tmux session `web/<id> login` (gone with
+    /// the server) and a worktree holding an uncommitted file. The project wants branches, so a
+    /// `session new` that made a fresh workspace would call git on `base_path` (no repository).
+    /// Gives back the app, the task id, the worktree and the uncommitted file.
+    fn rebooted(tag: &str) -> (App, i64, std::path::PathBuf, std::path::PathBuf) {
+        let worktree = fixtures::scratch(tag);
+        std::fs::create_dir_all(&worktree).unwrap();
+        let file = worktree.join("half-done.rs");
+        std::fs::write(&file, "fn wip() {}\n").unwrap();
+        let app = App::with_db(fixtures::db());
+        let project = Project {
+            github: true,
+            tmux: true,
+            auto_branch: true,
+            base_path: fixtures::scratch(&format!("{tag}-base"))
+                .display()
+                .to_string(),
+            ..fixtures::project("web")
+        };
+        let project_id = app.db.insert(&project).unwrap();
+        let task_id = fixtures::add_task(&app.db, project_id, "login");
+        app.db
+            .insert(&SessionConfig {
+                id: None,
+                task_id,
+                tmux_session_name: Some(format!("web/{task_id} login")),
+                github_branch: Some(format!("feat/{task_id}-login")),
+                worktree_path: Some(worktree.display().to_string()),
+            })
+            .unwrap();
+        (app, task_id, worktree, file)
+    }
+
+    /// R1, R2, R4 of task 444: the reboot killed the tmux server; the row names a session that
+    /// is gone (`has-session` fails) and a worktree that is there. `session new -d` adopts the
+    /// row (same id, branch and worktree), starts the tmux session in the worktree, names it in
+    /// the row, moves the task to Wip and leaves the uncommitted file as it was; on stderr it
+    /// says it resumes the session and why. Run again in a child of the test binary (scratch
+    /// HOME and config, no TMUX) so its stderr can be read. Fails today: SessionAlreadyExists.
+    #[test]
+    fn session_new_resumes_a_session_the_reboot_killed() {
+        const CHILD: &str = "ITER_TEST_444_RESUMED_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            let home = fixtures::scratch("session-resume-home");
+            std::fs::create_dir_all(home.join("config")).unwrap();
+            let module = module_path!().split_once("::").map_or("", |(_, m)| m);
+            let test = format!("{module}::session_new_resumes_a_session_the_reboot_killed");
+            let out = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([test.as_str(), "--exact", "--nocapture", "--test-threads=1"])
+                .env(CHILD, "1")
+                .env("HOME", &home)
+                .env("XDG_CONFIG_HOME", home.join("config"))
+                .env("TMUX_TMPDIR", &home)
+                .env_remove("TMUX")
+                .output()
+                .expect("the test binary runs");
+            let _ = std::fs::remove_dir_all(&home);
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            assert!(
+                out.status.success() && stdout.contains("1 passed"),
+                "the child failed:\n--- stdout\n{stdout}\n--- stderr\n{stderr}"
+            );
+            let note = stderr
+                .lines()
+                .find(|l| l.starts_with("note: resuming 'web/login'"))
+                .unwrap_or_else(|| panic!("no resume note on stderr:\n{stderr}"));
+            for piece in ["tmux session 'web/", "is gone", "worktree", "kept"] {
+                assert!(note.contains(piece), "`{piece}` in {note}");
+            }
+            assert!(
+                stderr
+                    .lines()
+                    .any(|l| l.starts_with("session 'web/") && l.contains("again")),
+                "the started line says it was started again:\n{stderr}"
+            );
+            return;
+        }
+
+        let (app, task_id, worktree, file) = rebooted("session-resume");
+        let before = app
+            .db
+            .find_session_config_by_task(task_id)
+            .unwrap()
+            .unwrap();
+        let runner = FakeRunner::default();
+        runner.fail("tmux has-session");
+
+        let name = session_new(
+            &app,
+            &TmuxClient::new(&runner, false),
+            "web/login",
+            None,
+            false,
+            true,
+            true,
+        )
+        .expect("a row whose tmux session is gone and whose worktree lives is resumed");
+
+        let session = format!("web/{task_id} login");
+        assert_eq!(name.as_deref(), Some(session.as_str()));
+        let calls = runner.calls();
+        let new_session = format!("tmux new-session -d -s {session} -c {}", worktree.display());
+        assert!(calls.contains(&new_session), "{calls:?}");
+        let stored = app
+            .db
+            .find_session_config_by_task(task_id)
+            .unwrap()
+            .expect("the row is kept");
+        assert_eq!(stored.id, before.id, "the same row, adopted");
+        assert_eq!(stored.github_branch, before.github_branch);
+        assert_eq!(stored.worktree_path, before.worktree_path);
+        assert_eq!(stored.tmux_session_name.as_deref(), Some(session.as_str()));
+        assert_eq!(
+            std::fs::read_to_string(&file).expect("the uncommitted file survives"),
+            "fn wip() {}\n"
+        );
+        let task: Task = app.db.get(task_id).unwrap().unwrap();
+        assert_eq!(task.status, TaskStatus::Wip);
+        let _ = std::fs::remove_dir_all(&worktree);
+    }
+
+    /// R3 of task 444: with the default windows, a resumed session's claude window runs
+    /// `claude --continue` (the conversation in that worktree comes back) and its paste worker
+    /// pastes the short `resume` instruction, not `complete`. In a scratch config: the default
+    /// windows, never the user's. Fails today: the row is refused.
+    #[test]
+    fn a_resumed_session_continues_claude_and_pastes_resume() {
+        if fixtures::in_scratch_config(
+            module_path!(),
+            "a_resumed_session_continues_claude_and_pastes_resume",
+            None,
+        ) {
+            return;
+        }
+        let (app, task_id, worktree, _) = rebooted("session-resume-claude");
+        let runner = FakeRunner::default();
+        runner.fail("tmux has-session");
+        PASTERS.with(|p| p.borrow_mut().clear());
+
+        session_new(
+            &app,
+            &TmuxClient::new(&runner, false),
+            "web/login",
+            None,
+            false,
+            true,
+            true,
+        )
+        .expect("resumed");
+
+        let session = format!("web/{task_id} login");
+        let calls = runner.calls();
+        let claude = format!(
+            "tmux new-window -t ={session}: -n claude -c {} claude --continue",
+            worktree.display()
+        );
+        assert!(calls.contains(&claude), "{calls:?}");
+        assert_eq!(
+            PASTERS.with(|p| p.borrow().clone()),
+            [[session.as_str(), "claude", "resume"].map(String::from)]
+        );
+        let _ = std::fs::remove_dir_all(&worktree);
+    }
+
+    /// R6 of task 444: a row whose tmux session is still alive is still refused, and nothing is
+    /// started nor the worktree touched; a row whose tmux session and worktree are both gone is
+    /// still dropped, and the new session gets a fresh row.
+    #[test]
+    fn a_live_session_is_still_refused_and_a_dead_one_still_dropped() {
+        // alive: `has-session` succeeds
+        let (app, task_id, worktree, file) = rebooted("session-resume-live");
+        let before = app
+            .db
+            .find_session_config_by_task(task_id)
+            .unwrap()
+            .unwrap();
+        let runner = FakeRunner::default();
+        let e = session_new(
+            &app,
+            &TmuxClient::new(&runner, false),
+            "web/login",
+            None,
+            false,
+            false,
+            true,
+        )
+        .unwrap_err();
+        assert!(matches!(e, IterError::SessionAlreadyExists(_)), "{e}");
+        let calls = runner.calls();
+        assert!(
+            !calls.iter().any(|c| c.starts_with("tmux new-session")),
+            "{calls:?}"
+        );
+        let after = app
+            .db
+            .find_session_config_by_task(task_id)
+            .unwrap()
+            .unwrap();
+        assert_eq!(after.id, before.id);
+        assert_eq!(after.tmux_session_name, before.tmux_session_name);
+        assert!(file.exists(), "the worktree is left alone");
+        let _ = std::fs::remove_dir_all(&worktree);
+
+        // both gone: the stale row is dropped and the session made afresh (no branches here,
+        // so no git)
+        let app = App::with_db(fixtures::db());
+        let base = fixtures::scratch("session-resume-gone-base");
+        let project_id = app
+            .db
+            .insert(&Project {
+                github: false,
+                tmux: true,
+                base_path: base.display().to_string(),
+                ..fixtures::project("web")
+            })
+            .unwrap();
+        let task_id = fixtures::add_task(&app.db, project_id, "login");
+        let stale = app
+            .db
+            .insert(&SessionConfig {
+                id: None,
+                task_id,
+                tmux_session_name: Some(format!("web/{task_id} login")),
+                github_branch: None,
+                worktree_path: Some(
+                    fixtures::scratch("session-resume-gone")
+                        .display()
+                        .to_string(),
+                ),
+            })
+            .unwrap();
+        let runner = FakeRunner::default();
+        runner.fail("tmux has-session");
+        session_new(
+            &app,
+            &TmuxClient::new(&runner, false),
+            "web/login",
+            None,
+            false,
+            false,
+            true,
+        )
+        .expect("the stale row is dropped");
+        let fresh = app
+            .db
+            .find_session_config_by_task(task_id)
+            .unwrap()
+            .unwrap();
+        assert_ne!(fresh.id, Some(stale), "a fresh row");
+        assert_eq!(fresh.worktree_path, None);
     }
 
     // ---- task 367: `iter session new -d` for a picker script ----
@@ -1398,6 +1793,197 @@ mod tests {
             "{:?}",
             a.runner.calls()
         );
+        assert!(a.dir.is_awaiting());
+    }
+
+    // ---- task 449: a session tmux-resurrect restored with a shell where claude was ----
+
+    /// A task whose tmux session lives (tmux-resurrect restored it) and whose row names a
+    /// worktree, there when `worktree_lives`. The `claude` pane runs `pane` until a
+    /// `respawn-pane` replaces it, then `claude`; claude takes the first Enter (its hook fires).
+    /// The `resume` instruction is installed with the shipped ones. Gives back the task and the
+    /// worktree.
+    fn restored(tag: &str, pane: &'static str, worktree_lives: bool) -> (Arranged, String) {
+        let notes = fixtures::scratch(tag);
+        fixtures::install_instructions(&notes);
+        std::fs::write(
+            notes.join("instructions").join("resume.md"),
+            fixtures::shipped("resume"),
+        )
+        .unwrap();
+        let a = arrange(
+            App::with_db(fixtures::db()),
+            &notes,
+            Some(QUESTION),
+            pane,
+            true,
+        );
+        let worktree = fixtures::scratch(&format!("{tag}-worktree"));
+        if worktree_lives {
+            std::fs::create_dir_all(&worktree).unwrap();
+        }
+        let worktree = worktree.display().to_string();
+        let mut config = a
+            .app
+            .db
+            .find_session_config_by_task(a.task_id)
+            .unwrap()
+            .unwrap();
+        config.worktree_path = Some(worktree.clone());
+        a.app.db.update(config.id.unwrap(), &config).unwrap();
+        a.runner
+            .reply_with("tmux display-message -p -t", move |calls| {
+                match calls.iter().any(|c| c.starts_with("tmux respawn-pane")) {
+                    true => "claude",
+                    false => pane,
+                }
+                .to_string()
+            });
+        hook_on_enter(&a, 1);
+        (a, worktree)
+    }
+
+    /// R1, R5 of task 449: the claude window runs only a shell and the worktree lives. `say -m`
+    /// replaces the shell with `claude --continue` in the worktree (`respawn-pane -k -c`, the
+    /// command #444's resumed windows run), then pastes ONE prompt, the `resume` instruction and
+    /// the message after it, and sends it with Enter; the marker goes. In a scratch config (the
+    /// default windows: the command is `claude`). Fails today: refused, "claude no longer runs".
+    #[test]
+    fn session_say_resumes_claude_in_a_shell_window() {
+        if fixtures::in_scratch_config(
+            module_path!(),
+            "session_say_resumes_claude_in_a_shell_window",
+            None,
+        ) {
+            return;
+        }
+        let (a, worktree) = restored("say-449-resume", "zsh", true);
+        let message = "Ship the fix.";
+        let out = session_say(
+            &a.app,
+            &TmuxClient::new(&a.runner, false),
+            Some("app/Fix it"),
+            Some(message),
+        );
+        let calls = a.runner.calls();
+        let out = out.unwrap_or_else(|e| panic!("{e}: {calls:?}"));
+        assert!(out.to_lowercase().contains("resum"), "{out:?}");
+
+        let target = iter_core::tmux::window_target(&a.session, "claude");
+        let respawn = format!("tmux respawn-pane -k -t {target} -c {worktree} claude --continue");
+        let respawned = calls
+            .iter()
+            .position(|c| *c == respawn)
+            .unwrap_or_else(|| panic!("{respawn}: {calls:?}"));
+        let sets = positions(&calls, "tmux set-buffer");
+        assert_eq!(sets.len(), 1, "one prompt: {calls:?}");
+        let set = &calls[sets[0]];
+        assert!(
+            respawned < sets[0],
+            "claude starts before the paste: {calls:?}"
+        );
+        let resume = set
+            .find("restarted")
+            .unwrap_or_else(|| panic!("the resume instruction: {set}"));
+        assert!(set.contains("Fix it"), "rendered for the task: {set}");
+        assert!(
+            set.ends_with(&format!("\n\n{message}")) && resume < set.len() - message.len(),
+            "the message after the resume instruction, a blank line between: {set}"
+        );
+        let pasted = positions(&calls, "tmux paste-buffer");
+        assert_eq!(pasted.len(), 1, "{calls:?}");
+        assert!(
+            calls[pasted[0]].ends_with(&format!("-t {target}")),
+            "{calls:?}"
+        );
+        assert_eq!(
+            typed(&calls).last().map(|c| c.as_str()),
+            Some(format!("tmux send-keys -t {target} Enter").as_str()),
+            "sent with Enter: {calls:?}"
+        );
+        assert!(!a.dir.awaiting_path().exists(), "the marker is cleared");
+        let _ = std::fs::remove_dir_all(&worktree);
+    }
+
+    /// R1 of task 449: without -m, the resumed claude gets the `resume` instruction alone, sent;
+    /// not "nothing to send". Fails today: refused, "claude no longer runs".
+    #[test]
+    fn session_say_without_a_message_resumes_with_resume_alone() {
+        if fixtures::in_scratch_config(
+            module_path!(),
+            "session_say_without_a_message_resumes_with_resume_alone",
+            None,
+        ) {
+            return;
+        }
+        let (a, worktree) = restored("say-449-bare", "zsh", true);
+        let out = session_say(
+            &a.app,
+            &TmuxClient::new(&a.runner, false),
+            Some("app/Fix it"),
+            None,
+        );
+        let calls = a.runner.calls();
+        out.unwrap_or_else(|e| panic!("{e}: {calls:?}"));
+        assert_eq!(positions(&calls, "tmux respawn-pane").len(), 1, "{calls:?}");
+        let sets = positions(&calls, "tmux set-buffer");
+        assert_eq!(sets.len(), 1, "{calls:?}");
+        assert!(calls[sets[0]].contains("restarted"), "{}", calls[sets[0]]);
+        assert!(
+            typed(&calls).last().is_some_and(|c| c.ends_with("Enter")),
+            "sent with Enter: {calls:?}"
+        );
+        assert!(!a.dir.awaiting_path().exists(), "the marker is cleared");
+        let _ = std::fs::remove_dir_all(&worktree);
+    }
+
+    /// R2 of task 449: a window that runs claude is sent to as before, though the worktree
+    /// lives: no respawn, and the buffer holds the message alone (no resume instruction).
+    #[test]
+    fn session_say_to_a_running_claude_does_not_resume() {
+        let (a, worktree) = restored("say-449-running", "claude", true);
+        let out = session_say(
+            &a.app,
+            &TmuxClient::new(&a.runner, false),
+            Some("app/Fix it"),
+            Some("Ship the fix."),
+        )
+        .unwrap();
+        assert_eq!(out.trim_end(), format!("sent to {}", a.label));
+        let calls = a.runner.calls();
+        assert!(
+            positions(&calls, "tmux respawn-pane").is_empty(),
+            "{calls:?}"
+        );
+        let sets = positions(&calls, "tmux set-buffer");
+        assert_eq!(sets.len(), 1, "{calls:?}");
+        assert!(
+            calls[sets[0]].ends_with(" -- Ship the fix."),
+            "{}",
+            calls[sets[0]]
+        );
+        let _ = std::fs::remove_dir_all(&worktree);
+    }
+
+    /// R3 of task 449: a shell in the claude window and the worktree gone: refused as before,
+    /// nothing respawned nor typed, still waiting. (Guard: passes today.)
+    #[test]
+    fn session_say_to_a_shell_with_its_worktree_gone_is_refused() {
+        let (a, _) = restored("say-449-gone", "zsh", false);
+        let e = session_say(
+            &a.app,
+            &TmuxClient::new(&a.runner, false),
+            Some("app/Fix it"),
+            Some("Ship the fix."),
+        )
+        .unwrap_err();
+        assert!(one_line(&e).contains("claude no longer runs"), "{e}");
+        let calls = a.runner.calls();
+        assert!(
+            positions(&calls, "tmux respawn-pane").is_empty(),
+            "{calls:?}"
+        );
+        assert!(typed(&calls).is_empty(), "{calls:?}");
         assert!(a.dir.is_awaiting());
     }
 

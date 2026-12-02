@@ -17,6 +17,10 @@ pub enum IterError {
     #[error("YAML error: {0}")]
     Yaml(#[from] serde_yaml::Error),
 
+    /// A value that would not encode as JSON (`-f json`).
+    #[error("{0}")]
+    Json(#[from] serde_json::Error),
+
     #[error("cannot locate a config directory -- set $XDG_CONFIG_HOME or $HOME")]
     NoConfigDir,
 
@@ -151,6 +155,18 @@ pub enum IterError {
     /// project, the others' across the database.
     #[error("{} {kind} with this name already exists{}", article(.kind), name_scope(.kind))]
     NameTaken { kind: &'static str },
+
+    /// A create without the editor of a title the project already has (task `id`). The message
+    /// ends "make another": each interface adds its own way past it (`--duplicate`, `duplicate:
+    /// true`).
+    #[error(
+        "task '{title}' already exists in project '{project}' (#{id}): edit it, or make another"
+    )]
+    DuplicateTitle {
+        title: String,
+        project: String,
+        id: i64,
+    },
 
     /// Its worktree and branch live in the old project's repo.
     #[error("'{0}' has a session; tear it down before moving the task to another project")]

@@ -6,7 +6,7 @@
 //! database are a scratch folder. The task's worktree is a real one on a scratch repository; its
 //! session config names no tmux session, so the teardown never asks tmux.
 
-use super::toast_tests::{Answer, get, isolated_in, post};
+use super::testutil::{Answer, get, isolated_in, post};
 use iter_core::{
     config::config,
     db::Db,

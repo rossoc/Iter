@@ -89,6 +89,45 @@ impl Home {
         self.command(args).output().expect("the iter binary runs")
     }
 
+    /// Runs `iter <args>` with `editor` as `ITER_EDITOR`.
+    fn run_with_editor(&self, args: &[&str], editor: impl AsRef<std::ffi::OsStr>) -> Output {
+        self.command(args)
+            .env("ITER_EDITOR", editor)
+            .output()
+            .expect("the iter binary runs")
+    }
+
+    /// Runs `iter task edit app/Fix it <flags>`.
+    fn edit_fix_it(&self, flags: &[&str]) -> Output {
+        self.run(&[&["task", "edit", "app/Fix it"], flags].concat())
+    }
+
+    /// [`Home::edit_fix_it`] with `input` on standard input.
+    fn edit_fix_it_with_input(&self, flags: &[&str], input: &str) -> Output {
+        self.run_with_input(&[&["task", "edit", "app/Fix it"], flags].concat(), input)
+    }
+
+    /// `task info app/Fix it` as `-f json` and as `-f yaml`, both parsed.
+    fn info_json_and_yaml(&self) -> (serde_json::Value, serde_json::Value) {
+        let report = |format| {
+            ok(
+                &self.run(&["task", "info", "app/Fix it", "-f", format]),
+                format,
+            )
+        };
+        let yaml = serde_yaml::from_str(&report("yaml")).expect("the yaml report parses");
+        (json_of(&report("json")), yaml)
+    }
+
+    /// Makes `script` the config's `editor:`.
+    fn use_editor(&self, script: &Path) {
+        std::fs::write(
+            self.config.join("iter.yaml"),
+            format!("editor: {}\n", script.display()),
+        )
+        .expect("a scratch iter.yaml");
+    }
+
     /// Runs `iter <args>` with `input` on standard input.
     fn run_with_input(&self, args: &[&str], input: &str) -> Output {
         use std::io::Write;
@@ -180,26 +219,33 @@ fn ok(out: &Output, what: &str) -> String {
     text(&out.stdout)
 }
 
+/// Asserts `out` exited with `code`; its standard error.
+fn exits(out: &Output, code: i32) -> String {
+    let stderr = text(&out.stderr);
+    assert_eq!(out.status.code(), Some(code), "{stderr}");
+    stderr
+}
+
+/// Asserts `out` printed the "no changes" line.
+fn says_no_changes(out: &Output) {
+    let stdout = text(&out.stdout);
+    assert!(stdout.contains("no changes"), "{stdout}");
+}
+
+/// An executable shell script at `<home>/<file>`, `body` under the `#!/bin/sh` line.
+fn script(home: &Home, file: &str, body: &str) -> PathBuf {
+    let path = home.root.join(file);
+    std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).expect("the script");
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).expect("executable");
+    path
+}
+
 /// A home whose `editor:` is a script that writes down its arguments (`<home>/editor.ran`) and
 /// changes nothing.
 fn home_with_editor(tag: &str) -> Home {
     let home = Home::new(tag, None);
-    let script = home.root.join("editor.sh");
-    std::fs::write(
-        &script,
-        format!(
-            "#!/bin/sh\nprintf '%s\\n' \"$@\" >> '{}'\n",
-            home.root.join("editor.ran").display()
-        ),
-    )
-    .expect("the editor script");
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).expect("executable");
-    std::fs::write(
-        home.config.join("iter.yaml"),
-        format!("editor: {}\n", script.display()),
-    )
-    .expect("a scratch iter.yaml");
+    home.use_editor(&recorder(&home, "editor"));
     home
 }
 
@@ -1278,18 +1324,9 @@ fn a_transcript_ingest_that_leaves_early_leaves_no_line_in_the_marker() {
 /// A script `<home>/<name>.sh` that writes its arguments to `<home>/<name>.ran` and changes
 /// nothing: an editor that saves nothing, telling whether it was the one run.
 fn recorder(home: &Home, name: &str) -> PathBuf {
-    let script = home.root.join(format!("{name}.sh"));
-    std::fs::write(
-        &script,
-        format!(
-            "#!/bin/sh\nprintf '%s\\n' \"$@\" >> '{}'\n",
-            home.root.join(format!("{name}.ran")).display()
-        ),
-    )
-    .expect("the recorder script");
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).expect("executable");
-    script
+    let ran = home.root.join(format!("{name}.ran"));
+    let body = format!("printf '%s\\n' \"$@\" >> '{}'", ran.display());
+    script(home, &format!("{name}.sh"), &body)
 }
 
 fn ran(home: &Home, name: &str) -> bool {
@@ -1300,22 +1337,8 @@ fn ran(home: &Home, name: &str) -> bool {
 /// how a test gets the exact buffer `task edit` / `project edit` open.
 fn home_with_capturing_editor(tag: &str) -> Home {
     let home = Home::new(tag, None);
-    let script = home.root.join("capture.sh");
-    std::fs::write(
-        &script,
-        format!(
-            "#!/bin/sh\ncp \"$1\" '{}'\n",
-            home.root.join("buffer.md").display()
-        ),
-    )
-    .expect("the capture script");
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).expect("executable");
-    std::fs::write(
-        home.config.join("iter.yaml"),
-        format!("editor: {}\n", script.display()),
-    )
-    .expect("a scratch iter.yaml");
+    let body = format!("cp \"$1\" '{}'", home.root.join("buffer.md").display());
+    home.use_editor(&script(&home, "capture.sh", &body));
     home
 }
 
@@ -1348,11 +1371,13 @@ fn fields(task: &Task) -> String {
 fn task_edit_status_changes_only_the_status() {
     let home = home_with_editor("t184-edit-status");
     ok(
-        &home.run(&["task", "edit", "app/Fix it", "--tag", "bug"]),
+        &home.edit_fix_it(&["--tag", "bug"]),
         "iter task edit --tag bug",
     );
-    let out = home.run(&["task", "edit", "app/Fix it", "--status", "wip"]);
-    ok(&out, "iter task edit --status wip");
+    ok(
+        &home.edit_fix_it(&["--status", "wip"]),
+        "iter task edit --status wip",
+    );
     let after = home.task("Fix it");
     assert_eq!(after.status, TaskStatus::Wip);
     assert_eq!(after.description, "Retries hammer the api.");
@@ -1365,10 +1390,8 @@ fn task_edit_status_changes_only_the_status() {
 #[test]
 fn task_edit_description_from_stdin_and_from_a_file() {
     let home = home_with_editor("t184-edit-desc");
-    let out = home.run_with_input(
-        &["task", "edit", "app/Fix it", "--description-file", "-"],
-        "Retries need a backoff.\n",
-    );
+    let out =
+        home.edit_fix_it_with_input(&["--description-file", "-"], "Retries need a backoff.\n");
     ok(&out, "iter task edit --description-file -");
     assert_eq!(
         home.task("Fix it").description.trim(),
@@ -1376,13 +1399,7 @@ fn task_edit_description_from_stdin_and_from_a_file() {
     );
     let file = home.root.join("desc.md");
     std::fs::write(&file, "From a file.\n").expect("a description file");
-    let out = home.run(&[
-        "task",
-        "edit",
-        "app/Fix it",
-        "--description-file",
-        &file.display().to_string(),
-    ]);
+    let out = home.edit_fix_it(&["--description-file", &file.display().to_string()]);
     ok(&out, "iter task edit --description-file <path>");
     let after = home.task("Fix it");
     assert_eq!(after.description.trim(), "From a file.");
@@ -1395,10 +1412,7 @@ fn task_edit_description_from_stdin_and_from_a_file() {
 #[test]
 fn task_edit_sets_and_clears_the_schedule_branch_and_issue() {
     let home = home_with_editor("t184-edit-schedule");
-    let out = home.run(&[
-        "task",
-        "edit",
-        "app/Fix it",
+    let out = home.edit_fix_it(&[
         "--start-time",
         "2026-12-03 09:00",
         "--duration",
@@ -1422,10 +1436,7 @@ fn task_edit_sets_and_clears_the_schedule_branch_and_issue() {
     assert_eq!(after.github_issue, Some(42));
     assert_eq!(after.name, "Fix it");
 
-    let out = home.run(&[
-        "task",
-        "edit",
-        "app/Fix it",
+    let out = home.edit_fix_it(&[
         "--start-time",
         "none",
         "--duration",
@@ -1448,18 +1459,10 @@ fn task_edit_sets_and_clears_the_schedule_branch_and_issue() {
 fn task_edit_renames_and_untags_in_one_call() {
     let home = home_with_editor("t184-edit-name");
     ok(
-        &home.run(&["task", "edit", "app/Fix it", "--tag", "idea"]),
+        &home.edit_fix_it(&["--tag", "idea"]),
         "iter task edit --tag idea",
     );
-    let out = home.run(&[
-        "task",
-        "edit",
-        "app/Fix it",
-        "--name",
-        "Fix it well",
-        "--untag",
-        "idea",
-    ]);
+    let out = home.edit_fix_it(&["--name", "Fix it well", "--untag", "idea"]);
     ok(&out, "iter task edit --name --untag");
     let after = home.task("Fix it well");
     assert!(
@@ -1477,6 +1480,7 @@ fn task_new_takes_the_schedule_and_a_description_file() {
     let home = home_with_editor("t184-new-fields");
     let file = home.root.join("desc.md");
     std::fs::write(&file, "Written down.\n").expect("a description file");
+    let file = file.display().to_string();
     let out = home.run(&[
         "task",
         "new",
@@ -1484,7 +1488,7 @@ fn task_new_takes_the_schedule_and_a_description_file() {
         "--name",
         "Planned",
         "--description-file",
-        &file.display().to_string(),
+        &file,
         "--start-time",
         "2026-12-03 09:00",
         "--duration",
@@ -1519,27 +1523,15 @@ fn task_from_file_round_trips_the_editor_buffer() {
     let buffer = captured(&home);
     assert!(buffer.contains("status: queue"), "{buffer}");
 
-    let out = home.run_with_input(&["task", "edit", "app/Fix it", "--from-file", "-"], &buffer);
-    assert_eq!(
-        out.status.code(),
-        Some(2),
-        "the buffer as it is changes nothing: {}",
-        text(&out.stderr)
-    );
-    assert!(
-        text(&out.stdout).contains("no changes"),
-        "{}",
-        text(&out.stdout)
-    );
+    let out = home.edit_fix_it_with_input(&["--from-file", "-"], &buffer);
+    exits(&out, 2); // the buffer as it is changes nothing
+    says_no_changes(&out);
 
     let changed = format!(
         "{}Also cap them.\n",
         buffer.replace("status: queue", "status: wip")
     );
-    let out = home.run_with_input(
-        &["task", "edit", "app/Fix it", "--from-file", "-"],
-        &changed,
-    );
+    let out = home.edit_fix_it_with_input(&["--from-file", "-"], &changed);
     ok(&out, "iter task edit --from-file -");
     let after = home.task("Fix it");
     assert_eq!(after.status, TaskStatus::Wip);
@@ -1568,18 +1560,7 @@ fn task_from_file_round_trips_the_editor_buffer() {
         "Retries hammer the api."
     );
 
-    let out = home.run_with_input(
-        &[
-            "task",
-            "edit",
-            "app/Fix it",
-            "--from-file",
-            "-",
-            "--name",
-            "Other",
-        ],
-        &changed,
-    );
+    let out = home.edit_fix_it_with_input(&["--from-file", "-", "--name", "Other"], &changed);
     assert!(!out.status.success(), "--from-file with --name was taken");
     assert_eq!(home.tasks_named("Other").len(), 0);
 }
@@ -1609,11 +1590,7 @@ fn project_edit_from_file_saves_the_buffer() {
 fn iter_editor_wins_over_the_configured_editor() {
     let home = home_with_editor("t184-iter-editor");
     let mine = recorder(&home, "mine");
-    let out = home
-        .command(&["task", "edit", "app/Fix it"])
-        .env("ITER_EDITOR", &mine)
-        .output()
-        .expect("the iter binary runs");
+    let out = home.run_with_editor(&["task", "edit", "app/Fix it"], &mine);
     assert!(out.status.code().is_some(), "{}", text(&out.stderr));
     assert!(ran(&home, "mine"), "ITER_EDITOR was not run");
     assert!(!ran(&home, "editor"), "the configured editor ran");
@@ -1658,25 +1635,13 @@ fn visual_then_editor_then_nvim_when_the_config_names_none() {
 #[test]
 fn no_change_is_exit_two() {
     let home = home_with_editor("t184-no-change");
-    let out = home.run(&["task", "edit", "app/Fix it", "--status", "queue"]);
-    assert_eq!(out.status.code(), Some(2), "{}", text(&out.stderr));
-    assert!(
-        text(&out.stdout).contains("no changes"),
-        "{}",
-        text(&out.stdout)
-    );
+    let out = home.edit_fix_it(&["--status", "queue"]);
+    exits(&out, 2);
+    says_no_changes(&out);
 
-    let out = home
-        .command(&["task", "edit", "app/Fix it"])
-        .env("ITER_EDITOR", "true")
-        .output()
-        .expect("the iter binary runs");
-    assert_eq!(out.status.code(), Some(2), "{}", text(&out.stderr));
-    assert!(
-        text(&out.stdout).contains("no changes"),
-        "{}",
-        text(&out.stdout)
-    );
+    let out = home.run_with_editor(&["task", "edit", "app/Fix it"], "true");
+    exits(&out, 2);
+    says_no_changes(&out);
 }
 
 /// R6: `-f json` on `task new` and `task edit` prints `{id, task, name, project, status, tags,
@@ -1704,15 +1669,7 @@ fn json_output_of_new_edit_and_info() {
     assert_eq!(edited["status"], "wip");
     assert!(edited.get("changed").is_some(), "{edited}");
 
-    let json = json_of(&ok(
-        &home.run(&["task", "info", "app/Fix it", "-f", "json"]),
-        "iter task info -f json",
-    ));
-    let yaml: serde_json::Value = serde_yaml::from_str(&ok(
-        &home.run(&["task", "info", "app/Fix it", "-f", "yaml"]),
-        "iter task info -f yaml",
-    ))
-    .expect("the yaml report parses");
+    let (json, yaml) = home.info_json_and_yaml();
     assert_eq!(json, yaml, "info's json is its yaml report");
 }
 
@@ -1734,9 +1691,7 @@ fn bad_values_name_their_field_and_write_nothing() {
             vec!["task", "edit", "app/Fix it", flag, value],
             vec!["task", "new", "app", "--name", "Bad", flag, value],
         ] {
-            let out = home.run(&args);
-            let stderr = text(&out.stderr);
-            assert_eq!(out.status.code(), Some(1), "{args:?}: {stderr}");
+            let stderr = exits(&home.run(&args), 1);
             assert!(
                 stderr.contains(flag),
                 "{args:?}: the error names {flag}: {stderr}"
@@ -1747,30 +1702,14 @@ fn bad_values_name_their_field_and_write_nothing() {
             );
         }
     }
-    let out = home.run(&[
-        "task",
-        "edit",
-        "app/Fix it",
-        "--name",
-        "Renamed",
-        "--tag",
-        "a,b",
-    ]);
-    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
+    exits(&home.edit_fix_it(&["--name", "Renamed", "--tag", "a,b"]), 1);
     assert_eq!(fields(&home.task("Fix it")), before, "nothing was written");
     assert_eq!(home.db().list::<Task>().expect("tasks").len(), tasks);
 
-    let out = home.run(&[
-        "task",
-        "edit",
-        "app/Fix it",
-        "--duration",
-        "abc",
-        "-f",
-        "json",
-    ]);
-    assert_eq!(out.status.code(), Some(1));
-    let error = json_of(&text(&out.stderr));
+    let error = json_of(&exits(
+        &home.edit_fix_it(&["--duration", "abc", "-f", "json"]),
+        1,
+    ));
     assert!(
         error["error"].as_str().is_some_and(|e| !e.is_empty()),
         "{error}"
@@ -1789,35 +1728,20 @@ fn bad_values_name_their_field_and_write_nothing() {
 fn dry_run_prints_and_writes_nothing() {
     let home = home_with_editor("t184-dry-run");
     let before = fields(&home.task("Fix it"));
-    let out = home.run(&["task", "edit", "app/Fix it", "--status", "wip", "--dry-run"]);
-    let stdout = ok(&out, "iter task edit --dry-run");
+    let stdout = ok(
+        &home.edit_fix_it(&["--status", "wip", "--dry-run"]),
+        "iter task edit --dry-run",
+    );
     assert!(stdout.contains("wip"), "the would-be status: {stdout}");
     assert_eq!(fields(&home.task("Fix it")), before);
 
-    let out = home.run(&[
-        "task",
-        "edit",
-        "app/Fix it",
-        "--status",
-        "wip",
-        "--dry-run",
-        "-f",
-        "json",
-    ]);
+    let out = home.edit_fix_it(&["--status", "wip", "--dry-run", "-f", "json"]);
     let would = json_of(&ok(&out, "iter task edit --dry-run -f json"));
     assert_eq!(would["dry_run"], true, "{would}");
     assert_eq!(would["status"], "wip", "{would}");
     assert_eq!(fields(&home.task("Fix it")), before);
 
-    let out = home.run(&[
-        "task",
-        "edit",
-        "app/Fix it",
-        "--status",
-        "queue",
-        "--dry-run",
-    ]);
-    assert_eq!(out.status.code(), Some(2), "{}", text(&out.stderr));
+    exits(&home.edit_fix_it(&["--status", "queue", "--dry-run"]), 2);
 
     let out = home.run(&["task", "new", "app", "--name", "Maybe", "--dry-run"]);
     ok(&out, "iter task new --dry-run");
@@ -1833,9 +1757,7 @@ fn dry_run_prints_and_writes_nothing() {
 fn a_second_task_with_the_same_title_is_refused() {
     let home = home_with_editor("t184-duplicate");
     let id = home.task("Fix it").id.expect("stored");
-    let out = home.run(&["task", "new", "app", "--name", "Fix it"]);
-    let stderr = text(&out.stderr);
-    assert_eq!(out.status.code(), Some(1), "{stderr}");
+    let stderr = exits(&home.run(&["task", "new", "app", "--name", "Fix it"]), 1);
     assert!(stderr.contains("already exists"), "{stderr}");
     assert!(
         stderr.contains(&format!("#{id}")),
@@ -1846,6 +1768,49 @@ fn a_second_task_with_the_same_title_is_refused() {
     let out = home.run(&["task", "new", "app", "--name", "Fix it", "--duplicate"]);
     ok(&out, "iter task new --duplicate");
     assert_eq!(home.tasks_named("Fix it").len(), 2);
+}
+
+// ---- task 431: the small opens of task 184 (R2, R3 of the sketch `plan`) ----
+
+/// R2 of task 431: the duplicate refusal names the way past it as the CLI spells it,
+/// `--duplicate`, and still names the existing task. Fails today: the core words it "with
+/// duplicate", the MCP argument's name.
+#[test]
+fn the_duplicate_refusal_names_the_duplicate_flag() {
+    let home = home_with_editor("t431-duplicate");
+    let id = home.task("Fix it").id.expect("stored");
+    let stderr = exits(&home.run(&["task", "new", "app", "--name", "Fix it"]), 1);
+    assert!(
+        stderr.contains(&format!("#{id}")),
+        "the existing id: {stderr}"
+    );
+    assert!(
+        stderr.contains("--duplicate"),
+        "the refusal names --duplicate: {stderr}"
+    );
+}
+
+/// R3 of task 431: `task info -f json` (and `-f yaml`, the same report) carries the task's `id`
+/// and its `tags` by name; the text output is unchanged. Fails today: neither key is there.
+#[test]
+fn task_info_as_json_carries_the_id_and_the_tags() {
+    let home = home_with_editor("t431-info-json");
+    ok(
+        &home.edit_fix_it(&["--tag", "infra", "--tag", "api"]),
+        "iter task edit --tag",
+    );
+    let id = home.task("Fix it").id.expect("stored");
+    let (info, yaml) = home.info_json_and_yaml();
+    assert_eq!(info["id"], id, "{info:#}");
+    let mut tags: Vec<&str> = info["tags"]
+        .as_array()
+        .unwrap_or_else(|| panic!("tags, a list: {info:#}"))
+        .iter()
+        .map(|t| t.as_str().unwrap_or_else(|| panic!("a tag name: {t}")))
+        .collect();
+    tags.sort();
+    assert_eq!(tags, ["api", "infra"], "{info:#}");
+    assert_eq!(info, yaml, "info's json is its yaml report");
 }
 
 // ---- task 184, round 2: R13-R16 of the sketch `plan` ----
@@ -1868,13 +1833,7 @@ fn a_usage_error_exits_one_not_two() {
             "Other",
         ],
     ] {
-        let out = home.run_with_input(&args, "");
-        assert_eq!(
-            out.status.code(),
-            Some(1),
-            "{args:?}: {}",
-            text(&out.stderr)
-        );
+        exits(&home.run_with_input(&args, ""), 1);
     }
     assert_eq!(home.tasks_named("Other").len(), 0);
     assert!(!ran(&home, "editor"), "a usage error opened the editor");
@@ -1889,8 +1848,7 @@ fn a_usage_error_exits_one_not_two() {
 fn task_edit_print_gives_the_buffer_for_the_round_trip() {
     let home = home_with_capturing_editor("t184-print");
     let before = fields(&home.task("Fix it"));
-    let out = home.run(&["task", "edit", "app/Fix it", "--print"]);
-    let printed = ok(&out, "iter task edit --print");
+    let printed = ok(&home.edit_fix_it(&["--print"]), "iter task edit --print");
     assert!(
         !home.root.join("buffer.md").exists(),
         "--print opened the editor"
@@ -1899,21 +1857,16 @@ fn task_edit_print_gives_the_buffer_for_the_round_trip() {
     home.run(&["task", "edit", "app/Fix it"]);
     assert_eq!(printed, captured(&home), "--print is the editor's buffer");
 
-    let out = home.run_with_input(
-        &["task", "edit", "app/Fix it", "--from-file", "-"],
-        &printed,
+    exits(
+        &home.edit_fix_it_with_input(&["--from-file", "-"], &printed),
+        2,
     );
-    assert_eq!(out.status.code(), Some(2), "{}", text(&out.stderr));
     let changed = printed.replace("status: queue", "status: wip");
-    let out = home.run_with_input(
-        &["task", "edit", "app/Fix it", "--from-file", "-"],
-        &changed,
-    );
+    let out = home.edit_fix_it_with_input(&["--from-file", "-"], &changed);
     ok(&out, "iter task edit --from-file - (from --print)");
     assert_eq!(home.task("Fix it").status, TaskStatus::Wip);
 
-    let out = home.run(&["task", "edit", "app/Fix it", "--print", "--status", "done"]);
-    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
+    exits(&home.edit_fix_it(&["--print", "--status", "done"]), 1);
     assert_eq!(home.task("Fix it").status, TaskStatus::Wip);
 }
 
@@ -1943,32 +1896,9 @@ fn no_change_under_json_is_json() {
     home.run(&["task", "edit", "app/Fix it"]);
     let buffer = captured(&home);
 
-    let editor = home
-        .command(&["task", "edit", "app/Fix it", "-f", "json"])
-        .env("ITER_EDITOR", "true")
-        .output()
-        .expect("the iter binary runs");
-    let from_file = home.run_with_input(
-        &[
-            "task",
-            "edit",
-            "app/Fix it",
-            "--from-file",
-            "-",
-            "-f",
-            "json",
-        ],
-        &buffer,
-    );
-    let flags = home.run(&[
-        "task",
-        "edit",
-        "app/Fix it",
-        "--status",
-        "queue",
-        "-f",
-        "json",
-    ]);
+    let editor = home.run_with_editor(&["task", "edit", "app/Fix it", "-f", "json"], "true");
+    let from_file = home.edit_fix_it_with_input(&["--from-file", "-", "-f", "json"], &buffer);
+    let flags = home.edit_fix_it(&["--status", "queue", "-f", "json"]);
     for (what, out) in [
         ("editor", &editor),
         ("--from-file", &from_file),
@@ -2001,22 +1931,11 @@ fn done_through_a_buffer_bridges_the_notes() {
 
     home.run(&["task", "edit", "app/Fix it"]);
     let done = captured(&home).replace("status: queue", "status: done");
-    let out = home.run_with_input(&["task", "edit", "app/Fix it", "--from-file", "-"], &done);
+    let out = home.edit_fix_it_with_input(&["--from-file", "-"], &done);
     ok(&out, "iter task edit --from-file - (done)");
 
-    let script = home.root.join("done.sh");
-    std::fs::write(
-        &script,
-        "#!/bin/sh\nsed 's/status: queue/status: done/' \"$1\" > \"$1.tmp\" && cat \"$1.tmp\" > \"$1\"\n",
-    )
-    .expect("the done editor");
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).expect("executable");
-    let out = home
-        .command(&["task", "edit", "app/Ship"])
-        .env("ITER_EDITOR", &script)
-        .output()
-        .expect("the iter binary runs");
+    let sed = "sed 's/status: queue/status: done/' \"$1\" > \"$1.tmp\" && cat \"$1.tmp\" > \"$1\"";
+    let out = home.run_with_editor(&["task", "edit", "app/Ship"], script(&home, "done.sh", sed));
     ok(&out, "iter task edit (an editor saving done)");
 
     assert_eq!(home.task("Fix it").status, TaskStatus::Done);

@@ -304,6 +304,8 @@ pub fn next_event(
         if alive {
             orchestrator.see(&format!("alive-{id}"), "1");
             orchestrator.forget(&format!("ended-{id}"));
+            // an Esc fires no hook: reading the state settles it into the marker
+            dir.waiting();
             if let Some(now) = stamp(&dir.awaiting_path()) {
                 let key = format!("awaiting-{id}");
                 if orchestrator.seen(&key).as_deref() != Some(&now) {

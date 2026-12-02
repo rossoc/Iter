@@ -1,4 +1,4 @@
-//! The two model files `iter listen` needs, fetched with `curl` into `<config dir>/models/` on the
+//! The three model files `iter listen` needs, fetched with `curl` into `<config dir>/models/` on the
 //! first run (no HTTP crate here).
 
 use std::path::{Path, PathBuf};
@@ -24,7 +24,15 @@ pub const VAD: Model = Model {
     about: "the Silero VAD (about 1 MB)",
 };
 
-pub const MODELS: [&Model; 2] = [&WHISPER, &VAD];
+/// whisper tiny.en, 5-bit: about 31 MB, several times faster than small; it drafts the words
+/// heard while the user speaks (task 357).
+pub const DRAFT: Model = Model {
+    file: "ggml-tiny.en-q5_1.bin",
+    url: "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.en-q5_1.bin",
+    about: "whisper tiny.en q5_1, for the drafts (about 31 MB)",
+};
+
+pub const MODELS: [&Model; 3] = [&WHISPER, &VAD, &DRAFT];
 
 /// The models not yet whole in `dir` (absent, empty, or only a `.part`).
 pub fn missing(dir: &Path) -> Vec<&'static Model> {
