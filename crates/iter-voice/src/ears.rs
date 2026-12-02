@@ -26,7 +26,8 @@ fn failed(what: impl std::fmt::Display) -> IterError {
     IterError::CommandFailed(what.to_string())
 }
 
-/// whisper small.en with the Silero VAD, loaded once.
+/// A whisper model (small.en for the turns, tiny.en for the drafts) with the Silero VAD, loaded
+/// once.
 pub struct Whisper {
     state: WhisperState,
     vad: String,
@@ -108,6 +109,13 @@ pub const WORDS_EVERY: Duration = Duration::from_secs(1);
 /// While iter talks, how much of the open turn's end is transcribed for its words.
 const WORDS_OF: Duration = Duration::from_secs(3);
 
+/// While the user speaks (iter silent), how often (in audio) the open stretch is drafted (task
+/// 357).
+pub const DRAFT_EVERY: Duration = Duration::from_secs(1);
+
+/// How much of the open stretch's end a draft transcribes: whisper's window.
+const DRAFT_OF: Duration = Duration::from_secs(30);
+
 /// The words in `audio`; a failure is a warning and no words. With `ITER_LISTEN_TIMING` set, how
 /// long whisper took is printed.
 fn transcribed(transcribe: &mut Transcribe, audio: &[f32]) -> String {
@@ -156,6 +164,10 @@ pub struct Ears<S: FnMut() -> Chunk> {
     /// after it opened, then after the last words given. Due stays due while iter is silent, so
     /// a flag raised late in a long turn gives its words at once.
     words_due: Option<usize>,
+    /// The draft transcriber (task 357), if drafts are wanted: see [`Ears::with_drafts`].
+    draft: Option<Transcribe>,
+    /// While a stretch is open, the audio time (samples) its next draft is due.
+    draft_due: Option<usize>,
 }
 
 /// The ears hand out an item (a Quiet when nothing else) at least this often in audio time, so
@@ -184,7 +196,62 @@ impl<S: FnMut() -> Chunk> Ears<S> {
             ended: false,
             talking,
             words_due: None,
+            draft: None,
+            draft_due: None,
         }
+    }
+
+    /// The same ears, also giving drafts of what the user says (task 357): while a stretch is
+    /// open and iter is not talking, every [`DRAFT_EVERY`] of audio, the held text then `draft`'s
+    /// words for the open stretch; and when a stretch closes, the held text (the main model's) at
+    /// once.
+    pub fn with_drafts(
+        mut self,
+        draft: impl FnMut(&[f32]) -> crate::Result<String> + 'static,
+    ) -> Self {
+        self.draft = Some(Box::new(draft));
+        self
+    }
+
+    /// Drafts are wanted now: a draft transcriber, and iter not talking (its echo is no draft).
+    fn drafting(&self) -> bool {
+        self.draft.is_some() && !self.talking.load(Ordering::SeqCst)
+    }
+
+    /// The held text followed by `open` (either may be empty).
+    fn draft_of(&mut self, open: &str) -> Heard {
+        let held = self.held.as_ref().map_or("", |h| h.text.as_str());
+        let text = match (held.is_empty(), open.is_empty()) {
+            (_, true) => held.to_string(),
+            (true, false) => open.to_string(),
+            (false, false) => format!("{held} {open}"),
+        };
+        Heard::Draft {
+            at: (self.clock)(),
+            text,
+        }
+    }
+
+    /// While a stretch is open, its draft every [`DRAFT_EVERY`] of audio since it opened (not
+    /// while iter talks: the next one is then due again [`DRAFT_EVERY`] later).
+    fn rough(&mut self) -> Option<Heard> {
+        if !self.gate.is_open() {
+            self.draft_due = None;
+            return None;
+        }
+        let seen = self.gate.seen();
+        let due = *self.draft_due.get_or_insert(seen + samples_in(DRAFT_EVERY));
+        if seen < due {
+            return None;
+        }
+        self.draft_due = Some(seen + samples_in(DRAFT_EVERY));
+        if !self.drafting() {
+            return None;
+        }
+        let audio = self.gate.open_audio(samples_in(DRAFT_OF))?;
+        let draft = self.draft.as_mut()?;
+        let open = transcribed(draft, audio);
+        Some(self.draft_of(&open))
     }
 
     /// While a turn is open and iter talks, the open turn's last [`WORDS_OF`] transcribed every
@@ -256,15 +323,26 @@ impl<S: FnMut() -> Chunk> Iterator for Ears<S> {
         while !self.ended && self.ready.is_empty() {
             match (self.source)() {
                 Chunk::Samples(samples) => {
-                    if let Some(turn) = self.gate.push(&samples) {
-                        self.hold(turn);
-                    }
+                    let closed = match self.gate.push(&samples) {
+                        Some(turn) => {
+                            self.hold(turn);
+                            true
+                        }
+                        None => false,
+                    };
                     if self.gate.began() {
                         let at = (self.clock)();
                         self.ready.push_back(Heard::Speech { at });
                     }
+                    // a pause: the held text (the main model's) replaces the rough words at once
+                    if closed && self.drafting() {
+                        let draft = self.draft_of("");
+                        self.ready.push_back(draft);
+                    }
                     let words = self.words();
                     self.ready.extend(words);
+                    let rough = self.rough();
+                    self.ready.extend(rough);
                     let ripe = self.ripe();
                     self.ready.extend(ripe);
                     if self.ready.is_empty() && self.gate.seen() >= self.last_item + ITEM_EVERY {
@@ -298,6 +376,7 @@ impl<S: FnMut() -> Chunk> Iterator for Ears<S> {
 pub fn from_wav(
     file: &Path,
     mut whisper: Whisper,
+    mut draft: Whisper,
     paced: bool,
     talking: Arc<AtomicBool>,
 ) -> crate::Result<impl Iterator<Item = Heard>> {
@@ -333,7 +412,8 @@ pub fn from_wav(
         move |turn: &[f32]| whisper.transcribe(turn),
         clock,
         talking,
-    ))
+    )
+    .with_drafts(move |open: &[f32]| draft.transcribe(open)))
 }
 
 /// The microphone, live until `stop` is raised (Ctrl-C), heard all the time, also while the
@@ -342,6 +422,7 @@ pub fn from_wav(
 /// (task 402). The returned stream must be kept alive while the iterator is used.
 pub fn from_microphone(
     mut whisper: Whisper,
+    mut draft: Whisper,
     stop: Arc<AtomicBool>,
     talking: Arc<AtomicBool>,
 ) -> crate::Result<(cpal::Stream, impl Iterator<Item = Heard>)> {
@@ -389,7 +470,8 @@ pub fn from_microphone(
         move |turn: &[f32]| whisper.transcribe(turn),
         || Local::now().naive_local(),
         talking,
-    );
+    )
+    .with_drafts(move |open: &[f32]| draft.transcribe(open));
     Ok((stream, ears))
 }
 

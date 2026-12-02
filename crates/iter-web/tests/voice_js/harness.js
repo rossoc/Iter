@@ -487,6 +487,7 @@ function build() {
   world.pauseRefused = world.pauseRefused || false;
   world.captured = null;
   world.now = world.now || quiet();
+  world.heard = world.heard || "";
   world.session = world.session || new Map();
   world.animated = [];
   world.styleWrites = [];
@@ -533,6 +534,8 @@ function build() {
       return answer(200, HISTORY[url.searchParams.get("before") || ""] || { conversations: [], before: null });
     }
     if (method === "GET" && url.pathname === "/voice/now") return answer(200, world.now);
+    // task 357 (R5): the loop's draft of what the user is saying
+    if (method === "GET" && url.pathname === "/voice/heard") return answer(200, { text: world.heard });
     // the palette's query (search.js): no page matches
     if (method === "GET" && url.pathname === "/search") return answer(200, []);
     if (method === "POST" && url.pathname === "/voice/send") return answer(202, { ok: true });
@@ -3085,6 +3088,73 @@ const scenarios = {
     await navigate();
     await advance(4000);
     check(errorToasts(OTHER).length === 0, "the chat page toasted the error the task page had toasted: " + JSON.stringify(world.toasts));
+  },
+
+  // ---- task 357: a live transcript of the user's speech ----------------------------------------
+  //
+  // R6: in mic mode while the loop listens (the bottom chat open, or the chat page), voice.js
+  // polls GET /voice/heard (`{text}`) every 400 ms; a non-empty text takes the place of
+  // "Listening…" in the state slot, which then says `data-heard`; an empty one gives "Listening…"
+  // back. Not polled in text mode, with the chat closed, or in another state (thinking...).
+
+  // R6: the draft shows in the state slot within a poll, follows each new draft, and goes back to
+  // "Listening…" when the draft is gone; polled about every 400 ms. In the bottom chat and on the
+  // chat page. Fails today: /voice/heard is never asked.
+  async in_mic_mode_the_users_words_show_as_they_speak() {
+    const asked = () => world.fetches.filter((f) => f.method === "GET" && f.path === "/voice/heard").length;
+    world.now = { ...quiet(), listening: true, activity: "listening", conversation: OPEN };
+    await openChat();
+    for (const onPage of [false, true]) {
+      if (onPage) {
+        world.heard = "";
+        world.pageKind = "voice";
+        await navigate();
+      }
+      const where = onPage ? "the chat page" : "the bottom chat";
+      await advance(2000);
+      inMic(onPage, where);
+      check(stateWord(onPage) === "Listening…", where + ": no draft yet, the word is " + JSON.stringify(stateWord(onPage)));
+      const before = asked();
+      world.heard = "what are my ta";
+      await advance(500);
+      check(stateWord(onPage) === "what are my ta", where + ": the draft did not show in the state slot: " + JSON.stringify(stateWord(onPage)));
+      check(micPart(onPage, "[data-voice-state]").hasAttribute("data-heard"), where + ": the state slot showing the draft does not say data-heard");
+      inMic(onPage, where + " with a draft");
+      world.heard = "what are my tasks for today";
+      await advance(500);
+      check(stateWord(onPage) === "what are my tasks for today", where + ": the next draft did not replace it: " + JSON.stringify(stateWord(onPage)));
+      await advance(1000);
+      const polls = asked() - before;
+      check(polls >= 4 && polls <= 6, where + ": " + polls + " polls of /voice/heard in 2 s, expected one every 400 ms");
+      world.heard = "";
+      await advance(500);
+      check(stateWord(onPage) === "Listening…", where + ": the draft gone, the word is " + JSON.stringify(stateWord(onPage)));
+      check(!micPart(onPage, "[data-voice-state]").hasAttribute("data-heard"), where + ": data-heard stays without a draft");
+    }
+  },
+
+  // R6: /voice/heard is not polled with the chat closed, in text mode (the loop paused), nor while
+  // the agent thinks; a draft left then does not take the place of "Thinking…". Holds on today's
+  // voice.js, which never polls: it guards the poll the develop run adds.
+  async the_users_words_are_polled_only_while_listening_in_mic_mode() {
+    const asked = () => world.fetches.filter((f) => f.method === "GET" && f.path === "/voice/heard").length;
+    world.heard = "what are my ta";
+    world.now = { ...quiet(), listening: true, activity: "listening", conversation: OPEN };
+    await advance(6000);
+    check(asked() === 0, "the chat is closed: /voice/heard was polled " + asked() + " times");
+    await openChat();
+    world.now = { ...world.now, activity: "thinking" };
+    await advance(2000);
+    let before = asked();
+    await advance(2000);
+    check(asked() === before, "thinking: /voice/heard still polled");
+    check(stateWord(false) === "Thinking…", "thinking: the word is " + JSON.stringify(stateWord(false)));
+    world.now = { ...world.now, activity: "paused" };
+    await advance(2000);
+    inText(false, "paused");
+    before = asked();
+    await advance(2000);
+    check(asked() === before, "text mode: /voice/heard still polled");
   },
 };
 

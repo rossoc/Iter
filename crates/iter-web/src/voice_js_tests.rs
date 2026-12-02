@@ -67,7 +67,7 @@ fn every_scenario_of_the_voice_harness_has_a_test() {
     assert_eq!(listed, tested);
 }
 
-const SCENARIOS: [&str; 81] = [
+const SCENARIOS: [&str; 83] = [
     "a_click_shows_the_dots_and_does_not_leave_the_page",
     "a_click_on_chat_opens_the_chat",
     "a_release_picks_the_nearest_dot",
@@ -149,6 +149,8 @@ const SCENARIOS: [&str; 81] = [
     "the_chat_page_keeps_the_rest_of_the_saved_state",
     "the_chat_page_clears_the_error_toasted_when_it_is_gone",
     "an_error_toasted_on_one_page_is_not_toasted_on_the_other",
+    "in_mic_mode_the_users_words_show_as_they_speak",
+    "the_users_words_are_polled_only_while_listening_in_mic_mode",
 ];
 
 /// R1 (347 R2, kept): a click on the resting button shows the three dots (chat, talk, open) round
@@ -802,4 +804,19 @@ fn the_chat_page_clears_the_error_toasted_when_it_is_gone() {
 #[test]
 fn an_error_toasted_on_one_page_is_not_toasted_on_the_other() {
     scenario("an_error_toasted_on_one_page_is_not_toasted_on_the_other");
+}
+
+/// Task 357, R6: in mic mode while listening, the draft from `/voice/heard` (polled every 400 ms)
+/// takes the place of "Listening…" in the state slot (`data-heard`), and "Listening…" comes back
+/// when it is empty; in the bottom chat and on the chat page. Fails today: never polled.
+#[test]
+fn in_mic_mode_the_users_words_show_as_they_speak() {
+    scenario("in_mic_mode_the_users_words_show_as_they_speak");
+}
+
+/// Task 357, R6: `/voice/heard` is not polled with the chat closed, while the agent thinks, or in
+/// text mode, so the fast poll costs nothing outside listening.
+#[test]
+fn the_users_words_are_polled_only_while_listening_in_mic_mode() {
+    scenario("the_users_words_are_polled_only_while_listening_in_mic_mode");
 }

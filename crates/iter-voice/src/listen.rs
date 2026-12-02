@@ -81,6 +81,13 @@ pub enum Heard {
         at: NaiveDateTime,
         text: String,
     },
+    /// While the user speaks (task 357): the words heard so far of the turn to come, rough for
+    /// the stretch still open, the main model's for those closed; written to
+    /// `<transcripts>/listen.heard` for the web until the turn comes.
+    Draft {
+        at: NaiveDateTime,
+        text: String,
+    },
     Quiet {
         at: NaiveDateTime,
     },
@@ -98,6 +105,7 @@ impl Heard {
             Heard::Turn { at, .. }
             | Heard::Typed { at, .. }
             | Heard::Words { at, .. }
+            | Heard::Draft { at, .. }
             | Heard::Speech { at }
             | Heard::Quiet { at } => *at,
         }
@@ -583,6 +591,8 @@ pub fn run(heard: impl IntoIterator<Item = Heard>, mut parts: Parts) -> crate::R
         let paused = listen_state::is_paused(parts.transcripts);
         if paused && !state.paused {
             state.pause(&mut parts);
+            // paused: the words heard so far are forgotten with the turn they began
+            listen_state::clear_heard(parts.transcripts);
         } else if !paused && state.paused {
             state.resume(&mut parts);
         }
@@ -609,11 +619,21 @@ pub fn run(heard: impl IntoIterator<Item = Heard>, mut parts: Parts) -> crate::R
         match item {
             Heard::Quiet { .. } => {}
             // paused: the ears' audio is dropped, the loop hears nothing
-            Heard::Speech { .. } | Heard::Words { .. } | Heard::Turn { .. } if state.paused => {}
+            Heard::Speech { .. }
+            | Heard::Words { .. }
+            | Heard::Draft { .. }
+            | Heard::Turn { .. }
+                if state.paused => {}
             Heard::Speech { at } => state.speech(at, &mut parts),
             Heard::Words { at, text } => state.words(at, &text, &mut parts),
+            // a failed write only leaves the web's draft behind; it never stops the loop
+            Heard::Draft { text, .. } => {
+                let _ = listen_state::write_heard(parts.transcripts, &text);
+            }
             Heard::Turn { at, text } => {
                 state.speaking = false;
+                // the turn's own line takes over from the draft (also when it is dropped)
+                listen_state::clear_heard(parts.transcripts);
                 let text = text.trim();
                 // a turn begun while iter talked that is only its words heard back is dropped:
                 // not written, not sent, nothing cut
