@@ -733,6 +733,63 @@ fn a_failed_turn_keeps_the_users_words() {
     assert!(!text.contains("**iter:**"), "{text}");
 }
 
+/// The process group of `pid`, as `ps` gives it.
+#[cfg(unix)]
+fn pgid_of(pid: u32) -> u32 {
+    let out = std::process::Command::new("ps")
+        .args(["-o", "pgid=", "-p", &pid.to_string()])
+        .output()
+        .unwrap();
+    String::from_utf8_lossy(&out.stdout)
+        .trim()
+        .parse()
+        .unwrap_or_else(|e| panic!("ps -o pgid= -p {pid}: {e}"))
+}
+
+/// Task 353, R1: a typed turn's `claude` leads a process group of its own, as the listen brain's
+/// does, so the terminal's Ctrl-C to `iter serve`'s group does not reach it. Fails today: it
+/// inherits the group of the process that asks.
+#[cfg(unix)]
+#[test]
+fn a_turns_claude_leads_a_process_group_of_its_own() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = scratch("ask-pgid");
+    std::fs::create_dir_all(&dir).unwrap();
+    let ids = dir.join("ids.txt");
+    let program = dir.join("claude");
+    std::fs::write(
+        &program,
+        format!(
+            "#!/bin/sh\n\
+             cat > /dev/null\n\
+             echo \"$$ $(ps -o pgid= -p $$)\" > '{ids}'\n\
+             printf '{{\"type\":\"result\",\"is_error\":false,\"result\":\"Noted.\",\"session_id\":\"s\"}}\\n'\n",
+            ids = ids.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let transcripts = dir.join("transcripts");
+    let ask = Ask {
+        transcripts: &transcripts,
+        program: &program,
+        model: "haiku",
+        instruction: "I",
+    };
+    ask.turn(at(9, 0, 0), "Hello.").unwrap();
+    let text = read(&ids);
+    let words: Vec<u32> = text
+        .split_whitespace()
+        .map(|w| w.parse().unwrap())
+        .collect();
+    let [pid, pgid] = words[..] else {
+        panic!("pid and pgid: {text:?}")
+    };
+    let ours = pgid_of(std::process::id());
+    assert_ne!(pgid, ours, "claude is in the asker's group: {text:?}");
+    assert_eq!(pgid, pid, "claude leads its own group: {text:?}");
+}
+
 // ---- R6: the voice instruction ------------------------------------------------------------------
 
 /// Set in the child of [`in_scratch_config`].

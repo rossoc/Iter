@@ -17,6 +17,12 @@ use iter_core::tmux::{Multiplexer, TmuxClient};
 use iter_core::workspace;
 use iter_core::workspace::clock::{Closed, close_open_session, start_session};
 
+pub mod send;
+#[cfg(test)]
+mod test_support;
+
+use send::{enter_taken, not_sent, program_runs, send_text, unsent};
+
 impl Run for SessionCommand {
     fn run(&self, app: &App) -> Result<()> {
         match self {
@@ -279,175 +285,6 @@ fn spawn_paster(session: &str, window: &str, instruction: &str, _send: bool) -> 
     Ok(())
 }
 
-/// How long the paste worker waits for the window's program before giving up.
-const PASTE_WAIT: std::time::Duration = std::time::Duration::from_secs(15);
-/// How often it asks what the pane runs.
-const PASTE_POLL: std::time::Duration = std::time::Duration::from_millis(250);
-/// How long a program that just started is given to draw its input box.
-const PASTE_SETTLE: std::time::Duration = if cfg!(test) {
-    std::time::Duration::ZERO
-} else {
-    std::time::Duration::from_millis(1500)
-};
-
-/// What a pane runs while its program has not started yet (or has exited).
-const SHELLS: [&str; 10] = [
-    "sh", "bash", "zsh", "fish", "dash", "ksh", "tcsh", "csh", "nu", "login",
-];
-
-/// Whether the pane runs a program other than its shell (Claude Code may show as `claude`,
-/// `node` or its version number, so the shell is what is recognised).
-fn program_runs(current: Option<&str>) -> bool {
-    current
-        .map(|c| c.trim().trim_start_matches('-'))
-        .is_some_and(|c| !c.is_empty() && !SHELLS.contains(&c))
-}
-
-/// `iter internal paste`: once window `window` of `session` runs its program (a window with no
-/// command is pasted into at once), puts the prompt of `instruction` for the session's task
-/// (what `iter task prompt -i <instruction>` prints) in a buffer and pastes it bracketed into
-/// the window, so the program shows it as typed text, unsent. Only with `send` is Enter pressed
-/// after it, so the prompt starts (an orchestrator starts its sessions so): once the pane shows
-/// the paste, then checked and pressed once more when lost; lost twice, the task is left waiting
-/// on a question saying so (`iter session say` sends it) and the worker fails.
-pub fn paste(
-    app: &App,
-    tmux: &dyn Multiplexer,
-    session: &str,
-    window: &str,
-    instruction: &str,
-    send: bool,
-) -> Result<()> {
-    let db = &app.db;
-    let config = db
-        .find_session_config_by_tmux_name(session)?
-        .ok_or_else(|| IterError::NotFound {
-            kind: "session",
-            name: session.to_string(),
-        })?;
-    let (project, task) =
-        db.task_with_project(config.task_id)?
-            .ok_or_else(|| IterError::NotFound {
-                kind: "task",
-                name: config.task_id.to_string(),
-            })?;
-    let label = task.label(&project).to_string();
-    let text =
-        iter_core::agent::task_prompt::prompt_text(app, Some(&label), instruction, None, true)?;
-
-    let target = iter_core::tmux::window_target(session, window);
-    let has_command = iter_core::config::config()
-        .session
-        .windows
-        .iter()
-        .find(|w| w.name == window)
-        .is_none_or(|w| w.command.is_some());
-    if has_command {
-        let deadline = std::time::Instant::now() + PASTE_WAIT;
-        while !program_runs(tmux.pane_command(&target).as_deref()) {
-            if std::time::Instant::now() >= deadline {
-                return Err(IterError::CommandFailed(format!(
-                    "the program of '{target}' did not start: the '{instruction}' prompt was not pasted"
-                )));
-            }
-            std::thread::sleep(PASTE_POLL);
-        }
-        std::thread::sleep(PASTE_SETTLE);
-    }
-    // read before the paste, so the paste can be seen landing (nothing to read without send)
-    let before = send.then(|| tmux.capture_pane(&target)).flatten();
-    let buffer = format!("iter-paste-{}", task.id());
-    tmux.set_buffer(&buffer, &text)?;
-    tmux.paste_buffer(&buffer, &target)?;
-    if send {
-        let shown = before.and_then(|before| paste_shown(tmux, &target, &before));
-        if !enter_taken(tmux, &target, shown)? {
-            return Err(not_sent(app, &project, &task, &label, &target)?);
-        }
-    }
-    Ok(())
-}
-
-/// How often the pane is read while a paste lands and after Enter.
-const SEND_POLL: std::time::Duration = if cfg!(test) {
-    std::time::Duration::ZERO
-} else {
-    std::time::Duration::from_millis(250)
-};
-/// How many reads a paste is given to show and hold still (10 s), before Enter is pressed anyway.
-const SETTLE_POLLS: usize = 40;
-/// How many reads claude is given to show it took an Enter (3 s).
-const TAKEN_POLLS: usize = 12;
-
-/// Waits until the pane `target` shows something other than `before` (the paste landed; Claude
-/// Code folds a long one to `[Pasted text #1 +N lines]`, so the text itself is not looked for)
-/// and holds still for two reads in a row (it is no longer being taken). Gives back the pane
-/// then, or the last one read when it never held still (Enter is pressed anyway, never worse
-/// than not waiting); none when the pane cannot be read.
-fn paste_shown(tmux: &dyn Multiplexer, target: &str, before: &str) -> Option<String> {
-    let mut last: Option<String> = None;
-    for _ in 0..SETTLE_POLLS {
-        std::thread::sleep(SEND_POLL);
-        let now = tmux.capture_pane(target);
-        if now.is_some() && now.as_deref() != Some(before) && now == last {
-            return now;
-        }
-        last = now;
-    }
-    last
-}
-
-/// Presses Enter in `target`, which shows `shown`, and checks claude took it: the pane
-/// changes. Unchanged, Enter is pressed once more; still unchanged, false. A pane that cannot
-/// be read (`shown` none) cannot be checked: one Enter, true.
-fn enter_taken(tmux: &dyn Multiplexer, target: &str, shown: Option<String>) -> Result<bool> {
-    let Some(shown) = shown else {
-        tmux.press_enter(target)?;
-        return Ok(true);
-    };
-    for _ in 0..2 {
-        tmux.press_enter(target)?;
-        let changed = (0..TAKEN_POLLS).any(|_| {
-            std::thread::sleep(SEND_POLL);
-            // a pane that can no longer be read cannot say the Enter was lost
-            tmux.capture_pane(target).is_none_or(|now| now != shown)
-        });
-        if changed {
-            return Ok(true);
-        }
-    }
-    Ok(false)
-}
-
-/// How the awaiting marker iter leaves on a twice-lost Enter starts: `session say` reads it as
-/// an unsent paste in the input box.
-const UNSENT: &str = "iter: Enter was pressed twice but claude did not start: the text pasted into";
-
-/// Whether the task's marker is the one [`not_sent`] leaves.
-fn is_unsent_note(asked: &Asked) -> bool {
-    asked.kind == AskedKind::Question && asked.text.trim_start().starts_with(UNSENT)
-}
-
-/// A twice-lost Enter: the task is marked waiting on a question naming the pane and what sends
-/// it (a question, not a notice: `session say` answers questions, never dialogs), so the board,
-/// `project watch` and `session last` show it; and the error saying so.
-fn not_sent(
-    app: &App,
-    project: &Project,
-    task: &Task,
-    label: &str,
-    target: &str,
-) -> Result<IterError> {
-    let say = format!("iter session say {}", iter_core::process::shell_word(label));
-    let note =
-        format!("{UNSENT} '{target}' is still unsent: `{say}` sends it, or press Enter there");
-    iter_core::agent::taskdir::of(&app.db, project, task)?
-        .set_awaiting(Some(&Asked::new(AskedKind::Question, &note)))?;
-    Ok(IterError::CommandFailed(format!(
-        "the text pasted into '{target}' was not sent (Enter was pressed twice, claude did not start): `{say}` sends it"
-    )))
-}
-
 /// What `session new` says once the tmux session is up; a session started in the workspace an
 /// agent made says so.
 fn started_line(name: &str, adopted: bool) -> String {
@@ -568,19 +405,6 @@ fn claude_window() -> Option<String> {
         .map(|w| w.name.clone())
 }
 
-/// Whether the pane's input box holds a paste not yet sent: Claude Code folds one to
-/// `[Pasted text #1 +N lines]` there. Only the last lines are looked at (the box and the status
-/// under it), so an older paste further up the screen does not count.
-fn shows_an_unsent_paste(pane: &str) -> bool {
-    let lines: Vec<&str> = pane.lines().collect();
-    lines[lines.len().saturating_sub(PANE_TAIL)..]
-        .iter()
-        .any(|line| line.contains("[Pasted text"))
-}
-
-/// How many last lines of the claude pane [`shows_an_unsent_paste`] reads.
-const PANE_TAIL: usize = 8;
-
 /// `iter session say`: sends to the claude of the task's session whenever it idles at its
 /// input. With a message, pastes it into the claude window and presses Enter once it shows;
 /// with none, presses Enter on a prompt pasted there but unsent (iter's own lost-Enter marker,
@@ -619,13 +443,12 @@ fn session_say(
         )));
     }
     let before = tmux.capture_pane(&target);
-    let unsent = asked.as_ref().is_some_and(is_unsent_note)
-        || before.as_deref().is_some_and(shows_an_unsent_paste);
+    let unsent = unsent(asked.as_ref(), before.as_deref());
     let say = format!(
         "iter session say {}",
         iter_core::process::shell_word(&label)
     );
-    let (taken, done) = match (unsent, message) {
+    let (entered, done) = match (unsent, message) {
         (true, Some(_)) => {
             return Err(refused(format!(
                 "{label}'s input box holds a pasted prompt not sent yet, which the message would be added to: `{say}` with no message sends it; nothing was sent"
@@ -642,16 +465,13 @@ fn session_say(
         ),
         (false, Some(text)) => {
             let buffer = format!("iter-say-{}", task.id());
-            tmux.set_buffer(&buffer, text)?;
-            tmux.paste_buffer(&buffer, &target)?;
-            let shown = before.and_then(|before| paste_shown(tmux, &target, &before));
             (
-                enter_taken(tmux, &target, shown)?,
+                send_text(tmux, &target, &buffer, text, before)?,
                 format!("sent to {label}"),
             )
         }
     };
-    if !taken {
+    if !entered.taken {
         return Err(not_sent(app, &project, &task, &label, &target)?);
     }
     iter_core::agent::taskdir::of(&app.db, &project, &task)?.set_awaiting(None)?;
@@ -731,6 +551,8 @@ fn open_alacritty(runner: &dyn Runner, command: &str) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    use super::send::paste;
+    use super::test_support::*;
     use super::*;
     use iter_core::fixtures;
     use iter_core::models::{Project, Task};
@@ -998,144 +820,6 @@ mod tests {
         assert_eq!(PASTERS.with(|p| p.borrow().len()), 1);
     }
 
-    /// The pane is ready once it runs something other than its shell.
-    #[test]
-    fn a_program_runs_when_the_pane_is_no_longer_its_shell() {
-        for (current, runs) in [
-            (None, false),
-            (Some(""), false),
-            (Some("zsh"), false),
-            (Some("-bash"), false),
-            (Some("claude"), true),
-            (Some("node"), true),
-            (Some("2.1.3"), true),
-        ] {
-            assert_eq!(program_runs(current), runs, "{current:?}");
-        }
-    }
-
-    /// Task 361, R4: with `send` the worker presses Enter once, after the paste.
-    #[test]
-    fn the_paste_worker_sends_the_prompt_only_when_told_to() {
-        let notes = fixtures::scratch("session-paste-send");
-        fixtures::install_instructions(&notes);
-        let app = App::with_db(fixtures::db());
-        let project = Project {
-            tmux: true,
-            notes_path: notes.display().to_string(),
-            ..fixtures::project("web")
-        };
-        let project_id = app.db.insert(&project).unwrap();
-        let task_id = fixtures::add_task(&app.db, project_id, "login");
-        let session = format!("web/{task_id} login");
-        app.db
-            .insert(&SessionConfig {
-                id: None,
-                task_id,
-                tmux_session_name: Some(session.clone()),
-                github_branch: None,
-                worktree_path: None,
-            })
-            .unwrap();
-        for send in [false, true] {
-            let runner = FakeRunner::default();
-            runner.reply("tmux display", "claude\n");
-            runner.reply("tmux list-panes", "claude\n");
-            let tmux = TmuxClient::new(&runner, false);
-            paste(&app, &tmux, &session, "claude", "complete", send).unwrap();
-            let calls = runner.calls();
-            let pasted = calls
-                .iter()
-                .position(|c| c.starts_with("tmux paste-buffer"));
-            let enter = calls.iter().position(|c| c.starts_with("tmux send-keys"));
-            assert_eq!(enter.is_some(), send, "{calls:?}");
-            if let (Some(pasted), Some(enter)) = (pasted, enter) {
-                assert!(pasted < enter, "{calls:?}");
-            }
-        }
-    }
-
-    /// R4c: the paste worker waits until the window runs its command (`claude`, from the
-    /// default `session.windows`), then puts the prompt of `iter task prompt -i complete` in a
-    /// buffer and pastes it bracketed into that window, and never presses Enter.
-    #[test]
-    fn the_paste_worker_pastes_the_prompt_once_claude_runs() {
-        let notes = fixtures::scratch("session-paste");
-        fixtures::install_instructions(&notes);
-        let app = App::with_db(fixtures::db());
-        let project = Project {
-            tmux: true,
-            notes_path: notes.display().to_string(),
-            ..fixtures::project("web")
-        };
-        let project_id = app.db.insert(&project).unwrap();
-        let task_id = app
-            .db
-            .insert(&Task {
-                description: "Paste me, do not send me.".into(),
-                ..fixtures::task(project_id, "login")
-            })
-            .unwrap();
-        let session = format!("web/{task_id} login");
-        app.db
-            .insert(&SessionConfig {
-                id: None,
-                task_id,
-                tmux_session_name: Some(session.clone()),
-                github_branch: None,
-                worktree_path: None,
-            })
-            .unwrap();
-        let wanted = iter_core::agent::task_prompt::prompt_text(
-            &app,
-            Some("web/login"),
-            "complete",
-            None,
-            true,
-        )
-        .unwrap();
-        assert!(wanted.contains("Paste me, do not send me."));
-        let runner = FakeRunner::default();
-        runner.reply("tmux display", "claude\n");
-        runner.reply("tmux list-panes", "claude\n");
-
-        paste(
-            &app,
-            &TmuxClient::new(&runner, false),
-            &session,
-            "claude",
-            "complete",
-            false,
-        )
-        .unwrap();
-
-        let calls = runner.calls();
-        let at = |prefix: &str| calls.iter().position(|c| c.starts_with(prefix));
-        let set = at("tmux set-buffer").unwrap_or_else(|| panic!("set-buffer: {calls:?}"));
-        let pasted = at("tmux paste-buffer").unwrap_or_else(|| panic!("paste-buffer: {calls:?}"));
-        let asked = at("tmux display")
-            .or_else(|| at("tmux list-panes"))
-            .unwrap_or_else(|| panic!("asked what the pane runs: {calls:?}"));
-        assert!(asked < set && set < pasted, "{calls:?}");
-        assert!(
-            calls[set].ends_with(&wanted),
-            "the whole prompt: {}",
-            calls[set]
-        );
-        assert!(
-            calls[pasted].contains(" -p"),
-            "bracketed: {}",
-            calls[pasted]
-        );
-        assert!(
-            calls[pasted].contains(&format!("{session}:claude")),
-            "into the claude window: {}",
-            calls[pasted]
-        );
-        assert!(!calls.iter().any(|c| c.contains("send-keys")), "{calls:?}");
-        let _ = std::fs::remove_dir_all(&notes);
-    }
-
     /// `task solve` left a worktree and a row with no tmux name: `session new` keeps both, starts
     /// the tmux session in the worktree, names it in the row and moves the task out of the queue.
     #[test]
@@ -1337,94 +1021,7 @@ mod tests {
 
     // ---- task 344, round 5, decisions 3 and 4: read and answer a waiting session ----
 
-    use iter_core::agent::taskdir::TaskDir;
-
-    struct Arranged {
-        app: App,
-        runner: FakeRunner,
-        session: String,
-        dir: TaskDir,
-        label: String,
-    }
-
-    /// Task `app/Fix it` (wip) in a project keeping its notes in `notes`; with `tmux_name` a
-    /// session config naming the tmux session `app/<id> Fix it`, which the fake tmux lists; the
-    /// marker `marker` written in its folder as is; every pane runs `pane`.
-    fn arrange(
-        app: App,
-        notes: &std::path::Path,
-        marker: Option<&str>,
-        pane: &str,
-        tmux_name: bool,
-    ) -> Arranged {
-        let project_id = app
-            .db
-            .insert(&Project {
-                tmux: true,
-                notes_path: notes.display().to_string(),
-                ..fixtures::project("app")
-            })
-            .unwrap();
-        let task_id = app
-            .db
-            .insert(&Task {
-                status: TaskStatus::Wip,
-                ..fixtures::task(project_id, "Fix it")
-            })
-            .unwrap();
-        let session = format!("app/{task_id} Fix it");
-        app.db
-            .insert(&SessionConfig {
-                id: None,
-                task_id,
-                tmux_session_name: tmux_name.then(|| session.clone()),
-                github_branch: None,
-                worktree_path: None,
-            })
-            .unwrap();
-        let dir = TaskDir::new(notes.join("tasks").join(task_id.to_string()));
-        if let Some(marker) = marker {
-            std::fs::create_dir_all(dir.root()).unwrap();
-            std::fs::write(dir.awaiting_path(), marker).unwrap();
-        }
-        let runner = FakeRunner::default();
-        runner.reply("tmux list-sessions", &format!("{session}\n"));
-        runner.reply("tmux display", &format!("{pane}\n"));
-        let (project, task) = app.db.task_with_project(task_id).unwrap().unwrap();
-        let label = task.label(&project).to_string();
-        Arranged {
-            app,
-            runner,
-            session,
-            dir,
-            label,
-        }
-    }
-
-    /// [`arrange`] over an in-memory database with the default config (`claude` window).
-    fn arrange_here(tag: &str, marker: Option<&str>, pane: &str, tmux_name: bool) -> Arranged {
-        let notes = fixtures::scratch(tag);
-        arrange(
-            App::with_db(fixtures::db()),
-            &notes,
-            marker,
-            pane,
-            tmux_name,
-        )
-    }
-
     const QUESTION: &str = "question\nShall I use Postgres or SQLite?\nSay which.";
-
-    fn typed(calls: &[String]) -> Vec<&String> {
-        calls
-            .iter()
-            .filter(|c| {
-                c.starts_with("tmux send-keys")
-                    || c.starts_with("tmux set-buffer")
-                    || c.starts_with("tmux paste-buffer")
-            })
-            .collect()
-    }
 
     fn one_line(e: &IterError) -> String {
         let text = e.to_string();
@@ -1927,165 +1524,7 @@ mod tests {
         assert_eq!(task.name(), None);
     }
 
-    // ---- task 412: `--send` presses Enter once the paste shows, checks, retries once ----
-
-    /// What the pane shows before the paste, and once the paste has landed (Claude Code shows a
-    /// long paste folded, not its text), and once claude works on the prompt.
-    const EMPTY_BOX: &str = "> ";
-    const PASTED: &str = "> [Pasted text #1 +40 lines]";
-    const WORKING: &str = "* Working... (esc to interrupt)";
-
-    /// [`arrange`] with the instructions installed, so `paste` can build the `complete` prompt;
-    /// the `claude` pane runs `claude` at once.
-    fn arrange_paste(tag: &str) -> Arranged {
-        let notes = fixtures::scratch(tag);
-        fixtures::install_instructions(&notes);
-        arrange(App::with_db(fixtures::db()), &notes, None, "claude", true)
-    }
-
-    /// Where each call starting with `prefix` is in `calls`.
-    fn positions(calls: &[String], prefix: &str) -> Vec<usize> {
-        calls
-            .iter()
-            .enumerate()
-            .filter(|(_, c)| c.starts_with(prefix))
-            .map(|(i, _)| i)
-            .collect()
-    }
-
-    /// R2: the pane is read before the paste, the paste shows only on the second read after it
-    /// (still being taken) and holds on the third; Enter is pressed only after the pane held the
-    /// paste twice, exactly once, since claude then works. Fails today: the pane is never read
-    /// and Enter follows paste-buffer at once.
-    #[test]
-    fn the_paste_worker_presses_enter_once_the_paste_shows() {
-        let a = arrange_paste("paste-412-visible");
-        a.runner.reply_in_turn(
-            "tmux capture-pane",
-            &[EMPTY_BOX, EMPTY_BOX, PASTED, PASTED, WORKING],
-        );
-        let tmux = TmuxClient::new(&a.runner, false);
-        paste(&a.app, &tmux, &a.session, "claude", "complete", true).unwrap();
-
-        let calls = a.runner.calls();
-        let target = iter_core::tmux::window_target(&a.session, "claude");
-        let captures = positions(&calls, "tmux capture-pane");
-        let pasted = positions(&calls, "tmux paste-buffer");
-        let enters = positions(&calls, "tmux send-keys");
-        assert_eq!(pasted.len(), 1, "{calls:?}");
-        assert_eq!(enters.len(), 1, "one Enter: claude took it: {calls:?}");
-        assert!(
-            captures.first().is_some_and(|&c| c < pasted[0]),
-            "the pane is read before the paste: {calls:?}"
-        );
-        assert!(
-            captures.len() >= 4 && captures[3] < enters[0],
-            "Enter only after the pane held the paste twice: {calls:?}"
-        );
-        assert!(
-            captures.iter().any(|&c| c > enters[0]),
-            "the pane is read after Enter, to see claude took it: {calls:?}"
-        );
-        for &c in &captures {
-            assert!(calls[c].contains(&format!("-t {target}")), "{}", calls[c]);
-        }
-        assert!(!a.dir.is_awaiting(), "a sent prompt is not a notice");
-    }
-
-    /// R3: the first Enter is lost (the pane still shows the paste after it); the worker presses
-    /// Enter once more, claude then works, and all is well. The pane here is what was typed into
-    /// it: the paste after paste-buffer, claude working only after the second Enter. Fails
-    /// today: one Enter, never checked.
-    #[test]
-    fn a_lost_enter_is_pressed_once_more() {
-        let a = arrange_paste("paste-412-retry");
-        a.runner.reply_with("tmux capture-pane", |calls| {
-            let pasted = calls.iter().any(|c| c.starts_with("tmux paste-buffer"));
-            let enters = calls
-                .iter()
-                .filter(|c| c.starts_with("tmux send-keys"))
-                .count();
-            match (pasted, enters) {
-                (false, _) => EMPTY_BOX,
-                (true, 0 | 1) => PASTED,
-                (true, _) => WORKING,
-            }
-            .to_string()
-        });
-        let tmux = TmuxClient::new(&a.runner, false);
-        paste(&a.app, &tmux, &a.session, "claude", "complete", true).unwrap();
-
-        let calls = a.runner.calls();
-        let enters = positions(&calls, "tmux send-keys");
-        assert_eq!(
-            enters.len(),
-            2,
-            "the lost Enter is pressed again: {calls:?}"
-        );
-        assert!(
-            positions(&calls, "tmux capture-pane")
-                .iter()
-                .any(|&c| enters[0] < c && c < enters[1]),
-            "the retry follows a read showing the first Enter was lost: {calls:?}"
-        );
-        assert!(!a.dir.is_awaiting(), "the retry worked: no notice");
-    }
-
-    /// R4 (revision 1): the pane never changes after Enter, not even after the retry: the worker
-    /// stops after two Enters, returns an error naming the pane, and leaves the task's awaiting
-    /// marker as a question (not a notice: a notice is a dialog, which `say` refuses) naming the
-    /// pane and saying `iter session say` sends it, so the board and `session last` show it
-    /// waiting and the orchestrator can resend it. Fails today: one Enter, Ok, no marker.
-    #[test]
-    fn a_twice_lost_enter_is_an_error_and_a_question() {
-        let a = arrange_paste("paste-412-lost");
-        a.runner
-            .reply_in_turn("tmux capture-pane", &[EMPTY_BOX, PASTED]);
-        let tmux = TmuxClient::new(&a.runner, false);
-        let err = paste(&a.app, &tmux, &a.session, "claude", "complete", true)
-            .expect_err("an unsent prompt is not success");
-
-        let calls = a.runner.calls();
-        assert_eq!(
-            positions(&calls, "tmux send-keys").len(),
-            2,
-            "one Enter and one retry, no more: {calls:?}"
-        );
-        let target = iter_core::tmux::window_target(&a.session, "claude");
-        let text = err.to_string();
-        assert!(text.contains(&target), "names the pane: {text}");
-        let asked = a.dir.asked().expect("the task waits for the user");
-        assert_eq!(
-            asked.kind,
-            AskedKind::Question,
-            "say can answer it: {asked:?}"
-        );
-        assert!(asked.text.contains(&target), "{asked:?}");
-        assert!(
-            asked.text.contains("iter session say"),
-            "says what sends it: {asked:?}"
-        );
-    }
-
     // ---- task 412, revision 1: `session say` sends whenever claude idles at its input ----
-
-    /// A pane that shows what was typed into it: `before` until paste-buffer, `typed` after it
-    /// until the `taken`-th Enter, then claude working.
-    fn pane_taking(runner: &FakeRunner, before: &'static str, typed: &'static str, taken: usize) {
-        runner.reply_with("tmux capture-pane", move |calls| {
-            let pasted = calls.iter().any(|c| c.starts_with("tmux paste-buffer"));
-            let enters = calls
-                .iter()
-                .filter(|c| c.starts_with("tmux send-keys"))
-                .count();
-            match (pasted, enters) {
-                (_, n) if n >= taken => WORKING,
-                (false, _) => before,
-                (true, _) => typed,
-            }
-            .to_string()
-        });
-    }
 
     /// R7/R8: no marker (claude idles at an empty input box after its turn): a message is
     /// pasted and sent, read back as R6 does (the pane before the paste, and after Enter), and

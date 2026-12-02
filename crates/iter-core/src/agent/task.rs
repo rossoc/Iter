@@ -212,10 +212,7 @@ pub fn done(app: &App, mux: &dyn Multiplexer, project: &Project, task: &Task) ->
     task.status = TaskStatus::Done;
     db.update(task_id, &task)?;
 
-    // what the task's own notes said goes into today's note of the project, and the wiki may be
-    // asked to learn from it; neither stops the task from being done
-    let bridged = ingest_job::bridge_task_notes(app, project, &task).map_err(|e| e.to_string());
-    let ingest = ingest_job::auto(app, project, &task, Trigger::TaskDone);
+    let Finished { bridged, ingest } = on_done(app, project, &task);
 
     if let Some(session_config) = session_config {
         teardown_and_kill(db, mux, project, &session_config);
@@ -225,6 +222,25 @@ pub fn done(app: &App, mux: &dyn Multiplexer, project: &Project, task: &Task) ->
         bridged,
         ingest,
     })
+}
+
+/// What [`on_done`] did with a task that became done.
+pub struct Finished {
+    /// How many notes of the task went into today's note of the project, or why none did.
+    pub bridged: std::result::Result<usize, String>,
+    /// What the project's `ingest` setting did.
+    pub ingest: Auto,
+}
+
+/// What every path that makes a task done does once its `done` status is stored (`task done`,
+/// the web task form, `task pull` of a closed issue): what the task's own notes said goes into
+/// today's note of the project, and the wiki may be asked to learn from it. Neither stops the
+/// task from being done. Call it only on a change to done, not on a task that already was: the
+/// bridge is idempotent per section, the ingest is not.
+pub fn on_done(app: &App, project: &Project, task: &Task) -> Finished {
+    let bridged = ingest_job::bridge_task_notes(app, project, task).map_err(|e| e.to_string());
+    let ingest = ingest_job::auto(app, project, task, Trigger::TaskDone);
+    Finished { bridged, ingest }
 }
 
 #[cfg(test)]
@@ -350,5 +366,33 @@ mod tests {
         assert_eq!(done.label, task.label(&project).to_string());
         let stored: Task = app.db.get(task.id()).unwrap().unwrap();
         assert_eq!(stored.status, TaskStatus::Done);
+    }
+
+    /// R1 of task 241: one core function bridges a task that became done (and runs the ingest
+    /// trigger), so the web form and `task pull` can call what `task done` calls.
+    #[test]
+    fn on_done_bridges_the_notes_of_a_task_into_todays_note() {
+        let notes = fixtures::scratch("task-on-done");
+        let app = App::with_db(fixtures::db());
+        let mut project = fixtures::project("proj");
+        project.notes_path = notes.display().to_string();
+        let id = app.db.insert(&project).unwrap();
+        let project: Project = app.db.get(id).unwrap().unwrap();
+        let task = create(&app, &project, "Fix it", "", &[], TaskStatus::Done).unwrap();
+        let dir = taskdir::of(&app.db, &project, &task).unwrap();
+        dir.ensure().unwrap();
+        std::fs::write(dir.notes_dir().join("thought.md"), "Maybe per route.\n").unwrap();
+
+        let finished = on_done(&app, &project, &task);
+        assert_eq!(finished.bridged, Ok(1));
+        assert!(matches!(finished.ingest, Auto::Idle));
+        let today = chrono::Local::now().date_naive();
+        let text = std::fs::read_to_string(notes.join(format!("{}.md", today.format("%Y-%m-%d"))))
+            .unwrap();
+        assert!(
+            text.contains(&format!("## Task: Fix it #{}", task.id())),
+            "{text}"
+        );
+        let _ = std::fs::remove_dir_all(&notes);
     }
 }

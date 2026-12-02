@@ -228,3 +228,89 @@ fn the_stylesheet_has_no_files_drop_down() {
     let css = get("/style.css").body;
     assert!(!css.contains(".files details"), "{css}");
 }
+
+/// What the task edit form posts with every field but `status` left empty.
+fn edit_form(name: &str, status: &str) -> String {
+    format!(
+        "name={}&description=&github_issue=&status={status}&branch_prefix=&start_time=&duration=&tags=",
+        name.replace(' ', "+")
+    )
+}
+
+/// R2/R3 of task 241: saving a task's edit form (how the web and the board mark a task done)
+/// with the status going from not done to done bridges the task's notes into today's note of
+/// the project, as `iter task done` does; saving a task that was already done adds nothing.
+/// Fails today: the form only writes the row.
+#[test]
+fn marking_a_task_done_in_the_edit_form_bridges_its_notes() {
+    if isolated_in(
+        module_path!(),
+        "marking_a_task_done_in_the_edit_form_bridges_its_notes",
+        None,
+    ) {
+        return;
+    }
+    let db = Db::open(config().db_path().expect("a scratch database path")).expect("opens");
+    let notes = fixtures::scratch("web-done-notes");
+    std::fs::create_dir_all(&notes).expect("the notes folder");
+    let mut project = fixtures::project("app");
+    project.notes_path = notes.display().to_string();
+    let project_id = db.insert(&project).expect("the project");
+    let project: Project = db.get(project_id).expect("reads").expect("the project");
+    let mut tasks = vec![];
+    for (name, status) in [
+        ("Already done", iter_core::models::TaskStatus::Done),
+        ("Fix it", iter_core::models::TaskStatus::Wip),
+    ] {
+        let id = db
+            .insert(&Task {
+                status,
+                ..fixtures::task(project_id, name)
+            })
+            .expect("the task");
+        let task: Task = db.get(id).expect("reads").expect("the task");
+        let dir = taskdir::of(&db, &project, &task).expect("the task folder");
+        dir.ensure().expect("the folder is made");
+        std::fs::write(
+            dir.notes_dir().join("thought.md"),
+            format!("Words of {name}.\n"),
+        )
+        .expect("the note");
+        tasks.push((id, name));
+    }
+    let today = notes.join(format!(
+        "{}.md",
+        chrono::Local::now().date_naive().format("%Y-%m-%d")
+    ));
+    let save = |id: i64, name: &str| {
+        let path = format!("/task/{id}/edit");
+        let saved = post(
+            &path,
+            &edit_form(name, "done"),
+            "navigate",
+            Some(&format!("http://127.0.0.1:3000{path}")),
+        );
+        assert_eq!(saved.status, StatusCode::SEE_OTHER, "{}", saved.body);
+    };
+
+    // done -> done: no bridge
+    let (done_id, done_name) = tasks[0];
+    save(done_id, done_name);
+    let text = std::fs::read_to_string(&today).unwrap_or_default();
+    assert!(
+        !text.contains("## Task: Already done"),
+        "a task already done is bridged again on a save: {text}"
+    );
+
+    // wip -> done: the notes go into today's note
+    let (id, name) = tasks[1];
+    save(id, name);
+    let stored: Task = db.get(id).expect("reads").expect("the task");
+    assert_eq!(stored.status, iter_core::models::TaskStatus::Done);
+    let text = std::fs::read_to_string(&today).unwrap_or_default();
+    assert!(
+        text.contains(&format!("## Task: Fix it #{id}")) && text.contains("Words of Fix it."),
+        "the task's notes are not in today's note: {text:?}"
+    );
+    let _ = std::fs::remove_dir_all(&notes);
+}

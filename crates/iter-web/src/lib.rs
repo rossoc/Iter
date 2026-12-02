@@ -107,6 +107,13 @@ pub fn serve(port: u16, open: bool) -> Result<()> {
         // after Ctrl-C, not topcoat's 30 s
         let service = topcoat::router::RouterService::from(router()).shutdown_timeout(SHUTDOWN);
         topcoat::serve_until(listener, service, stop_signal()).await?;
+        // a typed voice turn's claude is in a group of its own and lives through the Ctrl-C: its
+        // reply is written to the transcript by a thread of this process, so wait for it (the
+        // second Ctrl-C, still watched by `stop_signal`'s task, leaves at once)
+        if pages::voice::send::in_flight() {
+            println!("waiting for the voice reply (Ctrl-C again to leave at once)");
+            pages::voice::send::answered().await;
+        }
         Ok(())
     })
 }

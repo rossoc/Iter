@@ -364,17 +364,28 @@ fn task_done(app: &App, mux: &dyn Multiplexer, task_ref: Option<&str>, save: boo
     }
 
     let done = task::done(app, mux, &project, &task)?;
-    match &done.bridged {
-        Ok(0) => {}
-        Ok(n) => println!(
-            "added {n} notes of the task to today's note of '{}'",
-            project.name
-        ),
-        Err(e) => eprintln!("warning: the task's notes were not added to today's note: {e}"),
-    }
-    say_auto(&project, &done.ingest);
+    say_finished(&project, "the task", &done.bridged, &done.ingest);
     println!("task '{}' marked done", done.label);
     Ok(())
+}
+
+/// What [`task::on_done`] did, said the same way by every command that makes a task done;
+/// `whose` names the task in the bridge's lines ("the task", or its label when there are several).
+pub(crate) fn say_finished(
+    project: &Project,
+    whose: &str,
+    bridged: &std::result::Result<usize, String>,
+    ingest: &iter_core::agent::ingest_job::Auto,
+) {
+    match bridged {
+        Ok(0) => {}
+        Ok(n) => println!(
+            "added {n} notes of {whose} to today's note of '{}'",
+            project.name
+        ),
+        Err(e) => eprintln!("warning: the notes of {whose} were not added to today's note: {e}"),
+    }
+    say_auto(project, ingest);
 }
 
 /// What `--save` does: merges the default branch into the task's worktree first (conflicts happen there), then the task's branch into the default branch (a fast-forward).

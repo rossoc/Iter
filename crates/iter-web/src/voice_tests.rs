@@ -713,7 +713,7 @@ fn a_send_from_the_voice_page_comes_back_to_it() {
 /// to `<home>/claude.log` and answers `Noted.` in the session it was given) and the `voice`
 /// instruction in the scratch config folder. Returns the log.
 #[cfg(unix)]
-fn fake_claude(think: &str) -> PathBuf {
+pub(super) fn fake_claude(think: &str) -> PathBuf {
     let home = PathBuf::from(std::env::var_os("HOME").expect("a scratch home"));
     let bin = home.join("bin");
     let log = home.join("claude.log");
@@ -745,7 +745,7 @@ fn fake_claude(think: &str) -> PathBuf {
 }
 
 /// The newest transcript file under `dir`, if any.
-fn newest_transcript(dir: &Path) -> Option<PathBuf> {
+pub(super) fn newest_transcript(dir: &Path) -> Option<PathBuf> {
     let mut files = Vec::new();
     for day in std::fs::read_dir(dir).ok()?.flatten() {
         if day.path().is_dir() && day.file_name() != "inbox" {
