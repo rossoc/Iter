@@ -96,6 +96,17 @@ fn kind_of(word: &str) -> Option<Kind> {
     Some(Kind::Name(word.to_lowercase()))
 }
 
+/// Whether `text` lowercased is `lower` (a `str::to_lowercase`), without making the lowercase
+/// copy. Char by char a capital sigma lowers to `σ`, where `to_lowercase` writes `ς` at a word's
+/// end: both sides read `ς` as `σ`, so whatever `to_lowercase` equates still matches.
+fn same_lowercase(text: &str, lower: &str) -> bool {
+    let sigma = |c: char| if c == 'ς' { 'σ' } else { c };
+    text.chars()
+        .flat_map(char::to_lowercase)
+        .map(sigma)
+        .eq(lower.chars().map(sigma))
+}
+
 impl TaskQuery {
     pub fn parse(q: &str) -> TaskQuery {
         let terms = words(q)
@@ -126,13 +137,49 @@ impl TaskQuery {
     }
 
     pub fn matches(&self, task: &Task, project: &str, tags: &[String]) -> bool {
+        self.holds(task, project, Some(tags))
+    }
+
+    /// [`Self::matches`] on the terms SQL does not decide (name, `project:`, `#n`): what is left
+    /// once a query has kept only the rows its [`Self::statuses`] and [`Self::tags`] let by.
+    pub fn matches_rest(&self, task: &Task, project: &str) -> bool {
+        self.holds(task, project, None)
+    }
+
+    /// The status terms, each as (negated, the statuses it names).
+    pub fn statuses(&self) -> impl Iterator<Item = (bool, &[TaskStatus])> {
+        self.terms.iter().filter_map(|t| match &t.kind {
+            Kind::Status(statuses) => Some((t.negated, statuses.as_slice())),
+            _ => None,
+        })
+    }
+
+    /// The tag terms, each as (negated, the tag's name lowercased).
+    pub fn tags(&self) -> impl Iterator<Item = (bool, &str)> {
+        self.terms.iter().filter_map(|t| match &t.kind {
+            Kind::Tag(name) => Some((t.negated, name.as_str())),
+            _ => None,
+        })
+    }
+
+    /// Whether every term holds; with no `tags`, status and tag terms are taken as holding (SQL
+    /// decided them). The task and project names are lowercased at most once each, and only
+    /// when a term reads them; a tag is compared without being copied.
+    fn holds(&self, task: &Task, project: &str, tags: Option<&[String]>) -> bool {
+        let mut name: Option<String> = None;
+        let mut project_lower: Option<String> = None;
         self.terms.iter().all(|term| {
-            let holds = match &term.kind {
-                Kind::Status(statuses) => statuses.contains(&task.status),
-                Kind::Tag(name) => tags.iter().any(|t| t.to_lowercase() == *name),
-                Kind::Project(part) => project.to_lowercase().contains(part),
-                Kind::Name(part) => task.name.to_lowercase().contains(part),
-                Kind::Issue(n) => task.github_issue == Some(*n),
+            let holds = match (&term.kind, tags) {
+                (Kind::Status(_) | Kind::Tag(_), None) => return true,
+                (Kind::Status(statuses), Some(_)) => statuses.contains(&task.status),
+                (Kind::Tag(wanted), Some(tags)) => tags.iter().any(|t| same_lowercase(t, wanted)),
+                (Kind::Project(part), _) => project_lower
+                    .get_or_insert_with(|| project.to_lowercase())
+                    .contains(part.as_str()),
+                (Kind::Name(part), _) => name
+                    .get_or_insert_with(|| task.name.to_lowercase())
+                    .contains(part.as_str()),
+                (Kind::Issue(n), _) => task.github_issue == Some(*n),
             };
             holds != term.negated
         })
@@ -183,7 +230,7 @@ impl TaskQuery {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::db::Db;
+    use crate::db::{Db, Table};
     use crate::fixtures;
 
     fn task(name: &str, status: TaskStatus, issue: Option<i64>) -> Task {

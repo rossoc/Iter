@@ -1,6 +1,7 @@
 //! Task, card, priority and tag queries.
 
 use super::*;
+use crate::front::query::TaskQuery;
 
 impl Db {
     /// Task `id` with its project, or `None` when there is no such task.
@@ -37,6 +38,70 @@ impl Db {
     pub fn cards_unfinished(&self, board_id: i64) -> Result<Vec<Card>> {
         let tasks = self.tasks_of::<Board>(board_id, true)?;
         self.with_priorities(board_id, tasks, true)
+    }
+
+    /// The unfinished cards of board `id` placed on the matrix (what its quadrants show when the
+    /// backlog is folded to a count, [`Self::count_unplaced`]), unordered.
+    pub fn cards_placed(&self, board_id: i64) -> Result<Vec<Card>> {
+        let tasks = self.tasks_of_where::<Board>(
+            board_id,
+            &format!("{} AND t.matrix_placed = 1", and_unfinished("t.", true)),
+            [],
+        )?;
+        self.with_priorities(board_id, tasks, true)
+    }
+
+    /// The unfinished cards of board `id` scheduled on `day` (what the agenda's hours show when its
+    /// side is folded to counts, [`Self::count_unscheduled`]), unordered.
+    pub fn cards_on_day(&self, board_id: i64, day: NaiveDate) -> Result<Vec<Card>> {
+        let (lower, upper) = range_bounds(Some(day), day);
+        let tasks = self.tasks_of_where::<Board>(
+            board_id,
+            &format!(
+                "{} AND t.start_time >= ?2 AND t.start_time < ?3",
+                and_unfinished("t.", true)
+            ),
+            [Value::Text(lower), Value::Text(upper)],
+        )?;
+        self.with_priorities(board_id, tasks, true)
+    }
+
+    /// How many unfinished cards of board `id` wait off the matrix (its Backlog), unread.
+    pub fn count_unplaced(&self, board_id: i64) -> Result<usize> {
+        self.count_tasks(
+            &format!(
+                "project_id IN (SELECT id FROM projects WHERE board_id = ?1){} AND matrix_placed = 0",
+                and_unfinished("", true)
+            ),
+            board_id,
+        )
+    }
+
+    /// What the agenda's side lists hold for `day` seen on `today`, unread: the unscheduled cards
+    /// (overdue ones included) and the overdue ones (scheduled before `today`, not on `day`), as
+    /// [`crate::front::day::split`] counts them.
+    pub fn count_unscheduled(
+        &self,
+        board_id: i64,
+        day: NaiveDate,
+        today: NaiveDate,
+    ) -> Result<(usize, usize)> {
+        let (day_start, day_end) = range_bounds(Some(day), day);
+        let (today_start, _) = range_bounds(Some(today), today);
+        let (unscheduled, overdue): (i64, i64) = self
+            .conn
+            .prepare_cached(&format!(
+                "SELECT COALESCE(SUM(overdue OR start_time IS NULL), 0), COALESCE(SUM(overdue), 0)
+                 FROM (SELECT start_time, (start_time IS NOT NULL AND start_time < ?4
+                         AND NOT (start_time >= ?2 AND start_time < ?3)) AS overdue
+                       FROM tasks
+                       WHERE project_id IN (SELECT id FROM projects WHERE board_id = ?1){})",
+                and_unfinished("", true)
+            ))?
+            .query_row(params![board_id, day_start, day_end, today_start], |row| {
+                Ok((row.get(0)?, row.get(1)?))
+            })?;
+        Ok((unscheduled as usize, overdue as usize))
     }
 
     pub(super) fn with_priorities(
@@ -232,6 +297,89 @@ impl Db {
             names.entry(task).or_default().push(name);
         }
         Ok(names)
+    }
+
+    /// The Tasks tab of group `id` (an organization): the tasks of its projects that `query` lets
+    /// by, each with its project's name, by project then task name. See
+    /// [`Self::project_tasks_matching`] for what is read and where each term is decided.
+    pub fn tasks_matching<G: ProjectGroup>(
+        &self,
+        id: i64,
+        query: &TaskQuery,
+    ) -> Result<Vec<(String, Task)>> {
+        self.listed_tasks(&format!("p.{} = ?", G::MEMBER_COLUMN), id, query)
+    }
+
+    /// The Tasks tab of a project: its tasks that `query` lets by, by name. Status and tag terms
+    /// are a SQL `WHERE` (a tag term names the tags whose name lowercases to it, resolved in Rust
+    /// over the small tags table, then `EXISTS`; one naming no tag keeps nothing, negated
+    /// everything); name, `project:` and `#n` terms are matched in Rust. No tag row of a task is
+    /// read, and a listed task comes without its long text (`description`, `branch_prefix`).
+    pub fn project_tasks_matching(&self, project_id: i64, query: &TaskQuery) -> Result<Vec<Task>> {
+        let rows = self.listed_tasks("t.project_id = ?", project_id, query)?;
+        Ok(rows.into_iter().map(|(_, task)| task).collect())
+    }
+
+    /// The tasks in `scope` (a condition over `t` and `p`, one `?` bound to `id`) that `query`
+    /// lets by, with their project's name, by project, name and id.
+    fn listed_tasks(&self, scope: &str, id: i64, query: &TaskQuery) -> Result<Vec<(String, Task)>> {
+        let not = |negated: bool| if negated { "NOT " } else { "" };
+        let mut sql = format!(
+            "SELECT {}, p.name FROM tasks t JOIN projects p ON p.id = t.project_id WHERE {scope}",
+            task_columns("t.", true)
+        );
+        // anonymous `?`s, bound in the order they are written
+        let mut values = vec![Value::Integer(id)];
+        for (negated, statuses) in query.statuses() {
+            let marks = vec!["?"; statuses.len()].join(", ");
+            sql.push_str(&format!(" AND t.status {}IN ({marks})", not(negated)));
+            values.extend(statuses.iter().map(|s| Value::Text(s.as_str().to_string())));
+        }
+        let tags: Vec<(i64, String)> = match query.tags().next() {
+            Some(_) => self.query_all("SELECT id, name FROM tags", [], |row| {
+                Ok((row.get(0)?, row.get::<_, String>(1)?.to_lowercase()))
+            })?,
+            None => Vec::new(),
+        };
+        for (negated, wanted) in query.tags() {
+            let ids: Vec<i64> = tags
+                .iter()
+                .filter(|(_, name)| name == wanted)
+                .map(|(id, _)| *id)
+                .collect();
+            sql.push_str(&format!(
+                " AND {}EXISTS (SELECT 1 FROM task_tags tt WHERE tt.task_id = t.id
+                   AND tt.tag_id IN (SELECT value FROM json_each(?)))",
+                not(negated)
+            ));
+            values.push(Value::Text(json_ids(&ids)));
+        }
+        sql.push_str(" ORDER BY p.name, t.name, t.id");
+        let name = Task::COLUMNS.len() + 1;
+        let rows = self.query_all(&sql, params_from_iter(values), |row| {
+            Ok((row.get::<_, String>(name)?, Task::from_row(row)?))
+        })?;
+        Ok(rows
+            .into_iter()
+            .filter(|(project, task)| query.matches_rest(task, project))
+            .collect())
+    }
+
+    /// The tasks of any of `project_ids` with a session *starting* in the range, each once, by
+    /// project id then name: what a report shows, read without the tasks it leaves out. One query.
+    pub fn tasks_with_sessions_in_range(
+        &self,
+        project_ids: &[i64],
+        from: Option<NaiveDate>,
+        to: NaiveDate,
+    ) -> Result<Vec<Task>> {
+        let (lower, upper) = range_bounds(from, to);
+        self.find_all(
+            "WHERE project_id IN (SELECT value FROM json_each(?1))
+               AND id IN (SELECT task_id FROM sessions WHERE start >= ?2 AND start < ?3)
+             ORDER BY project_id, name",
+            params![json_ids(project_ids), lower, upper],
+        )
     }
 
     /// Every task as a [`TaskLabel`], by project, title and id, optionally narrowed by project

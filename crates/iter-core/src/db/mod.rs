@@ -95,6 +95,20 @@ fn select_sql<T: Table>(tail: &str) -> String {
     )
 }
 
+/// A task's columns as `select_sql` lists them (`id, {COLUMNS}`), each prefixed with `alias`
+/// (`"t."`) for a join. When `listed`, the long text a list never shows (`description`,
+/// `branch_prefix`) is read as `''`: such a [`Task`] has both empty, whatever is stored.
+fn task_columns(alias: &str, listed: bool) -> String {
+    std::iter::once("id")
+        .chain(Task::COLUMNS.iter().copied())
+        .map(|column| match column {
+            "description" | "branch_prefix" if listed => "''".to_string(),
+            column => format!("{alias}{column}"),
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
 /// `INSERT INTO {table} ({columns}) VALUES (?1, ..., ?n)` in `COLUMNS` order.
 fn insert_sql<T: Table>() -> String {
     let placeholders: Vec<String> = (1..=T::COLUMNS.len()).map(|i| format!("?{i}")).collect();

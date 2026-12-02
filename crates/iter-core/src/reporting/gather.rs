@@ -98,7 +98,7 @@ pub fn task_reports(
 ) -> Result<(Vec<TaskReport>, Vec<Session>)> {
     let mut by_task =
         sessions_by_task(db.sessions_for_projects_in_range(&[project_id], range.from, range.to)?);
-    let tasks = db.tasks_for_project(project_id)?;
+    let tasks = db.tasks_with_sessions_in_range(&[project_id], range.from, range.to)?;
     Ok(build_task_reports(
         tasks,
         &mut by_task,
@@ -108,7 +108,8 @@ pub fn task_reports(
 }
 
 /// [`task_reports`] one level up: one `ProjectReport` per project with a session in `range`, plus
-/// the union of all sessions; one sessions query and one tasks query in all.
+/// the union of all sessions; one sessions query and one query of the tasks with a session in
+/// `range` in all.
 pub fn project_reports(
     db: &Db,
     projects: &[Project],
@@ -118,7 +119,10 @@ pub fn project_reports(
     let ids: Vec<i64> = projects.iter().map(Project::id).collect();
     let mut by_task =
         sessions_by_task(db.sessions_for_projects_in_range(&ids, range.from, range.to)?);
-    let mut tasks_of = grouped(db.tasks_for_projects(&ids)?, |t| t.project_id);
+    let mut tasks_of = grouped(
+        db.tasks_with_sessions_in_range(&ids, range.from, range.to)?,
+        |t| t.project_id,
+    );
     let dated = range.single_day().is_none();
 
     let mut reports = Vec::new();
