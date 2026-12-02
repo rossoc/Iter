@@ -25,6 +25,7 @@ fn add(home: Home, typed: NewProject) -> Result<ProjectCreate> {
     let template = home.template()?;
     let project = ProjectForm {
         notes_path: String::new(),
+        agent_commands: String::new(),
         name: typed.name,
         description: typed.description,
         base_path: typed.base_path,
@@ -120,6 +121,7 @@ mod tests {
             description: String::new(),
             base_path: "/tmp/p".into(),
             notes_path: String::new(),
+            agent_commands: String::new(),
             organization: "3".into(),
             settings: settings_form(&template.settings()),
         };
@@ -147,6 +149,7 @@ mod tests {
             description: String::new(),
             base_path: "/tmp/p".into(),
             notes_path: String::new(),
+            agent_commands: String::new(),
             organization: String::new(),
             settings: settings_form(&template.settings()),
         };

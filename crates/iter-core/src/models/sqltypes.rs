@@ -79,3 +79,22 @@ pub(crate) mod datetime {
         }
     }
 }
+
+/// A list of one-line strings as newline-joined text; an empty list is the empty string, and
+/// blank lines are dropped on the way back.
+pub(crate) mod lines {
+    use super::*;
+
+    pub(crate) fn write(value: &[String]) -> rusqlite::Result<ToSqlOutput<'static>> {
+        Ok(ToSqlOutput::Owned(Value::Text(value.join("\n"))))
+    }
+
+    pub(crate) fn read(row: &Row, index: usize) -> rusqlite::Result<Vec<String>> {
+        let text = row.get::<_, String>(index)?;
+        Ok(text
+            .lines()
+            .filter(|line| !line.trim().is_empty())
+            .map(str::to_string)
+            .collect())
+    }
+}

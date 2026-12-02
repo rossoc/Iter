@@ -10,6 +10,8 @@
 
 #[cfg(test)]
 mod a11y_tests;
+#[cfg(test)]
+mod agent_permissions_tests;
 mod assets;
 #[cfg(test)]
 mod board_toast_tests;

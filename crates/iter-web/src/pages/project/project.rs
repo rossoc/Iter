@@ -94,6 +94,9 @@ async fn project_info(project: &Project) -> Result<impl View> {
                 if !project.notes_path.is_empty() {
                     mono_value(id: "notes-path-title", label: "Notes path", value: &project.notes_path)
                 }
+                if !project.agent_commands.is_empty() {
+                    mono_list(id: "agent-commands-title", label: "Agent commands", values: &project.agent_commands)
+                }
             </div>
             settings_panel(s: project.settings())
         )
