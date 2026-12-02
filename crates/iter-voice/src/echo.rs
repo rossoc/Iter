@@ -20,16 +20,22 @@ fn words(text: &str) -> Vec<String> {
         .collect()
 }
 
+/// Words the user says to stop iter (task 442, #418): one of them heard over iter, and not said by
+/// it, is never echo, however long the echo it is merged into.
+const STOP_WORDS: [&str; 7] = ["stop", "wait", "hold", "pause", "quiet", "enough", "iter"];
+
 /// Whether `heard` is only the echo of the `spoken` sentences: a heard word is foreign when no
-/// spoken word equals it, and the words are echo when fewer than 2 are foreign and the foreign ones
-/// are under half of them (one misheard word in a long echo is still echo; "stop" alone is not).
-/// Nothing heard is echo: it is no reason to interrupt.
+/// spoken word equals it, and the words are echo when fewer than 2 are foreign, the foreign ones
+/// are under half of them (one misheard word in a long echo is still echo; "stop" alone is not)
+/// and none is a stop word. Nothing heard is echo: it is no reason to interrupt.
 pub fn is_echo(heard: &str, spoken: &[String]) -> bool {
     let heard = words(heard);
     if heard.is_empty() {
         return true;
     }
     let spoken: HashSet<String> = spoken.iter().flat_map(|s| words(s)).collect();
-    let foreign = heard.iter().filter(|w| !spoken.contains(*w)).count();
-    foreign < 2 && foreign * 2 < heard.len()
+    let foreign: Vec<&String> = heard.iter().filter(|w| !spoken.contains(*w)).collect();
+    foreign.len() < 2
+        && foreign.len() * 2 < heard.len()
+        && !foreign.iter().any(|w| STOP_WORDS.contains(&w.as_str()))
 }
