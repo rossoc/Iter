@@ -74,8 +74,8 @@ fn the_base_path_field_is_the_same_on_the_edit_page_and_the_pop_up() {
     }
 }
 
-/// R6: the New task pop-up and the task's edit page hint start time and duration in the core's
-/// wording.
+/// R6: the task's edit page hints start time and duration in the core's wording (the New task
+/// pop-up asks neither since task 179, design/04 P6).
 #[test]
 fn the_schedule_hints_are_the_core_wording() {
     let name = "the_schedule_hints_are_the_core_wording";
@@ -83,7 +83,7 @@ fn the_schedule_hints_are_the_core_wording() {
         return;
     }
     seed();
-    for path in ["/task/1/edit", "/project/1?tab=tasks&new=task"] {
+    for path in ["/task/1/edit"] {
         let html = page(path);
         for hint in [start_time_hint(), duration_hint()] {
             assert!(html.contains(&as_text(&hint)), "{hint} on {path}");

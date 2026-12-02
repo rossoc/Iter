@@ -7,7 +7,7 @@ use crate::{forms::TaskForm, parts::all::*, prelude::*};
 use iter_core::{
     config::config,
     db::Table,
-    models::{Board, Configured, Organization, Project, Settings, Task},
+    models::{Board, Organization, Project, Task},
 };
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -49,13 +49,12 @@ impl Home {
     }
 
     pub fn create(self, name: Option<&str>, base_path: Option<&str>) -> Result<ProjectCreate> {
-        let template = self.template()?;
+        self.template()?; // the organization or board exists
         Ok(ProjectCreate {
             home: self,
             name: name.unwrap_or("").to_string(),
             description: String::new(),
             base_path: base_path.unwrap_or("").to_string(),
-            settings: template.settings(),
             error: None,
         })
     }
@@ -83,7 +82,6 @@ pub struct ProjectCreate {
     pub name: String,
     pub description: String,
     pub base_path: String,
-    pub settings: Settings,
     pub error: Option<FormError>,
 }
 
@@ -96,7 +94,6 @@ pub async fn project_modal(create: &ProjectCreate) -> Result<impl View> {
             form_shell(action: create.home.quick_url(), error: error, submit_label: "Create project",
                 name_and_description(name: &create.name, description: &create.description, error: error, autofocus: error.is_none())
                 base_path_field(value: &create.base_path, error: error)
-                settings_fields(s: &create.settings)
             )
         )
     })
@@ -152,11 +149,10 @@ impl TaskCreate {
         }
     }
 
-    /// The branch prefix starts empty: it then follows the chosen project.
+    /// The pop-up asks the project only among two or more; the rest follows the chosen one.
     pub fn in_org(org: i64, projects: &[Project], q: Option<&str>) -> Option<TaskCreate> {
         let first = projects.first()?;
-        let mut values = TaskForm::of(&template(first), "");
-        values.branch_prefix.clear();
+        let values = TaskForm::of(&template(first), "");
         Some(TaskCreate {
             home: TaskHome::Org(org),
             q: q.map(String::from),
@@ -192,13 +188,13 @@ pub async fn task_modal(create: &TaskCreate) -> Result<impl View> {
                 if let Some(q) = &create.q {
                     <input type="hidden" name="q" value=(q.as_str())>
                 }
-                if create.projects.is_empty() {
+                // the project is asked only when there is a choice
+                if create.projects.len() < 2 {
                     <input type="hidden" name=(TaskCreate::PROJECT) value=(create.project.as_str())>
                 } else {
                     select(name: TaskCreate::PROJECT, label: "Project", options: &create.projects, current: &create.project, required: true, error: error)
                 }
                 name_and_description(name: &values.name, description: &values.description, error: error, autofocus: error.is_none())
-                task_fields(form: values, error: error)
             )
         )
     })
@@ -246,7 +242,6 @@ mod tests {
             TaskCreate::in_org(3, &[project(9, "app"), project(5, "cli")], None).expect("pop-up");
         assert_eq!(create.project, "9");
         assert_eq!(create.projects.len(), 2);
-        assert!(create.values.branch_prefix.is_empty());
         assert_eq!(create.close(), "/org/3?tab=tasks")
     }
 }
