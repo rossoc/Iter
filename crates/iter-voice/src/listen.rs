@@ -198,7 +198,8 @@ struct State {
     paused: bool,
     /// The time the items have reached.
     now: NaiveDateTime,
-    /// When iter last stopped talking (a reply or an announcement ended or was stopped).
+    /// When iter last stopped talking (a reply or an announcement ended or was stopped): set
+    /// only by [`State::take_flight`].
     hushed: Option<NaiveDateTime>,
     /// Task 402: the speech whose turn has not come yet began while iter talked (or within
     /// [`ECHO_TAIL`] after), so it may be iter's own voice heard back.
@@ -250,6 +251,14 @@ fn message(note: Option<String>, words: &[String]) -> String {
 }
 
 impl State {
+    /// Takes the flight, leaving `Idle`; iter stops talking now if it talked.
+    fn take_flight(&mut self) -> Flight {
+        if self.flight.talks() {
+            self.hushed = Some(self.now);
+        }
+        std::mem::replace(&mut self.flight, Flight::Idle)
+    }
+
     /// The web paused the loop (R30): a reply being spoken stops and keeps its unspoken
     /// sentences for the resume (no interruption: the agent is told nothing); an announcement
     /// stops and is dropped (the tasks are announced again if they still wait); a turn begun is
@@ -258,10 +267,7 @@ impl State {
         self.paused = true;
         self.speaking = false;
         self.echo_turn = false;
-        if self.flight.talks() {
-            self.hushed = Some(self.now);
-        }
-        self.flight = match std::mem::replace(&mut self.flight, Flight::Idle) {
+        self.flight = match self.take_flight() {
             Flight::Speaking { sentences, .. } => {
                 let done = parts.mouth.stop();
                 if done >= sentences.len() {
@@ -282,12 +288,12 @@ impl State {
     }
 
     /// The web resumed the loop: what was held is spoken, then it listens.
-    fn resume(&mut self, at: NaiveDateTime, parts: &mut Parts) {
+    fn resume(&mut self, parts: &mut Parts) {
         self.paused = false;
         if matches!(self.flight, Flight::Held { .. })
-            && let Flight::Held { sentences } = std::mem::replace(&mut self.flight, Flight::Idle)
+            && let Flight::Held { sentences } = self.take_flight()
         {
-            self.speak(sentences, at, parts);
+            self.speak(sentences, self.now, parts);
         }
     }
 
@@ -295,10 +301,7 @@ impl State {
     /// needs.
     fn interrupt(&mut self, at: NaiveDateTime, parts: &mut Parts) {
         let heard_after = chrono::Duration::from_std(HEARD_AFTER).expect("five seconds");
-        if self.flight.talks() {
-            self.hushed = Some(self.now);
-        }
-        self.flight = match std::mem::replace(&mut self.flight, Flight::Idle) {
+        self.flight = match self.take_flight() {
             Flight::Thinking { message } => {
                 if let Some(brain) = parts.brain.as_deref_mut() {
                     brain.cancel();
@@ -375,16 +378,15 @@ impl State {
     }
 
     /// Speech began (task 402): while iter talks it may be its own voice, so nothing is stopped
-    /// yet (its words decide); else the user speaks over the agent.
+    /// yet (its words decide); else the user speaks over the agent. The turn's first speech
+    /// decides whether it is an echo turn.
     fn speech(&mut self, at: NaiveDateTime, parts: &mut Parts) {
-        let first = !self.speaking;
+        let talking = self.talking();
+        if talking || !self.speaking {
+            self.echo_turn = talking;
+        }
         self.speaking = true;
-        if self.talking() {
-            self.echo_turn = true;
-        } else {
-            if first {
-                self.echo_turn = false;
-            }
+        if !talking {
             self.interrupt(at, parts);
         }
     }
@@ -406,7 +408,7 @@ impl State {
         ) {
             self.interrupt(at, parts);
         }
-        let cut = match std::mem::replace(&mut self.flight, Flight::Idle) {
+        let cut = match self.take_flight() {
             Flight::Interrupted(cut) => Some(cut),
             _ => None,
         };
@@ -447,10 +449,10 @@ impl State {
     /// loop.
     fn advance(
         &mut self,
-        now: NaiveDateTime,
         conversation: &mut Option<Conversation>,
         parts: &mut Parts,
     ) -> crate::Result<()> {
+        let now = self.now;
         if let Flight::Thinking { .. } = self.flight
             && let Some(brain) = parts.brain.as_deref_mut()
             && let Some(answer) = brain.poll()
@@ -471,17 +473,13 @@ impl State {
                 Err(e) => self.failed(&e, parts)?,
             }
         }
-        match &self.flight {
-            Flight::Speaking { sentences, .. } if parts.mouth.poll() >= sentences.len() => {
+        if let Flight::Speaking { sentences, .. } | Flight::Announcing { sentences } = &self.flight
+            && parts.mouth.poll() >= sentences.len()
+        {
+            let reply = matches!(self.take_flight(), Flight::Speaking { .. });
+            if reply {
                 self.pending.clear();
-                self.hushed = Some(now);
-                self.flight = Flight::Idle;
             }
-            Flight::Announcing { sentences } if parts.mouth.poll() >= sentences.len() => {
-                self.hushed = Some(now);
-                self.flight = Flight::Idle;
-            }
-            _ => {}
         }
         Ok(())
     }
@@ -567,15 +565,13 @@ pub fn run(heard: impl IntoIterator<Item = Heard>, mut parts: Parts) -> crate::R
         echo_turn: false,
         said: Vec::new(),
     };
-    let mut now: Option<NaiveDateTime> = None;
     let mut shown: Option<Activity> = None;
     show(&mut shown, &state, parts.transcripts);
     for item in heard {
         let at = item.at();
         // a turn is stamped when its words were said, before the items around it
-        let current = now.map_or(at, |n| n.max(at));
-        now = Some(current);
-        state.now = current;
+        state.now = state.now.max(at);
+        let current = state.now;
         if conversation
             .as_ref()
             .is_some_and(|c| at - c.last >= close_after)
@@ -588,7 +584,7 @@ pub fn run(heard: impl IntoIterator<Item = Heard>, mut parts: Parts) -> crate::R
         if paused && !state.paused {
             state.pause(&mut parts);
         } else if !paused && state.paused {
-            state.resume(current, &mut parts);
+            state.resume(&mut parts);
         }
         // only when nothing is in flight and nobody speaks: an announcement never talks over
         // the user, and a task still waiting is found by the next poll
@@ -635,7 +631,7 @@ pub fn run(heard: impl IntoIterator<Item = Heard>, mut parts: Parts) -> crate::R
                 }
             }
         }
-        state.advance(current, &mut conversation, &mut parts)?;
+        state.advance(&mut conversation, &mut parts)?;
         if matches!(state.flight, Flight::Idle)
             && !state.speaking
             && !state.paused
@@ -643,7 +639,7 @@ pub fn run(heard: impl IntoIterator<Item = Heard>, mut parts: Parts) -> crate::R
         {
             let typed = std::mem::take(&mut state.typed).join(" ");
             state.turn(current, &typed, &mut parts)?;
-            state.advance(current, &mut conversation, &mut parts)?;
+            state.advance(&mut conversation, &mut parts)?;
         }
         parts.talking.store(state.talking(), Ordering::SeqCst);
         show(&mut shown, &state, parts.transcripts);
@@ -657,8 +653,7 @@ pub fn run(heard: impl IntoIterator<Item = Heard>, mut parts: Parts) -> crate::R
                     Ok(reply) => {
                         inspect(&mut conversation, &mut parts)?;
                         writeln!(parts.out, "iter: {reply}")?;
-                        let at = now.unwrap_or_default();
-                        written(&mut conversation, at, &reply, &mut parts)?;
+                        written(&mut conversation, state.now, &reply, &mut parts)?;
                     }
                     Err(e) => writeln!(parts.out, "error: {e}")?,
                 }
