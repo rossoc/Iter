@@ -48,6 +48,8 @@ pub(super) struct Chat {
     sessions: Vec<iter_core::voice::transcript::Conversation>,
     /// The day shown is the newest one with conversations (or there is none): it goes on live.
     newest: bool,
+    /// The day shown; none when there are no conversations at all.
+    shown: Option<NaiveDate>,
 }
 
 impl Chat {
@@ -85,6 +87,7 @@ impl Chat {
             days,
             sessions,
             newest,
+            shown,
         })
     }
 }
@@ -100,7 +103,8 @@ async fn chat_screen(page: &Chat) -> Result<impl View> {
                 title: &page.heading,
                 days: &page.days,
                 sessions: &page.sessions,
-                newest: page.newest
+                newest: page.newest,
+                day: page.shown
             )
         )
     })
