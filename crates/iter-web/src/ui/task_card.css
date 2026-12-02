@@ -3,8 +3,10 @@
 .tcard{position:relative;display:flex;flex-direction:column;gap:6px;
   padding:10px 12px 10px calc(var(--edge-w) + 14px);background:var(--bg-2);border:1px solid var(--line);border-radius:var(--r-md);
   box-shadow:var(--shadow)}
-.tcard::before{content:"";position:absolute;left:-1px;top:-1px;bottom:-1px;width:var(--edge-w);border-radius:var(--r-md) 0 0 var(--r-md);
-  background:linear-gradient(var(--q1) 50%,var(--q2) 50%)}
+/* the edge covers the whole card with its radius, clipped to the left --edge-w: its outer curve is
+   the border's (see .quad::before) */
+.tcard::before{content:"";position:absolute;inset:-1px;border-radius:inherit;clip-path:inset(0 calc(100% - var(--edge-w)) 0 0);
+  pointer-events:none;background:linear-gradient(var(--q1) 50%,var(--q2) 50%)}
 /* the padding is the pointer target (24px high), the negative margin keeps the card's layout */
 .tcard-title{font-weight:550;line-height:1.35;overflow-wrap:anywhere;padding-block:3px;margin-block:-3px}
 .tcard-title:hover{color:var(--accent)}
@@ -24,7 +26,7 @@
 /* being moved: a --bg-3 fill and a dashed accent border plus the words "Being moved", not
    mistaken for the solid focus ring and needing no color to be seen */
 .tcard[aria-current]{background:var(--bg-3);border:2px dashed var(--accent);padding:9px 11px 9px calc(var(--edge-w) + 13px);box-shadow:none}
-.tcard[aria-current]::before{left:-2px;top:-2px;bottom:-2px}
+.tcard[aria-current]::before{inset:-2px}
 /* --muted on --bg-3 is 4.33:1 in light */
 .tcard[aria-current] .tcard-meta{color:var(--fg)}
 .tcard-moving{font-weight:600}

@@ -1,8 +1,11 @@
 /* the heading is numeral, label, count; the label may wrap, the numeral and the count do not. The inner list is dashed only when empty or a card is over it. */
 .quad{--num-w:24px;--head-gap:10px;--pad-x:4px;position:relative;min-width:0;display:flex;flex-direction:column;gap:2px;
   padding:16px 12px 12px;border:1px solid var(--line);border-radius:var(--r-lg)}
-.quad::before{content:"";position:absolute;left:-1px;right:-1px;top:-1px;height:var(--edge-w);border-radius:var(--r-lg) var(--r-lg) 0 0;
-  background:linear-gradient(90deg,var(--q1) 50%,var(--q2) 50%)}
+/* the edge covers the whole quadrant out to its border with the same radius and is clipped to the
+   top --edge-w, so its outer curve is the border's own (a strip that thin with the radius would
+   have its corners scaled to flat ellipses sticking out of the border) */
+.quad::before{content:"";position:absolute;inset:-1px;border-radius:inherit;clip-path:inset(0 0 calc(100% - var(--edge-w)) 0);
+  pointer-events:none;background:linear-gradient(90deg,var(--q1) 50%,var(--q2) 50%)}
 .quad-head{display:flex;align-items:center;gap:var(--head-gap);margin:0 0 8px;padding:0 var(--pad-x);font-size:1.0625rem;font-weight:600;letter-spacing:-.015em}
 .quad-num{display:inline-flex;align-items:center;justify-content:center;width:var(--num-w);height:var(--num-w);flex:none;
   border:1px solid var(--control-line);border-radius:var(--r-pill);color:var(--muted);font-weight:500}

@@ -803,7 +803,8 @@ Each turn then goes to one `claude -p` session per conversation (resumed turn
 after turn, `haiku` unless `--agent-model` says otherwise), told the `voice`
 instruction first: install it with the others (`instructions/voice.md` into
 `<config dir>/instructions/`; `iter listen` says so if it is missing). Its
-answer is printed and spoken with `say`, a sentence at a time. The agent knows iter only
+answer is printed and spoken with `say`, one run per reply
+so there is no pause between sentences. The agent knows iter only
 through its commands, and may run only these: list tasks and their state, read
 a task, its plan, notes and the wiki, create a task (it names it, reads the
 name back and asks first), start a session (`iter session new`, after asking),
