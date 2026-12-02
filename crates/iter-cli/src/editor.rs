@@ -1,7 +1,7 @@
 //! Editing a record in `$EDITOR`: the YAML-front-matter buffer, the save-or-abort decision and the
 //! plain-text variant.
 
-use iter_core::config::config;
+use iter_core::config::{DEFAULT_EDITOR, config};
 use iter_core::error::{IterError, Result};
 use iter_core::models::MarkdownBody;
 use iter_core::process;
@@ -49,6 +49,37 @@ pub fn resolve_edit<T: DeserializeOwned + MarkdownBody>(
     // and every `task push --body` rewrites it.
     item.set_description(body.trim_start_matches('\n').trim_end().to_string());
     Ok(Some(item))
+}
+
+/// The editor to open, first named of: `$ITER_EDITOR`, iter.yaml's `editor`, `$VISUAL`,
+/// `$EDITOR`; else `nvim`. A blank value names none.
+pub fn choose_editor(
+    iter_editor: Option<String>,
+    configured: Option<&str>,
+    visual: Option<String>,
+    editor: Option<String>,
+) -> String {
+    [iter_editor, configured.map(str::to_string), visual, editor]
+        .into_iter()
+        .flatten()
+        .map(|name| name.trim().to_string())
+        .find(|name| !name.is_empty())
+        .unwrap_or_else(|| DEFAULT_EDITOR.to_string())
+}
+
+/// [`choose_editor`] from this process's environment and config, chosen once (`run_status` takes
+/// a `&'static str`).
+fn editor() -> &'static str {
+    static CHOSEN: OnceLock<String> = OnceLock::new();
+    CHOSEN.get_or_init(|| {
+        let var = |key| std::env::var(key).ok();
+        choose_editor(
+            var("ITER_EDITOR"),
+            config().editor_named(),
+            var("VISUAL"),
+            var("EDITOR"),
+        )
+    })
 }
 
 /// The buffer `--from-file` gave: every editor round trip of this process reads it instead of
@@ -104,8 +135,7 @@ pub fn edit_in_editor<T: Serialize + DeserializeOwned + MarkdownBody>(
 
     let path = iter_core::files::temp_buffer(&original)?;
 
-    // `config()` is `&'static`, so the editor name satisfies `run_status`'s `&'static str`.
-    let saved = process::run_status(&config().editor, None, &[&path])?;
+    let saved = process::run_status(editor(), None, &[&path])?;
 
     let outcome = match saved {
         true => read_edited(&path, &original).map(|item: Option<T>| {
@@ -142,7 +172,7 @@ fn read_edited<T: DeserializeOwned + MarkdownBody>(
 /// editor quit without saving, or saved it unchanged.
 pub fn edit_text(initial: &str) -> Result<Option<String>> {
     let path = iter_core::files::temp_buffer(initial)?;
-    let saved = process::run_status(&config().editor, None, &[&path]);
+    let saved = process::run_status(editor(), None, &[&path]);
     let text = std::fs::read_to_string(&path);
     let _ = std::fs::remove_file(&path);
     Ok(match (saved?, text?) {
@@ -154,7 +184,7 @@ pub fn edit_text(initial: &str) -> Result<Option<String>> {
 /// Opens the file at `path` in the configured editor, as it is: the editor writes it.
 pub fn open_file(path: &std::path::Path) -> Result<()> {
     let path = path.display().to_string();
-    process::run_status(&config().editor, None, &[&path])?;
+    process::run_status(editor(), None, &[&path])?;
     Ok(())
 }
 
@@ -211,6 +241,21 @@ mod tests {
             name: name.to_string(),
             description: description.to_string(),
         }
+    }
+
+    /// Task 184 R4: `ITER_EDITOR`, then the config's `editor`, then `$VISUAL`, `$EDITOR`, nvim.
+    #[test]
+    fn the_editor_is_the_first_named() {
+        let some = |s: &str| Some(s.to_string());
+        let all = choose_editor(some("mine"), Some("vim"), some("code"), some("nano"));
+        assert_eq!(all, "mine");
+        assert_eq!(choose_editor(None, Some("vim"), some("code"), None), "vim");
+        assert_eq!(
+            choose_editor(some(" "), None, some("code"), some("nano")),
+            "code"
+        );
+        assert_eq!(choose_editor(None, None, None, some("nano")), "nano");
+        assert_eq!(choose_editor(None, None, None, None), "nvim");
     }
 
     #[test]

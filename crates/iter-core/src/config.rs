@@ -160,6 +160,11 @@ pub struct Config {
     #[serde(default = "default_editor")]
     pub editor: String,
 
+    /// Whether the file names an `editor`: without one, `$VISUAL` and `$EDITOR` come before the
+    /// default ([`Config::editor_named`]).
+    #[serde(skip)]
+    editor_set: bool,
+
     pub project: Settings,
     pub task: TaskDefaults,
     pub agent: AgentConfig,
@@ -174,6 +179,7 @@ impl Default for Config {
             transcripts_dir: None,
             pause_gap_minutes: default_pause_gap_minutes(),
             editor: default_editor(),
+            editor_set: false,
             project: Settings::default(),
             task: TaskDefaults::default(),
             agent: AgentConfig::default(),
@@ -184,6 +190,11 @@ impl Default for Config {
 }
 
 impl Config {
+    /// The `editor` the file names, if it names one (the default `nvim` is not named).
+    pub fn editor_named(&self) -> Option<&str> {
+        self.editor_set.then_some(self.editor.as_str())
+    }
+
     /// Reads the config file. A missing, empty or all-comments file gives the defaults; an
     /// unparseable one is fatal, so a typo can't quietly move the database.
     pub fn load() -> Result<Self> {
@@ -247,7 +258,10 @@ impl Config {
 /// Parses config text. Going through `Option` makes an empty or all-comments file (YAML null) the
 /// defaults, not an "invalid type: unit value" error.
 fn parse(text: &str) -> std::result::Result<Config, serde_yaml::Error> {
-    Ok(serde_yaml::from_str::<Option<Config>>(text)?.unwrap_or_default())
+    let mut config = serde_yaml::from_str::<Option<Config>>(text)?.unwrap_or_default();
+    config.editor_set = serde_yaml::from_str::<serde_yaml::Mapping>(text)
+        .is_ok_and(|keys| keys.contains_key("editor"));
+    Ok(config)
 }
 
 /// The process's config, replaceable by the settings page; each value is leaked once so
@@ -559,6 +573,16 @@ mod tests {
         assert!(parse("session:\n  window:\n    - name: a\n").is_err());
         assert!(parse("session:\n  windows:\n    - command: claude\n").is_err());
         assert!(parse("session:\n  windows: []\n").is_ok());
+    }
+
+    /// Task 184 R4: only an `editor` the file names is one; the default leaves the choice to
+    /// `$VISUAL` and `$EDITOR`.
+    #[test]
+    fn an_editor_is_named_only_by_the_file() {
+        assert_eq!(from_yaml("").editor_named(), None);
+        assert_eq!(from_yaml("pause_gap_minutes: 5\n").editor_named(), None);
+        assert_eq!(from_yaml("editor: vim\n").editor_named(), Some("vim"));
+        assert_eq!(Config::default().editor_named(), None);
     }
 
     #[test]
