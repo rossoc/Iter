@@ -15,8 +15,8 @@
 //   <div id="voice" class="voice" data-activity="idle">       data-open while the chat is open
 //     <a id="voice-button" class="voice-button" href="/" aria-haspopup="menu"
 //        aria-expanded="false" aria-controls="voice-pie" draggable="false">
-//       <span class="voice-icon" data-voice-icon="idle"><svg class="i"></span>   round 3 (R28): one per
-//       ... "thinking", "talking", "pause", "play", "listening", "send"           state, the CSS shows one
+//       <span class="voice-icon" data-voice-icon="ai"><svg class="i"></span>   task 403 (R4): one per
+//       ... "mic", "send", "stop"                                              mode, the CSS shows one
 //       <span class="voice-badge" hidden></span></a>
 //     <div id="voice-pie" class="voice-pie" role="menu" hidden>   data-place="top|bottom|cursor"
 //       <button class="voice-dot" role="menuitem" type="button" data-voice-feature="chat">
@@ -214,8 +214,9 @@ function page(doc) {
   const button = e(
     "a#voice-button.voice-button",
     { href: "/", "aria-haspopup": "menu", "aria-expanded": "false", "aria-controls": "voice-pie", draggable: "false" },
-    // R28: one icon per state; the CSS shows the one #voice's data-activity / data-draft names
-    ...["idle", "thinking", "talking", "pause", "play", "listening", "send"].map((role) =>
+    // R28, task 403 (R4): one icon per mode; the CSS shows the one #voice's data-mode / data-draft
+    // names (351's seven, one per state, went)
+    ...["ai", "mic", "send", "stop"].map((role) =>
       e("span.voice-icon", { "data-voice-icon": role }, e("svg.i", { "aria-hidden": "true", draggable: "false" }))
     ),
     e("span.voice-badge", { hidden: "" })
@@ -2399,7 +2400,7 @@ const scenarios = {
     check(posts("/voice/listen/start").length === 1, "text mode, listen off: the click did not start the mic: " + JSON.stringify(world.fetches));
     await advance(2000);
     inMic(false, "after the first click");
-    check(stateWord(false) === "Listening", "mic mode, listening: the word is " + JSON.stringify(stateWord(false)));
+    check(stateWord(false) === "Listening…", "mic mode, listening: the word is " + JSON.stringify(stateWord(false)));
     await clickOn(button());
     pieClosed("a click in mic mode");
     check(posts("/voice/listen/pause").length === 1, "mic mode: the click did not pause the mic: " + JSON.stringify(world.fetches));
@@ -2428,7 +2429,7 @@ const scenarios = {
     check(posts("/voice/listen/start").length === 1, "the chat page, text mode: the click did not start the mic: " + JSON.stringify(world.fetches));
     await advance(2000);
     inMic(true, "the chat page after the click");
-    check(stateWord(true) === "Listening", "the chat page, listening: the word is " + JSON.stringify(stateWord(true)));
+    check(stateWord(true) === "Listening…", "the chat page, listening: the word is " + JSON.stringify(stateWord(true)));
     await clickOn(button());
     check(posts("/voice/listen/pause").length === 1, "the chat page, mic mode: the click did not pause: " + JSON.stringify(world.fetches));
     await advance(2000);
@@ -2459,13 +2460,15 @@ const scenarios = {
 
   // R27: in mic mode the composer says the agent's state in one word: Listening, Thinking,
   // Reading (talking), Ingesting (the closing wiki ingest), in the bottom chat and on the chat
-  // page. Fails today: no word shows.
+  // page. Fails today: no word shows. Task 403 (R7): one wording with an ellipsis while the state
+  // lasts, the same in both places: "Listening…", "Thinking…", "Speaking…" (talking, no longer
+  // "Reading"), "Ingesting…". Fails at task 403's start: "Reading", no ellipsis.
   async mic_mode_says_the_agents_state_in_one_word() {
     const words = [
-      ["listening", "Listening"],
-      ["thinking", "Thinking"],
-      ["talking", "Reading"],
-      ["ingesting", "Ingesting"],
+      ["listening", "Listening…"],
+      ["thinking", "Thinking…"],
+      ["talking", "Speaking…"],
+      ["ingesting", "Ingesting…"],
     ];
     world.now = { ...quiet(), listening: true, activity: "listening", conversation: OPEN };
     await openChat();
@@ -2577,7 +2580,7 @@ const scenarios = {
     await openChat();
     await advance(2000);
     inMic(false, "the bottom chat, the ingest runs after listen stopped");
-    check(stateWord(false) === "Ingesting", "the bottom chat: the word is " + JSON.stringify(stateWord(false)) + ", not Ingesting");
+    check(stateWord(false) === "Ingesting…", "the bottom chat: the word is " + JSON.stringify(stateWord(false)) + ", not Ingesting…");
     world.now = { ...quiet(), conversation: OPEN };
     await advance(2000);
     inText(false, "the bottom chat, the ingest ended");
@@ -2586,10 +2589,98 @@ const scenarios = {
     await navigate();
     await advance(2000);
     inMic(true, "the chat page, the ingest runs after listen stopped");
-    check(stateWord(true) === "Ingesting", "the chat page: the word is " + JSON.stringify(stateWord(true)) + ", not Ingesting");
+    check(stateWord(true) === "Ingesting…", "the chat page: the word is " + JSON.stringify(stateWord(true)) + ", not Ingesting…");
     world.now = { ...quiet(), conversation: OPEN };
     await advance(2000);
     inText(true, "the chat page, the ingest ended");
+  },
+
+  // ---- task 403 ---------------------------------------------------------------------------------
+
+  // R4: the button says what a click does, by the mode alone: #voice says the mode (`data-mode`,
+  // "text" or "mic") and the button's label (aria-label) follows it. Text mode with an empty
+  // composer (listen off, or paused: one mode, one label) → "Start listening"; a draft → "Send the
+  // message"; mic mode (listening, thinking, talking, ingesting with the loop on) → "Stop
+  // listening" (a click still pauses the loop). The label does not change with the activity inside
+  // a mode. In the bottom chat and on the chat page. Fails today: no data-mode, paused says
+  // "Resume listening" and mic mode "Pause listening".
+  async the_button_says_what_a_click_does_by_mode() {
+    const label = () => button().getAttribute("aria-label");
+    const mode = () => voice().getAttribute("data-mode");
+    const on = { ...quiet(), listening: true, conversation: OPEN };
+    const cases = [
+      [{ ...quiet(), conversation: OPEN }, "text", "Start listening"],
+      [{ ...on, activity: "paused" }, "text", "Start listening"],
+      [{ ...on, activity: "listening" }, "mic", "Stop listening"],
+      [{ ...on, thinking: true, activity: "thinking" }, "mic", "Stop listening"],
+      [{ ...on, activity: "talking" }, "mic", "Stop listening"],
+      [{ ...on, activity: "ingesting" }, "mic", "Stop listening"],
+    ];
+    world.now = cases[0][0];
+    await openChat();
+    for (const onPage of [false, true]) {
+      if (onPage) {
+        world.pageKind = "voice";
+        await navigate();
+      }
+      const where = onPage ? "the chat page, " : "the bottom chat, ";
+      for (const [now, m, words] of cases) {
+        world.now = now;
+        await advance(2000);
+        const at = where + (now.listening ? now.activity : "listen off");
+        check(mode() === m, at + ": #voice's data-mode is " + JSON.stringify(mode()) + ", not " + m);
+        check(label() === words, at + ": the button says " + JSON.stringify(label()) + ", not " + words);
+      }
+      // a draft in text mode (listen off: typing pauses nothing)
+      world.now = cases[0][0];
+      await advance(2000);
+      const text = composerOf(onPage).querySelector("textarea");
+      const type = async (value) => {
+        text.focus();
+        text.value = value;
+        text.dispatchEvent(new EventStub("input", { bubbles: true }));
+        await advance(100);
+      };
+      await type("Hello");
+      check(label() === "Send the message", where + "a draft: the button says " + JSON.stringify(label()) + ", not Send the message");
+      check(mode() === "text", where + "a draft: #voice's data-mode is " + JSON.stringify(mode()) + ", not text");
+      await type("");
+      check(label() === "Start listening", where + "the draft cleared: the button says " + JSON.stringify(label()) + ", not Start listening");
+    }
+  },
+
+  // R6: in mic mode the state reads as a status, not as an input, in the bottom chat and on the
+  // chat page: the composer's form says `data-mic` (the sheet drops the field's look by it) and
+  // only then; the text field is not shown (so it is out of the tab order); the state word is not
+  // an input: no textarea or input, not focusable (tabIndex < 0, no tabindex), not
+  // contenteditable, no role="textbox"; and nothing in the composer can be focused but the AI
+  // button (which is #voice's, outside it). Back in text mode the form drops `data-mic`. Fails
+  // today: the form is never marked.
+  async in_mic_mode_the_state_is_a_status_not_a_field() {
+    world.now = { ...quiet(), listening: true, activity: "listening", conversation: OPEN };
+    await openChat();
+    for (const onPage of [false, true]) {
+      if (onPage) {
+        world.now = { ...quiet(), listening: true, activity: "listening", conversation: OPEN };
+        world.pageKind = "voice";
+        await navigate();
+      }
+      const where = onPage ? "the chat page" : "the bottom chat";
+      await advance(2000);
+      const form = composerOf(onPage);
+      inMic(onPage, where);
+      check(form.hasAttribute("data-mic"), where + ", mic mode: the composer's form does not say data-mic");
+      const word = micPart(onPage, "[data-voice-state]");
+      check(!["TEXTAREA", "INPUT"].includes(word.tagName), where + ": the state word is an input: " + describe(word));
+      check(word.tabIndex < 0 && !word.hasAttribute("tabindex"), where + ": the state word can be focused: tabindex " + word.getAttribute("tabindex"));
+      check(!word.hasAttribute("contenteditable") && word.getAttribute("role") !== "textbox", where + ": the state word is editable or a textbox: " + describe(word));
+      const focusable = [...form.querySelectorAll("textarea, input, button, select, a, [tabindex], [contenteditable]")].filter((el) => shown(el) && el.tabIndex >= 0);
+      check(focusable.length === 0, where + ", mic mode: the composer still has a focusable part: " + focusable.map(describe).join(", "));
+      world.now = { ...world.now, activity: "paused" };
+      await advance(2000);
+      inText(onPage, where + ", paused");
+      check(!form.hasAttribute("data-mic"), where + ", text mode: the composer's form still says data-mic");
+    }
   },
 };
 

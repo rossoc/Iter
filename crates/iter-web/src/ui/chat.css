@@ -33,11 +33,11 @@ main:has(.chat){max-width:none;padding:0}
 .chat-title{margin:0;font-size:1.25rem;font-weight:650;letter-spacing:-.02em}
 /* a session begins with its time alone (no rules at its sides), the anchor a tick jumps to */
 .chat .voice-started.chat-session{margin-top:20px;font-variant-numeric:tabular-nums}
-/* the AI button sits on the band's row at the day column's right edge (voice.css places it at
-   main's column, which the chat widens): the ticks' width, then half of what the column leaves of
-   its cell, then the column's padding */
+/* the AI button sits inside the band's field, 4px in from the day column's right edge, where the
+   field ends (voice.css places it at main's column, which the chat widens; task 403): the ticks'
+   width, then half of what the column leaves of its cell, then the column's padding, then 4px */
 :root:has(.chat) .voice[data-page="voice"]{right:calc(var(--chat-index-w) + var(--chat-col-pad)
-  + (100% - var(--chat-days-w) - var(--chat-index-w) - min(var(--chat-col),100% - var(--chat-days-w) - var(--chat-index-w))) / 2)}
+  + (100% - var(--chat-days-w) - var(--chat-index-w) - min(var(--chat-col),100% - var(--chat-days-w) - var(--chat-index-w))) / 2 + 4px)}
 
 .chat-index{grid-area:index;position:sticky;top:var(--bar-h);align-self:start;height:calc(100vh - var(--bar-h));
   display:flex;flex-direction:column;justify-content:center;align-items:flex-end;padding:24px 14px 96px}
@@ -64,7 +64,7 @@ main:has(.chat){max-width:none;padding:0}
   .chat-day{max-width:none;padding-top:20px}
   /* the strip of days is above the day, not beside it: the day column is the page's */
   .chat .voice-page{min-height:auto}
-  :root:has(.chat) .voice[data-page="voice"]{right:var(--chat-col-pad)}
+  :root:has(.chat) .voice[data-page="voice"]{right:calc(var(--chat-col-pad) + 4px)}
 }
 
 @media (forced-colors:active){
