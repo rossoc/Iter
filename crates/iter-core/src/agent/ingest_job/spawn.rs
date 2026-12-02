@@ -18,7 +18,8 @@ pub fn run_agent(
     let harness = opts.agent.unwrap_or_default();
     let (program, args) = harness.command(&Invocation {
         model: opts.model.as_deref().unwrap_or(""),
-        allowed: &crate::config::config().agent.allowed_tools,
+        allowed: &target.permissions.allowed,
+        disallowed: &target.permissions.disallowed,
         extra: &opts.extra,
         ..Invocation::default()
     });

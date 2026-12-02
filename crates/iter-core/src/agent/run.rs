@@ -26,6 +26,8 @@ pub struct Invocation<'a> {
     /// Extra folders the agent may read and write.
     pub dirs: &'a [&'a Path],
     pub allowed: &'a [String],
+    /// Tools refused even where `allowed` would let them (see [`crate::agent::permissions`]).
+    pub disallowed: &'a [String],
     /// Goes last, for what the harness takes that iter does not know about.
     pub extra: &'a [String],
 }
@@ -98,6 +100,7 @@ impl AgentBackend for ClaudeCode {
             effort,
             dirs,
             allowed,
+            disallowed,
             extra,
         } = *job;
         // `-p` with no prompt argument reads it from standard input
@@ -120,6 +123,10 @@ impl AgentBackend for ClaudeCode {
         if !allowed.is_empty() {
             args.push("--allowedTools".into());
             args.extend(allowed.iter().cloned());
+        }
+        if !disallowed.is_empty() {
+            args.push("--disallowedTools".into());
+            args.extend(disallowed.iter().cloned());
         }
         args.extend(extra.iter().cloned());
         ("claude", args)

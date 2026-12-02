@@ -41,6 +41,9 @@ pub struct Target {
     pub project: Project,
     pub wiki: Wiki,
     pub notes_dir: PathBuf,
+    /// What the wiki's agent may run: the config's list, the project's commands and the
+    /// `ingest` instruction's `permission`.
+    pub permissions: crate::agent::permissions::Permissions,
 }
 
 impl Target {
@@ -51,10 +54,17 @@ impl Target {
         };
         let wiki = scope::wiki(db, &spec)?;
         let notes_dir = wiki.levels[0].dir.clone();
+        let permissions = crate::agent::permissions::for_instruction(
+            &crate::config::config().agent.allowed_tools,
+            &project,
+            "ingest",
+            &crate::agent::instruction::layers_of(db, &project)?,
+        );
         Ok(Target {
             project,
             wiki,
             notes_dir,
+            permissions,
         })
     }
 
