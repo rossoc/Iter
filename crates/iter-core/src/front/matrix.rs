@@ -9,9 +9,8 @@ use crate::models::{Card, Priority, Task};
 pub struct Quadrant {
     pub target: &'static str,
     pub flags: Priority,
-    pub name: &'static str,
-    pub rule: &'static str,
-    pub empty: &'static str,
+    /// What puts a task here, and the quadrant's heading: "Important, urgent", ...
+    pub label: &'static str,
 }
 
 const fn flags(urgent: bool, important: bool) -> Priority {
@@ -27,30 +26,22 @@ pub const QUADRANTS: [Quadrant; 4] = [
     Quadrant {
         target: "both",
         flags: flags_at(0),
-        name: "Do first",
-        rule: "Important, urgent",
-        empty: "Nothing to do first.",
+        label: "Important, urgent",
     },
     Quadrant {
         target: "important",
         flags: flags_at(1),
-        name: "Plan",
-        rule: "Important, not urgent",
-        empty: "Nothing to plan.",
+        label: "Important, not urgent",
     },
     Quadrant {
         target: "urgent",
         flags: flags_at(2),
-        name: "Delegate",
-        rule: "Not important, urgent",
-        empty: "Nothing to delegate.",
+        label: "Not important, urgent",
     },
     Quadrant {
         target: "neither",
         flags: flags_at(3),
-        name: "Eliminate",
-        rule: "Not important, not urgent",
-        empty: "Nothing to eliminate.",
+        label: "Not important, not urgent",
     },
 ];
 
