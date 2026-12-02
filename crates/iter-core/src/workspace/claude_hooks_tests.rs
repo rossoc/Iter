@@ -9,6 +9,10 @@
 //! session (R3), are kept out of git through the repository's `info/exclude` (R4), and the
 //! file keeps its key order (R5).
 //!
+//! Task 342 R1: `PostToolUse` and `PostToolUseFailure` run `... working` too, so the marker a
+//! permission prompt set goes as soon as the approved tool finishes; the user's own PostToolUse
+//! hooks (matcher included) stay beside ours. Fails today: neither event gets a hook.
+//!
 //! The API these tests assume, in `iter_core::workspace::claude_hooks` (moved from the cli so
 //! `workspace::teardown` can take the hooks out):
 //! - `install(cwd: &Path) -> Option<String>`: `None` once merged (or already there),
@@ -24,7 +28,12 @@ use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
 const AWAITING: [&str; 2] = ["Stop", "Notification"];
-const WORKING: [&str; 2] = ["UserPromptSubmit", "PreToolUse"];
+const WORKING: [&str; 4] = [
+    "UserPromptSubmit",
+    "PreToolUse",
+    "PostToolUse",
+    "PostToolUseFailure",
+];
 
 fn settings(cwd: &Path) -> PathBuf {
     cwd.join(".claude").join("settings.local.json")
@@ -75,7 +84,7 @@ fn ours(settings: &Value, event: &str, word: &str) -> usize {
         .count()
 }
 
-/// The four hooks, each once, none naming a task.
+/// The six hooks, each once, none naming a task.
 fn assert_installed(settings: &Value) {
     for event in AWAITING {
         assert_eq!(
@@ -93,7 +102,7 @@ fn assert_installed(settings: &Value) {
             "{event}: {settings:#}"
         );
     }
-    assert_eq!(all_ours(settings).len(), 4, "only the four: {settings:#}");
+    assert_eq!(all_ours(settings).len(), 6, "only the six: {settings:#}");
 }
 
 fn cwd(tag: &str) -> PathBuf {
@@ -104,7 +113,7 @@ fn cwd(tag: &str) -> PathBuf {
 
 // ---- task 340: installing ----
 
-/// No `.claude` folder yet: it is made, with the four hooks.
+/// No `.claude` folder yet: it is made, with the six hooks.
 #[test]
 fn hooks_are_written_where_there_were_none() {
     let cwd = cwd("none");
@@ -121,8 +130,9 @@ fn an_empty_file_gets_the_hooks() {
     assert_installed(&read(&cwd));
 }
 
-/// The user's own keys and hooks stay: other settings, a hook of theirs under an event iter
-/// also uses, an event iter does not use.
+/// The user's own keys and hooks stay: other settings, hooks of theirs under events iter also
+/// uses (`Stop`, and since task 342 `PostToolUse`, whose `Edit` matcher group stays as it was
+/// beside ours), an event iter does not use. A second install leaves the file byte for byte.
 #[test]
 fn the_users_settings_and_hooks_are_kept() {
     let cwd = cwd("kept");
@@ -130,7 +140,8 @@ fn the_users_settings_and_hooks_are_kept() {
         "permissions": { "allow": ["Bash(ls:*)"] },
         "hooks": {
             "Stop": [ { "hooks": [ { "type": "command", "command": "say done" } ] } ],
-            "PostToolUse": [ { "matcher": "Edit", "hooks": [ { "type": "command", "command": "cargo fmt" } ] } ]
+            "PostToolUse": [ { "matcher": "Edit", "hooks": [ { "type": "command", "command": "cargo fmt" } ] } ],
+            "SessionStart": [ { "hooks": [ { "type": "command", "command": "echo hi" } ] } ]
         }
     });
     put(&cwd, &theirs.to_string());
@@ -146,8 +157,23 @@ fn the_users_settings_and_hooks_are_kept() {
         1,
         "{now:#}"
     );
-    assert_eq!(commands(&now, "PostToolUse"), ["cargo fmt"], "{now:#}");
-    assert_eq!(now["hooks"]["PostToolUse"][0]["matcher"], "Edit", "{now:#}");
+    assert_eq!(
+        now["hooks"]["PostToolUse"][0],
+        theirs["hooks"]["PostToolUse"][0],
+        "the user's PostToolUse group is kept as it was: {now:#}"
+    );
+    assert_eq!(
+        commands(&now, "PostToolUse")
+            .iter()
+            .filter(|c| *c == "cargo fmt")
+            .count(),
+        1,
+        "{now:#}"
+    );
+    assert_eq!(now["hooks"]["SessionStart"], theirs["hooks"]["SessionStart"]);
+    let once = raw(&cwd);
+    assert_eq!(install(&cwd), None);
+    assert_eq!(raw(&cwd), once, "a second install changes nothing");
 }
 
 /// A file that will not parse is the user's to fix: left byte for byte, and a warning said,
@@ -213,7 +239,7 @@ fn the_old_hooks_with_a_task_id_are_replaced() {
 
 // ---- R3: taking the hooks out ----
 
-/// R3 of task 343: `remove` takes iter's four hooks out and nothing else: the user's keys, their
+/// R3 of task 343: `remove` takes iter's six hooks out and nothing else: the user's keys, their
 /// hook under an event iter uses, an event iter does not use. An event left with no group goes,
 /// and so does a group left with no hook. Fails today: there is no `remove`.
 #[test]
@@ -243,7 +269,12 @@ fn remove_takes_out_only_iters_hooks() {
     );
     assert_eq!(commands(&now, "PostToolUse"), ["cargo fmt"], "{now:#}");
     let hooks = now["hooks"].as_object().expect("the user's hooks");
-    for event in ["Notification", "UserPromptSubmit", "PreToolUse"] {
+    for event in [
+        "Notification",
+        "UserPromptSubmit",
+        "PreToolUse",
+        "PostToolUseFailure",
+    ] {
         assert!(
             !hooks.contains_key(event),
             "{event} left empty goes: {now:#}"

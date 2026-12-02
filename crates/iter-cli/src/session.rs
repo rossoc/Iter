@@ -888,6 +888,9 @@ mod tests {
             ("Notification", "awaiting"),
             ("UserPromptSubmit", "working"),
             ("PreToolUse", "working"),
+            // task 342 R1
+            ("PostToolUse", "working"),
+            ("PostToolUseFailure", "working"),
         ] {
             // task 343: the hook names no task, it finds it like every command does
             let wanted = format!(" internal agent {word}");
