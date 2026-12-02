@@ -27,9 +27,11 @@ pub fn headless(entrypoint: Option<&str>) -> bool {
 /// - `Notification`: a dialog, a notice, read off the pending tool call in the transcript (a
 ///   menu's questions and options, the command a permission is asked for), else its `message`.
 ///   It never replaces a recorded question: a minute after a stop comes "Claude is waiting for
-///   your input". That idle one is no dialog: the input prompt is idle, so a notice still
-///   recorded is stale (Esc on a menu, a denied permission, an interrupt; task 342) and it
-///   gives way, like no marker at all, to a question with nothing recorded.
+///   your input". That idle one replaces a recorded notice only once the transcript has no
+///   pending tool call: the dialog went (Esc on a menu, a denied permission; task 342), so the
+///   notice is stale and gives way, like no marker at all, to a question with nothing
+///   recorded. A call still pending means the dialog is still open (it idles too): the notice
+///   stays.
 /// - anything else (no payload, garbage, another event): waiting, nothing recorded, and what
 ///   is already recorded stays.
 pub fn asked(payload: &str, now: Option<&Asked>) -> Option<Asked> {
@@ -51,6 +53,13 @@ pub fn asked(payload: &str, now: Option<&Asked>) -> Option<Asked> {
         }
         Some("Notification") if field("notification_type") == Some("idle_prompt") => match now {
             Some(asked) if asked.kind == AskedKind::Question => None,
+            Some(_)
+                if transcript(field("transcript_path"))
+                    .and_then(|entries| pending_call(&entries))
+                    .is_some() =>
+            {
+                None
+            }
             _ => Some(Asked::new(AskedKind::Question, "")),
         },
         Some("Notification") => {
