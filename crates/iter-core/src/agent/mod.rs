@@ -1,6 +1,7 @@
 //! What an agent works with on a task: its folder, plan, prompts and runs.
 //! See `doc/architecture_agent_wiki.md`.
 
+pub mod claude_hooks;
 #[cfg(test)]
 mod claude_hooks_tests;
 pub mod exec;

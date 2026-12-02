@@ -2159,11 +2159,11 @@ Options:
 ===== iter internal agent
 Called by the Claude Code hooks `session new` installs: `awaiting` when claude waits for the user (Stop, Notification), `working` when it works again (UserPromptSubmit, PreToolUse). Makes or removes the task's `awaiting` marker; never fails, so a hook never breaks claude
 
-Usage: iter internal agent <TASK> <STATE>
+Usage: iter internal agent [TASK] <STATE>
 
 Arguments:
-  <TASK>
-          The task's id
+  [TASK]
+          The task's id; by default the current task (ITER_TASK, the worktree, the tmux session)
 
   <STATE>
           Possible values:

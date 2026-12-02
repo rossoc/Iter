@@ -143,7 +143,19 @@ impl Run for InternalCommand {
                 *send,
             ),
             Self::Agent { task, state } => {
-                agent_cmd(app, *task, *state, &hook_payload());
+                // the hooks name no task (task 343): found like every command finds it; none
+                // found is said and is no error, a hook must never break claude
+                let task_id = match task {
+                    Some(id) => *id,
+                    None => match iter_core::locate::current_task(&app.db) {
+                        Ok((_, task)) => iter_core::db::Table::id(&task),
+                        Err(e) => {
+                            eprintln!("iter internal agent: no task to mark: {e}");
+                            return Ok(());
+                        }
+                    },
+                };
+                agent_cmd(app, task_id, *state, &hook_payload());
                 Ok(())
             }
         }

@@ -40,9 +40,11 @@ pub enum InternalCommand {
     /// when claude waits for the user (Stop, Notification), `working` when
     /// it works again (UserPromptSubmit, PreToolUse). Makes or removes the
     /// task's `awaiting` marker; never fails, so a hook never breaks claude
+    #[command(allow_missing_positional = true)]
     Agent {
-        /// The task's id
-        task: i64,
+        /// The task's id; by default the current task (ITER_TASK, the
+        /// worktree, the tmux session)
+        task: Option<i64>,
         #[clap(value_enum)]
         state: AgentState,
     },
