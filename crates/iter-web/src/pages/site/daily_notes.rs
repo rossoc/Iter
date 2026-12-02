@@ -223,7 +223,7 @@ pub(crate) async fn note_editor(
     text: &str,
 ) -> Result<impl View> {
     Ok(view! {
-        form_shell(action: here, error: error, cancel: here,
+        form_shell(action: here, error: error, cancel: Some(here),
             textarea(name: TEXT, label: "Note", value: text, hide_label: true)
         )
     })

@@ -9,7 +9,7 @@ use std::{io::Write, path::Path};
 pub async fn note_modal(task_id: i64) -> Result<impl View> {
     let task = task_url(task_id);
     Ok(view! {
-        form_modal(id: "note-title", title: "New note", close: notes_tab_url(&task), action: format!("{task}/notes"), submit: "Add note",
+        form_modal(id: "note-title", title: "New note", close: notes_tab_url(&task), action: format!("{task}/notes"), submit: "Create note",
             field(name: "name", label: "Name", value: "", required: true, autofocus: true, identifier: true)
             textarea(name: "text", label: "Note", value: "")
         )

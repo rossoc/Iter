@@ -1,31 +1,35 @@
 //! A POST form: error box, "* Required" note, the controls, then submit and the way out.
+//! A page's form ends with a Cancel link; a pop-up's has none, its ✕ (and Esc, the backdrop)
+//! closes it (design/04 P1).
 
 use super::{all::*, kit::*};
 
 #[component]
-async fn required_note() -> Result<impl View> {
+pub async fn required_note() -> Result<impl View> {
     Ok(view! {
         <p class="required-note"><span aria-hidden="true">"*"</span> " Required"</p>
     })
 }
 
 #[component]
-async fn form_actions(cancel: &str, submit_label: &str) -> Result<impl View> {
+async fn form_actions(cancel: Option<&str>, submit_label: &str) -> Result<impl View> {
     Ok(view! {
         <div class="actions">
             <button type="submit" class="button primary">(submit_label)</button>
-            <a class="u" href=(cancel)>"Cancel"</a>
+            if let Some(cancel) = cancel {
+                <a class="u" href=(cancel)>"Cancel"</a>
+            }
         </div>
     })
 }
 
-/// `cancel` is where Cancel goes; `error` the last refusal; `lead` comes before the
-/// error box (a hidden default submit button, see `project_new::project_modal`).
+/// `cancel` is where a page's Cancel goes (None in a pop-up); `error` the last refusal; `lead`
+/// comes before the error box (a hidden default submit button, see `project_new::project_modal`).
 #[component]
 pub async fn form_shell(
     #[into] action: String,
     error: Option<&FormError>,
-    #[into] cancel: String,
+    #[default] cancel: Option<&str>,
     #[default("Save")] submit_label: &str,
     #[default] lead: Option<Child<'_>>,
     child: Child<'_>,
@@ -38,7 +42,7 @@ pub async fn form_shell(
             error_box(error: error)
             required_note()
             (child)
-            form_actions(cancel: cancel.as_str(), submit_label: submit_label)
+            form_actions(cancel: cancel, submit_label: submit_label)
         </form>
     })
 }

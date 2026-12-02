@@ -277,7 +277,7 @@ async fn settings_part(a: &Loaded) -> Result<impl View> {
         prompt: a.prompt.clone(),
         error: None,
     };
-    Ok(view! { compose_form(task_id: a.task_id, c: &c, harness: run.agent, close: None) })
+    Ok(view! { compose_form(task_id: a.task_id, c: &c, harness: run.agent) })
 }
 
 #[component]

@@ -167,7 +167,7 @@ async fn screen(values: &Values, #[default] error: Option<&FormError>) -> Result
             error: error,
             current: SETTINGS,
             page_header(title: "Settings", kicker: Kicker::Eyebrow("Global"))
-            form_shell(action: SETTINGS, error: error, cancel: "/",
+            form_shell(action: SETTINGS, error: error, cancel: Some("/"),
                 field(name: EDITOR, label: "Editor", value: &values.editor, required: true, identifier: true, error: error,
                     hint: "Opened to fill in a new or edited organization, project or task in the terminal.")
                 field(name: PAUSE_GAP, label: "Pause gap (minutes)", value: &values.pause_gap, required: true, numeric: true, error: error,

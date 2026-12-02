@@ -93,7 +93,7 @@ pub async fn project_modal(create: &ProjectCreate) -> Result<impl View> {
     let close = create.home.page_url();
     Ok(view! {
         modal(id: "new-project-title", title: "New project", close: close.as_str(),
-            form_shell(action: create.home.quick_url(), error: error, cancel: close.as_str(), submit_label: "Create project",
+            form_shell(action: create.home.quick_url(), error: error, submit_label: "Create project",
                 name_and_description(name: &create.name, description: &create.description, error: error, autofocus: error.is_none())
                 base_path_field(value: &create.base_path, error: error)
                 settings_fields(s: &create.settings)
@@ -185,7 +185,7 @@ pub async fn task_modal(create: &TaskCreate) -> Result<impl View> {
     };
     Ok(view! {
         modal(id: "new-task-title", title: "New task", close: create.close(),
-            form_shell(action: NEW_TASK, error: error, cancel: create.close(), submit_label: "Create task",
+            form_shell(action: NEW_TASK, error: error, submit_label: "Create task",
                 if let Some(org) = &org {
                     <input type="hidden" name="org" value=(org.as_str())>
                 }
