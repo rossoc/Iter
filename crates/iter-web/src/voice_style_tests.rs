@@ -4678,8 +4678,9 @@ fn radius_on(css: &str, sels: &[&str]) -> Option<String> {
 /// R21 (task 358, round 3): one rounding: Search, the fields (`.control`, the bottom chat's and
 /// the chat page's composer fields), the days of the sidebar (wide and narrow) and the message
 /// bubbles (both sides, both places, every corner: no smaller tail corner) are rounded
-/// `var(--r-md)`; round things stay round (the pie's dots, the chat's close and maximize, the AI
-/// button off the bar: `50%`) and the counts stay pills (`var(--r-pill)`). At 1280px and 390px.
+/// `var(--r-md)`; round things stay round (the pie's dots, the chat's close and maximize: `50%`;
+/// task 403, R2: the AI button off the bar is no longer round, `var(--r-md)` as everywhere) and
+/// the counts stay pills (`var(--r-pill)`). At 1280px and 390px.
 /// Fails today: the composer fields are 20px, the bubbles 16px with a 4px tail, the narrow days
 /// pills.
 #[test]
@@ -4728,10 +4729,12 @@ fn one_rounding_everywhere() {
         ] {
             want(format!("{what}, {dot}"), radius_on(&voice, sels), "50%");
         }
+        // task 403 (R2): off the bar the AI button is a plain button, `.button`'s corner, no
+        // longer a circle (`off_the_bar_the_button_is_a_plain_button`)
         want(
             format!("{what}, the AI button in the open chat"),
             cascade(&voice, "voice-button", OPEN, &["border-radius"]),
-            "50%",
+            md,
         );
     }
     let css = page_sheet(WIDE);
