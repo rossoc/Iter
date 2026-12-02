@@ -18,7 +18,8 @@
 //   says "Ingesting…" but the button shows the mic and starts listening: the ingest runs
 //   detached, so the chat cannot stop it. In mic mode the composer (marked data-mic) shows the agent's state as a status, not a
 //   field: "Listening…", "Thinking…", "Speaking…", "Ingesting…"; in text mode (off or paused) the
-//   field (R26, R27). No "thinking" row: the word says it (R29). The
+//   field (R26, R27). While it listens, the words heard so far (/voice/heard, polled every 400 ms
+//   then: task 357) take the place of "Listening…" (data-heard). No "thinking" row: the word says it (R29). The
 //   first keystroke in the composer while the loop listens pauses it; sending the draft, or
 //   clearing it, resumes it (R31). A wheel up or a touch drag down expands it to
 //   half the page (data-expanded) with the open conversation's older lines, and older
@@ -69,6 +70,7 @@
   var RELOAD = "iter.voice.reload"; // the chat page's reload for a later day's conversation (task 372)
   var EARLY = "voice-open"; // voice_early.js's mark on <html>: the chat was open on the last page
   var FLIP_MS = 300; // ms of the button's move between the bar and the chat
+  var HEARD_EVERY = 400; // ms between polls of /voice/heard while listening in mic mode (task 357)
 
   function el(tag, cls, text) {
     var e = document.createElement(tag);
@@ -187,6 +189,9 @@
     var mouse = null; // the last place of the mouse
     var fromBottom = null; // a scroll-back position to give back once the list is drawn
     var toasted = (saved() || {}).toasted || null; // the last error toasted, kept across pages
+    var heard = ""; // the loop's draft of what the user is saying, the last /voice/heard (task 357)
+    var heardTimer = null; // the next poll's timer, kept until its answer is drawn
+    var heardRound = 0; // a poll's answer drawn only if no stop or newer poll came since
 
     // ---- the button's place: the bar's slot or #voice ---------------------------------------------
 
@@ -724,9 +729,51 @@
       if (box) box.hidden = mic;
       if (word) {
         word.hidden = !mic;
-        var w = mic ? WORDS[activity()] || WORDS.listening : "";
+        var words = hearing() && heard ? heard : "";
+        var w = !mic ? "" : words || WORDS[activity()] || WORDS.listening;
         if (word.textContent !== w) word.textContent = w;
+        if (words) word.setAttribute("data-heard", "");
+        else word.removeAttribute("data-heard");
       }
+      pollHeard();
+    }
+
+    // ---- mic mode: the words heard so far (task 357) ------------------------------------------------
+
+    // The words heard are shown, and polled, only while the loop listens in mic mode with the
+    // composer shown: the open chat or the chat page, the page in view.
+    function hearing() {
+      return (open || onPage) && micMode() && !ingestOnly() && activity() === "listening" && !document.hidden;
+    }
+
+    // Polls /voice/heard every HEARD_EVERY while hearing(), and stops (forgetting the words) when
+    // that ends; drawMode calls it on every change, so it starts again by itself.
+    function pollHeard() {
+      if (!hearing()) {
+        if (heardTimer) {
+          clearTimeout(heardTimer);
+          heardTimer = null;
+          heardRound++;
+        }
+        heard = "";
+        return;
+      }
+      if (heardTimer) return;
+      var r = ++heardRound;
+      heardTimer = setTimeout(function () {
+        getJson("/voice/heard")
+          .then(function (answer) {
+            if (r === heardRound) heard = String((answer && answer.text) || "").trim();
+          })
+          .catch(function () {
+            // the next poll tries again
+          })
+          .then(function () {
+            if (r !== heardRound) return;
+            heardTimer = null;
+            drawMode();
+          });
+      }, HEARD_EVERY);
     }
 
     // The saved chat's draft, sent from the chat page, is not given back to the bottom chat.
