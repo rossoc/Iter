@@ -53,6 +53,8 @@ mod script_tests;
 #[cfg(test)]
 mod serve_tests;
 #[cfg(test)]
+mod shots_tests;
+#[cfg(test)]
 mod structure_tests;
 #[cfg(test)]
 mod task_finish_tests;
