@@ -4,11 +4,11 @@
 //!
 //! `url.rs` and `pages/site/folders.rs` hold the rest of R8 (their own units).
 
-use super::testutil::{Html, db, get, isolated_in, post};
+use super::testutil::{Html, board_with_a_project, db, get, isolated_in, org, post};
 use iter_core::{
     fixtures,
     front::query::TaskQuery,
-    models::{Organization, Project, Settings, Task},
+    models::{Organization, Task},
 };
 use topcoat::router::StatusCode;
 
@@ -56,19 +56,9 @@ fn a_search_value_with_url_marks_round_trips() {
     ) {
         return;
     }
-    let org = db()
-        .insert(&Organization {
-            name: "Acme".into(),
-            ..Organization::template(&Settings::default())
-        })
-        .expect("org inserts");
+    let org = org("Acme");
     // the search box is shown over a list that has tasks
-    let project = db()
-        .insert(&Project {
-            organization_id: Some(org),
-            ..fixtures::project("app")
-        })
-        .expect("project inserts");
+    let (_, project) = board_with_a_project("Week", "app", Some(org));
     fixtures::add_task(&db(), project, "Ship");
     let base = format!("/org/{org}");
     for typed in [
@@ -103,21 +93,9 @@ fn a_name_of_spaces_is_refused() {
     if isolated_in(module_path!(), "a_name_of_spaces_is_refused", None) {
         return;
     }
+    let org = org("Acme");
+    let (board, project) = board_with_a_project("Week", "app", Some(org));
     let db = db();
-    let org = db
-        .insert(&Organization {
-            name: "Acme".into(),
-            ..Organization::template(&Settings::default())
-        })
-        .expect("org inserts");
-    let board = db.insert(&fixtures::board("Week")).expect("board inserts");
-    let project = db
-        .insert(&Project {
-            organization_id: Some(org),
-            board_id: Some(board),
-            ..fixtures::project("app")
-        })
-        .expect("project inserts");
     let forms = [
         (
             format!("/org/{org}?tab=projects&new=project"),

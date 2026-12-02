@@ -4,7 +4,7 @@
 //! Each test runs again in a child process whose config folder and database are a scratch folder
 //! (`testutil::isolated_in`); one child per requirement, the cases grouped inside it.
 
-use super::testutil::{Answer, HOST, db, get, isolated_in, post, send};
+use super::testutil::{Answer, HOST, board_with_a_project, db, get, isolated_in, post, send};
 use iter_core::{
     fixtures,
     models::{IMPORTANT_TAG, Organization, Project, Settings, Tag, Task, URGENT_TAG},
@@ -13,15 +13,8 @@ use topcoat::router::{Method, StatusCode};
 
 /// A board holding one project with one task: (board, project, task).
 fn board_with_a_task(board: &str, project: &str) -> (i64, i64, i64) {
-    let db = db();
-    let board = db.insert(&fixtures::board(board)).expect("board inserts");
-    let project = db
-        .insert(&Project {
-            board_id: Some(board),
-            ..fixtures::project(project)
-        })
-        .expect("project inserts");
-    let task = fixtures::add_task(&db, project, "Drop me");
+    let (board, project) = board_with_a_project(board, project, None);
+    let task = fixtures::add_task(&db(), project, "Drop me");
     (board, project, task)
 }
 

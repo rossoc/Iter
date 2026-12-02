@@ -77,7 +77,7 @@ mod tests {
     #[test]
     fn only_a_hex_color_reaches_a_style() {
         for bad in [
-            "", "red", "#fff", "#12345", "#12345g", "#1234567", "url(x)", "#+12345",
+            "", "red", "#fff", "#12345", "#12345g", "#1234567", "url(x)", "#+12345", "red;x:y",
         ] {
             assert_eq!(readable_ink(bad), None, "{bad}");
             assert_eq!(chip_style(bad), None, "{bad}");

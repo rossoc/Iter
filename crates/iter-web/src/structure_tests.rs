@@ -5,31 +5,19 @@
 //! (`testutil::isolated_in`); one child per requirement, the pages checked inside it. The HTML is
 //! read with a string scan (`Html`), no parser crate.
 
-use super::testutil::{Answer, Html, db, get, isolated_in, post};
+use super::testutil::{Answer, Html, board_with_a_project, db, get, isolated_in, org, post};
 use iter_core::{
     fixtures,
-    models::{Organization, Project, Settings, Tag, Task},
+    models::{Tag, Task},
 };
 use topcoat::router::StatusCode;
 
 /// One organization with a project on a board, a tagged task with a closed session: (org, board,
 /// project, task).
 fn filled_world() -> (i64, i64, i64, i64) {
+    let org = org("Acme");
+    let (board, project) = board_with_a_project("Week", "app", Some(org));
     let db = db();
-    let org = db
-        .insert(&Organization {
-            name: "Acme".into(),
-            ..Organization::template(&Settings::default())
-        })
-        .expect("org inserts");
-    let board = db.insert(&fixtures::board("Week")).expect("board inserts");
-    let project = db
-        .insert(&Project {
-            organization_id: Some(org),
-            board_id: Some(board),
-            ..fixtures::project("app")
-        })
-        .expect("project inserts");
     let task = db
         .insert(&Task {
             description: "Some *words*.".into(),

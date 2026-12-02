@@ -29,6 +29,8 @@ mod forms;
 mod http_tests;
 #[cfg(test)]
 mod input_tests;
+#[cfg(test)]
+mod js_contract_tests;
 mod layers;
 #[cfg(test)]
 mod live_js_tests;

@@ -84,8 +84,9 @@ mod tests {
         }
     }
 
+    /// The joining only: which colours count as hex is `ui/ink.rs`'s test (R13 of task 181).
     #[test]
-    fn only_a_hex_color_reaches_the_style() {
+    fn the_style_joins_the_colors_it_keeps() {
         let colors = |urgent: &str, important: &str| Colors {
             urgent: urgent.into(),
             important: important.into(),
@@ -95,7 +96,6 @@ mod tests {
             "--urgent:#facc15;--important:#3b82f6"
         );
         assert_eq!(colors("red;x:y", "#3b82f6").style(), "--important:#3b82f6");
-        assert_eq!(colors("", "url(x)").style(), "");
     }
 
     #[test]

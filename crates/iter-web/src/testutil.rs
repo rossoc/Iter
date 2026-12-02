@@ -87,6 +87,33 @@ pub(crate) fn db() -> iter_core::db::Db {
     iter_core::db::Db::open(path).expect("opens")
 }
 
+/// An organization named `name` in the scratch database: its id.
+pub(crate) fn org(name: &str) -> i64 {
+    use iter_core::models::{Organization, Settings};
+    db().insert(&Organization {
+        name: name.into(),
+        ..Organization::template(&Settings::default())
+    })
+    .expect("org inserts")
+}
+
+/// A board named `board` holding one project named `project` (in `org`, if any): (board,
+/// project). The setup the board, agenda and matrix tests share.
+pub(crate) fn board_with_a_project(board: &str, project: &str, org: Option<i64>) -> (i64, i64) {
+    let db = db();
+    let board = db
+        .insert(&iter_core::fixtures::board(board))
+        .expect("board inserts");
+    let project = db
+        .insert(&iter_core::models::Project {
+            board_id: Some(board),
+            organization_id: org,
+            ..iter_core::fixtures::project(project)
+        })
+        .expect("project inserts");
+    (board, project)
+}
+
 pub(crate) struct Answer {
     pub(crate) status: StatusCode,
     pub(crate) headers: Vec<(String, String)>,
