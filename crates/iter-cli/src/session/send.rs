@@ -148,7 +148,8 @@ fn wait_for_program(
 /// Pastes `text` into `target`; with `send`, sends it as [`send_text`] does, and pastes it once more
 /// when the first paste was lost (claude idle at an empty input box after Enter, seen so on
 /// [`LOST_POLLS`] more reads: sessions 345 and 424 sat so). Sent at neither try, the task is left
-/// the question [`not_sent`] leaves.
+/// the question [`not_sent`] leaves (the paste is still in the box) or, lost twice, the one
+/// [`lost_twice`] leaves.
 fn paste_and_send(
     app: &App,
     tmux: &dyn Multiplexer,
@@ -171,6 +172,10 @@ fn paste_and_send(
     if lost(tmux, target, entered.pane.as_deref()) {
         entered = send_text(tmux, target, &buffer, text, entered.pane)?;
         outcome = Outcome::SentAgain;
+        if lost(tmux, target, entered.pane.as_deref()) {
+            let label = task.label(project).to_string();
+            return Err(lost_twice(app, project, task, &label, target)?);
+        }
     }
     if !entered.taken {
         let label = task.label(project).to_string();
@@ -308,6 +313,31 @@ pub(super) fn not_sent(
     )))
 }
 
+/// A paste lost twice (claude idle at an empty input box after each): the task is marked waiting
+/// on a question saying the prompt was lost and that `session say -m` sends a message. It does
+/// not start with [`UNSENT`], so `say` with no message refuses (nothing is in the box to send)
+/// rather than pressing Enter on an empty box. And the error saying so.
+fn lost_twice(
+    app: &App,
+    project: &Project,
+    task: &Task,
+    label: &str,
+    target: &str,
+) -> Result<IterError> {
+    let say = format!(
+        "iter session say {} -m \"<text>\"",
+        iter_core::process::shell_word(label)
+    );
+    let note = format!(
+        "iter: the prompt pasted into '{target}' was lost twice: claude's input box is empty and claude idle; `{say}` sends a message"
+    );
+    iter_core::agent::taskdir::of(&app.db, project, task)?
+        .set_awaiting(Some(&Asked::new(AskedKind::Question, &note)))?;
+    Ok(IterError::CommandFailed(format!(
+        "the prompt pasted into '{target}' was lost (pasted twice, claude's input box stayed empty): `{say}` sends a message"
+    )))
+}
+
 /// Whether claude's input box holds a prompt pasted but not sent: the task's marker is the one
 /// [`not_sent`] leaves, or the pane `pane` shows an unsent paste.
 pub(super) fn unsent(asked: Option<&Asked>, pane: Option<&str>) -> bool {
@@ -322,13 +352,17 @@ fn shows_an_unsent_paste(pane: &str) -> bool {
 }
 
 /// Whether the pane's input box is empty and claude idle: a line of its last ones is only the
-/// prompt mark (`>` or `❯`, maybe inside the box's `│ … │`) and none says claude works (`esc to
-/// interrupt`). Strict: anything else, a pane with no such line included, is not empty.
+/// prompt mark (`>` or `❯`, maybe inside the box's `│ … │`), or the mark and Claude Code's
+/// placeholder (`Try "…`), and none says claude works (`esc to interrupt`). Strict: anything
+/// else, a pane with no such line included, is not empty.
 fn input_box_is_empty(pane: &str) -> bool {
     let tail = tail(pane);
     let bare = |line: &&str| {
         let line = line.trim().trim_matches('│').trim();
-        line == ">" || line == "❯"
+        line.strip_prefix('>')
+            .or_else(|| line.strip_prefix('❯'))
+            .map(str::trim)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with("Try \""))
     };
     !tail.iter().any(|line| line.contains("esc to interrupt")) && tail.iter().any(bare)
 }
@@ -667,7 +701,10 @@ mod tests {
         // R10 (round 2): the marker is honest: the prompt was lost, the box is empty, `-m`
         // sends a message; it is not the unsent-paste marker, on which `say` presses Enter
         assert!(asked.text.contains("lost"), "{asked:?}");
-        assert!(asked.text.contains("-m"), "says -m sends a message: {asked:?}");
+        assert!(
+            asked.text.contains("-m"),
+            "says -m sends a message: {asked:?}"
+        );
         assert!(
             !asked.text.trim_start().starts_with(UNSENT),
             "nothing unsent is in the box: {asked:?}"
