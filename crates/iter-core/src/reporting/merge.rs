@@ -130,17 +130,16 @@ impl Total {
 /// Total minutes of `sessions`, merging chronologically adjacent ones whose gap is at most `gap_minutes`
 /// (17:00 with 17 is a pause, 17:01 a break; the pause counts as work);
 /// fed the union of a project's tasks' sessions it does not double-count parallel work.
+///
+/// A report hands each task's sessions by start, one task after the other: the input is cut into
+/// its runs already in start order and those are merged (k-way, a heap of run heads), not
+/// sorted again. Any order is taken; an unsorted input is just more, shorter runs.
 pub fn merged_total_minutes(sessions: &[Session], now: NaiveDateTime, gap_minutes: i64) -> i64 {
-    let mut spans: Vec<(NaiveDateTime, NaiveDateTime)> = sessions
-        .iter()
-        .map(|r| (r.start, r.end.unwrap_or(now)))
-        .collect();
-    spans.sort_by_key(|&(start, _)| start);
-
+    let span = |s: &Session| (s.start, s.end.unwrap_or(now));
     let mut total = 0i64;
     let mut current: Option<(NaiveDateTime, NaiveDateTime)> = None;
 
-    for (start, end) in spans {
+    for (start, end) in by_start(sessions).map(span) {
         current = match current {
             None => Some((start, end)),
             Some((cur_start, cur_end)) if (start - cur_end).num_seconds() <= gap_minutes * 60 => {
@@ -157,4 +156,35 @@ pub fn merged_total_minutes(sessions: &[Session], now: NaiveDateTime, gap_minute
     }
 
     total.max(0)
+}
+
+/// `sessions` by start, merged from their sorted runs; ties keep the input order.
+fn by_start<'a>(sessions: &'a [Session]) -> impl Iterator<Item = &'a Session> {
+    use std::cmp::Reverse;
+    use std::collections::BinaryHeap;
+    let mut runs: Vec<&'a [Session]> = Vec::new();
+    let mut rest = sessions;
+    while !rest.is_empty() {
+        let len = 1 + rest
+            .windows(2)
+            .take_while(|pair| pair[0].start <= pair[1].start)
+            .count();
+        let (run, after) = rest.split_at(len);
+        runs.push(run);
+        rest = after;
+    }
+    // each run's head, keyed by (start, run): the earlier run wins a tie, as a stable sort would
+    let mut heads: BinaryHeap<Reverse<(NaiveDateTime, usize, usize)>> = runs
+        .iter()
+        .enumerate()
+        .map(|(run, items)| Reverse((items[0].start, run, 0)))
+        .collect();
+    std::iter::from_fn(move || {
+        let Reverse((_, run, at)) = heads.pop()?;
+        let items: &'a [Session] = runs[run];
+        if let Some(next) = items.get(at + 1) {
+            heads.push(Reverse((next.start, run, at + 1)));
+        }
+        Some(&items[at])
+    })
 }
