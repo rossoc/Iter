@@ -79,6 +79,14 @@ fn read(path: &Path) -> String {
     std::fs::read_to_string(path).unwrap_or_default()
 }
 
+/// The scratch database of the child (after [`isolated_in`]).
+pub(crate) fn db() -> iter_core::db::Db {
+    let path = iter_core::config::config()
+        .db_path()
+        .expect("a scratch database path");
+    iter_core::db::Db::open(path).expect("opens")
+}
+
 pub(crate) struct Answer {
     pub(crate) status: StatusCode,
     pub(crate) headers: Vec<(String, String)>,
@@ -161,4 +169,195 @@ pub(crate) fn post(path: &str, body: &str, mode: &str, referer: Option<&str>) ->
         headers.push(("referer", referer));
     }
     send(Method::POST, path, &headers, body)
+}
+
+/// A page's HTML, read by a plain scan: enough for the checks below, whose markup topcoat writes
+/// in one shape (`name="value"`, double quotes).
+pub(crate) struct Html<'a>(pub(crate) &'a str);
+
+impl<'a> Html<'a> {
+    /// Every opening tag `<name ...>`: (where it starts, its text up to the `>`).
+    pub(crate) fn tags(&self, name: &str) -> Vec<(usize, &'a str)> {
+        let html = self.0;
+        let open = format!("<{name}");
+        html.match_indices(&open)
+            .filter(|(at, _)| {
+                html[at + open.len()..]
+                    .chars()
+                    .next()
+                    .is_some_and(|c| c.is_whitespace() || c == '>' || c == '/')
+            })
+            .map(|(at, _)| {
+                let end = html[at..].find('>').map_or(html.len(), |e| at + e + 1);
+                (at, &html[at..end])
+            })
+            .collect()
+    }
+
+    pub(crate) fn count(&self, name: &str) -> usize {
+        self.tags(name).len()
+    }
+
+    /// The value of attribute `name` in the opening tag `tag`.
+    pub(crate) fn attr(tag: &'a str, name: &str) -> Option<&'a str> {
+        let key = format!("{name}=\"");
+        tag.match_indices(&key)
+            .find(|(at, _)| tag[..*at].ends_with(char::is_whitespace))
+            .map(|(at, _)| {
+                let rest = &tag[at + key.len()..];
+                &rest[..rest.find('"').unwrap_or(rest.len())]
+            })
+            .or_else(|| {
+                // a bare attribute (`required`)
+                tag.split(|c: char| c.is_whitespace() || c == '>' || c == '/')
+                    .any(|w| w == name)
+                    .then_some("")
+            })
+    }
+
+    /// Whether the control at `at` sits inside a `<label>` still open there.
+    pub(crate) fn wrapped_in_a_label(&self, at: usize) -> bool {
+        let before = &self.0[..at];
+        let opened = self.tags("label").into_iter().rfind(|(l, _)| *l < at);
+        opened.is_some_and(|(l, _)| !before[l..].contains("</label>"))
+    }
+
+    /// The controls a person fills in (not hidden, not a button) that no label names: a
+    /// `<label for>`, a wrapping `<label>`, `aria-label` or `aria-labelledby`.
+    pub(crate) fn unlabelled(&self) -> Vec<&'a str> {
+        let fors: Vec<&str> = self
+            .tags("label")
+            .into_iter()
+            .filter_map(|(_, t)| Html::attr(t, "for"))
+            .collect();
+        ["input", "select", "textarea"]
+            .into_iter()
+            .flat_map(|name| self.tags(name))
+            .filter(|(_, tag)| {
+                !matches!(
+                    Html::attr(tag, "type"),
+                    Some("hidden" | "submit" | "button" | "reset" | "image")
+                )
+            })
+            .filter(|(at, tag)| {
+                let named = Html::attr(tag, "aria-label").is_some_and(|l| !l.trim().is_empty())
+                    || Html::attr(tag, "aria-labelledby").is_some_and(|l| !l.is_empty())
+                    || Html::attr(tag, "id").is_some_and(|id| !id.is_empty() && fors.contains(&id));
+                !named && !self.wrapped_in_a_label(*at)
+            })
+            .map(|(_, tag)| tag)
+            .collect()
+    }
+
+    /// The `<nav>` blocks with more than one `aria-current="page"`.
+    pub(crate) fn navs_with_two_currents(&self) -> Vec<&'a str> {
+        self.tags("nav")
+            .into_iter()
+            .filter_map(|(at, _)| {
+                let rest = &self.0[at..];
+                let block = &rest[..rest.find("</nav>").unwrap_or(rest.len())];
+                (block.matches("aria-current=\"page\"").count() > 1).then_some(block)
+            })
+            .collect()
+    }
+
+    /// The page's form posting to `action`, as a browser sends it with `field` set to `value`:
+    /// the named inputs (a box only if checked), each select's chosen option and the textareas.
+    pub(crate) fn filled_with(&self, action: &str, field: &str, value: &str) -> String {
+        let html = self.0;
+        let (start, _) = self
+            .tags("form")
+            .into_iter()
+            .find(|(_, t)| Html::attr(t, "action") == Some(action))
+            .unwrap_or_else(|| panic!("a form posting to {action}"));
+        let end = start + html[start..].find("</form>").expect("a closed form");
+        let form = Html(&html[..end]);
+        let mut pairs: Vec<(String, String)> = Vec::new();
+        let inside = |at: usize| at > start;
+        for (at, tag) in form.tags("input") {
+            let (Some(name), true) = (Html::attr(tag, "name"), inside(at)) else {
+                continue;
+            };
+            let kind = Html::attr(tag, "type").unwrap_or("text");
+            if matches!(kind, "checkbox" | "radio") && Html::attr(tag, "checked").is_none() {
+                continue;
+            }
+            if matches!(kind, "submit" | "button") {
+                continue;
+            }
+            pairs.push((name.into(), Html::attr(tag, "value").unwrap_or("").into()));
+        }
+        for (at, tag) in form.tags("textarea") {
+            if let (Some(name), true) = (Html::attr(tag, "name"), inside(at)) {
+                let body = &html[at + tag.len()..];
+                let text = &body[..body.find("</textarea>").unwrap_or(0)];
+                pairs.push((name.into(), text.into()));
+            }
+        }
+        for (at, tag) in form.tags("select") {
+            if let (Some(name), true) = (Html::attr(tag, "name"), inside(at)) {
+                let body = &html[at..];
+                let body = &body[..body.find("</select>").unwrap_or(body.len())];
+                let options = Html(body).tags("option");
+                let chosen = options
+                    .iter()
+                    .find(|(_, o)| Html::attr(o, "selected").is_some())
+                    .or(options.first())
+                    .and_then(|(_, o)| Html::attr(o, "value"))
+                    .unwrap_or("");
+                pairs.push((name.into(), chosen.into()));
+            }
+        }
+        for pair in pairs.iter_mut().filter(|(k, _)| k == field) {
+            pair.1 = value.into();
+        }
+        // the markup's entities back to text (a value topcoat escaped)
+        let text = |v: &str| {
+            v.replace("&quot;", "\"")
+                .replace("&lt;", "<")
+                .replace("&gt;", ">")
+                .replace("&amp;", "&")
+        };
+        pairs
+            .iter()
+            .map(|(k, v)| {
+                format!(
+                    "{}={}",
+                    iter_core::text::percent_encode(k, b"-._~"),
+                    iter_core::text::percent_encode(&text(v), b"-._~")
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("&")
+    }
+
+    /// What is wrong with the page's frame and controls (empty: nothing).
+    pub(crate) fn problems(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        let h1 = self.count("h1");
+        if h1 != 1 {
+            out.push(format!("{h1} <h1>"));
+        }
+        let mains: Vec<_> = self.tags("main");
+        if mains.len() != 1 || Html::attr(mains[0].1, "id") != Some("main") {
+            out.push(format!("no single main#main: {mains:?}"));
+        }
+        if !self.0.contains("href=\"#main\"") {
+            out.push("no skip link to #main".into());
+        }
+        let lang = self
+            .tags("html")
+            .first()
+            .and_then(|(_, t)| Html::attr(t, "lang"));
+        if lang.is_none_or(str::is_empty) {
+            out.push("no <html lang>".into());
+        }
+        for control in self.unlabelled() {
+            out.push(format!("unlabelled {control}"));
+        }
+        for nav in self.navs_with_two_currents() {
+            out.push(format!("two aria-current=\"page\" in {nav}"));
+        }
+        out
+    }
 }

@@ -27,6 +27,8 @@ mod focus_border_tests;
 mod forms;
 #[cfg(test)]
 mod http_tests;
+#[cfg(test)]
+mod input_tests;
 mod layers;
 #[cfg(test)]
 mod live_js_tests;
@@ -44,6 +46,8 @@ mod prelude;
 mod script_tests;
 #[cfg(test)]
 mod serve_tests;
+#[cfg(test)]
+mod structure_tests;
 #[cfg(test)]
 mod task_note_tests;
 #[cfg(test)]

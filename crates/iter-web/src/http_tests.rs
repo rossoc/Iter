@@ -4,19 +4,12 @@
 //! Each test runs again in a child process whose config folder and database are a scratch folder
 //! (`testutil::isolated_in`); one child per requirement, the cases grouped inside it.
 
-use super::testutil::{Answer, HOST, get, isolated_in, post, send};
+use super::testutil::{Answer, HOST, db, get, isolated_in, post, send};
 use iter_core::{
-    config::config,
-    db::Db,
     fixtures,
     models::{IMPORTANT_TAG, Organization, Project, Settings, Tag, Task, URGENT_TAG},
 };
 use topcoat::router::{Method, StatusCode};
-
-/// The scratch database of the child.
-fn db() -> Db {
-    Db::open(config().db_path().expect("a scratch database path")).expect("opens")
-}
 
 /// A board holding one project with one task: (board, project, task).
 fn board_with_a_task(board: &str, project: &str) -> (i64, i64, i64) {
