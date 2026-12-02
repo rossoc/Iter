@@ -6,12 +6,10 @@
 //! Like `task_state_tests`, each test runs again in a child process whose config folder and
 //! database are a scratch folder. Fails today: the headings and the pick texts say the names.
 
-use super::testutil::{get, isolated_in};
+use super::testutil::{board_with_a_project, db, get, isolated_in};
 use iter_core::{
-    config::config,
-    db::Db,
     fixtures,
-    models::{IMPORTANT_TAG, Project, Tag, Task, URGENT_TAG},
+    models::{IMPORTANT_TAG, Tag, Task, URGENT_TAG},
 };
 use topcoat::router::StatusCode;
 
@@ -33,14 +31,8 @@ fn ok(path: &str) -> String {
 
 /// A board whose one task is placed in the Important, urgent quadrant: (board, task).
 pub(super) fn board_with_a_placed_task() -> (i64, i64) {
-    let db = Db::open(config().db_path().expect("a scratch database path")).expect("opens");
-    let board = db.insert(&fixtures::board("Week")).expect("board inserts");
-    let project = db
-        .insert(&Project {
-            board_id: Some(board),
-            ..fixtures::project("app")
-        })
-        .expect("project inserts");
+    let (board, project) = board_with_a_project("Week", "app", None);
+    let db = db();
     let task = db
         .insert(&Task {
             matrix_placed: true,

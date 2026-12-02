@@ -9,22 +9,17 @@
 //! has no notes folder, so a task's folder is the config folder's `tasks/<id>/`.
 //! Fails today: the pages show the stored status only, and the cards their priority chips.
 
-use super::testutil::{get, isolated_in};
+use super::testutil::{board_with_a_project, db, get, isolated_in};
 use crate::ui::status::status_class;
 use iter_core::{
     agent::run::{Harness, RunRecord, Status},
     agent::taskdir,
-    config::config,
     db::Db,
     fixtures,
     models::{IMPORTANT_TAG, Project, Tag, Task, TaskState, TaskStatus, URGENT_TAG},
 };
 use std::path::PathBuf;
 use topcoat::router::StatusCode;
-
-fn db() -> Db {
-    Db::open(config().db_path().expect("a scratch database path")).expect("opens")
-}
 
 /// Task `name` of `project`, stored as `status`: its id.
 fn add_task(db: &Db, project: i64, name: &str, status: TaskStatus) -> i64 {
@@ -174,14 +169,8 @@ fn agenda_cards_show_the_state_not_the_priority_chips() {
     ) {
         return;
     }
+    let (board, project) = board_with_a_project("Week", "app", None);
     let db = db();
-    let board = db.insert(&fixtures::board("Week")).expect("board inserts");
-    let project = db
-        .insert(&Project {
-            board_id: Some(board),
-            ..fixtures::project("app")
-        })
-        .expect("project inserts");
     let flagged = add_task(&db, project, "Flagged task", TaskStatus::Queue);
     let wip = add_task(&db, project, "Started task", TaskStatus::Wip);
     let running = add_task(&db, project, "Agent task", TaskStatus::Queue);
@@ -533,14 +522,8 @@ fn a_live_card_shows_the_live_dot() {
     if isolated_in(module_path!(), "a_live_card_shows_the_live_dot", None) {
         return;
     }
+    let (board, project) = board_with_a_project("Week", "app", None);
     let db = db();
-    let board = db.insert(&fixtures::board("Week")).expect("board inserts");
-    let project = db
-        .insert(&Project {
-            board_id: Some(board),
-            ..fixtures::project("app")
-        })
-        .expect("project inserts");
     let task = add_task(&db, project, "Recorded task", TaskStatus::Wip);
     let start = chrono::NaiveDate::from_ymd_opt(2026, 11, 29)
         .and_then(|d| d.and_hms_opt(9, 0, 0))
