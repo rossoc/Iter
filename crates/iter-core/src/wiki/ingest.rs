@@ -155,11 +155,35 @@ pub fn ingest_prompt(
         Some(path) => extra + &transcript_section(path),
         None => extra,
     };
+    // sorting a daily note's ideas into pages and tasks: only when there is one (or a
+    // conversation) to sort, not for a task alone
+    let sort = if notes.is_empty() && transcript.is_none() {
+        ""
+    } else {
+        include_str!("prompts/ingest_sort.md")
+    };
+    let template = include_str!("prompts/ingest.md").replace("{{sort}}\n", sort);
     fill(
-        include_str!("prompts/ingest.md"),
+        &number_steps(&template),
         job,
         &[("dirty", dirty), ("extra", extra)],
     )
+}
+
+/// The template's steps are written `#. `: each such line gets the next number, so a step left
+/// out leaves no gap.
+fn number_steps(template: &str) -> String {
+    let mut n = 0;
+    template
+        .split_inclusive('\n')
+        .map(|line| match line.strip_prefix("#. ") {
+            Some(rest) => {
+                n += 1;
+                format!("{n}. {rest}")
+            }
+            None => line.to_string(),
+        })
+        .collect()
 }
 
 /// The section of [`ingest_prompt`] for a voice transcript: what the user said aloud to
