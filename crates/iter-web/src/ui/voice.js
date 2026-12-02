@@ -28,7 +28,8 @@
 // - The chat's state is kept in sessionStorage `iter.voice` as it changes, so the next page shows
 //   it as it was, before the first paint. Close forgets it (only the last error toasted stays, so
 //   a navigation does not toast it again). Under a pop-up (#voice inert) the chat
-//   is not shown and its state is kept for the next page.
+//   is not shown and its state is kept for the next page. The chat page keeps only the last error
+//   toasted, the rest of the saved state left as it is (task 360), so a reload does not toast it again.
 // - On the chat page (/ and /chat/<day>, task 358: no bottom chat; [data-voice-page]) the button
 //   acts as in the open chat on the page's composer (send, stop, start; never the pie),
 //   which sends without leaving; on the newest day (no data-voice-before) the open conversation
@@ -238,8 +239,12 @@
     }
 
     function save() {
-      if (!chat || covered()) return;
+      if (covered()) return;
       try {
+        if (!chat) {
+          savePage();
+          return;
+        }
         if (!open) {
           if (toasted) window.sessionStorage.setItem(KEY, JSON.stringify({ open: false, toasted: toasted }));
           else window.sessionStorage.removeItem(KEY);
@@ -261,6 +266,21 @@
       } catch (e) {
         // no storage (a private window): the chat just does not come back
       }
+    }
+
+    // The chat page has no bottom chat: it keeps only the last error toasted (task 360), merged into
+    // the state another page saved, which stays as it is. Nothing left (or only a closed chat)
+    // removes the key.
+    function savePage() {
+      var k = saved();
+      if (!k || typeof k !== "object" || Array.isArray(k)) k = {};
+      if (toasted) k.toasted = toasted;
+      else delete k.toasted;
+      var left = Object.keys(k).some(function (name) {
+        return name !== "open" || k.open;
+      });
+      if (left) window.sessionStorage.setItem(KEY, JSON.stringify(k));
+      else window.sessionStorage.removeItem(KEY);
     }
 
     function saved() {
