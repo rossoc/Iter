@@ -29,15 +29,20 @@ fn refuse_option(name: &str) -> Result<()> {
     }
 }
 
-/// Whether every commit of `branch` is already in what `base_path` has checked out (merged, or
-/// never committed to). A failing probe says no, so nothing is deleted on a doubt.
+/// Whether every commit of `branch` is already in what `base_path` has checked out: merged, never
+/// committed to, or each commit's change there by patch (cherry-picked, so under another sha: `git
+/// cherry` marks none `+`). A failing probe says no, so nothing is deleted on a doubt.
 pub fn is_merged(base_path: &str, branch: &str) -> bool {
-    refuse_option(branch).is_ok()
-        && process::succeeds(
-            Git::BIN,
-            Some(base_path),
-            &["merge-base", "--is-ancestor", branch, "HEAD"],
-        )
+    if refuse_option(branch).is_err() {
+        return false;
+    }
+    let dir = Some(base_path);
+    process::succeeds(
+        Git::BIN,
+        dir,
+        &["merge-base", "--is-ancestor", branch, "HEAD"],
+    ) || process::output(Git::BIN, dir, &["cherry", "HEAD", branch])
+        .is_ok_and(|out| !out.lines().any(|line| line.starts_with('+')))
 }
 
 /// Deletes `branch` when [`is_merged`]; otherwise keeps it and says so, as `Ok(false)`: its commits
