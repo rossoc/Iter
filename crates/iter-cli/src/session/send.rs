@@ -780,6 +780,106 @@ mod tests {
         assert!(!a.dir.is_awaiting());
     }
 
+    // ---- task 426: with `--send`, the first paste waits for claude's input box ----
+
+    /// What a pane shows once claude runs but before it draws its input box.
+    const SPLASH: &str = "Claude Code v2.1.3\n  Welcome";
+
+    /// A pane that shows [`SPLASH`] for the first `splash_reads` reads before the paste and the
+    /// empty box from then on; after the paste, the paste until Enter, then claude working.
+    fn pane_starting(runner: &FakeRunner, splash_reads: usize) {
+        runner.reply_with("tmux capture-pane", move |calls| {
+            let pasted = calls.iter().any(|c| c.starts_with("tmux paste-buffer"));
+            let entered = calls.iter().any(|c| c.starts_with("tmux send-keys"));
+            let reads = positions(calls, "tmux capture-pane").len();
+            match (pasted, entered) {
+                (false, _) if reads <= splash_reads => SPLASH,
+                (false, _) => EMPTY_BOX,
+                (true, false) => PASTED,
+                (true, true) => WORKING,
+            }
+            .to_string()
+        });
+    }
+
+    /// R1: claude runs but shows its splash for two reads, the input box on the third: the
+    /// prompt is pasted once, only after a read showed the box, and sent; paste.log says
+    /// `sent`. Fails today: the paste follows the first read (the splash).
+    #[test]
+    fn the_first_paste_waits_for_claudes_input_box() {
+        let a = arrange_paste("paste-426-box");
+        pane_starting(&a.runner, 2);
+        let tmux = TmuxClient::new(&a.runner, false);
+        let outcome = paste(&a.app, &tmux, &a.session, "claude", "complete", true).unwrap();
+
+        assert_eq!(outcome, Outcome::Sent);
+        let calls = a.runner.calls();
+        let pasted = positions(&calls, "tmux paste-buffer");
+        assert_eq!(pasted.len(), 1, "one paste: {calls:?}");
+        let read_before = positions(&calls[..pasted[0]], "tmux capture-pane").len();
+        assert!(
+            read_before >= 3,
+            "pasted only after a read showed the box (the 3rd): {calls:?}"
+        );
+        assert_eq!(read_before, 3, "no read after the box showed: {calls:?}");
+        let log = paste_log(&a);
+        assert!(log.last().is_some_and(|l| l.ends_with(": sent")), "{log:?}");
+    }
+
+    /// R3: the box never shows before the paste (a trust dialog, a program other than claude):
+    /// the worker does not hang, it pastes once anyway, as before. Passes today: pins the
+    /// fallback.
+    #[test]
+    fn a_box_that_never_shows_still_gets_one_paste() {
+        let a = arrange_paste("paste-426-no-box");
+        pane_starting(&a.runner, usize::MAX);
+        let tmux = TmuxClient::new(&a.runner, false);
+        let outcome = paste(&a.app, &tmux, &a.session, "claude", "complete", true).unwrap();
+
+        assert_eq!(outcome, Outcome::Sent);
+        let calls = a.runner.calls();
+        assert_eq!(positions(&calls, "tmux paste-buffer").len(), 1, "{calls:?}");
+        assert_eq!(positions(&calls, "tmux send-keys").len(), 1, "{calls:?}");
+    }
+
+    /// R6 (session 422 logged `sent` and sat idle): after Enter the pane redraws (the paste
+    /// still in the box, another status line) but never shows claude working: not taken. Two
+    /// Enters, then the unsent marker and an error; paste.log does not say `sent`. Fails today:
+    /// any change after Enter counts as taken, so the outcome is Sent.
+    #[test]
+    fn a_pane_that_redraws_without_claude_working_is_not_sent() {
+        let a = arrange_paste("paste-426-redrawn");
+        a.runner.reply_with("tmux capture-pane", |calls| {
+            let pasted = calls.iter().any(|c| c.starts_with("tmux paste-buffer"));
+            let entered = calls.iter().any(|c| c.starts_with("tmux send-keys"));
+            match (pasted, entered) {
+                (false, _) => EMPTY_BOX,
+                (true, false) => PASTED,
+                (true, true) => "> [Pasted text #1 +40 lines]\n  ? for shortcuts",
+            }
+            .to_string()
+        });
+        let tmux = TmuxClient::new(&a.runner, false);
+        let outcome = paste(&a.app, &tmux, &a.session, "claude", "complete", true);
+
+        let calls = a.runner.calls();
+        assert!(outcome.is_err(), "not sent: {outcome:?}");
+        assert_eq!(
+            positions(&calls, "tmux send-keys").len(),
+            2,
+            "Enter once more, then no more: {calls:?}"
+        );
+        assert_eq!(
+            positions(&calls, "tmux paste-buffer").len(),
+            1,
+            "a paste still in the box is not pasted again: {calls:?}"
+        );
+        let asked = a.dir.asked().expect("the task waits for the user");
+        assert!(is_unsent_note(&asked), "{asked:?}");
+        let log = paste_log(&a);
+        assert!(!log.iter().any(|l| l.ends_with(": sent")), "{log:?}");
+    }
+
     /// R6e: the empty-box check reads only the prompt line: a bare `>`/`❯`, boxed or not, is
     /// empty; typed text, a folded paste, claude working, or no prompt at all is not.
     #[test]
