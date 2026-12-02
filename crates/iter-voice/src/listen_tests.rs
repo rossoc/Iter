@@ -77,6 +77,18 @@ fn at_of(heard: &Heard) -> NaiveDateTime {
     }
 }
 
+/// The user speaking over the reply to `FIRST` (task 402): FIRST delivered at 1.5 s, speech at
+/// `at` ms (its words began 150 ms before), the open turn's `words` a second later, and the turn
+/// `text` delivered at `turn_at` ms.
+fn barge(at: i64, words: &str, turn_at: i64, text: &str) -> Vec<(i64, Heard)> {
+    vec![
+        (1500, turn(0, FIRST)),
+        (at, speech(at)),
+        (at + 1000, said_words(at + 1000, words)),
+        (turn_at, turn(at - 150, text)),
+    ]
+}
+
 /// What the ears would give: a Quiet every 100 ms from 0 to `until` ms, and each event handed out
 /// (in the order given) just before the Quiet of the first 100 ms step at or after its `deliver`
 /// ms. A turn is delivered after its words began (the ears hold it for the 1.5 s join), so its
@@ -252,6 +264,11 @@ impl FakeMouth {
         }
     }
 
+    /// What each `speak` was given, in order.
+    fn talks(&self) -> Vec<Vec<String>> {
+        self.spoken.iter().map(|s| s.1.clone()).collect()
+    }
+
     /// Every sentence given to `speak`, in order.
     fn all(&self) -> Vec<String> {
         self.spoken.iter().flat_map(|(_, s)| s.clone()).collect()
@@ -322,58 +339,76 @@ struct Outcome {
     talking: Vec<(NaiveDateTime, bool)>,
 }
 
-/// Runs the loop over `heard` with the fakes on one clock; `silent` uses the real `Silent` mouth
-/// (`--quiet`) instead of the fake one.
-fn run_with(
-    dir: &Path,
-    heard: Vec<Heard>,
-    brain: Option<FakeBrain>,
-    watch: FakeWatch,
-    silent: bool,
-) -> Outcome {
-    run_observed(dir, heard, brain, watch, silent, &mut |_| {})
+impl Outcome {
+    /// The `talking` flag as the last item at `when` ms reached the loop.
+    fn flag(&self, when: i64) -> bool {
+        self.talking
+            .iter()
+            .rev()
+            .find(|(at, _)| *at == ms(when))
+            .map(|(_, talking)| *talking)
+            .unwrap_or_else(|| panic!("no item at {when} ms"))
+    }
 }
 
-/// [`run_with`], calling `observe` with each item just before the loop gets it.
-fn run_observed(
-    dir: &Path,
-    heard: Vec<Heard>,
+/// How [`go`] runs the loop: by default with a fake brain, a watch that finds no task waiting,
+/// the fake mouth and nobody observing.
+struct Run<'a> {
+    /// `None`: `--no-agent`.
     brain: Option<FakeBrain>,
     watch: FakeWatch,
+    /// The real `Silent` mouth (`--quiet`) instead of the fake one.
     silent: bool,
-    observe: &mut dyn FnMut(&Heard),
-) -> Outcome {
-    run_observed_closing(dir, heard, brain, watch, silent, observe, &mut |_| {})
-}
-
-/// [`run_observed`], calling `at_close` with each transcript as the loop hands it to `on_close`
-/// (task 358, R27: while the closing ingest runs).
-fn run_observed_closing(
-    dir: &Path,
-    heard: Vec<Heard>,
-    brain: Option<FakeBrain>,
-    watch: FakeWatch,
-    silent: bool,
-    observe: &mut dyn FnMut(&Heard),
-    at_close: &mut dyn FnMut(&Path),
-) -> Outcome {
-    let talking = Arc::new(AtomicBool::new(false));
-    run_talking(dir, heard, brain, watch, silent, observe, at_close, talking)
-}
-
-/// [`run_observed_closing`] over any stream (the real ears, task 402), with the `talking` flag
-/// the loop shares with them.
-#[allow(clippy::too_many_arguments)]
-fn run_talking(
-    dir: &Path,
-    heard: impl IntoIterator<Item = Heard>,
-    brain: Option<FakeBrain>,
-    watch: FakeWatch,
-    silent: bool,
-    observe: &mut dyn FnMut(&Heard),
-    at_close: &mut dyn FnMut(&Path),
+    /// Called with each item just before the loop gets it.
+    observe: Box<dyn FnMut(&Heard) + 'a>,
+    /// Called with each transcript as the loop hands it to `on_close` (task 358, R27: while the
+    /// closing ingest runs).
+    at_close: Box<dyn FnMut(&Path) + 'a>,
+    /// The flag the loop shares with the ears (task 402).
     talking: Arc<AtomicBool>,
-) -> Outcome {
+}
+
+impl Default for Run<'_> {
+    fn default() -> Self {
+        Run {
+            brain: Some(FakeBrain::default()),
+            watch: FakeWatch::new(&[&[]]),
+            silent: false,
+            observe: Box::new(|_| {}),
+            at_close: Box::new(|_| {}),
+            talking: Arc::default(),
+        }
+    }
+}
+
+impl<'a> Run<'a> {
+    fn brain(self, brain: Option<FakeBrain>) -> Self {
+        Run { brain, ..self }
+    }
+
+    /// The watch answers each poll with the next of `answers` (see [`FakeWatch`]).
+    fn watch(self, answers: &[&[&str]]) -> Self {
+        let watch = FakeWatch::new(answers);
+        Run { watch, ..self }
+    }
+
+    fn observe(self, observe: impl FnMut(&Heard) + 'a) -> Self {
+        let observe = Box::new(observe);
+        Run { observe, ..self }
+    }
+}
+
+/// Runs the loop over `heard` (scripted, or the real ears in task 402) with the fakes on one
+/// clock.
+fn go(dir: &Path, heard: impl IntoIterator<Item = Heard>, opts: Run) -> Outcome {
+    let Run {
+        brain,
+        watch,
+        silent,
+        mut observe,
+        mut at_close,
+        talking,
+    } = opts;
     let now = clock();
     let mut closed = Vec::new();
     let mut named = Vec::new();
@@ -435,10 +470,6 @@ fn run_talking(
     }
 }
 
-fn go(dir: &Path, heard: Vec<Heard>, brain: Option<FakeBrain>, watch: FakeWatch) -> Outcome {
-    run_with(dir, heard, brain, watch, false)
-}
-
 fn read(path: &Path) -> String {
     std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
 }
@@ -497,8 +528,7 @@ fn both_sides_and_the_session_reach_the_transcript() {
             ],
             40000,
         ),
-        Some(FakeBrain::default()),
-        FakeWatch::new(&[&[]]),
+        Run::default(),
     );
     assert_eq!(
         out.brain.messages(),
@@ -513,11 +543,7 @@ fn both_sides_and_the_session_reach_the_transcript() {
         ]
     );
     assert_eq!(
-        out.mouth
-            .spoken
-            .iter()
-            .map(|s| s.1.clone())
-            .collect::<Vec<_>>(),
+        out.mouth.talks(),
         [reply_sentences(1), reply_sentences(2)],
         "each reply spoken as its sentences"
     );
@@ -556,8 +582,7 @@ fn each_conversation_writes_its_own_session() {
             ],
             930_000,
         ),
-        Some(brain),
-        FakeWatch::new(&[&[]]),
+        Run::default().brain(Some(brain)),
     );
     assert_eq!(out.closed.len(), 2, "{:?}", out.closed);
     let first = parse(&read(&out.closed[0]));
@@ -576,8 +601,7 @@ fn without_a_brain_no_session_is_written() {
     let out = go(
         &dir,
         script(vec![(1500, turn(0, "Just taking notes."))], 6000),
-        None,
-        FakeWatch::new(&[&[]]),
+        Run::default().brain(None),
     );
     assert_eq!(
         read(&out.closed[0]),
@@ -600,8 +624,7 @@ fn the_inspect_line_is_printed_once_per_conversation() {
             ],
             45000,
         ),
-        Some(FakeBrain::default()),
-        FakeWatch::new(&[&[]]),
+        Run::default(),
     );
     assert_eq!(out.brain.messages(), ["one", "two", "three"]);
     assert_eq!(
@@ -630,8 +653,7 @@ fn without_a_brain_the_turns_are_only_written() {
             ],
             6000,
         ),
-        None,
-        FakeWatch::new(&[&[]]),
+        Run::default().brain(None),
     );
     assert_eq!(out.closed.len(), 1);
     let text = read(&out.closed[0]);
@@ -662,8 +684,7 @@ fn ten_minutes_of_silence_close_the_conversation() {
             ],
             930_000,
         ),
-        Some(FakeBrain::default()),
-        FakeWatch::new(&[&[]]),
+        Run::default(),
     );
     assert_eq!(
         out.brain.forgets, 1,
@@ -705,12 +726,7 @@ fn a_turn_after_ten_minutes_starts_a_new_conversation_even_without_a_quiet() {
     let mut heard = script(vec![(1500, turn(0, "First."))], 30_000);
     heard.push(turn(11 * 60_000, "Second."));
     heard.extend((6601..=7000).map(|k| quiet(k * 100)));
-    let out = go(
-        &dir,
-        heard,
-        Some(FakeBrain::default()),
-        FakeWatch::new(&[&[]]),
-    );
+    let out = go(&dir, heard, Run::default());
     assert_eq!(out.closed.len(), 2, "{:?}", out.closed);
     assert_eq!(out.brain.forgets, 1);
 }
@@ -748,7 +764,7 @@ fn the_close_happens_at_the_quiet_that_crosses_ten_minutes() {
                 watch: &mut watch,
                 out: &mut printed,
                 on_close: &mut on_close,
-                talking: Arc::new(AtomicBool::new(false)),
+                talking: Arc::default(),
             },
         )
         .unwrap();
@@ -764,8 +780,7 @@ fn the_end_of_the_input_closes_and_an_empty_conversation_leaves_nothing() {
     let out = go(
         &dir,
         script(vec![(1500, turn(0, "Only this."))], 15_000),
-        Some(FakeBrain::default()),
-        FakeWatch::new(&[&[]]),
+        Run::default(),
     );
     assert_eq!(out.closed, [dir.join("2026-11-29/1405.md")]);
 
@@ -773,8 +788,7 @@ fn the_end_of_the_input_closes_and_an_empty_conversation_leaves_nothing() {
     let out = go(
         &empty,
         vec![quiet(0), quiet(30_000), quiet(900_000)],
-        Some(FakeBrain::default()),
-        FakeWatch::new(&[&[]]),
+        Run::default(),
     );
     assert!(out.closed.is_empty(), "{:?}", out.closed);
     assert!(!empty.join("2026-11-29").exists());
@@ -796,8 +810,7 @@ fn a_failing_turn_is_reported_and_the_loop_goes_on() {
             vec![(1500, turn(0, "break")), (21500, turn(20000, "and now?"))],
             40000,
         ),
-        Some(brain),
-        FakeWatch::new(&[&[]]),
+        Run::default().brain(Some(brain)),
     );
     let text = read(&out.closed[0]);
     assert!(
@@ -841,8 +854,7 @@ fn a_waiting_task_is_spoken_once_and_polled_every_ten_seconds() {
     let out = go(
         &dir,
         script(vec![(1500, turn(0, "Hello."))], 40_000),
-        None,
-        FakeWatch::new(&[&[], &["app/fix-it"]]),
+        Run::default().brain(None).watch(&[&[], &["app/fix-it"]]),
     );
     let polls = out.watch.polls.len();
     assert!((4..=5).contains(&polls), "{polls} polls in 40 s");
@@ -889,8 +901,7 @@ fn at_close_the_agent_is_asked_for_the_projects_in_the_same_session() {
             ],
             30000,
         ),
-        Some(brain),
-        FakeWatch::new(&[&[]]),
+        Run::default().brain(Some(brain)),
     );
     assert_eq!(
         out.brain.asked_in,
@@ -928,8 +939,7 @@ fn a_failing_closing_turn_gives_no_names() {
     let out = go(
         &dir,
         script(vec![(1500, turn(0, "Hello."))], 15000),
-        Some(brain),
-        FakeWatch::new(&[&[]]),
+        Run::default().brain(Some(brain)),
     );
     assert_eq!(out.brain.asked_in.len(), 1);
     assert_eq!(out.closed.len(), 1);
@@ -940,12 +950,7 @@ fn a_failing_closing_turn_gives_no_names() {
 #[test]
 fn an_empty_conversation_asks_nothing() {
     let dir = scratch("listen-close-empty");
-    let out = go(
-        &dir,
-        vec![quiet(0), quiet(700_000)],
-        Some(FakeBrain::default()),
-        FakeWatch::new(&[&[]]),
-    );
+    let out = go(&dir, vec![quiet(0), quiet(700_000)], Run::default());
     assert!(out.brain.asked_in.is_empty(), "{:?}", out.brain.asked_in);
     assert!(out.named.is_empty());
 }
@@ -1009,8 +1014,7 @@ fn speech_while_thinking_cancels_the_run_and_sends_both_speeches_as_one() {
             ],
             20_000,
         ),
-        Some(FakeBrain::default()),
-        FakeWatch::new(&[&[]]),
+        Run::default(),
     );
     assert_eq!(out.brain.cancels, [ms(2500)], "cancelled at the speech");
     let messages = out.brain.messages();
@@ -1048,8 +1052,7 @@ fn a_turn_while_thinking_interrupts_even_without_its_speech_item() {
             ],
             20_000,
         ),
-        Some(FakeBrain::default()),
-        FakeWatch::new(&[&[]]),
+        Run::default(),
     );
     assert_eq!(out.brain.cancels.len(), 1, "{:?}", out.brain.cancels);
     let messages = out.brain.messages();
@@ -1070,16 +1073,10 @@ fn speech_three_seconds_into_the_reply_stops_it_and_throws_it_away() {
     let out = go(
         &dir,
         script(
-            vec![
-                (1500, turn(0, FIRST)),
-                (6600, speech(6600)),
-                (7600, said_words(7600, "Only the open ones.")),
-                (8500, turn(6450, "Only the open ones.")),
-            ],
+            barge(6600, "Only the open ones.", 8500, "Only the open ones."),
             25_000,
         ),
-        Some(FakeBrain::default()),
-        FakeWatch::new(&[&[]]),
+        Run::default(),
     );
     assert_eq!(out.mouth.spoken[0].1, reply_sentences(1));
     assert_eq!(
@@ -1114,16 +1111,10 @@ fn speech_six_seconds_into_the_reply_keeps_it_and_says_what_was_heard() {
     let out = go(
         &dir,
         script(
-            vec![
-                (1500, turn(0, FIRST)),
-                (10_100, speech(10_100)),
-                (11_100, said_words(11_100, "Yes, the second.")),
-                (12_000, turn(9_950, "Yes, the second.")),
-            ],
+            barge(10_100, "Yes, the second.", 12_000, "Yes, the second."),
             30_000,
         ),
-        Some(FakeBrain::default()),
-        FakeWatch::new(&[&[]]),
+        Run::default(),
     );
     assert_eq!(out.mouth.stops.first().map(|s| s.0), Some(ms(11_100)));
     let r1 = reply_sentences(1);
@@ -1162,8 +1153,7 @@ fn speech_after_the_reply_ended_sends_no_note() {
             ],
             30_000,
         ),
-        Some(FakeBrain::default()),
-        FakeWatch::new(&[&[]]),
+        Run::default(),
     );
     assert_eq!(out.brain.messages(), [FIRST, "Thanks."]);
 }
@@ -1179,19 +1169,15 @@ fn an_interrupted_conversation_writes_each_speech_once_and_nothing_else() {
         let out = go(
             &dir,
             script(
-                vec![
-                    (1500, turn(0, FIRST)),
-                    (interrupt, speech(interrupt)),
-                    (
-                        interrupt + 1000,
-                        said_words(interrupt + 1000, "And the web ones."),
-                    ),
-                    (interrupt + 2000, turn(interrupt - 150, "And the web ones.")),
-                ],
+                barge(
+                    interrupt,
+                    "And the web ones.",
+                    interrupt + 2000,
+                    "And the web ones.",
+                ),
                 30_000,
             ),
-            Some(FakeBrain::default()),
-            FakeWatch::new(&[&[]]),
+            Run::default(),
         );
         let lines = turn_lines(&out.closed[0]);
         let second = format!(
@@ -1231,27 +1217,11 @@ fn a_wordless_turn_after_a_thrown_away_reply_speaks_it_again_from_the_start() {
     let dir = scratch("barge-cough-early");
     let out = go(
         &dir,
-        script(
-            vec![
-                (1500, turn(0, FIRST)),
-                (6600, speech(6600)),
-                (7600, said_words(7600, "Hang on.")),
-                (8500, turn(6450, "")),
-            ],
-            30_000,
-        ),
-        Some(FakeBrain::default()),
-        FakeWatch::new(&[&[]]),
+        script(barge(6600, "Hang on.", 8500, ""), 30_000),
+        Run::default(),
     );
     assert_eq!(out.brain.messages(), [FIRST], "nothing more is sent");
-    assert_eq!(
-        out.mouth
-            .spoken
-            .iter()
-            .map(|s| s.1.clone())
-            .collect::<Vec<_>>(),
-        [reply_sentences(1), reply_sentences(1)]
-    );
+    assert_eq!(out.mouth.talks(), [reply_sentences(1), reply_sentences(1)]);
     assert_eq!(
         turn_lines(&out.closed[0]).len(),
         1,
@@ -1266,28 +1236,12 @@ fn a_wordless_turn_after_a_reply_heard_in_part_speaks_the_unheard_rest() {
     let dir = scratch("barge-cough-late");
     let out = go(
         &dir,
-        script(
-            vec![
-                (1500, turn(0, FIRST)),
-                (10_100, speech(10_100)),
-                (11_100, said_words(11_100, "Hang on.")),
-                (12_000, turn(9_950, "")),
-            ],
-            30_000,
-        ),
-        Some(FakeBrain::default()),
-        FakeWatch::new(&[&[]]),
+        script(barge(10_100, "Hang on.", 12_000, ""), 30_000),
+        Run::default(),
     );
     assert_eq!(out.brain.messages(), [FIRST]);
     let r1 = reply_sentences(1);
-    assert_eq!(
-        out.mouth
-            .spoken
-            .iter()
-            .map(|s| s.1.clone())
-            .collect::<Vec<_>>(),
-        [r1.clone(), r1[3..].to_vec()]
-    );
+    assert_eq!(out.mouth.talks(), [r1.clone(), r1[3..].to_vec()]);
 }
 
 /// After the brain was stopped while thinking, a wordless turn sends the same message again.
@@ -1304,8 +1258,7 @@ fn a_wordless_turn_after_a_cancelled_run_sends_the_same_message_again() {
             ],
             20_000,
         ),
-        Some(FakeBrain::default()),
-        FakeWatch::new(&[&[]]),
+        Run::default(),
     );
     assert_eq!(out.brain.cancels.len(), 1);
     assert_eq!(out.brain.messages(), [FIRST, FIRST]);
@@ -1317,7 +1270,7 @@ fn a_wordless_turn_after_a_cancelled_run_sends_the_same_message_again() {
 #[test]
 fn with_quiet_a_printed_reply_is_accepted_at_once() {
     let dir = scratch("barge-quiet");
-    let out = run_with(
+    let out = go(
         &dir,
         script(
             vec![
@@ -1327,9 +1280,10 @@ fn with_quiet_a_printed_reply_is_accepted_at_once() {
             ],
             15_000,
         ),
-        Some(FakeBrain::default()),
-        FakeWatch::new(&[&[]]),
-        true,
+        Run {
+            silent: true,
+            ..Run::default()
+        },
     );
     assert!(out.printed.contains(&reply(1)), "{}", out.printed);
     assert_eq!(out.brain.messages(), [FIRST, "More."]);
@@ -1344,8 +1298,7 @@ fn no_awaiting_announcement_while_a_reply_is_in_flight() {
     let out = go(
         &dir,
         script(vec![(1500, turn(0, FIRST))], 30_000),
-        Some(FakeBrain::default()),
-        FakeWatch::new(&[&[], &["app/fix-it"]]),
+        Run::default().watch(&[&[], &["app/fix-it"]]),
     );
     let busy = (ms(1500), ms(11_500));
     let during: Vec<_> = out
@@ -1381,8 +1334,7 @@ fn no_awaiting_announcement_while_the_user_speaks() {
             ],
             14_000,
         ),
-        None,
-        FakeWatch::new(&[&[], &["app/fix-it"]]),
+        Run::default().brain(None).watch(&[&[], &["app/fix-it"]]),
     );
     let during: Vec<_> = out
         .watch
@@ -1408,8 +1360,7 @@ fn at_the_end_of_the_input_the_running_reply_is_waited_for_and_printed() {
     let out = go(
         &dir,
         script(vec![(1500, turn(0, FIRST))], 2000),
-        Some(brain),
-        FakeWatch::new(&[&[]]),
+        Run::default().brain(Some(brain)),
     );
     assert!(out.brain.waits >= 1);
     assert!(out.printed.contains(&reply(1)), "{}", out.printed);
@@ -1440,12 +1391,7 @@ fn a_typed_turn_in_the_inbox_is_a_turn_of_the_loop() {
             }
         });
     let merged: Vec<Heard> = with_inbox(heard, &dir).collect();
-    let out = go(
-        &dir,
-        merged,
-        Some(FakeBrain::default()),
-        FakeWatch::new(&[&[]]),
-    );
+    let out = go(&dir, merged, Run::default());
     assert_eq!(out.brain.messages(), ["Hello.", "Typed words."]);
     assert_eq!(
         turn_lines(&out.closed[0]),
@@ -1478,6 +1424,13 @@ fn an_empty_inbox_leaves_the_stream_as_it_was() {
 
 // ---- task 351, R8: the state file --------------------------------------------------------------
 
+/// The word in the state file `file`, `"none"` when there is none.
+fn state_word(file: &Path) -> String {
+    std::fs::read_to_string(file)
+        .map(|t| t.trim().to_string())
+        .unwrap_or_else(|_| "none".into())
+}
+
 /// Runs the loop and reads `<dir>/listen.state` as each item reaches it: the states seen, as
 /// `(ms of the item, the file's word or "none")`, one entry per change.
 fn states_seen(
@@ -1488,14 +1441,18 @@ fn states_seen(
 ) -> (Vec<(i64, String)>, Outcome) {
     let file = dir.join("listen.state");
     let mut seen: Vec<(i64, String)> = Vec::new();
-    let out = run_observed(dir, heard, brain, watch, false, &mut |h| {
-        let word = std::fs::read_to_string(&file)
-            .map(|t| t.trim().to_string())
-            .unwrap_or_else(|_| "none".into());
+    let observe = |h: &Heard| {
+        let word = state_word(&file);
         if seen.last().is_none_or(|(_, w)| *w != word) {
             seen.push(((at_of(h) - t0()).num_milliseconds(), word));
         }
-    });
+    };
+    let run = Run {
+        brain,
+        watch,
+        ..Run::default()
+    };
+    let out = go(dir, heard, run.observe(observe));
     (seen, out)
 }
 
@@ -1647,11 +1604,9 @@ fn run_paused(
     let mut toggles = toggles.into_iter().peekable();
     let mut seen: Vec<(i64, String)> = Vec::new();
     let mut peeked = None;
-    let out = run_observed(dir, heard, brain, FakeWatch::new(&[&[]]), false, &mut |h| {
+    let observe = |h: &Heard| {
         let at = (at_of(h) - t0()).num_milliseconds();
-        let word = std::fs::read_to_string(&file)
-            .map(|t| t.trim().to_string())
-            .unwrap_or_else(|_| "none".into());
+        let word = state_word(&file);
         if seen.last().is_none_or(|(_, w)| *w != word) {
             seen.push((at, word));
         }
@@ -1666,7 +1621,8 @@ fn run_paused(
                 let _ = std::fs::remove_file(&flag);
             }
         }
-    });
+    };
+    let out = go(dir, heard, Run::default().brain(brain).observe(observe));
     PausedRun { seen, peeked, out }
 }
 
@@ -1855,26 +1811,22 @@ fn states_at_close(
     brain: Option<FakeBrain>,
 ) -> (Vec<String>, Vec<(i64, String)>, Outcome) {
     let file = dir.join("listen.state");
-    let word = || {
-        std::fs::read_to_string(&file)
-            .map(|t| t.trim().to_string())
-            .unwrap_or_else(|_| "none".into())
-    };
+    let word = || state_word(&file);
     let mut seen: Vec<(i64, String)> = Vec::new();
     let mut at_close: Vec<String> = Vec::new();
-    let out = run_observed_closing(
+    let run = Run {
+        at_close: Box::new(|_| at_close.push(word())),
+        ..Run::default().brain(brain)
+    };
+    let out = go(
         dir,
         heard,
-        brain,
-        FakeWatch::new(&[&[]]),
-        false,
-        &mut |h| {
+        run.observe(|h| {
             let w = word();
             if seen.last().is_none_or(|(_, last)| *last != w) {
                 seen.push(((at_of(h) - t0()).num_milliseconds(), w));
             }
-        },
-        &mut |_| at_close.push(word()),
+        }),
     );
     (at_close, seen, out)
 }
@@ -1958,8 +1910,7 @@ fn speech_over_the_reply_does_not_stop_it() {
     let out = go(
         &dir,
         script(vec![(1500, turn(0, FIRST)), (5000, speech(5000))], 20_000),
-        Some(FakeBrain::default()),
-        FakeWatch::new(&[&[]]),
+        Run::default(),
     );
     assert!(
         out.mouth.stops.is_empty(),
@@ -1989,8 +1940,7 @@ fn echo_words_do_not_stop_the_reply_and_foreign_words_do() {
             ],
             25_000,
         ),
-        Some(FakeBrain::default()),
-        FakeWatch::new(&[&[]]),
+        Run::default(),
     );
     assert_eq!(
         out.mouth.stops.first().map(|s| s.0),
@@ -2023,8 +1973,7 @@ fn foreign_words_late_in_the_reply_say_what_was_heard() {
             ],
             30_000,
         ),
-        Some(FakeBrain::default()),
-        FakeWatch::new(&[&[]]),
+        Run::default(),
     );
     assert_eq!(out.mouth.stops.first().map(|s| s.0), Some(ms(11_000)));
     let r1 = reply_sentences(1);
@@ -2055,8 +2004,7 @@ fn a_turn_of_pure_echo_is_dropped() {
             ],
             25_000,
         ),
-        Some(FakeBrain::default()),
-        FakeWatch::new(&[&[]]),
+        Run::default(),
     );
     assert!(out.mouth.stops.is_empty(), "{:?}", out.mouth.stops);
     assert_eq!(out.mouth.all(), reply_sentences(1));
@@ -2088,8 +2036,7 @@ fn a_short_foreign_turn_over_the_reply_interrupts_as_today() {
             ],
             25_000,
         ),
-        Some(FakeBrain::default()),
-        FakeWatch::new(&[&[]]),
+        Run::default(),
     );
     // The script hands the loop the "Stop." turn before its 7.4 s tick, so the loop's
     // clock still reads the last tick, 7.3 s, when it interrupts.
@@ -2127,8 +2074,7 @@ fn a_cough_over_the_reply_cuts_nothing() {
             ],
             25_000,
         ),
-        Some(FakeBrain::default()),
-        FakeWatch::new(&[&[]]),
+        Run::default(),
     );
     assert!(out.mouth.stops.is_empty(), "{:?}", out.mouth.stops);
     assert_eq!(out.mouth.spoken.len(), 1, "{:?}", out.mouth.spoken);
@@ -2151,8 +2097,7 @@ fn echo_in_the_tail_after_the_reply_is_dropped() {
             ],
             25_000,
         ),
-        Some(FakeBrain::default()),
-        FakeWatch::new(&[&[]]),
+        Run::default(),
     );
     assert_eq!(out.brain.messages(), [FIRST], "the tail's echo was sent");
     assert_eq!(turn_lines(&out.closed[0]), ["- 14:05:00 List my tasks."]);
@@ -2173,8 +2118,7 @@ fn after_the_tail_the_same_words_are_the_users() {
             ],
             25_000,
         ),
-        Some(FakeBrain::default()),
-        FakeWatch::new(&[&[]]),
+        Run::default(),
     );
     assert_eq!(out.brain.messages(), [FIRST, "R1 four."]);
     assert_eq!(
@@ -2192,23 +2136,14 @@ fn the_talking_flag_covers_the_reply_and_its_tail() {
     let out = go(
         &dir,
         script(vec![(1500, turn(0, FIRST))], 20_000),
-        Some(FakeBrain::default()),
-        FakeWatch::new(&[&[]]),
+        Run::default(),
     );
-    let flag_at = |when: i64| {
-        out.talking
-            .iter()
-            .rev()
-            .find(|(at, _)| *at == ms(when))
-            .map(|(_, talking)| *talking)
-            .unwrap_or_else(|| panic!("no item at {when} ms"))
-    };
-    assert!(!flag_at(1000), "talking before anything was said");
-    assert!(!flag_at(2500), "talking while the brain thinks");
-    assert!(flag_at(3600), "not talking while the reply is spoken");
-    assert!(flag_at(11_000), "not talking at the reply's last sentence");
-    assert!(flag_at(12_200), "not talking in the tail");
-    assert!(!flag_at(13_000), "still talking 1.5 s after the reply");
+    assert!(!out.flag(1000), "talking before anything was said");
+    assert!(!out.flag(2500), "talking while the brain thinks");
+    assert!(out.flag(3600), "not talking while the reply is spoken");
+    assert!(out.flag(11_000), "not talking at the reply's last sentence");
+    assert!(out.flag(12_200), "not talking in the tail");
+    assert!(!out.flag(13_000), "still talking 1.5 s after the reply");
     assert_eq!(crate::echo::ECHO_TAIL, Duration::from_secs(1));
 }
 
@@ -2228,8 +2163,7 @@ fn an_announcement_is_stopped_only_by_foreign_words() {
             ],
             6000,
         ),
-        None,
-        FakeWatch::new(&[&["app/fix-it"]]),
+        Run::default().brain(None).watch(&[&["app/fix-it"]]),
     );
     assert_eq!(out.mouth.spoken.len(), 1, "{:?}", out.mouth.spoken);
     assert_eq!(
@@ -2264,22 +2198,14 @@ fn the_tail_runs_from_a_stopped_announcement() {
             ],
             6000,
         ),
-        None,
-        FakeWatch::new(&[&["app/fix-it"]]),
+        Run::default().brain(None).watch(&[&["app/fix-it"]]),
     );
     assert_eq!(out.mouth.stops.first().map(|s| s.0), Some(ms(1500)));
-    let flag_at = |when: i64| {
-        out.talking
-            .iter()
-            .find(|(at, _)| *at == ms(when))
-            .map(|(_, talking)| *talking)
-            .unwrap_or_else(|| panic!("no item at {when} ms"))
-    };
     assert!(
-        flag_at(2400),
+        out.flag(2400),
         "not talking in the tail of the stopped announcement"
     );
-    assert!(!flag_at(2600), "still talking a second after the stop");
+    assert!(!out.flag(2600), "still talking a second after the stop");
     assert_eq!(
         turn_lines(&out.closed[0]),
         ["- 14:05:00 Hold on, not now."],
@@ -2311,8 +2237,7 @@ fn what_was_said_is_kept_while_an_echo_turn_is_open() {
             ],
             20_000,
         ),
-        Some(FakeBrain::default()),
-        FakeWatch::new(&[&["app/fix-it"]]),
+        Run::default().watch(&[&["app/fix-it"]]),
     );
     assert_eq!(
         out.mouth.spoken.first().map(|s| s.1.clone()),
@@ -2345,8 +2270,7 @@ fn a_lone_stop_merged_into_echo_is_dropped() {
             ],
             25_000,
         ),
-        Some(FakeBrain::default()),
-        FakeWatch::new(&[&[]]),
+        Run::default(),
     );
     assert!(out.mouth.stops.is_empty(), "{:?}", out.mouth.stops);
     assert_eq!(out.mouth.all(), reply_sentences(1));
@@ -2415,33 +2339,23 @@ fn run_recorded(dir: &Path, heard: Vec<f32>) -> Outcome {
         None => Chunk::End,
     };
     let clock = move || t0() + Span::milliseconds((fed.get() * 1000 / rate) as i64);
-    let talking = Arc::new(AtomicBool::new(false));
+    let run = Run::default().brain(Some(FakeBrain {
+        replies: vec![RECORDED_REPLY.into()],
+        ..FakeBrain::default()
+    }));
     let ears = Ears::new(
         source,
         THRESHOLD,
         move |turn: &[f32]| whisper.transcribe(turn),
         clock,
-        talking.clone(),
+        run.talking.clone(),
     );
     let heard = std::iter::once(Heard::Typed {
         at: t0(),
         text: FIRST.into(),
     })
     .chain(ears);
-    let brain = FakeBrain {
-        replies: vec![RECORDED_REPLY.into()],
-        ..FakeBrain::default()
-    };
-    run_talking(
-        dir,
-        heard,
-        Some(brain),
-        FakeWatch::new(&[&[]]),
-        false,
-        &mut |_| {},
-        &mut |_| {},
-        talking,
-    )
+    go(dir, heard, run)
 }
 
 /// R7: iter's own reply, recorded with `say` and fed to the real ears while the fake mouth
