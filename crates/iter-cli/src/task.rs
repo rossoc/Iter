@@ -117,12 +117,7 @@ impl Run for TaskCommand {
                 pick,
                 keep,
             } => {
-                let land = match (*save, pick.is_empty()) {
-                    (true, _) => task::Land::Merge,
-                    (false, false) => task::Land::Pick(pick.clone()),
-                    (false, true) => task::Land::Nothing,
-                };
-                let finish = task::Finish { land, keep: *keep };
+                let finish = task::Finish::new(*save, pick.clone(), *keep)?;
                 task_done(app, &TmuxClient::system(), task.name(), &finish)
             }
             Self::Pull(a) => task_pull(

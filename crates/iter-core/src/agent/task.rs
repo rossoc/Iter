@@ -462,6 +462,23 @@ impl Finish {
         keep: false,
     };
 
+    /// The finish `iter task done --save --pick .. --keep` and the MCP `task_done` ask for:
+    /// `save` merges, `pick` (when not empty) lands those commits, neither lands nothing. Save
+    /// with pick is refused: a branch lands one way.
+    pub fn new(save: bool, pick: Vec<String>, keep: bool) -> Result<Finish> {
+        let land = match (save, pick.is_empty()) {
+            (true, false) => {
+                return Err(IterError::CommandFailed(
+                    "save and pick land the branch two ways -- give one of them".to_string(),
+                ));
+            }
+            (true, true) => Land::Merge,
+            (false, false) => Land::Pick(pick),
+            (false, true) => Land::Nothing,
+        };
+        Ok(Finish { land, keep })
+    }
+
     /// Whether finishing changes anything on disk (lands a branch or tears the workspace down):
     /// only such a finish is refused while a run works.
     pub fn touches_workspace(&self) -> bool {
