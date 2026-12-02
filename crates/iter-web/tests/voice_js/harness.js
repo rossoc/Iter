@@ -15,8 +15,8 @@
 //   <div id="voice" class="voice" data-activity="idle">       data-open while the chat is open
 //     <a id="voice-button" class="voice-button" href="/" aria-haspopup="menu"
 //        aria-expanded="false" aria-controls="voice-pie" draggable="false">
-//       <span class="voice-icon" data-voice-icon="idle"><svg class="i"></span>   round 3 (R28): one per
-//       ... "thinking", "talking", "pause", "play", "listening", "send"           state, the CSS shows one
+//       <span class="voice-icon" data-voice-icon="ai"><svg class="i"></span>   task 403 (R4): one per
+//       ... "mic", "send", "stop"                                              mode, the CSS shows one
 //       <span class="voice-badge" hidden></span></a>
 //     <div id="voice-pie" class="voice-pie" role="menu" hidden>   data-place="top|bottom|cursor"
 //       <button class="voice-dot" role="menuitem" type="button" data-voice-feature="chat">
@@ -214,8 +214,9 @@ function page(doc) {
   const button = e(
     "a#voice-button.voice-button",
     { href: "/", "aria-haspopup": "menu", "aria-expanded": "false", "aria-controls": "voice-pie", draggable: "false" },
-    // R28: one icon per state; the CSS shows the one #voice's data-activity / data-draft names
-    ...["idle", "thinking", "talking", "pause", "play", "listening", "send"].map((role) =>
+    // R28, task 403 (R4): one icon per mode; the CSS shows the one #voice's data-mode / data-draft
+    // names (351's seven, one per state, went)
+    ...["ai", "mic", "send", "stop"].map((role) =>
       e("span.voice-icon", { "data-voice-icon": role }, e("svg.i", { "aria-hidden": "true", draggable: "false" }))
     ),
     e("span.voice-badge", { hidden: "" })
