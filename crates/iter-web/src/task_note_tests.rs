@@ -5,7 +5,7 @@
 //! are a scratch folder, so the user's own are never read or written. The project has no notes
 //! folder, so the task folder is the config folder's `tasks/1/`.
 
-use super::toast_tests::{get, isolated_in, post};
+use super::testutil::{get, isolated_in, post};
 use iter_core::{
     agent::taskdir::{self, TaskDir},
     config::config,

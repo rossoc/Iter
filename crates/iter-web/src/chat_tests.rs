@@ -19,7 +19,7 @@
 //! `id="s-HHMM[-n]"` and the class `chat-session`, inside the log; the session's bubbles come
 //! after its anchor and before the next one's (inside it or as its following siblings).
 
-use super::toast_tests::{Answer, get, isolated_in, post};
+use super::testutil::{Answer, get, isolated_in, post};
 use super::voice_tests::{element_with, tag_with, transcript, transcripts};
 use chrono::{Duration as Span, Local, NaiveDate, NaiveDateTime};
 use topcoat::router::StatusCode;

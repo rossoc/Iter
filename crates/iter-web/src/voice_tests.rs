@@ -13,7 +13,7 @@
 //! names the stand-in started instead of `<iter> listen`. No test name here holds the word
 //! "listen", so a start that wrongly runs this test binary with `listen` runs no test.
 
-use super::toast_tests::{Answer, get, isolated_in, post, send};
+use super::testutil::{Answer, get, isolated_in, post, send};
 use chrono::{Duration as Span, Local, NaiveDateTime};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};

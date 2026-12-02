@@ -9,7 +9,7 @@
 //! has no notes folder, so a task's folder is the config folder's `tasks/<id>/`.
 //! Fails today: the pages show the stored status only, and the cards their priority chips.
 
-use super::toast_tests::{get, isolated_in};
+use super::testutil::{get, isolated_in};
 use crate::ui::status::status_class;
 use iter_core::{
     agent::run::{Harness, RunRecord, Status},

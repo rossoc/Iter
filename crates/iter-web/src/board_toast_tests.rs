@@ -9,7 +9,7 @@
 
 use super::{
     matrix_view_tests::board_with_a_placed_task,
-    toast_tests::{Answer, get, isolated_in, post},
+    testutil::{Answer, get, isolated_in, post},
 };
 use iter_core::models::TaskLabel;
 use topcoat::router::StatusCode;

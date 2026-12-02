@@ -9,7 +9,7 @@
 //! The few that bind only outside the live regions are named below, and the reason each is left
 //! out is checked against the rendered page and `live.js`.
 
-use super::toast_tests::{get, isolated_in};
+use super::testutil::{get, isolated_in};
 use std::path::{Path, PathBuf};
 use topcoat::router::StatusCode;
 

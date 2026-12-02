@@ -6,7 +6,7 @@
 //! Like `task_state_tests`, each test runs again in a child process whose config folder and
 //! database are a scratch folder. Fails today: the headings and the pick texts say the names.
 
-use super::toast_tests::{get, isolated_in};
+use super::testutil::{get, isolated_in};
 use iter_core::{
     config::config,
     db::Db,
