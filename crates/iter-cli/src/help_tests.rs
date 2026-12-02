@@ -286,3 +286,22 @@ fn the_snapshot_has_the_agent_flags_of_task_184() {
         );
     }
 }
+
+/// R14 of task 184 (round 2): `task edit`, `project edit` and `organization edit` take `--print`
+/// (the editor buffer on stdout, for the `--from-file` round trip), and the snapshot shows it.
+/// Fails today: no `--print` on any of them.
+#[test]
+fn the_snapshot_has_print_on_every_edit_of_task_184() {
+    let snapshot = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/src/help_snapshot.txt"
+    ))
+    .expect("crates/iter-cli/src/help_snapshot.txt");
+    for command in ["iter task edit", "iter project edit", "iter organization edit"] {
+        let help = section(&snapshot, command);
+        assert!(
+            help.contains("--print"),
+            "`{command}` --help has no --print:\n{help}"
+        );
+    }
+}

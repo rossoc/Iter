@@ -1792,3 +1792,185 @@ fn a_second_task_with_the_same_title_is_refused() {
     ok(&out, "iter task new --duplicate");
     assert_eq!(home.tasks_named("Fix it").len(), 2);
 }
+
+// ---- task 184, round 2: R13-R16 of the sketch `plan` ----
+
+/// R13: a command-line usage error (an unknown flag, a missing value, `--from-file` with a field
+/// flag) exits 1, so 2 means only "no change"; `--help` still exits 0. Fails today: clap exits 2.
+#[test]
+fn a_usage_error_exits_one_not_two() {
+    let home = home_with_editor("t184-usage");
+    for args in [
+        vec!["task", "edit", "app/Fix it", "--no-such-flag"],
+        vec!["task", "edit", "app/Fix it", "--status"],
+        vec![
+            "task",
+            "edit",
+            "app/Fix it",
+            "--from-file",
+            "-",
+            "--name",
+            "Other",
+        ],
+    ] {
+        let out = home.run_with_input(&args, "");
+        assert_eq!(
+            out.status.code(),
+            Some(1),
+            "{args:?}: {}",
+            text(&out.stderr)
+        );
+    }
+    assert_eq!(home.tasks_named("Other").len(), 0);
+    assert!(!ran(&home, "editor"), "a usage error opened the editor");
+    let out = home.run(&["task", "edit", "--help"]);
+    ok(&out, "iter task edit --help");
+}
+
+/// R14: `task edit --print` prints the buffer the editor would be given, opens no editor and
+/// writes nothing; piped back unchanged into `--from-file -` it is no change (exit 2), changed it
+/// saves the field; `--print` with a field flag is refused. Fails today: no `--print`.
+#[test]
+fn task_edit_print_gives_the_buffer_for_the_round_trip() {
+    let home = home_with_capturing_editor("t184-print");
+    let before = fields(&home.task("Fix it"));
+    let out = home.run(&["task", "edit", "app/Fix it", "--print"]);
+    let printed = ok(&out, "iter task edit --print");
+    assert!(
+        !home.root.join("buffer.md").exists(),
+        "--print opened the editor"
+    );
+    assert_eq!(fields(&home.task("Fix it")), before, "--print wrote");
+    home.run(&["task", "edit", "app/Fix it"]);
+    assert_eq!(printed, captured(&home), "--print is the editor's buffer");
+
+    let out = home.run_with_input(
+        &["task", "edit", "app/Fix it", "--from-file", "-"],
+        &printed,
+    );
+    assert_eq!(out.status.code(), Some(2), "{}", text(&out.stderr));
+    let changed = printed.replace("status: queue", "status: wip");
+    let out = home.run_with_input(
+        &["task", "edit", "app/Fix it", "--from-file", "-"],
+        &changed,
+    );
+    ok(&out, "iter task edit --from-file - (from --print)");
+    assert_eq!(home.task("Fix it").status, TaskStatus::Wip);
+
+    let out = home.run(&["task", "edit", "app/Fix it", "--print", "--status", "done"]);
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
+    assert_eq!(home.task("Fix it").status, TaskStatus::Wip);
+}
+
+/// R14: `project edit --print` prints the project's editor buffer and opens no editor. Fails
+/// today: no `--print`.
+#[test]
+fn project_edit_print_gives_the_buffer() {
+    let home = home_with_capturing_editor("t184-project-print");
+    std::fs::create_dir_all(home.root.join("code")).expect("the project's folder");
+    let out = home.run(&["project", "edit", "app", "--print"]);
+    let printed = ok(&out, "iter project edit --print");
+    assert!(
+        !home.root.join("buffer.md").exists(),
+        "--print opened the editor"
+    );
+    home.run(&["project", "edit", "app"]);
+    assert_eq!(printed, captured(&home), "--print is the editor's buffer");
+}
+
+/// R15: under `-f json` the no-change outcome of the editor and of `--from-file` prints the same
+/// object as the flag path, with `changed: []`, on stdout, exit 2. Fails today: a plain "no
+/// changes" line.
+#[test]
+fn no_change_under_json_is_json() {
+    let home = home_with_capturing_editor("t184-json-no-change");
+    let id = home.task("Fix it").id.expect("stored");
+    home.run(&["task", "edit", "app/Fix it"]);
+    let buffer = captured(&home);
+
+    let editor = home
+        .command(&["task", "edit", "app/Fix it", "-f", "json"])
+        .env("ITER_EDITOR", "true")
+        .output()
+        .expect("the iter binary runs");
+    let from_file = home.run_with_input(
+        &[
+            "task",
+            "edit",
+            "app/Fix it",
+            "--from-file",
+            "-",
+            "-f",
+            "json",
+        ],
+        &buffer,
+    );
+    let flags = home.run(&[
+        "task",
+        "edit",
+        "app/Fix it",
+        "--status",
+        "queue",
+        "-f",
+        "json",
+    ]);
+    for (what, out) in [
+        ("editor", &editor),
+        ("--from-file", &from_file),
+        ("flags", &flags),
+    ] {
+        assert_eq!(out.status.code(), Some(2), "{what}: {}", text(&out.stderr));
+        let json = json_of(&text(&out.stdout));
+        assert_eq!(json["id"], id, "{what}: {json}");
+        assert_eq!(json["changed"], serde_json::json!([]), "{what}: {json}");
+    }
+    assert_eq!(
+        json_of(&text(&editor.stdout)),
+        json_of(&text(&flags.stdout)),
+        "the editor's no change is the flag path's object"
+    );
+}
+
+/// R16: `status: done` saved through `--from-file` or the editor puts the task's notes into
+/// today's note, as `--status done` does. Fails today: only the flag path bridges.
+#[test]
+fn done_through_a_buffer_bridges_the_notes() {
+    let home = home_with_capturing_editor("t184-done-bridge");
+    let fix = home.task("Fix it").id.expect("stored");
+    let ship = add_task_as(&home, "Ship", TaskStatus::Queue);
+    for id in [fix, ship] {
+        let notes = task_folder(&home, id).join("notes");
+        std::fs::create_dir_all(&notes).expect("the task's notes folder");
+        std::fs::write(notes.join("thought.md"), format!("Thought {id}.\n")).expect("a note");
+    }
+
+    home.run(&["task", "edit", "app/Fix it"]);
+    let done = captured(&home).replace("status: queue", "status: done");
+    let out = home.run_with_input(&["task", "edit", "app/Fix it", "--from-file", "-"], &done);
+    ok(&out, "iter task edit --from-file - (done)");
+
+    let script = home.root.join("done.sh");
+    std::fs::write(
+        &script,
+        "#!/bin/sh\nsed 's/status: queue/status: done/' \"$1\" > \"$1.tmp\" && cat \"$1.tmp\" > \"$1\"\n",
+    )
+    .expect("the done editor");
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).expect("executable");
+    let out = home
+        .command(&["task", "edit", "app/Ship"])
+        .env("ITER_EDITOR", &script)
+        .output()
+        .expect("the iter binary runs");
+    ok(&out, "iter task edit (an editor saving done)");
+
+    assert_eq!(home.task("Fix it").status, TaskStatus::Done);
+    assert_eq!(home.task("Ship").status, TaskStatus::Done);
+    let today = std::fs::read_to_string(home.today_note()).unwrap_or_default();
+    for (name, id) in [("Fix it", fix), ("Ship", ship)] {
+        assert!(
+            today.contains(&format!("## Task: {name} #{id}")),
+            "{name}'s notes are not in today's note:\n{today}"
+        );
+    }
+}

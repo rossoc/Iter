@@ -653,3 +653,29 @@ fn the_descriptions_say_how_to_prioritise_and_start() {
     assert!(edit.contains("wip"), "{edit}");
     server.finish();
 }
+
+/// R16 of task 184: `task_edit`'s `issue` schema admits the string `"none"` its description
+/// offers (as well as a number), and `"none"` clears the issue. Fails today: the schema says
+/// integer only.
+#[test]
+fn task_edit_issue_admits_none() {
+    let (world, mut server, task) = with_task("t184-issue-none");
+    let answer = server.request("tools/list", json!({}));
+    let tools = answer["result"]["tools"].as_array().expect("tools");
+    let edit = tools
+        .iter()
+        .find(|t| t["name"] == "task_edit")
+        .expect("task_edit");
+    let issue = edit["inputSchema"]["properties"]["issue"].to_string();
+    assert!(
+        issue.contains("\"string\"") && issue.contains("\"integer\""),
+        "issue takes a number or \"none\": {issue}"
+    );
+
+    let set = server.call("task_edit", json!({"task": task, "issue": 42}));
+    assert!(!is_error(&set), "{}", text_of(&set));
+    let cleared = server.call("task_edit", json!({"task": task, "issue": "none"}));
+    assert!(!is_error(&cleared), "{}", text_of(&cleared));
+    assert_eq!(world.task(world.task_id).github_issue, None);
+    server.finish();
+}
