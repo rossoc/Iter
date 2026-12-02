@@ -140,7 +140,6 @@ pub struct ShareDialog {
     pub from: String,
     pub to: String,
     pub worklog: String,
-    pub status: String,
     pub target: Target,
     pub projects: Vec<PlatformItem>,
     pub activities: Vec<PlatformItem>,
@@ -148,12 +147,13 @@ pub struct ShareDialog {
 }
 
 impl ShareDialog {
-    /// `worklog` and `status` are the texts the Copy button hands over, per [`ShareFormat`].
+    /// `worklog` is the text the Copy button hands over in that format; the status list is not
+    /// carried (the page shows its rows already): `org.js` builds it from them.
     pub fn new(
         org: &Organization,
         base: &str,
         range: &DateRange,
-        texts: (String, String),
+        worklog: String,
         close: String,
     ) -> Self {
         let target = Target::of(org);
@@ -174,8 +174,7 @@ impl ShareDialog {
             activities_url: format!("{base}/platform-activities"),
             from: range.from.map(fmt_date).unwrap_or_default(),
             to: fmt_date(range.to),
-            worklog: texts.0,
-            status: texts.1,
+            worklog,
             target,
             projects,
             activities,
@@ -221,7 +220,7 @@ pub async fn share_modal(dialog: &ShareDialog) -> Result<impl View> {
     Ok(view! {
         modal(id: "share-title", title: "Share this period", close: dialog.close.as_str(),
             <form class="form sharing" method="post" action=(dialog.action.as_str())
-                data-worklog=(dialog.worklog.as_str()) data-status=(dialog.status.as_str())>
+                data-worklog=(dialog.worklog.as_str())>
                 <input type="hidden" name="from" value=(dialog.from.as_str())>
                 <input type="hidden" name="to" value=(dialog.to.as_str())>
                 <fieldset class="share-modes" hidden="">

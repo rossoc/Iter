@@ -40,8 +40,21 @@
 // The Share pop-up (org_share.rs `share_modal`): picks which settings and button show
 // (both show without script); a copy goes to the clipboard, a push is posted. Without a
 // clipboard the form posts and the server answers with the text.
+// The worklog is the form's data-worklog; the status list is not sent twice (task 171): it is
+// read off the report's rows, line for line what org_report.rs `status_list` writes.
 // A region swapped in by live.js (`iter:live`) brings a fresh form, armed the same way.
 (function () {
+  var text = function (el) { return el ? el.textContent.trim() : ""; };
+  var statusList = function () {
+    var lines = [];
+    document.querySelectorAll("section.proj").forEach(function (project) {
+      lines.push(text(project.querySelector("h2")) + ":");
+      project.querySelectorAll("article.task").forEach(function (task) {
+        lines.push("- " + text(task.querySelector("h3")) + ": " + text(task.querySelector(".status-word")));
+      });
+    });
+    return lines.join("\n");
+  };
   var arm = function () {
     var form = document.querySelector("form.sharing");
     if (!form || form.dataset.armed) return;
@@ -74,7 +87,8 @@
       e.preventDefault();
       var button = e.submitter;
       var format = form.elements.format;
-      navigator.clipboard.writeText(form.dataset[format.value] || "").then(function () {
+      var text = format.value === "status" ? statusList() : form.dataset[format.value] || "";
+      navigator.clipboard.writeText(text).then(function () {
         button.classList.add("copied");
         if (status) status.textContent = "Copied to the clipboard";
         clearTimeout(timer);

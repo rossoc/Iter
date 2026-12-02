@@ -2,7 +2,7 @@
 
 use crate::{
     assets::{Asset, serve},
-    load::{states_of, tasks_or_count},
+    load::states_of,
     pages::org::{
         org_report::{
             self, Report, report_url, report_view, share_dialog as share_dialog_of, tab_url,
@@ -48,13 +48,15 @@ pub fn load(
 ) -> Result<Loaded> {
     let org = db.get::<Organization>(id)?.ok_or_not_found()?;
     let projects = db.projects_in::<Organization>(id)?;
-    let (tasks, task_count) = tasks_or_count(
-        section == Section::Tasks,
-        || db.tasks_in::<Organization>(id),
-        || db.count_tasks_in::<Organization>(id),
-    )?;
-    // the badge keeps the total; the rows are the ones the search lets by
-    let tasks = TaskQuery::of(q).filter_named(&|ids| db.tag_names_for_tasks(ids), tasks)?;
+    // only the Tasks tab lists (and filters) tasks; the badge is the total, the rows the ones
+    // the search lets by
+    let (tasks, task_count) = match section {
+        Section::Tasks => (
+            db.tasks_matching::<Organization>(id, &TaskQuery::of(q))?,
+            db.count_tasks_in::<Organization>(id)?,
+        ),
+        _ => (Vec::new(), db.count_tasks_in::<Organization>(id)?),
+    };
     let states = states_of(db, tasks.iter().map(|(_, t)| t))?;
     let report = match section {
         Section::Report => Some(org_report::load(db, &projects, from, to, now)?),
