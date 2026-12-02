@@ -68,7 +68,9 @@ pub async fn chat_view(
     newest: bool,
     day: Option<NaiveDate>,
 ) -> Result<impl View> {
-    let day_text = day.map(|d| d.format("%Y-%m-%d").to_string()).unwrap_or_default();
+    let day_text = day
+        .map(|d| d.format("%Y-%m-%d").to_string())
+        .unwrap_or_default();
     Ok(view! {
         <div class="chat">
             <nav class="chat-days" aria-label="Days">
