@@ -65,14 +65,7 @@ pub async fn screen(
             action: project_edit_url(stored.id()),
             cancel: base,
             error: error,
-            path_field(
-                name: ProjectForm::BASE_PATH,
-                label: "Base path",
-                value: &project.base_path,
-                hint: "The project's directory on disk. ~ is expanded and a relative path is made absolute.",
-                required: true,
-                error: error
-            )
+            base_path_field(value: &project.base_path, error: error)
             path_field(
                 name: ProjectForm::NOTES_PATH,
                 label: "Notes path",
