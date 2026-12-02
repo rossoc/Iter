@@ -454,7 +454,7 @@ fn every_installed_claude_hook_parses_as_internal_agent_with_no_task() {
     use super::args::AgentState;
     let cwd = iter_core::fixtures::scratch("argv343-hooks");
     std::fs::create_dir_all(&cwd).expect("a scratch folder");
-    assert_eq!(iter_core::agent::claude_hooks::install(&cwd), None);
+    assert_eq!(iter_core::workspace::claude_hooks::install(&cwd), None);
     let text = std::fs::read_to_string(cwd.join(".claude").join("settings.local.json"))
         .expect("the settings file");
     let settings: serde_json::Value = serde_json::from_str(&text).expect("JSON");

@@ -362,7 +362,7 @@ words and passes them on; it does not write the task.
 **How the assistant learns a session is awaiting input.** Since task 340, the
 claude in a session reports through Claude Code hooks: `Stop` and
 `Notification` run `iter internal agent awaiting`, `UserPromptSubmit` and
-`PreToolUse` run `… working` (`crates/iter-core/src/agent/claude_hooks.rs`;
+`PreToolUse` run `… working` (`crates/iter-core/src/workspace/claude_hooks.rs`;
 since task 343 the hook names no task and finds it like every command, so
 sessions sharing a folder each mark their own); the hook leaves an `awaiting` marker in the task folder, and `iter task list
 --status awaiting` reports the tasks whose tmux session exists and is marked

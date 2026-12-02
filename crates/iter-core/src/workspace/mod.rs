@@ -7,6 +7,9 @@
 //! killing it, so `project delete` can kill after its loop; [`teardown_and_kill`] is for callers
 //! where nothing follows.
 
+pub mod claude_hooks;
+#[cfg(test)]
+mod claude_hooks_tests;
 pub mod clock;
 
 use crate::db::{Db, Table};
@@ -132,7 +135,7 @@ fn take_claude_hooks_out(db: &Db, project: &Project, gone: &SessionConfig) {
     let shared = others
         .iter()
         .any(|c| c.id != gone.id && session_cwd(project, c) == cwd);
-    if !shared && let Some(warning) = crate::agent::claude_hooks::remove(Path::new(cwd)) {
+    if !shared && let Some(warning) = claude_hooks::remove(Path::new(cwd)) {
         eprintln!("warning: the claude hooks were not taken out: {warning}");
     }
 }
@@ -374,10 +377,7 @@ mod tests {
     #[test]
     fn the_last_session_of_a_folder_takes_the_claude_hooks_out() {
         let (db, project, configs) = shared_folder("last", 2);
-        assert_eq!(
-            crate::agent::claude_hooks::install(Path::new(&project.base_path)),
-            None
-        );
+        assert_eq!(claude_hooks::install(Path::new(&project.base_path)), None);
         let _ = teardown(&db, &project, &configs[0]);
         assert!(
             has_our_hooks(&project),
@@ -401,10 +401,7 @@ mod tests {
             r#"{"permissions":{"allow":["Bash(ls:*)"]}}"#,
         )
         .unwrap();
-        assert_eq!(
-            crate::agent::claude_hooks::install(Path::new(&project.base_path)),
-            None
-        );
+        assert_eq!(claude_hooks::install(Path::new(&project.base_path)), None);
         let _ = teardown(&db, &project, &configs[0]);
         let text = std::fs::read_to_string(settings(&project)).expect("the user's file stays");
         assert!(!text.contains(" internal agent "), "hooks gone: {text}");
@@ -435,10 +432,7 @@ mod tests {
             worktree_path: Some(worktree.display().to_string()),
         };
         in_worktree.id = Some(db.insert(&in_worktree).unwrap());
-        assert_eq!(
-            crate::agent::claude_hooks::install(Path::new(&project.base_path)),
-            None
-        );
+        assert_eq!(claude_hooks::install(Path::new(&project.base_path)), None);
         let _ = teardown(&db, &project, &in_worktree);
         assert!(
             has_our_hooks(&project),

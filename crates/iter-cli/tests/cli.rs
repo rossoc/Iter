@@ -708,7 +708,8 @@ fn internal_agent_with_garbage_on_standard_input_still_marks_the_task() {
 // ---- task 343: the claude hooks name no task ----
 
 /// R1 of task 343: `iter internal agent awaiting|working` with no task finds it like every
-/// command does; here through `ITER_TASK`, which `session new` sets for the session's windows.
+/// command does; here through `ITER_TASK`, which an agent's run sets (`session new` does not:
+/// its claude is found through the worktree or the tmux session).
 /// Fails today: the task is a required positional (clap exits 2, no marker).
 #[test]
 fn internal_agent_without_a_task_marks_the_task_of_iter_task() {

@@ -9,14 +9,14 @@
 //! session (R3), are kept out of git through the repository's `info/exclude` (R4), and the
 //! file keeps its key order (R5).
 //!
-//! The API these tests assume, in `iter_core::agent::claude_hooks` (moved from the cli so
+//! The API these tests assume, in `iter_core::workspace::claude_hooks` (moved from the cli so
 //! `workspace::teardown` can take the hooks out):
 //! - `install(cwd: &Path) -> Option<String>`: `None` once merged (or already there),
 //!   `Some(warning)` when the file was left as it was.
 //! - `remove(cwd: &Path) -> Option<String>`: takes iter's hooks out; `None` when done (or
 //!   nothing to do), `Some(warning)` when the file was left as it was.
 //!
-//! Fails today: there is no `iter_core::agent::claude_hooks`.
+//! Fails today: there is no `iter_core::workspace::claude_hooks`.
 
 use super::claude_hooks::{install, remove};
 use crate::fixtures;

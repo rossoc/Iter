@@ -195,7 +195,8 @@ fn session_new(
     }
     // before claude starts in its window: its hooks tell iter when it waits for the user
     if std::path::Path::new(&cwd).is_dir()
-        && let Some(warning) = iter_core::agent::claude_hooks::install(std::path::Path::new(&cwd))
+        && let Some(warning) =
+            iter_core::workspace::claude_hooks::install(std::path::Path::new(&cwd))
     {
         eprintln!("warning: the claude hooks were not installed: {warning}");
     }

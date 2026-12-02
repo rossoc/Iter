@@ -1,6 +1,6 @@
 //! What a Claude Code hook's payload says claude asked (task 344): `iter internal agent awaiting`
 //! records it in the task's `awaiting` marker. The hooks themselves are installed by
-//! [`iter_core::agent::claude_hooks`].
+//! [`iter_core::workspace::claude_hooks`].
 
 use iter_core::agent::taskdir::{Asked, AskedKind};
 use serde_json::{Value, json};
