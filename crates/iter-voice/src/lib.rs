@@ -19,6 +19,8 @@ mod brain_tests;
 #[cfg(test)]
 mod ears_tests;
 #[cfg(test)]
+mod echo_tests;
+#[cfg(test)]
 mod ingest_tests;
 #[cfg(test)]
 mod interrupt_tests;
