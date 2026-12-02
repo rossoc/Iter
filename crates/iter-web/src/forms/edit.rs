@@ -139,3 +139,149 @@ fn settle<F: EditForm, X>(
         }),
     }
 }
+
+/// Task 181 R5: the shared flow with a stand-in form over boards (a name and nothing else). Each
+/// test reads the config's database, so it runs again in a child with a scratch config folder.
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testutil::isolated_in;
+    use iter_core::models::{Board, require_name};
+    use std::cell::Cell;
+    use topcoat::router::error::SeeOther;
+
+    /// Types `name` into a board's form.
+    struct Rename(&'static str);
+
+    impl EditForm for Rename {
+        type Row = Board;
+
+        fn saved(id: i64) -> String {
+            format!("/saved/{id}")
+        }
+
+        fn apply(&self, mut row: Board) -> (Board, iter_core::error::Result<()>) {
+            row.name = self.0.to_string();
+            let valid = require_name("board", &row.name);
+            (row, valid)
+        }
+    }
+
+    /// Where a successful flow redirects (303), or a panic naming what came back instead.
+    fn landed<X>(answer: topcoat::Result<Refused<Board, X>>) -> String {
+        let error = match answer {
+            Ok(refused) => panic!("refused: {}", refused.error.message),
+            Err(error) => error,
+        };
+        let see = error
+            .downcast_cloned::<SeeOther>()
+            .unwrap_or_else(|_| panic!("a 303, not another error"));
+        format!("{see:?}")
+    }
+
+    fn refused<X>(answer: topcoat::Result<Refused<Board, X>>) -> Refused<Board, X> {
+        match answer {
+            Ok(refused) => refused,
+            Err(_) => panic!("saved, not refused"),
+        }
+    }
+
+    fn board(db: &Db, name: &str) -> i64 {
+        db.insert(&iter_core::fixtures::board(name))
+            .expect("board inserts")
+    }
+
+    /// A valid edit saves and goes to `saved(id)` without running `extra`; an invalid one (empty,
+    /// or a name another board has) keeps what was typed in `row`, the stored row in `stored`,
+    /// says the error on the name field, saves nothing, and runs `extra` once.
+    #[test]
+    fn submit_saves_and_redirects_or_refuses_with_the_typed_values() {
+        if isolated_in(
+            module_path!(),
+            "submit_saves_and_redirects_or_refuses_with_the_typed_values",
+            None,
+        ) {
+            return;
+        }
+        let db = fresh_db().expect("the scratch database");
+        let id = board(&db, "Week");
+        board(&db, "Taken");
+        let ran = Cell::new(0);
+        let extra = |_: &Db, _: &Board| {
+            ran.set(ran.get() + 1);
+            Ok(())
+        };
+
+        let to = landed(submit(id, &Rename("Month"), extra));
+        assert!(to.contains(&format!("\"/saved/{id}\"")), "{to}");
+        assert_eq!(ran.get(), 0, "extra runs only on a refusal");
+        let stored: Board = db.get(id).expect("reads").expect("there");
+        assert_eq!(stored.name, "Month", "saved");
+
+        for typed in ["  ", "Taken"] {
+            let before = ran.get();
+            let back = refused(submit(id, &Rename(typed), extra));
+            assert_eq!(back.row.name, typed, "the typed value is kept");
+            assert_eq!(
+                back.stored.name, "Month",
+                "the stored row is the stored one"
+            );
+            assert_eq!(
+                back.error.field,
+                Some(NAME),
+                "{typed:?}: {}",
+                back.error.message
+            );
+            assert!(!back.error.message.is_empty());
+            assert_eq!(
+                ran.get(),
+                before + 1,
+                "{typed:?}: extra runs on the refusal"
+            );
+            let stored: Board = db.get(id).expect("reads").expect("there");
+            assert_eq!(stored.name, "Month", "{typed:?}: nothing saved");
+        }
+    }
+
+    /// The create twin: a valid form inserts and lands on `land(new id)` without `extra`; an
+    /// invalid one inserts nothing, keeps the typed row and hands `extra` the seed.
+    #[test]
+    fn create_to_inserts_and_lands_or_refuses() {
+        if isolated_in(
+            module_path!(),
+            "create_to_inserts_and_lands_or_refuses",
+            None,
+        ) {
+            return;
+        }
+        let db = fresh_db().expect("the scratch database");
+        let ran = Cell::new(None);
+        let create = |name: &'static str| {
+            create_to(
+                &Rename(name),
+                |_| Ok((Board::template(), 7)),
+                |_, seed: i32| {
+                    ran.set(Some(seed));
+                    Ok(())
+                },
+                |id| format!("/made/{id}"),
+            )
+        };
+
+        let to = landed(create("Fresh"));
+        assert_eq!(ran.get(), None, "extra runs only on a refusal");
+        let made: Vec<Board> = db.list().expect("boards");
+        let fresh = made.iter().find(|b| b.name == "Fresh").expect("inserted");
+        assert!(to.contains(&format!("\"/made/{}\"", fresh.id())), "{to}");
+
+        let back = refused(create(""));
+        assert_eq!(back.row.name, "");
+        assert_eq!(back.error.field, Some(NAME));
+        assert_eq!(ran.get(), Some(7), "extra gets the seed");
+        assert_eq!(
+            db.list::<Board>().expect("boards").len(),
+            made.len(),
+            "nothing inserted"
+        );
+    }
+}

@@ -25,6 +25,8 @@ mod field_group_tests;
 #[cfg(test)]
 mod focus_border_tests;
 mod forms;
+#[cfg(test)]
+mod http_tests;
 mod layers;
 #[cfg(test)]
 mod live_js_tests;
