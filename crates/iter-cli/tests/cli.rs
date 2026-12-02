@@ -1848,6 +1848,67 @@ fn a_second_task_with_the_same_title_is_refused() {
     assert_eq!(home.tasks_named("Fix it").len(), 2);
 }
 
+// ---- task 431: the small opens of task 184 (R2, R3 of the sketch `plan`) ----
+
+/// R2 of task 431: the duplicate refusal names the way past it as the CLI spells it,
+/// `--duplicate`, and still names the existing task. Fails today: the core words it "with
+/// duplicate", the MCP argument's name.
+#[test]
+fn the_duplicate_refusal_names_the_duplicate_flag() {
+    let home = home_with_editor("t431-duplicate");
+    let id = home.task("Fix it").id.expect("stored");
+    let out = home.run(&["task", "new", "app", "--name", "Fix it"]);
+    let stderr = text(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+    assert!(
+        stderr.contains(&format!("#{id}")),
+        "the existing id: {stderr}"
+    );
+    assert!(
+        stderr.contains("--duplicate"),
+        "the refusal names --duplicate: {stderr}"
+    );
+}
+
+/// R3 of task 431: `task info -f json` (and `-f yaml`, the same report) carries the task's `id`
+/// and its `tags` by name; the text output is unchanged. Fails today: neither key is there.
+#[test]
+fn task_info_as_json_carries_the_id_and_the_tags() {
+    let home = home_with_editor("t431-info-json");
+    ok(
+        &home.run(&[
+            "task",
+            "edit",
+            "app/Fix it",
+            "--tag",
+            "infra",
+            "--tag",
+            "api",
+        ]),
+        "iter task edit --tag",
+    );
+    let id = home.task("Fix it").id.expect("stored");
+    let info = json_of(&ok(
+        &home.run(&["task", "info", "app/Fix it", "-f", "json"]),
+        "iter task info -f json",
+    ));
+    assert_eq!(info["id"], id, "{info:#}");
+    let mut tags: Vec<&str> = info["tags"]
+        .as_array()
+        .unwrap_or_else(|| panic!("tags, a list: {info:#}"))
+        .iter()
+        .map(|t| t.as_str().unwrap_or_else(|| panic!("a tag name: {t}")))
+        .collect();
+    tags.sort();
+    assert_eq!(tags, ["api", "infra"], "{info:#}");
+    let yaml: serde_json::Value = serde_yaml::from_str(&ok(
+        &home.run(&["task", "info", "app/Fix it", "-f", "yaml"]),
+        "iter task info -f yaml",
+    ))
+    .expect("the yaml report parses");
+    assert_eq!(info, yaml, "info's json is its yaml report");
+}
+
 // ---- task 184, round 2: R13-R16 of the sketch `plan` ----
 
 /// R13: a command-line usage error (an unknown flag, a missing value, `--from-file` with a field
