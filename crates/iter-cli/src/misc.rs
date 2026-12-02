@@ -86,10 +86,12 @@ fn restore_cmd(app: &App, tmux: &dyn Multiplexer) -> Result<()> {
         .collect();
 
     // a session newer than resurrect's last save is started again
+    let mut recreated = Vec::new();
     for (config, name) in &tracked {
         if tmux.session_exists(name) {
             continue;
         }
+        recreated.push(name.clone());
         let base_path = match db.get::<Task>(config.task_id)? {
             Some(task) => db.get::<Project>(task.project_id)?.map(|p| p.base_path),
             None => None,
@@ -118,6 +120,23 @@ fn restore_cmd(app: &App, tmux: &dyn Multiplexer) -> Result<()> {
     for (_, name) in &tracked {
         if tmux.any_client_attached(name) {
             start_for_tmux_session(db, name)?;
+        }
+    }
+
+    // resurrect brings a claude window back as a shell (task 449): each is named with what
+    // resumes it, nothing is typed (a session started again above has no claude window)
+    for (config, name) in &tracked {
+        if recreated.contains(name) || !tmux.session_exists(name) {
+            continue;
+        }
+        let Some(task) = db.get::<Task>(config.task_id)? else {
+            continue;
+        };
+        let Some(project) = db.get::<Project>(task.project_id)? else {
+            continue;
+        };
+        if let Some(note) = crate::session::restored_shell_note(app, tmux, &project, &task, name)? {
+            eprintln!("{note}");
         }
     }
     Ok(())
@@ -235,6 +254,7 @@ mod tests {
     use super::*;
     use iter_core::agent::taskdir::{Asked, AskedKind, TaskDir};
     use iter_core::fixtures;
+    use iter_core::process::fake::FakeRunner;
 
     /// The app over the world's database and the folder of its task `Fix it`.
     fn world(tag: &str) -> (App, i64, TaskDir) {
@@ -667,5 +687,121 @@ mod tests {
         let other = dir.root().with_file_name("999");
         assert!(!other.exists(), "{}", other.display());
         assert!(!dir.awaiting_path().exists());
+    }
+
+    // ---- task 449: restore names the sessions whose claude window came back a shell ----
+
+    /// A tracked tmux session as tmux-resurrect restores it (it exists), whose row names a
+    /// worktree, there when `worktree_lives`, and whose panes run `pane`.
+    fn restored(tag: &str, pane: &str, worktree_lives: bool) -> (App, FakeRunner, String, String) {
+        let app = App::with_db(fixtures::db());
+        let project_id = app
+            .db
+            .insert(&Project {
+                tmux: true,
+                ..fixtures::project("app")
+            })
+            .unwrap();
+        let task_id = fixtures::add_task(&app.db, project_id, "Fix it");
+        let session = format!("app/{task_id} Fix it");
+        let worktree = fixtures::scratch(tag);
+        if worktree_lives {
+            std::fs::create_dir_all(&worktree).unwrap();
+        }
+        app.db
+            .insert(&SessionConfig {
+                id: None,
+                task_id,
+                tmux_session_name: Some(session.clone()),
+                github_branch: None,
+                worktree_path: Some(worktree.display().to_string()),
+            })
+            .unwrap();
+        let runner = FakeRunner::default();
+        runner.reply("tmux list-sessions", &format!("{session}\n"));
+        runner.reply("tmux display", &format!("{pane}\n"));
+        (app, runner, session, worktree.display().to_string())
+    }
+
+    /// R4 of task 449: after a restore, a tracked session whose claude window runs only a shell
+    /// and whose worktree lives is named on stderr, with the `iter session say` that resumes it;
+    /// nothing is respawned nor typed in any session. A pane running claude, or a shell whose
+    /// worktree is gone, gets no note. Run again in a child of the test binary (scratch HOME and
+    /// config, no TMUX) so its stderr can be read; the child marks each case on stderr. Fails
+    /// today: restore prints no note.
+    #[test]
+    fn restore_names_a_session_whose_claude_window_is_a_shell() {
+        const CHILD: &str = "ITER_TEST_449_RESTORE_CHILD";
+        let cases = [
+            ("shell", "zsh", true),
+            ("claude", "claude", true),
+            ("gone", "zsh", false),
+        ];
+        if std::env::var_os(CHILD).is_none() {
+            let home = fixtures::scratch("restore-449-home");
+            std::fs::create_dir_all(home.join("config")).unwrap();
+            let module = module_path!().split_once("::").map_or("", |(_, m)| m);
+            let test = format!("{module}::restore_names_a_session_whose_claude_window_is_a_shell");
+            let out = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([test.as_str(), "--exact", "--nocapture", "--test-threads=1"])
+                .env(CHILD, "1")
+                .env("HOME", &home)
+                .env("XDG_CONFIG_HOME", home.join("config"))
+                .env("TMUX_TMPDIR", &home)
+                .env_remove("TMUX")
+                .output()
+                .expect("the test binary runs");
+            let _ = std::fs::remove_dir_all(&home);
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            assert!(
+                out.status.success() && stdout.contains("1 passed"),
+                "the child failed:\n--- stdout\n{stdout}\n--- stderr\n{stderr}"
+            );
+            let mut case = "";
+            let mut noted: Vec<(&str, &str)> = Vec::new();
+            for line in stderr.lines() {
+                if let Some(name) = line.strip_prefix("== case ") {
+                    case = cases
+                        .iter()
+                        .map(|c| c.0)
+                        .find(|c| *c == name)
+                        .unwrap_or_default();
+                } else if line.starts_with("note: claude is not running in '") {
+                    noted.push((case, line));
+                }
+            }
+            let names: Vec<&str> = noted.iter().map(|n| n.0).collect();
+            assert_eq!(names, ["shell"], "one note, for the shell:\n{stderr}");
+            let note = noted[0].1;
+            for piece in [
+                ":claude'",
+                "Fix it",
+                "`iter session say ",
+                "claude --continue",
+            ] {
+                assert!(note.contains(piece), "`{piece}` in {note}");
+            }
+            return;
+        }
+
+        for (name, pane, lives) in cases {
+            eprintln!("== case {name}");
+            let (app, runner, _, worktree) = restored(&format!("restore-449-{name}"), pane, lives);
+            restore_cmd(&app, &TmuxClient::new(&runner, false)).unwrap();
+            let calls = runner.calls();
+            for kind in [
+                "tmux respawn-pane",
+                "tmux send-keys",
+                "tmux set-buffer",
+                "tmux paste-buffer",
+            ] {
+                assert!(
+                    !calls.iter().any(|c| c.starts_with(kind)),
+                    "{name}: {kind}: {calls:?}"
+                );
+            }
+            let _ = std::fs::remove_dir_all(&worktree);
+        }
     }
 }
