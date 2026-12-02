@@ -782,13 +782,14 @@ fn a_turn_after_a_cancel_resumes_the_same_session_with_the_same_flags() {
     assert_eq!(brain.session().as_deref(), Some("abc-123"));
 }
 
-/// Waits (up to 5 s) until the stand-in wrote `path`: the first run of a script just written may
-/// take a while to start on macOS.
+/// Waits until the stand-in wrote `path`. The bound is generous (30 s): macOS checks a script
+/// just written on its first run, which takes seconds while the machine compiles, and a bound only
+/// has to catch a stand-in that never starts.
 fn started(path: &Path) {
     let start = Instant::now();
     while !path.exists() {
         assert!(
-            start.elapsed() < Duration::from_secs(5),
+            start.elapsed() < Duration::from_secs(30),
             "the stand-in never started"
         );
         std::thread::sleep(Duration::from_millis(10));
@@ -807,7 +808,12 @@ fn a_first_turn_cancelled_before_its_reply_keeps_its_session() {
     let program = stand_in(
         &dir,
         &log,
-        &format!("case \"$*\" in *--session-id*) exec sleep 30 ;; esac\n{ANSWER}"),
+        // The flag is touched only once the first call is fully logged: waiting for the log
+        // alone cancels mid-`cat`, which then appends the first prompt after the second call.
+        &format!(
+            "case \"$*\" in *--session-id*) touch '{flag}'; exec sleep 30 ;; esac\n{ANSWER}",
+            flag = dir.join("started").display()
+        ),
     );
     let mut brain = Claude::new(
         program,
@@ -816,7 +822,7 @@ fn a_first_turn_cancelled_before_its_reply_keeps_its_session() {
         "VOICE-INSTRUCTION".into(),
     );
     brain.ask("first, which thinks for long").unwrap();
-    started(&log);
+    started(&dir.join("started"));
     brain.cancel();
     let id = brain.session().expect("the first turn's id");
     brain.ask("[iter: a note]\n\nsecond").unwrap();

@@ -1084,13 +1084,15 @@ fn the_voice_button_is_not_dragged_as_a_link() {
 }
 
 /// A stand-in for `iter listen` still loading its models: it says `ARGS` in `<home>/marker` at
-/// once and writes no pid file for its first 5 s; on SIGINT it writes `INT` there and exits.
-/// It gives up after 60 s.
+/// once and writes no pid file until the test creates `<home>/release` (so a Stop always lands
+/// while it loads, however slow the machine); on SIGINT it writes `INT` there and exits.
+/// It gives up after about 60 s. Returns the marker, the pid file and the release file.
 #[cfg(unix)]
-fn slow_loop(transcripts: &Path) -> (PathBuf, PathBuf) {
+fn slow_loop(transcripts: &Path) -> (PathBuf, PathBuf, PathBuf) {
     let home = PathBuf::from(std::env::var_os("HOME").expect("a scratch home"));
     let program = home.join("bin/slow-loop");
     let marker = home.join("marker");
+    let release = home.join("release");
     let pid = transcripts.join("listen.pid");
     executable(
         &program,
@@ -1100,17 +1102,18 @@ fn slow_loop(transcripts: &Path) -> (PathBuf, PathBuf) {
              echo \"ARGS: $*\" >> '{marker}'\n\
              echo 'loading whisper...'\n\
              i=0\n\
-             while [ $i -lt 50 ]; do sleep 0.1; i=$((i+1)); done\n\
+             while [ ! -e '{release}' ] && [ $i -lt 600 ]; do sleep 0.1; i=$((i+1)); done\n\
              echo $$ > '{pid}'\n\
              while [ $i -lt 600 ]; do sleep 0.1; i=$((i+1)); done\n\
              rm -f '{pid}'\n",
             pid = pid.display(),
             marker = marker.display(),
+            release = release.display(),
         ),
     );
     // SAFETY: the child runs this one test on one thread, before the server starts any.
     unsafe { std::env::set_var("ITER_LISTEN_PROGRAM", &program) };
-    (marker, pid)
+    (marker, pid, release)
 }
 
 /// R13 (round 2): a Stop pressed while the loop is still loading (it has not written its pid file
@@ -1127,7 +1130,7 @@ fn a_stop_while_talk_is_loading_stops_it() {
         return;
     }
     let dir = transcripts();
-    let (marker, pid) = slow_loop(&dir);
+    let (marker, pid, release) = slow_loop(&dir);
     let answer = fetch_post("/voice/listen/start", "");
     assert!(
         answer.status.is_success(),
@@ -1135,7 +1138,9 @@ fn a_stop_while_talk_is_loading_stops_it() {
         answer.status,
         answer.body
     );
-    wait_for("the loop started", Duration::from_secs(5), || {
+    // Generous bounds for what must happen: the first run of a script just written can take
+    // seconds on a loaded machine; a bound only has to catch what never happens.
+    wait_for("the loop started", Duration::from_secs(30), || {
         read(&marker).contains("ARGS:")
     });
     assert!(!pid.exists(), "the stand-in wrote its pid file early");
@@ -1144,16 +1149,18 @@ fn a_stop_while_talk_is_loading_stops_it() {
     assert!(stop.status.is_success(), "{} {}", stop.status, stop.body);
     wait_for(
         "SIGINT reaching the loading loop",
-        Duration::from_secs(3),
+        Duration::from_secs(30),
         || read(&marker).contains("INT"),
     );
-    std::thread::sleep(Duration::from_secs(3));
+    // the loading would end now: a loop the Stop missed would write its pid file
+    std::fs::write(&release, "").unwrap();
+    std::thread::sleep(Duration::from_secs(1));
     assert!(!pid.exists(), "the loop went on and listens");
     assert_eq!(json(&get("/voice/now"))["listening"], false);
     // stopped, a new start starts again
     let again = fetch_post("/voice/listen/start", "");
     assert!(again.status.is_success(), "{} {}", again.status, again.body);
-    wait_for("a second loop", Duration::from_secs(5), || {
+    wait_for("a second loop", Duration::from_secs(30), || {
         read(&marker).matches("ARGS:").count() == 2
     });
     let _ = fetch_post("/voice/listen/stop", "");
