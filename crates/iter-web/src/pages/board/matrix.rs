@@ -62,7 +62,7 @@ fn quadrant_of(task: &Picked) -> Option<usize> {
 }
 
 fn place_name(task: &Picked) -> &'static str {
-    quadrant_of(task).map_or("Backlog", |q| QUADRANTS[q].name)
+    quadrant_of(task).map_or("Backlog", |q| QUADRANTS[q].label)
 }
 
 fn pick_words(task: &Picked) -> PickWords {
@@ -100,7 +100,7 @@ async fn screen(page: &BoardPage<Matrix>, lead: &str, folded: bool) -> Result<im
     let fold = with_side(here.clone(), true);
     let style = colors.style();
     let now = picked.as_ref().and_then(quadrant_of);
-    let state = now.map(|q| QUADRANTS[q].name).unwrap_or_default();
+    let state = now.map(|q| QUADRANTS[q].label).unwrap_or_default();
     let words = picked.as_ref().map(pick_words);
     let (verb, action) = words.map_or(("", ""), |w| (w.verb, w.action));
     let title = title_parts(lead, &[BoardSection::Matrix.label(), board.name.as_str()]);
@@ -141,10 +141,10 @@ async fn screen(page: &BoardPage<Matrix>, lead: &str, folded: bool) -> Result<im
             // 1 2 / 3 4; the quadrants stack (still 1 to 4) when narrow
             <div class="quad-grid">
                 for (n, (q, cards)) in QUADRANTS.iter().zip(matrix.placed.iter()).enumerate() {
-                    quadrant(target: q.target, number: n + 1, name: q.name, rule: q.rule, empty: q.empty, edge: Edge::of(q.flags), count: cards.len(),
+                    quadrant(target: q.target, number: n + 1, label: q.label, edge: Edge::of(q.flags), count: cards.len(),
                         if let Some(p) = picked {
                             if now != Some(n) {
-                                pick_here(action: base.as_str(), fields: pick_fields(p.id, q.target, Some(FORM_POST)), verb: action, at: q.name)
+                                pick_here(action: base.as_str(), fields: pick_fields(p.id, q.target, Some(FORM_POST)), verb: action, at: q.label)
                             }
                         }
                         for card in cards.iter() {
