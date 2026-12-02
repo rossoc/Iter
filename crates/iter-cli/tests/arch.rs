@@ -554,3 +554,36 @@ fn the_mcp_crate_exports_serve_and_its_context() {
         "the modules (rpc, tools, observe) are private: {public:?}"
     );
 }
+
+/// Every design page `design/NN-*.md` is linked from the index `design/README.md`, so a new
+/// page cannot be written and left out of the table (task 344 forgot 06, task 349).
+#[test]
+fn every_design_page_is_linked_from_the_design_index() {
+    let dir = root().join("design");
+    let index = read(&dir.join("README.md"));
+    let mut pages: Vec<String> = fs::read_dir(&dir)
+        .unwrap_or_else(|e| panic!("{} cannot be listed: {e}", dir.display()))
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|name| {
+            let b = name.as_bytes();
+            name.ends_with(".md")
+                && b.len() > 3
+                && b[0].is_ascii_digit()
+                && b[1].is_ascii_digit()
+                && b[2] == b'-'
+        })
+        .collect();
+    pages.sort();
+    assert!(
+        pages.iter().any(|p| p.starts_with("01-")),
+        "the design pages were not found: {pages:?}"
+    );
+    let missing: Vec<&String> = pages
+        .iter()
+        .filter(|p| !index.contains(&format!("]({p})")))
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "design/README.md links no row for {missing:?}"
+    );
+}

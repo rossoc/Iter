@@ -48,7 +48,7 @@ pub enum SessionCommand {
         task: TaskRef,
 
         /// Note stored alongside the closed session
-        #[clap(short = 'm', long = "message")]
+        #[clap(short = 'm', long = "message", allow_hyphen_values = true)]
         message: Option<String>,
     },
 
@@ -72,7 +72,7 @@ pub enum SessionCommand {
         task: TaskRef,
 
         /// The answer, sent as one message
-        #[clap(short = 'm', long = "message")]
+        #[clap(short = 'm', long = "message", allow_hyphen_values = true)]
         message: String,
     },
 

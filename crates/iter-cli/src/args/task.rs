@@ -260,7 +260,7 @@ pub struct RunsArgs {
 
     /// What the subagent reported at the end, kept as the run's log
     /// (else standard input when it is not a terminal)
-    #[clap(long, short = 'm', requires = "close")]
+    #[clap(long, short = 'm', requires = "close", allow_hyphen_values = true)]
     pub message: Option<String>,
 }
 

@@ -98,7 +98,7 @@ pub enum ProjectCommand {
         project: Option<String>,
 
         /// The question
-        #[clap(short = 'm', long = "message")]
+        #[clap(short = 'm', long = "message", allow_hyphen_values = true)]
         message: String,
     },
 }

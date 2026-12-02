@@ -130,7 +130,7 @@ pub enum DocCommand {
         name: String,
 
         /// The text
-        #[clap(long, short = 'm')]
+        #[clap(long, short = 'm', allow_hyphen_values = true)]
         message: Option<String>,
 
         /// Wiki pages: the one-line description (required unless the text has front matter)
