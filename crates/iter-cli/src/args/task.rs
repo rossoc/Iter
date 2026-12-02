@@ -20,7 +20,7 @@ pub enum TaskCommand {
         project: Option<String>,
 
         /// Pre-fill name/description/github_issue from this issue number
-        #[clap(long, conflicts_with = "name")]
+        #[clap(long, conflicts_with_all = ["name", "from_file"])]
         issue: Option<i64>,
 
         #[clap(flatten)]
@@ -31,11 +31,8 @@ pub enum TaskCommand {
         #[clap(long)]
         duplicate: bool,
 
-        /// Take the whole buffer (front matter and description, as `iter
-        /// task edit` opens it) from this file, `-` for standard input,
-        /// instead of opening the editor
-        #[clap(long, value_name = "PATH", conflicts_with_all = ["name", "issue"])]
-        from_file: Option<String>,
+        #[clap(flatten)]
+        from_file: FromFile,
 
         /// With --name: check and print what would be made, make nothing
         #[clap(long)]
@@ -50,6 +47,10 @@ pub enum TaskCommand {
     /// With field flags only those fields change, without the editor; with
     /// --from-file the buffer is read from a file
     #[clap(after_help = TASK_EDIT_EXAMPLES)]
+    #[command(group(clap::ArgGroup::new("edit_fields").multiple(true).args([
+        "name", "description", "description_file", "status", "start_time", "duration",
+        "branch_prefix", "tags", "issue", "untags",
+    ]).conflicts_with_all(["from_file", "print"])))]
     Edit {
         #[clap(flatten)]
         task: TaskRef,
@@ -65,27 +66,17 @@ pub enum TaskCommand {
         #[clap(long = "untag")]
         untags: Vec<String>,
 
-        /// Take the whole buffer (front matter and description, as the
-        /// editor shows it) from this file, `-` for standard input, instead
-        /// of opening the editor
-        #[clap(long, value_name = "PATH", conflicts_with_all = ["TaskFieldArgs", "issue", "untags"])]
-        from_file: Option<String>,
+        #[clap(flatten)]
+        buffer: EditBuffer,
 
         /// Check and print what would be saved, save nothing (exit 2 when
         /// nothing would change)
-        #[clap(long)]
+        #[clap(long, conflicts_with = "print")]
         dry_run: bool,
 
-        /// Print the buffer the editor would open (front matter and
-        /// description) and change nothing: edit it and hand it back with
-        /// --from-file
-        #[clap(long, conflicts_with_all = [
-            "TaskFieldArgs", "issue", "untags", "from_file", "dry_run", "format",
-        ])]
-        print: bool,
-
         /// Output format of what was saved
-        #[clap(long, short = 'f', value_enum, default_value_t = DataFormat::Text)]
+        #[clap(long, short = 'f', value_enum, default_value_t = DataFormat::Text,
+               conflicts_with = "print")]
         format: DataFormat,
     },
 
@@ -201,11 +192,11 @@ pub enum TaskCommand {
 }
 
 /// The field flags `task new --name` and `task edit` share: each sets one field, without the
-/// editor. Their group's id, `TaskFieldArgs`, names them all in a conflict.
+/// editor.
 #[derive(clap::Args, Debug)]
 pub struct TaskFieldArgs {
     /// The name; on `task new` it makes the task at once, without the editor
-    #[clap(long)]
+    #[clap(long, conflicts_with = "from_file")]
     pub name: Option<String>,
 
     /// The description (`task new --name`: else standard input when it is

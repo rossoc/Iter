@@ -2,7 +2,7 @@
 //! [`super::sync`].
 
 use crate::args::{ReportOpts, TaskCommand, TaskFieldArgs};
-use crate::editor::{buffer_from_arg, edit_in_editor, edited, print_buffer, read_arg, unchanged};
+use crate::editor::{edit_in_editor, edited, print_buffer, read_arg, unchanged};
 use crate::ingest::say_auto;
 use crate::output::{Format, emit, errors_as_json, print_yaml, report_header};
 use crate::sync::{task_pull, task_push};
@@ -40,7 +40,7 @@ impl Run for TaskCommand {
                         task_named(app, project.as_deref(), &changes, *duplicate, out)
                     }
                     None => {
-                        buffer_from_arg(from_file.as_deref())?;
+                        from_file.load()?;
                         task_new(app, project.as_deref(), *issue, out)
                     }
                 }
@@ -50,12 +50,11 @@ impl Run for TaskCommand {
                 fields,
                 issue,
                 untags,
-                from_file,
+                buffer,
                 dry_run,
                 format,
-                print,
             } => {
-                if *print {
+                if buffer.print {
                     return task_print(app, task.name());
                 }
                 let out = Out::new(*format, *dry_run);
@@ -66,7 +65,7 @@ impl Run for TaskCommand {
                 };
                 match changes.is_empty() {
                     true => {
-                        buffer_from_arg(from_file.as_deref())?;
+                        buffer.from_file.load()?;
                         task_edit(app, task.name(), out)
                     }
                     false => task_edit_fields(app, task.name(), &changes, out),

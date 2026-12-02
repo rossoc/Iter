@@ -74,6 +74,29 @@ impl ReportOpts {
     }
 }
 
+/// `--from-file` of every `new` and `edit` that opens the editor (task, project, organization).
+#[derive(clap::Args, Debug)]
+pub struct FromFile {
+    /// Take the whole buffer (front matter and description, as the
+    /// editor shows it) from this file, `-` for standard input, instead
+    /// of opening the editor
+    #[clap(long, value_name = "PATH")]
+    pub from_file: Option<String>,
+}
+
+/// An `edit`'s round trip without the editor: `--print` the buffer, hand it back `--from-file`.
+#[derive(clap::Args, Debug)]
+pub struct EditBuffer {
+    #[clap(flatten)]
+    pub from_file: FromFile,
+
+    /// Print the buffer the editor would open (front matter and
+    /// description) and change nothing: edit it and hand it back with
+    /// --from-file
+    #[clap(long, conflicts_with = "from_file")]
+    pub print: bool,
+}
+
 /// A task named on the command line: `<project>/<task>`, else the one of the tmux session you are in.
 #[derive(clap::Args, Debug)]
 pub struct TaskRef {

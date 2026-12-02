@@ -580,7 +580,7 @@ Options:
           With --name: make it even if the project has a task of that title (else that is refused, naming the task)
 
       --from-file <PATH>
-          Take the whole buffer (front matter and description, as `iter task edit` opens it) from this file, `-` for standard input, instead of opening the editor
+          Take the whole buffer (front matter and description, as the editor shows it) from this file, `-` for standard input, instead of opening the editor
 
       --dry-run
           With --name: check and print what would be made, make nothing
@@ -646,11 +646,11 @@ Options:
       --from-file <PATH>
           Take the whole buffer (front matter and description, as the editor shows it) from this file, `-` for standard input, instead of opening the editor
 
-      --dry-run
-          Check and print what would be saved, save nothing (exit 2 when nothing would change)
-
       --print
           Print the buffer the editor would open (front matter and description) and change nothing: edit it and hand it back with --from-file
+
+      --dry-run
+          Check and print what would be saved, save nothing (exit 2 when nothing would change)
 
   -f, --format <FORMAT>
           Output format of what was saved

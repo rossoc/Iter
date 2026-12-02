@@ -105,24 +105,20 @@ pub fn read_arg(flag: &str, path: &str) -> Result<String> {
     Ok(text)
 }
 
-/// `--from-file <path|->`: from now on the editor is not opened; the buffer is this file's (or
-/// standard input's) text, saved as the editor's save would be. Read once, before any round trip.
-pub fn buffer_from(path: &str) -> Result<()> {
-    let text = read_arg("--from-file", path)?;
-    let _ = BUFFER.set(text);
-    Ok(())
-}
-
-/// [`buffer_from`] when `--from-file` was given.
-pub fn buffer_from_arg(path: Option<&str>) -> Result<()> {
-    match path {
-        Some(path) => buffer_from(path),
-        None => Ok(()),
+impl crate::args::FromFile {
+    /// `--from-file <path|->`, when given: from now on the editor is not opened; the buffer is
+    /// this file's (or standard input's) text, saved as the editor's save would be. Read once,
+    /// before any round trip.
+    pub fn load(&self) -> Result<()> {
+        if let Some(path) = &self.from_file {
+            let _ = BUFFER.set(read_arg("--from-file", path)?);
+        }
+        Ok(())
     }
 }
 
 /// Opens `template` in the configured editor (`nvim` by default), or takes the `--from-file`
-/// buffer ([`buffer_from`]). `Ok(None)` if it exited without saving or the buffer is the one it
+/// buffer ([`FromFile::load`](crate::args::FromFile::load)). `Ok(None)` if it exited without saving or the buffer is the one it
 /// was given. Unparseable front matter is an error carrying the path the buffer is left at.
 pub fn edit_in_editor<T: Serialize + DeserializeOwned + MarkdownBody>(
     template: &T,
