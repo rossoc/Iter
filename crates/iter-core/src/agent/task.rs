@@ -10,7 +10,8 @@ use crate::app::App;
 use crate::db::{Db, Table};
 use crate::error::{IterError, Result};
 use crate::models::{
-    Named, Project, SessionConfig, Tag, Task, TaskState, TaskStatus, require_name,
+    Duration, Named, Project, SessionConfig, Tag, Task, TaskState, TaskStatus, duration_error,
+    parse_start_time, require_name, start_time_error,
 };
 use crate::tmux::Multiplexer;
 use crate::workspace::clock::close_open_session;
@@ -44,9 +45,8 @@ pub fn ensure_tags(db: &Db, names: &[String]) -> Result<Vec<i64>> {
     Ok(ids)
 }
 
-/// A task made at once, no editor. The name is checked before anything is written, and the tags
-/// that do not exist are made in the same transaction as the task, so a refused task leaves no tag
-/// behind. The returned task has its id.
+/// A task made at once, no editor, with the configured status unless `status` is given; titles
+/// may repeat here (it is [`create_with`] with `duplicate`). The returned task has its id.
 pub fn create(
     app: &App,
     project: &Project,
@@ -55,19 +55,302 @@ pub fn create(
     tags: &[String],
     status: TaskStatus,
 ) -> Result<Task> {
+    let changes = TaskChanges {
+        name: Some(name.to_string()),
+        description: Some(description.to_string()),
+        status: Some(status.as_str().to_string()),
+        tags: tags.to_vec(),
+        ..TaskChanges::default()
+    };
+    Ok(create_with(app, project, &changes, true, false)?.row)
+}
+
+// The fields a [`TaskChanges`] sets, as an `InvalidField` and [`Saved::changed`] name them.
+pub const NAME: &str = "name";
+pub const DESCRIPTION: &str = "description";
+pub const STATUS: &str = "status";
+pub const START_TIME: &str = "start_time";
+pub const DURATION: &str = "duration";
+pub const BRANCH_PREFIX: &str = "branch_prefix";
+pub const GITHUB_ISSUE: &str = "github_issue";
+pub const TAGS: &str = "tags";
+pub const PROJECT: &str = "project";
+
+/// What a create or an edit without the editor sets (`iter task new --name`, `iter task edit
+/// --status ...`, the MCP tools): each field given, as typed; `None` leaves it. `start_time`,
+/// `duration` and `github_issue` are cleared by `none` (or nothing typed). Read by
+/// [`TaskChanges::apply`], which checks each as the web form does.
+#[derive(Debug, Clone, Default)]
+pub struct TaskChanges {
+    pub name: Option<String>,
+    pub description: Option<String>,
+    pub status: Option<String>,
+    pub start_time: Option<String>,
+    pub duration: Option<String>,
+    pub branch_prefix: Option<String>,
+    pub github_issue: Option<String>,
+    /// Tags added, made when new.
+    pub tags: Vec<String>,
+    /// Tags taken off; the tags themselves stay.
+    pub untags: Vec<String>,
+}
+
+fn invalid(field: &'static str, message: String) -> IterError {
+    IterError::InvalidField { field, message }
+}
+
+/// A value typed for an optional field: `none` or nothing clears it, else it parses or is refused.
+fn optional<T>(
+    raw: &str,
+    parse: impl FnOnce(&str) -> Option<T>,
+    refuse: impl FnOnce(&str) -> IterError,
+) -> Result<Option<T>> {
+    match raw.trim() {
+        "" | "none" => Ok(None),
+        text => parse(text).map(Some).ok_or_else(|| refuse(text)),
+    }
+}
+
+impl TaskChanges {
+    /// Whether no field is given: an edit with none has nothing to do without the editor.
+    pub fn is_empty(&self) -> bool {
+        self.name.is_none()
+            && self.description.is_none()
+            && self.status.is_none()
+            && self.start_time.is_none()
+            && self.duration.is_none()
+            && self.branch_prefix.is_none()
+            && self.github_issue.is_none()
+            && self.tags.is_empty()
+            && self.untags.is_empty()
+    }
+
+    /// `task` with the given fields set. The first value that does not parse is an
+    /// [`IterError::InvalidField`] naming its field, with the web form's wording.
+    pub fn apply(&self, task: &Task) -> Result<Task> {
+        let mut task = task.clone();
+        if let Some(name) = &self.name {
+            require_name("task", name)?;
+            task.name = name.trim().to_string();
+        }
+        if let Some(description) = &self.description {
+            task.description = description.trim_end().to_string();
+        }
+        if let Some(raw) = &self.status {
+            task.status = TaskStatus::parse(raw.trim()).ok_or_else(|| {
+                invalid(
+                    STATUS,
+                    format!(
+                        "Status '{}' is not valid. Use queue, wip or done.",
+                        raw.trim()
+                    ),
+                )
+            })?;
+        }
+        if let Some(raw) = &self.start_time {
+            task.start_time = optional(raw, parse_start_time, |text| {
+                invalid(START_TIME, start_time_error(text))
+            })?;
+        }
+        if let Some(raw) = &self.duration {
+            task.duration = optional(raw, Duration::parse, |text| {
+                invalid(DURATION, duration_error(text))
+            })?;
+        }
+        if let Some(prefix) = &self.branch_prefix {
+            task.branch_prefix = prefix.trim().to_string();
+        }
+        if let Some(raw) = &self.github_issue {
+            task.github_issue = optional(
+                raw,
+                |text| text.parse::<i64>().ok().filter(|n| *n > 0),
+                |text| {
+                    invalid(
+                        GITHUB_ISSUE,
+                        format!(
+                            "GitHub issue '{text}' is not valid. Use a whole number such as 42."
+                        ),
+                    )
+                },
+            )?;
+        }
+        Ok(task)
+    }
+
+    /// The tag names after the change: `current` less the untagged, plus the added (each once).
+    /// Every added name is checked as `iter tag new` checks one before anything is written.
+    pub fn tags_from(&self, current: &[String]) -> Result<Vec<String>> {
+        let untags: Vec<&str> = self.untags.iter().map(|n| n.trim()).collect();
+        let mut names: Vec<String> = current
+            .iter()
+            .filter(|n| !untags.contains(&n.as_str()))
+            .cloned()
+            .collect();
+        for name in &self.tags {
+            let mut tag = Tag {
+                name: name.trim().to_string(),
+                ..Tag::template()
+            };
+            tag.validate()?;
+            if !names.contains(&tag.name) {
+                names.push(tag.name);
+            }
+        }
+        Ok(names)
+    }
+}
+
+/// What a create or an edit saved, or would save (`dry_run`): what `iter task new|edit -f json`
+/// prints and the MCP tools answer.
+#[derive(Serialize)]
+pub struct Saved {
+    /// `None` for a task a dry run would make.
+    pub id: Option<i64>,
+    /// The task's label, `<project>/<title> #<id>` (no `#<id>` before it has one).
+    pub task: String,
+    pub name: String,
+    pub project: String,
+    pub status: TaskStatus,
+    pub tags: Vec<String>,
+    /// The fields that differ from before (from a new task's template, for a create); empty is
+    /// no change.
+    pub changed: Vec<&'static str>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub dry_run: bool,
+    /// The task as saved (or as it would be).
+    #[serde(skip)]
+    pub row: Task,
+    /// What became of the notes of a task an edit made done.
+    #[serde(skip)]
+    pub finished: Option<Finished>,
+}
+
+impl Saved {
+    /// `after` (with tags `tags`) in `project`, against `before`.
+    pub fn of(
+        project: &Project,
+        before: (&Task, &[String]),
+        after: &Task,
+        tags: &[String],
+        dry_run: bool,
+    ) -> Saved {
+        let (old, old_tags) = before;
+        let sorted = |names: &[String]| {
+            let mut names = names.to_vec();
+            names.sort();
+            names
+        };
+        let changed = [
+            (NAME, old.name != after.name),
+            (DESCRIPTION, old.description != after.description),
+            (STATUS, old.status != after.status),
+            (START_TIME, old.start_time != after.start_time),
+            (DURATION, old.duration != after.duration),
+            (BRANCH_PREFIX, old.branch_prefix != after.branch_prefix),
+            (GITHUB_ISSUE, old.github_issue != after.github_issue),
+            (TAGS, sorted(old_tags) != sorted(tags)),
+            (PROJECT, old.project_id != after.project_id),
+        ]
+        .into_iter()
+        .filter_map(|(field, differs)| differs.then_some(field))
+        .collect();
+        Saved {
+            id: after.id,
+            task: label_of(project, after),
+            name: after.name.clone(),
+            project: project.name.clone(),
+            status: after.status,
+            tags: tags.to_vec(),
+            changed,
+            dry_run,
+            row: after.clone(),
+            finished: None,
+        }
+    }
+
+    /// Nothing differs: nothing was (or would be) written.
+    pub fn unchanged(&self) -> bool {
+        self.changed.is_empty()
+    }
+}
+
+/// The label of `task`, also of one not stored yet (which has no id to show).
+fn label_of(project: &Project, task: &Task) -> String {
+    match task.id {
+        Some(_) => task.label(project).to_string(),
+        None => format!("{}/{}", project.name, task.name),
+    }
+}
+
+/// Makes a task from `changes` (its name required) without the editor, with the configured status
+/// unless one is given. Every value is checked before anything is written; the task and the tags
+/// it makes are one transaction, so a refused task leaves no tag behind. A title the project
+/// already has is refused, naming that task, unless `duplicate`. A `dry_run` writes nothing.
+pub fn create_with(
+    app: &App,
+    project: &Project,
+    changes: &TaskChanges,
+    duplicate: bool,
+    dry_run: bool,
+) -> Result<Saved> {
     let db = &app.db;
-    require_name("task", name)?;
-    let mut task = Task::for_project(project, status);
-    task.name = name.trim().to_string();
-    task.description = description.trim_end().to_string();
+    require_name("task", changes.name.as_deref().unwrap_or(""))?;
+    let template = Task::for_project(project, crate::config::config().task.status);
+    let task = changes.apply(&template)?;
+    let tags = changes.tags_from(&[])?;
+    if !duplicate && let Some(found) = db.tasks_titled(project.id(), &task.name)?.first() {
+        return Err(IterError::CommandFailed(format!(
+            "task '{}' already exists in project '{}' (#{}): edit it, or make another with duplicate",
+            task.name,
+            project.name,
+            found.id()
+        )));
+    }
+    let mut saved = Saved::of(project, (&template, &[]), &task, &tags, dry_run);
+    if dry_run {
+        return Ok(saved);
+    }
     let id = db.atomically(|| {
-        let tag_ids = ensure_tags(db, tags)?;
-        let id = db.insert(&task)?;
-        db.replace_task_tags(id, &tag_ids)?;
-        Ok(id)
+        let tag_ids = ensure_tags(db, &tags)?;
+        db.write_task(None, &task, &tag_ids)
     })?;
-    task.id = Some(id);
-    Ok(task)
+    saved.row.id = Some(id);
+    saved.id = Some(id);
+    saved.task = label_of(project, &saved.row);
+    Ok(saved)
+}
+
+/// Changes the fields of `task` that `changes` gives, and only those, without the editor: every
+/// value checked first, then the row and its tags (the new ones made) written in one transaction.
+/// Nothing differing writes nothing ([`Saved::unchanged`]); nor does a `dry_run`. An edit that
+/// makes the task done does what the web form's does ([`on_done`]: its notes into today's note).
+pub fn edit(
+    app: &App,
+    project: &Project,
+    task: &Task,
+    changes: &TaskChanges,
+    dry_run: bool,
+) -> Result<Saved> {
+    let db = &app.db;
+    let current: Vec<String> = db
+        .tags_for_task(task.id())?
+        .into_iter()
+        .map(|t| t.name)
+        .collect();
+    let after = changes.apply(task)?;
+    let tags = changes.tags_from(&current)?;
+    let mut saved = Saved::of(project, (task, &current), &after, &tags, dry_run);
+    if dry_run || saved.unchanged() {
+        return Ok(saved);
+    }
+    db.atomically(|| {
+        let tag_ids = ensure_tags(db, &tags)?;
+        db.write_task(Some(task.id()), &after, &tag_ids)
+    })?;
+    if task.status != TaskStatus::Done && after.status == TaskStatus::Done {
+        saved.finished = Some(on_done(app, project, &after));
+    }
+    Ok(saved)
 }
 
 /// Adds the tags `tags` (made when new) and removes those named in `untags`; the rest stay.
@@ -89,25 +372,6 @@ pub fn retag(db: &Db, task: &Task, tags: &[String], untags: &[String]) -> Result
         }
         db.replace_task_tags(id, &ids)
     })
-}
-
-/// Changes a task's name and description (those given); its tags and project stay.
-pub fn edit_fields(
-    db: &Db,
-    task: &Task,
-    name: Option<&str>,
-    description: Option<&str>,
-) -> Result<Task> {
-    let mut edited = task.clone();
-    if let Some(name) = name {
-        require_name("task", name)?;
-        edited.name = name.trim().to_string();
-    }
-    if let Some(description) = description {
-        edited.description = description.trim_end().to_string();
-    }
-    db.update(task.id(), &edited)?;
-    Ok(edited)
 }
 
 /// One task of `iter task list`, with what it is doing now.
@@ -328,13 +592,119 @@ mod tests {
             TaskStatus::Queue,
         )
         .unwrap();
-        let edited = edit_fields(&app.db, &task, Some("new"), None).unwrap();
+        let rename = TaskChanges {
+            name: Some("new".into()),
+            ..TaskChanges::default()
+        };
+        let edited = edit(&app, &project, &task, &rename, false).unwrap();
+        assert_eq!(edited.changed, [NAME]);
+        let stored: Task = app.db.get(task.id()).unwrap().unwrap();
         assert_eq!(
-            (edited.name.as_str(), edited.description.as_str()),
+            (stored.name.as_str(), stored.description.as_str()),
             ("new", "d")
         );
-        assert!(edit_fields(&app.db, &task, Some(" "), None).is_err());
+        let blank = TaskChanges {
+            name: Some(" ".into()),
+            ..TaskChanges::default()
+        };
+        assert!(edit(&app, &project, &stored, &blank, false).is_err());
         assert_eq!(app.db.tags_for_task(task.id()).unwrap().len(), 1);
+    }
+
+    /// Task 184: a value that does not parse names its field and writes nothing, also beside a
+    /// good one; `none` clears; a dry run and an edit that changes nothing write nothing.
+    #[test]
+    fn a_bad_value_names_its_field_and_none_clears() {
+        let (app, project) = seed();
+        let task = create(&app, &project, "t", "", &[], TaskStatus::Queue).unwrap();
+        for (changes, field) in [
+            (
+                TaskChanges {
+                    duration: Some("abc".into()),
+                    name: Some("other".into()),
+                    ..TaskChanges::default()
+                },
+                DURATION,
+            ),
+            (
+                TaskChanges {
+                    start_time: Some("tomorrow".into()),
+                    ..TaskChanges::default()
+                },
+                START_TIME,
+            ),
+            (
+                TaskChanges {
+                    status: Some("bogus".into()),
+                    ..TaskChanges::default()
+                },
+                STATUS,
+            ),
+        ] {
+            match edit(&app, &project, &task, &changes, false) {
+                Err(IterError::InvalidField { field: f, .. }) => assert_eq!(f, field),
+                other => panic!("{field}: {:?}", other.map(|s| s.changed)),
+            }
+        }
+        let set = TaskChanges {
+            duration: Some("1:30".into()),
+            github_issue: Some("42".into()),
+            ..TaskChanges::default()
+        };
+        let dry = edit(&app, &project, &task, &set, true).unwrap();
+        assert_eq!(dry.changed, [DURATION, GITHUB_ISSUE]);
+        let stored: Task = app.db.get(task.id()).unwrap().unwrap();
+        assert_eq!(stored.duration, None, "a dry run wrote");
+        edit(&app, &project, &stored, &set, false).unwrap();
+        let stored: Task = app.db.get(task.id()).unwrap().unwrap();
+        assert_eq!(
+            (stored.duration.map(|d| d.minutes()), stored.github_issue),
+            (Some(90), Some(42))
+        );
+        assert!(
+            edit(&app, &project, &stored, &set, false)
+                .unwrap()
+                .unchanged()
+        );
+        let clear = TaskChanges {
+            duration: Some("none".into()),
+            github_issue: Some("none".into()),
+            ..TaskChanges::default()
+        };
+        edit(&app, &project, &stored, &clear, false).unwrap();
+        let stored: Task = app.db.get(task.id()).unwrap().unwrap();
+        assert_eq!((stored.duration, stored.github_issue), (None, None));
+    }
+
+    /// Task 184 R9: a title the project has is refused, naming its id, unless `duplicate`.
+    #[test]
+    fn a_repeated_title_is_refused_unless_a_duplicate_is_asked_for() {
+        let (app, project) = seed();
+        let first = create(&app, &project, "t", "", &[], TaskStatus::Queue).unwrap();
+        let again = TaskChanges {
+            name: Some("t".into()),
+            ..TaskChanges::default()
+        };
+        let refused = create_with(&app, &project, &again, false, false)
+            .err()
+            .expect("a second 't'");
+        assert!(
+            refused.to_string().contains(&format!("#{}", first.id())),
+            "{refused}"
+        );
+        assert!(
+            create_with(&app, &project, &again, true, true)
+                .unwrap()
+                .id
+                .is_none()
+        );
+        assert!(
+            create_with(&app, &project, &again, true, false)
+                .unwrap()
+                .id
+                .is_some()
+        );
+        assert_eq!(app.db.tasks_titled(project.id(), "t").unwrap().len(), 2);
     }
 
     #[test]

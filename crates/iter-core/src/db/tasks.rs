@@ -173,19 +173,23 @@ impl Db {
     /// Writes `task` with exactly `tag_ids` in one transaction (insert when `id` is `None`);
     /// returns its id.
     pub fn save_task(&self, id: Option<i64>, task: &Task, tag_ids: &[i64]) -> Result<i64> {
-        self.atomically(|| {
-            let saved = match id {
-                Some(id) => {
-                    self.update(id, task)?;
-                    id
-                }
-                None => self.insert(task)?,
-            };
-            if id.is_some() || !tag_ids.is_empty() {
-                self.replace_task_tags(saved, tag_ids)?;
+        self.atomically(|| self.write_task(id, task, tag_ids))
+    }
+
+    /// [`Self::save_task`] for a caller with a transaction open ([`Db::atomically`]), which makes
+    /// its tags in the same one.
+    pub fn write_task(&self, id: Option<i64>, task: &Task, tag_ids: &[i64]) -> Result<i64> {
+        let saved = match id {
+            Some(id) => {
+                self.update(id, task)?;
+                id
             }
-            Ok(saved)
-        })
+            None => self.insert(task)?,
+        };
+        if id.is_some() || !tag_ids.is_empty() {
+            self.replace_task_tags(saved, tag_ids)?;
+        }
+        Ok(saved)
     }
 
     /// The tasks of a project titled `title` (titles may repeat), by id.
