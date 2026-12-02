@@ -158,8 +158,7 @@ fn the_users_settings_and_hooks_are_kept() {
         "{now:#}"
     );
     assert_eq!(
-        now["hooks"]["PostToolUse"][0],
-        theirs["hooks"]["PostToolUse"][0],
+        now["hooks"]["PostToolUse"][0], theirs["hooks"]["PostToolUse"][0],
         "the user's PostToolUse group is kept as it was: {now:#}"
     );
     assert_eq!(
@@ -170,7 +169,10 @@ fn the_users_settings_and_hooks_are_kept() {
         1,
         "{now:#}"
     );
-    assert_eq!(now["hooks"]["SessionStart"], theirs["hooks"]["SessionStart"]);
+    assert_eq!(
+        now["hooks"]["SessionStart"],
+        theirs["hooks"]["SessionStart"]
+    );
     let once = raw(&cwd);
     assert_eq!(install(&cwd), None);
     assert_eq!(raw(&cwd), once, "a second install changes nothing");
