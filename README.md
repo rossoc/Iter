@@ -94,6 +94,9 @@ iter task list --status queue -F 'local:#S'   # one line per task in your format
 iter task                           # every unfinished task (queue + wip), across all projects
 iter task done myproj/mytask        # closes any open session, tears down its session-config, marks done
 iter task done myproj/mytask --save # ...merging the work onto default_branch first
+iter task done myproj/mytask --pick 1a2b3c 4d5e6f  # ...or landing only those commits of its branch
+iter task done myproj/mytask --keep # done, but the tmux session, worktree and branch stay
+                                    # (combines with --save or --pick)
 iter task weekday myproj/mytask     # average hours per weekday
 iter task pull myproj               # issues -> tasks (and issue state -> task status)
 iter task push myproj               # tasks -> issues (and task status -> issue state)
@@ -545,9 +548,16 @@ alone.
 `iter task done` closes any open session, kills the tmux session (if any),
 removes the worktree (if any), deletes its branch (if any), and deletes the
 session-config -- the task's past sessions aren't touched, since they're
-keyed by task, not session-config.
+keyed by task, not session-config. A branch with commits `default_branch`
+doesn't have is kept, with a warning.
 
-## Saving the work: `iter task done --save`
+`--keep` skips that teardown: the task is done (clock closed, status
+flipped, notes bridged) but its tmux session, worktree, branch and
+session-config stay, so you can re-specify the task, reopen it and solve it
+again where it was. It combines with `--save` and `--pick`: land the work,
+keep the worktree.
+
+## Saving the work: `iter task done --save` or `--pick`
 
 That teardown throws the branch away (`git branch -D`), which is only
 comfortable if the work has landed somewhere first. `--save` is that step:
@@ -568,11 +578,30 @@ the task stays `wip` with its worktree still on disk. Resolve it, commit,
 and run `iter task done --save` again -- the second run finds the first
 merge already done and picks up from there.
 
-Two things have to be true, and both are checked before anything is merged:
-the task needs the branch and worktree `iter session new` creates, and the
-project's `base_path` has to have `default_branch` itself checked out --
-that second merge lands in whatever is checked out there, and git would
-merge into a bystander branch as happily as into the right one.
+`--pick <commit>...` lands only some of the work instead: it cherry-picks
+the commits you name onto `default_branch`, in `base_path`, in the branch's
+own order (oldest first) whatever order you give them in. Each one has to be
+a commit of the task's branch that `default_branch` doesn't have yet
+(`git log --cherry-pick --right-only main...<branch>` lists them); anything
+else -- a commit already on `default_branch`, an unknown sha -- is refused
+before anything is picked. A pick that stops on a conflict is left as git
+left it, like a merge: `git cherry-pick --continue` (or `--abort`) in
+`base_path`, then run `iter task done` again, picking only what hasn't
+landed yet -- a commit whose change `default_branch` already has is no
+longer pickable. `--save` and `--pick` don't go together.
+
+Two things have to be true, and both are checked before anything is merged
+or picked: the task needs the branch and worktree `iter session new`
+creates, and the project's `base_path` has to have `default_branch` itself
+checked out -- the landing commits in whatever is checked out there, and git
+would merge into a bystander branch as happily as into the right one.
+
+The web's task Settings form offers the same choice, under **When done**,
+for a task that has a worktree: keep the worktree (the default), merge its
+branch, pick some of its commits (a box per commit, oldest first), or
+discard it. It applies when the save sets the status to Done; a merge or
+pick that is refused or stops shows as the form's error and the task stays
+as it was.
 
 ## Letting Claude lead a task
 
@@ -904,7 +933,7 @@ project:
   tmux: true
   auto_branch: true
   branch_template: feat/{task}
-  # The branch `iter task done --save` merges finished work into. Worth
+  # The branch `iter task done --save` (or `--pick`) lands finished work on. Worth
   # setting here if your repos all call their trunk the same thing;
   # otherwise set it per project.
   default_branch: main
