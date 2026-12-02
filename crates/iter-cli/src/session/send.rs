@@ -118,7 +118,7 @@ fn log_paste(app: &App, project: &Project, task: &Task, target: &str, outcome: &
 
 /// Waits until `target` (window `window`) runs its program; a window with no command is ready
 /// at once.
-fn wait_for_program(
+pub(super) fn wait_for_program(
     tmux: &dyn Multiplexer,
     target: &str,
     window: &str,
@@ -192,7 +192,7 @@ const BOX_POLLS: usize = 60;
 /// none), at most [`BOX_POLLS`] reads: a paste into a claude still booting is lost or typed into
 /// a dialog. Gives back the last pane read (none: it cannot be read, so nothing is waited for);
 /// the box never showing, the paste comes anyway.
-fn wait_for_box(tmux: &dyn Multiplexer, target: &str) -> Option<String> {
+pub(super) fn wait_for_box(tmux: &dyn Multiplexer, target: &str) -> Option<String> {
     let mut pane = tmux.capture_pane(target);
     for _ in 0..BOX_POLLS {
         if pane.as_deref().is_none_or(input_box_is_empty) {

@@ -61,6 +61,10 @@ pub trait Multiplexer {
     /// place of the shell.
     fn shape_first_window(&self, session: &str, name: &str, command: Option<&str>) -> Result<()>;
 
+    /// Replaces what the pane `target` runs (a shell tmux-resurrect restored, task 449) with
+    /// `command`, started in `cwd`.
+    fn respawn_window(&self, target: &str, cwd: &str, command: &str) -> Result<()>;
+
     /// Puts `text` in the paste buffer `name`, whole.
     fn set_buffer(&self, name: &str, text: &str) -> Result<()>;
 
@@ -278,6 +282,11 @@ impl Multiplexer for TmuxClient<'_> {
             Some(command) => self.run(&["respawn-pane", "-k", "-t", &target, command]),
             None => Ok(()),
         }
+    }
+
+    fn respawn_window(&self, target: &str, cwd: &str, command: &str) -> Result<()> {
+        // `-k`: the pane's shell is killed and replaced by the command
+        self.run(&["respawn-pane", "-k", "-t", target, "-c", cwd, command])
     }
 
     fn set_buffer(&self, name: &str, text: &str) -> Result<()> {
