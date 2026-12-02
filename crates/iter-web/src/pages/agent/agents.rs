@@ -9,7 +9,12 @@ use crate::{
     parts::all::*,
     prelude::*,
 };
-use iter_core::agent::{run::RunRecord, taskdir};
+use iter_core::agent::{
+    instruction::layers_for_task,
+    permissions::{Permissions, for_instruction},
+    run::RunRecord,
+    taskdir,
+};
 
 path_param!(n: u32, error = bad_request);
 
@@ -75,6 +80,9 @@ struct Loaded {
     prompt: String,
     log: String,
     cut: bool,
+    /// What the run may and may not do, worked out now (the config, the project and the
+    /// instruction as they are); none for a subagent, which iter did not start.
+    permissions: Option<Permissions>,
 }
 
 fn load(id: i64, n: u32) -> Result<Loaded> {
@@ -83,6 +91,15 @@ fn load(id: i64, n: u32) -> Result<Loaded> {
     let dir = taskdir::of(&db, &project, &task)?;
     let run = dir.read_run(n)?.ok_or_not_found()?;
     let (log, cut) = tail(&dir.read_log(n).unwrap_or_default());
+    let permissions = match run.subagent {
+        true => None,
+        false => Some(for_instruction(
+            &iter_core::config::config().agent.allowed_tools,
+            &project,
+            &run.instruction,
+            &layers_for_task(&db, &project, &task)?,
+        )),
+    };
     Ok(Loaded {
         task_id: id,
         task: task.label(&project).to_string(),
@@ -90,6 +107,7 @@ fn load(id: i64, n: u32) -> Result<Loaded> {
         run,
         log,
         cut,
+        permissions,
     })
 }
 
@@ -157,8 +175,44 @@ async fn facts(a: &Loaded) -> Result<impl View> {
                     <dt>"Branch"</dt><dd class="mono">(branch.as_str())</dd>
                 }
             </dl>
+            permissions_part(permissions: a.permissions.as_ref())
             actions(task_id: a.task_id, run: run)
         </aside>
+    })
+}
+
+/// What the agent may run (folded: the list is long) and what it may not (open); a subagent's
+/// session decides for it.
+#[component]
+async fn permissions_part(permissions: Option<&Permissions>) -> Result<impl View> {
+    Ok(view! {
+        if let Some(p) = permissions {
+            if !p.allowed.is_empty() {
+                <details class="tools">
+                    <summary class="label">"Allowed " count_badge(n: p.allowed.len(), noun: "tools")</summary>
+                    tool_list(tools: &p.allowed)
+                </details>
+            }
+            if !p.disallowed.is_empty() {
+                <details class="tools" open="">
+                    <summary class="label">"Denied " count_badge(n: p.disallowed.len(), noun: "tools")</summary>
+                    tool_list(tools: &p.disallowed)
+                </details>
+            }
+        } else {
+            <p class="tools-note">"A subagent: the session's own permissions apply."</p>
+        }
+    })
+}
+
+#[component]
+async fn tool_list(tools: &[String]) -> Result<impl View> {
+    Ok(view! {
+        <ul class="tool-list">
+            for tool in tools.iter() {
+                <li class="mono">(tool.as_str())</li>
+            }
+        </ul>
     })
 }
 

@@ -42,7 +42,9 @@ pub struct TaskDefaults {
 pub struct AgentConfig {
     /// Shell commands the agent may run, in the harness's own syntax
     /// (`Bash(git *)` for Claude). A command that a hook rewrites (`rtk git
-    /// status`) is matched after the rewrite: add `Bash(rtk *)` then.
+    /// status`) is matched after the rewrite: add `Bash(rtk *)` then. A run also gets its
+    /// project's `agent_commands` (as `Bash(<command> *)`), and its instruction's `permission`
+    /// front matter widens or narrows the list ([`crate::agent::permissions`]).
     pub allowed_tools: Vec<String>,
     /// The models a form offers, when not the harness's own list.
     pub models: Vec<String>,
