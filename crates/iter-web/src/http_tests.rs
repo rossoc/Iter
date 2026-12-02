@@ -34,7 +34,6 @@ fn assert_error_document(page: &Answer, status: StatusCode, title: &str, what: &
     for wanted in [
         format!("<h1>{title}</h1>"),
         "<html lang=\"en\"".into(),
-        "<main id=\"main\"".into(),
         "href=\"#main\"".into(),
     ] {
         assert!(
@@ -43,6 +42,18 @@ fn assert_error_document(page: &Answer, status: StatusCode, title: &str, what: &
             page.body
         );
     }
+    // The frame's <main> carries id="main" among other attributes, in any order.
+    let main_tag = page
+        .body
+        .split("<main")
+        .nth(1)
+        .and_then(|rest| rest.split('>').next())
+        .unwrap_or("");
+    assert!(
+        main_tag.contains("id=\"main\""),
+        "{what}: <main id=\"main\"> in {}",
+        page.body
+    );
 }
 
 /// R1: the error pages of `pages/site/error_page.rs` for GET (and HEAD's status), a foreign origin
