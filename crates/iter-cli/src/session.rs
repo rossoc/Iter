@@ -215,13 +215,12 @@ fn session_new(
 
     // the other windows once the row is written: the paste worker finds the task by the tmux name
     if let Some(name) = &config.tmux_session_name {
-        open_windows(
-            tmux,
-            name,
-            &cwd,
-            &iter_core::config::config().session.windows,
-            send,
-        );
+        let windows = &iter_core::config::config().session.windows;
+        let windows = match resumed {
+            true => resumed_windows(windows),
+            false => windows.clone(),
+        };
+        open_windows(tmux, name, &cwd, &windows, send);
     }
 
     // attach last, once every row is written: the `client-attached` hook looks the session-config up by tmux name
@@ -266,6 +265,24 @@ fn open_windows(
             );
         }
     }
+}
+
+/// The windows of a session the reboot killed (task 444): each claude window runs `claude
+/// --continue`, so the conversation in that worktree comes back, and pastes the short `resume`
+/// instruction in place of its own; a window without a paste still gets none.
+fn resumed_windows(windows: &[WindowConfig]) -> Vec<WindowConfig> {
+    let claude = |command: &str| command.split_whitespace().next() == Some("claude");
+    windows
+        .iter()
+        .map(|window| match window.command.as_deref() {
+            Some(command) if claude(command) => WindowConfig {
+                name: window.name.clone(),
+                command: Some(format!("{command} --continue")),
+                paste: window.paste.as_ref().map(|_| "resume".to_string()),
+            },
+            _ => window.clone(),
+        })
+        .collect()
 }
 
 /// Starts `iter internal paste` detached, so attaching does not wait for the program to start.
