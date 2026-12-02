@@ -58,7 +58,7 @@ pub async fn frame(
             <a class="skip" href="#main" if covered { inert="" }>"Skip to content"</a>
             <header class="bar" if covered { inert="" }>
                 <a class="brand" href="/">(icon(MARK)) "iter"</a>
-                <nav aria-label="Main">
+                <nav class="pills" aria-label="Main">
                     for (label, href, svg) in NAV.iter() {
                         <a href=(*href) if *href == current { aria-current="true" }>(icon(svg)) (*label)</a>
                     }

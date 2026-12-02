@@ -12,13 +12,13 @@
 .toast{pointer-events:auto;display:flex;align-items:flex-start;gap:8px;padding:10px 8px 10px 14px;border-radius:var(--r-md);
   background:color-mix(in srgb,var(--toast-ok) var(--toast-alpha),transparent);border:1px solid var(--toast-ok);
   -webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px);
-  color:var(--on-toast);box-shadow:var(--shadow-lift);font-size:.875rem;font-weight:500;overflow-wrap:anywhere}
+  color:var(--on-toast);box-shadow:var(--shadow-lift);font-size:var(--t-small);font-weight:500;overflow-wrap:anywhere}
 .toast.error{background:color-mix(in srgb,var(--toast-error) var(--toast-alpha),transparent);border-color:var(--toast-error);
   border-left:5px solid color-mix(in srgb,var(--on-toast) 55%,var(--toast-error))}
 .toast.ok{background:color-mix(in srgb,var(--toast-ok) var(--toast-alpha),transparent);border-color:var(--toast-ok)}
 .toast-text{margin:0;padding:2px 0;flex:1}
 .toast-close{flex:none;display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;margin:-2px 0;padding:0;
-  border:0;border-radius:var(--r-sm);background:transparent;color:inherit;font:inherit;font-size:1.125rem;line-height:1;cursor:pointer}
+  border:0;border-radius:var(--r-sm);background:transparent;color:inherit;font:inherit;font-size:var(--t-title);line-height:1;cursor:pointer}
 .toast-close:hover{background:color-mix(in srgb,var(--on-toast) 18%,transparent)}
 .toast-close:focus-visible{outline:2px solid var(--on-toast);outline-offset:-2px}
 @media (pointer:coarse){.toast-close{width:var(--touch);height:var(--touch);margin:-10px -4px -10px 0}}

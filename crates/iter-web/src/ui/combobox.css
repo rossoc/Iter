@@ -1,12 +1,12 @@
 /* the list of choices (combobox.js), over a pop-up (z 30) */
 .cb-pop{position:fixed;z-index:35;margin:0;padding:4px;list-style:none;overflow:auto;box-sizing:border-box;
-  background:var(--bg-2);border:1px solid var(--control-line);border-radius:var(--r-md);box-shadow:var(--shadow-lift);font-size:.9375rem}
+  background:var(--bg-2);border:1px solid var(--control-line);border-radius:var(--r-md);box-shadow:var(--shadow-lift);font-size:var(--t-body)}
 .cb-pop[hidden]{display:none}
 .cb-pop li{display:flex;align-items:baseline;justify-content:space-between;gap:16px;padding:7px 10px;border-radius:var(--r-sm);cursor:pointer;color:var(--fg)}
 .cb-pop li.cb-active{background:var(--accent-tint)}
 .cb-pop li[aria-selected=true]{font-weight:600}
 .cb-pop li[aria-selected=true]::after{content:"";flex:none;width:.45em;height:.8em;margin-left:auto;border:solid var(--accent);border-width:0 2px 2px 0;transform:rotate(45deg) translateY(-30%)}
-.cb-hint{color:var(--muted);font-size:.8125rem;order:2;margin-left:auto}
+.cb-hint{color:var(--muted);font-size:var(--t-small);order:2;margin-left:auto}
 .cb-pop li[aria-selected=true] .cb-hint{margin-left:0}
 @media (pointer:coarse){.cb-pop li{min-height:var(--touch);align-items:center}}
 @media (forced-colors:active){

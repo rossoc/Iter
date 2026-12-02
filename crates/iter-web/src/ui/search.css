@@ -1,12 +1,12 @@
 /* fixed over the page; the preview is a frame, so interactive */
 /* 32px tall with the corner of .button, as the AI button beside it at rest (voice.css) */
 .search-btn{display:inline-flex;align-items:center;gap:7px;margin-left:auto;height:32px;padding:0 10px 0 12px;border:1px solid var(--line-2);border-radius:var(--r-md);
-  background:transparent;color:var(--muted);font:inherit;font-size:.875rem;font-weight:500;cursor:pointer;
+  background:transparent;color:var(--muted);font:inherit;font-size:var(--t-small);font-weight:500;cursor:pointer;
   transition:background var(--fast) var(--ease-out),color var(--fast) var(--ease-out)}
 .search-btn:hover,.search-btn:focus-visible{background:var(--bg-2);color:var(--fg)}
 .search-btn[hidden],.palette[hidden]{display:none}
 kbd{display:inline-block;min-width:1.5em;padding:0 5px;border:1px solid var(--line-2);border-bottom-width:2px;border-radius:var(--r-sm);
-  background:var(--bg-2);color:var(--muted);font:inherit;font-family:var(--mono);font-size:.75rem;line-height:1.5;text-align:center}
+  background:var(--bg-2);color:var(--muted);font:inherit;font-family:var(--mono);font-size:var(--t-small);line-height:1.5;text-align:center}
 
 .palette{position:fixed;inset:0;z-index:40;display:grid;justify-items:center;align-items:start;padding:10dvh 16px 16px}
 .palette-backdrop{position:fixed;inset:0;background:color-mix(in srgb,var(--bg) 55%,transparent);
@@ -14,7 +14,7 @@ kbd{display:inline-block;min-width:1.5em;padding:0 5px;border:1px solid var(--li
 .palette-box{position:relative;display:grid;grid-template-rows:auto minmax(0,1fr) auto;width:min(1100px,100%);height:min(640px,78dvh);overflow:hidden;overflow:clip;
   background:var(--bg);border:1px solid var(--line-2);border-radius:var(--r-lg);box-shadow:var(--shadow-lift)}
 .palette-query{display:flex;align-items:center;gap:10px;padding:0 18px;border-bottom:1px solid var(--line);color:var(--muted)}
-.palette-input{flex:1;min-width:0;height:54px;border:0;outline:0;background:transparent;color:var(--fg);font:inherit;font-size:1.0625rem}
+.palette-input{flex:1;min-width:0;height:54px;border:0;outline:0;background:transparent;color:var(--fg);font:inherit;font-size:var(--t-title)}
 .palette-input::placeholder{color:var(--muted)}
 .palette-query:focus-within{box-shadow:inset 0 -2px 0 var(--accent)}
 .palette-body{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);min-height:0}
@@ -22,15 +22,15 @@ kbd{display:inline-block;min-width:1.5em;padding:0 5px;border:1px solid var(--li
 .palette-list li{margin:0}
 .palette-list a{display:grid;grid-template-columns:auto minmax(0,1fr);gap:2px 10px;align-items:baseline;padding:7px 10px;border-radius:var(--r-md);color:var(--fg);text-decoration:none}
 .palette-list li[aria-selected=true] a{background:var(--accent-tint)}
-.palette-kind{grid-row:span 2;align-self:start;display:inline-flex;margin-top:1px;color:var(--muted);font-size:1.125rem}
+.palette-kind{grid-row:span 2;align-self:start;display:inline-flex;margin-top:1px;color:var(--muted);font-size:var(--t-title)}
 .palette-list li[aria-selected=true] .palette-kind{color:var(--accent)}
 .palette-title{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:550}
 .palette-title mark{background:none;color:var(--accent);text-decoration:underline;text-underline-offset:3px}
-.palette-sub{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted);font-size:.8125rem}
+.palette-sub{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted);font-size:var(--t-small)}
 .palette-none{padding:18px 12px;color:var(--muted)}
 .palette-preview{display:grid;grid-template-rows:minmax(0,1fr);min-width:0;min-height:0;background:var(--bg-2)}
 .palette-frame{width:100%;height:100%;border:0;background:var(--bg)}
-.palette-hint{display:flex;flex-wrap:wrap;gap:6px 18px;padding:8px 18px;border-top:1px solid var(--line);color:var(--muted);font-size:.75rem}
+.palette-hint{display:flex;flex-wrap:wrap;gap:6px 18px;padding:8px 18px;border-top:1px solid var(--line);color:var(--muted);font-size:var(--t-small)}
 .palette-hint kbd{margin-right:3px}
 html.palette-open{overflow:hidden}
 

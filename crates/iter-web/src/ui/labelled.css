@@ -1,6 +1,6 @@
 .labelled .label .count{margin-left:6px}
 .labelled .label{margin-bottom:8px}
-.labelled .value{margin:0;font-size:.875rem;overflow-wrap:anywhere}
+.labelled .value{margin:0;font-size:var(--t-small);overflow-wrap:anywhere}
 .labelled+.labelled{margin-top:36px}
 .side .labelled+.labelled{margin-top:0}
 .labelled .label+table{margin-top:8px}

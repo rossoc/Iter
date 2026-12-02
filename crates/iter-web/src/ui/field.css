@@ -1,7 +1,7 @@
 .field{display:grid;gap:6px;margin:0}
 /* a hidden field is not drawn (display:grid above beats the browser's own [hidden]) */
 .field[hidden]{display:none}
-.field label{margin:0;padding:0;color:var(--fg);font-size:.875rem;font-weight:500}
+.field label{margin:0;padding:0;color:var(--fg);font-size:var(--t-small);font-weight:500}
 .field .req{margin-left:3px;color:var(--muted)}
 .field .control{width:100%}
 .field-row{display:flex;gap:8px;align-items:stretch}
@@ -18,13 +18,13 @@
 /* while the input or button has focus the 2px accent line lies on the whole bar's border (offset -2px); neither draws a line of its own (the button's global :focus-visible ring would sit outside the bar) */
 .field-row:has(.path-pick) :is(.control,.path-pick):focus{outline:0}
 .field-row:has(.path-pick):focus-within{outline:2px solid var(--accent);outline-offset:-2px;border-radius:var(--r-md)}
-.field .hint{margin:0;color:var(--muted);font-size:.8125rem}
-.check{display:flex;align-items:flex-start;gap:10px;min-height:2rem;margin:0;padding:6px 0;box-sizing:border-box;color:var(--fg);font-size:.875rem;font-weight:500;cursor:pointer;
+.field .hint{margin:0;color:var(--muted);font-size:var(--t-small)}
+.check{display:flex;align-items:flex-start;gap:10px;min-height:2rem;margin:0;padding:6px 0;box-sizing:border-box;color:var(--fg);font-size:var(--t-small);font-weight:500;cursor:pointer;
   transition:color var(--fast) var(--ease-out)}
 .check:hover{color:var(--accent)}
 /* `font:inherit` gives the input the label's line height so 1lh is the first line (the input's own font left the box high) */
 .check input{flex:none;width:1rem;height:1rem;font:inherit;margin:calc((1lh - 1rem) / 2) 0 0;accent-color:var(--accent);cursor:pointer}
 .check-text{min-width:0;overflow-wrap:anywhere}
-.check .note{color:var(--muted);font-size:.8125rem;font-weight:400}
+.check .note{color:var(--muted);font-size:var(--t-small);font-weight:400}
 .field-head{display:flex;align-items:baseline;gap:8px}
-.bad{color:var(--fg);font-size:.8125rem;font-weight:600}
+.bad{color:var(--fg);font-size:var(--t-small);font-weight:600}

@@ -3,7 +3,7 @@
 .filter-field{position:relative;display:flex;flex:1 1 12rem;min-width:0}
 .filter-field .control{flex:1 1 auto;min-width:0;min-height:38px;padding-block:6px;padding-inline-end:42px}
 .filter .button{min-height:38px}
-.filter-clear{font-size:.875rem;color:var(--muted)}
+.filter-clear{font-size:var(--t-small);color:var(--muted)}
 @media (pointer:coarse){.filter .control,.filter .button{min-height:var(--touch)}}
 /* the "?" shows the syntax on hover and while it (or the tip) has focus: a click pins it.
    `.filter-help` has no box, so the tip is placed against the field and grows leftwards,
@@ -11,13 +11,13 @@
 .filter-help{display:contents}
 .filter-help-btn{position:absolute;inset-block:0;inset-inline-end:7px;margin-block:auto;display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;padding:0;
   border:1px solid var(--control-line);border-radius:var(--r-pill);background:transparent;color:var(--muted);
-  font:600 .8125rem/1 var(--font);cursor:help;transition:background var(--fast) var(--ease-out),color var(--fast) var(--ease-out),border-color var(--fast) var(--ease-out)}
+  font:600 var(--t-small)/1 var(--font);cursor:help;transition:background var(--fast) var(--ease-out),color var(--fast) var(--ease-out),border-color var(--fast) var(--ease-out)}
 .filter-help:hover .filter-help-btn,.filter-help:focus-within .filter-help-btn{border-color:var(--accent);color:var(--accent)}
 .filter-help:focus-within .filter-help-btn{background:var(--accent-tint)}
 @media (pointer:coarse){.filter-field .control{padding-inline-end:48px}.filter-help-btn{width:32px;height:32px}}
 .filter-tip{display:none;position:absolute;top:calc(100% + 8px);right:0;z-index:20;width:max-content;max-width:min(26rem,100%);
   padding:12px 14px;background:var(--bg);border:1px solid var(--line-2);border-radius:var(--r-md);box-shadow:var(--shadow-lift);
-  font-size:.8125rem;color:var(--muted);cursor:auto}
+  font-size:var(--t-small);color:var(--muted);cursor:auto}
 .filter-tip:focus{outline:none}
 /* a bridge over the gap so the pointer can move from the "?" into the tip */
 .filter-tip::before{content:"";position:absolute;left:0;right:0;top:-9px;height:9px}
@@ -27,4 +27,4 @@
 .filter-tip dl{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:4px 16px;margin:0}
 .filter-tip dd{margin:0}
 @media (forced-colors:active){.filter-tip{border:2px solid CanvasText}}
-.filter-count{margin:0 0 12px;font-size:.875rem;color:var(--muted)}
+.filter-count{margin:0 0 12px;font-size:var(--t-small);color:var(--muted)}

@@ -1,4 +1,4 @@
-.sessions{width:100%;border-collapse:collapse;font-size:.875rem}
+.sessions{width:100%;border-collapse:collapse;font-size:var(--t-small)}
 .sessions td{vertical-align:top}
 .sessions td.mono{white-space:nowrap;color:var(--muted);font-variant-numeric:tabular-nums}
 .sessions .note{width:100%;color:var(--fg);overflow-wrap:anywhere;white-space:pre-line}

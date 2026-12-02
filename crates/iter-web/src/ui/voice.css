@@ -113,7 +113,7 @@
 .voice-pie[hidden]{display:none}
 .voice-dot{position:absolute;display:flex;align-items:center;justify-content:center;width:36px;height:36px;padding:0;
   border:1px solid var(--line-2);border-radius:50%;background:var(--bg);color:var(--fg);box-shadow:var(--shadow-lift);
-  font:inherit;font-size:1rem;cursor:pointer;pointer-events:auto;transition:background var(--fast) var(--ease-out)}
+  font:inherit;font-size:var(--t-body);cursor:pointer;pointer-events:auto;transition:background var(--fast) var(--ease-out)}
 .voice-dot:hover,.voice-dot:focus-visible{background:var(--accent-tint);color:var(--accent)}
 .voice-dot:focus-visible{border-radius:50%}
 /* "top" (the default, round the resting button): an arc of 96px below the bar, so no dot covers
@@ -158,7 +158,7 @@
 
 .voice-list{display:grid;align-content:safe end;gap:10px;flex:1 1 auto;min-height:0;margin:0;padding:8px var(--voice-gutter) 0;list-style:none;
   overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;isolation:isolate}
-.voice-bubble{position:relative;max-width:85%;padding:8px 12px;border-radius:var(--r-md);font-size:.9375rem;line-height:1.45;
+.voice-bubble{position:relative;max-width:85%;padding:8px 12px;border-radius:var(--r-md);font-size:var(--t-body);line-height:1.45;
   white-space:pre-line;overflow-wrap:anywhere;pointer-events:auto;
   backdrop-filter:saturate(1.4) blur(32px);-webkit-backdrop-filter:saturate(1.4) blur(32px)}
 .voice-bubble.iter{justify-self:start;background:color-mix(in srgb,var(--bg-2) 88%,transparent);border:1px solid var(--line)}
@@ -166,10 +166,10 @@
 /* the user's bubble leaves the row's left to the tools (voice.js puts them on its row): their
    two 30px, their gap and one more (a finger's two --touch on a coarse pointer, below) */
 .voice-chat .voice-bubble.user{max-width:min(85%,calc(100% - 72px))}
-.voice-meta{margin-left:8px;font-size:.6875rem;opacity:.7;white-space:nowrap;font-variant-numeric:tabular-nums}
+.voice-meta{margin-left:8px;font-size:var(--t-label);opacity:.7;white-space:nowrap;font-variant-numeric:tabular-nums}
 .voice-list > li{position:relative}
-.voice-started{justify-self:center;margin-top:12px;font-size:.75rem;font-weight:600;letter-spacing:.04em;color:var(--muted)}
-.voice-quiet{justify-self:center;color:var(--muted);font-size:.875rem}
+.voice-started{justify-self:center;margin-top:12px;font-size:var(--t-small);font-weight:600;letter-spacing:.04em;color:var(--muted)}
+.voice-quiet{justify-self:center;color:var(--muted);font-size:var(--t-small)}
 /* the chat's small lines are frosted too, so they read over the page */
 .voice-chat .voice-list > :is(.voice-started,.voice-quiet){padding:2px 10px}
 .voice-chat .voice-list > :is(.voice-started,.voice-quiet){border-radius:var(--r-pill);
@@ -214,7 +214,7 @@
    word ("Listening…"), plain muted text in the box, with no input look: no border, no fill, the
    default cursor, nothing to focus; the AI button stays the row's one control */
 .voice-state{flex:1;display:flex;align-items:center;box-sizing:border-box;min-width:0;min-height:var(--voice-text);padding:8px 14px;
-  color:var(--muted);font-size:.9375rem;line-height:22px;font-weight:550;cursor:default}
+  color:var(--muted);font-size:var(--t-body);line-height:22px;font-weight:550;cursor:default}
 .voice-state[hidden]{display:none}
 /* task 357: while the user speaks, their words heard so far take the word's place, in their own
    colour and weight, wrapping; past three lines the oldest go above the box, the newest stay seen */

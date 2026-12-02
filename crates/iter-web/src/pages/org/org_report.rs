@@ -181,7 +181,7 @@ async fn period_picker(base: &str, report: &Report, today: NaiveDate) -> Result<
                 step(to: prev.map(|r| report_url(base, &r)), label: "Previous period", rel: "prev", glyph: CHEVRON_LEFT)
                 step(to: next.map(|r| report_url(base, &r)), label: "Next period", rel: "next", glyph: CHEVRON_RIGHT)
             </nav>
-            <nav class="presets" aria-label="Period">
+            <nav class="presets pills" aria-label="Period">
                 for (label, range) in presets.iter() {
                     <a href=(report_url(base, range)) if *range == report.range { aria-current="true" }>(label.to_string())</a>
                 }
