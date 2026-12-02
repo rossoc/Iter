@@ -158,7 +158,7 @@ fn the_rebuild_keeps_every_row_and_every_dependent_row() {
         )
         .expect("a task and its session config still meet");
     assert_eq!(kept, ("login".to_string(), "web/login".to_string()));
-    assert_eq!(db.user_version().unwrap(), 7);
+    assert_eq!(db.user_version().unwrap(), Db::MIGRATIONS.len());
     let on: i64 = db
         .conn
         .query_row("PRAGMA foreign_keys", [], |r| r.get(0))
@@ -270,7 +270,7 @@ fn a_new_database_leaves_no_copy() {
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("iter.db");
     let db = Db::open(&path).expect("created");
-    assert_eq!(db.user_version().unwrap(), 7);
+    assert_eq!(db.user_version().unwrap(), Db::MIGRATIONS.len());
     assert!(!backup_of(&path).exists(), "there was nothing to keep");
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -296,7 +296,7 @@ fn two_connections_migrating_one_file_leave_one_copy_and_version_7() {
         })
         .collect();
     for open in opens {
-        assert_eq!(open.join().unwrap().unwrap().unwrap(), 7);
+        assert_eq!(open.join().unwrap().unwrap().unwrap(), Db::MIGRATIONS.len());
     }
     assert!(backup_of(&path).exists(), "a copy was made");
     let copy = Connection::open(backup_of(&path)).expect("one copy");
@@ -333,7 +333,7 @@ fn a_step_after_the_rebuild_takes_no_copy() {
     let mut steps = Db::MIGRATIONS.to_vec();
     steps.push(step(noop_step, false));
     db.migrate_with(&steps).expect("the extra step runs");
-    assert_eq!(db.user_version().unwrap(), 8);
+    assert_eq!(db.user_version().unwrap(), Db::MIGRATIONS.len() + 1);
     assert!(
         !backup_of(&path).exists(),
         "step 7 was not pending: no copy"
@@ -352,7 +352,11 @@ fn a_failing_step_leaves_the_data_the_version_and_foreign_keys_alone() {
     steps.push(step(failing_step, false));
     let err = db.migrate_with(&steps).expect_err("the step fails");
     assert!(err.to_string().contains("boom"), "{err}");
-    assert_eq!(db.user_version().unwrap(), 7, "the version did not move");
+    assert_eq!(
+        db.user_version().unwrap(),
+        Db::MIGRATIONS.len(),
+        "the version did not move"
+    );
     assert!(foreign_keys_on(&db), "foreign keys are on after a failure");
     let names: Vec<String> = db
         .conn

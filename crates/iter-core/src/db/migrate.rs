@@ -107,6 +107,8 @@ impl Db {
         Step::new(Self::add_missing_columns),
         Step::new(Self::add_pushes),
         Step::copying(Self::task_titles_repeat),
+        // `projects.agent_commands`, declared in `add_missing_columns`
+        Step::new(Self::add_missing_columns),
     ];
 
     pub(super) fn add_pushes(&self) -> Result<()> {
@@ -343,7 +345,7 @@ impl Db {
     /// `CASCADE`: groups are containers, so deleting one must not take its projects, tasks and
     /// sessions with it.
     pub(super) fn add_missing_columns(&self) -> Result<()> {
-        const ADDED: [(&str, &str, &str); 15] = [
+        const ADDED: [(&str, &str, &str); 16] = [
             ("tasks", "matrix_placed", "INTEGER NOT NULL DEFAULT 0"),
             ("tasks", "start_time", "TEXT"),
             ("tasks", "duration", "INTEGER"),
@@ -383,6 +385,7 @@ impl Db {
                 "platform_activity",
                 "TEXT NOT NULL DEFAULT ''",
             ),
+            ("projects", "agent_commands", "TEXT NOT NULL DEFAULT ''"),
         ];
         for (table, column, decl) in ADDED {
             if !self.column_exists(table, column)? {

@@ -261,7 +261,7 @@ pub fn begin(app: &App, name: &str, n: u32, launch: &Launch) -> Result<()> {
         dir.write_run(&run)?;
         if wait {
             say.working(name, &run);
-            work(&project, task.id(), &dir, run.clone(), extra)?;
+            work(&app.db, &project, &task, &dir, run.clone(), extra)?;
             return Ok(());
         }
         let pid = exec::spawn_detached(
@@ -361,27 +361,50 @@ fn agent_dir(dir: &TaskDir) -> std::path::PathBuf {
     dir.sketches_dir()
 }
 
+/// The program and arguments that start the harness of `run`: what [`launch`] runs. The agent may
+/// run the config's `agent.allowed_tools` and the project's commands, as the run's instruction's
+/// `permission` widens or narrows them ([`crate::agent::permissions`]).
+pub fn harness_command(
+    db: &crate::db::Db,
+    project: &Project,
+    task: &Task,
+    dir: &TaskDir,
+    run: &RunRecord,
+    extra: &[String],
+) -> Result<(&'static str, Vec<String>)> {
+    let layers = crate::agent::instruction::layers_for_task(db, project, task)?;
+    let permissions = crate::agent::permissions::for_instruction(
+        &crate::config::config().agent.allowed_tools,
+        project,
+        &run.instruction,
+        &layers,
+    );
+    let writable = agent_dir(dir);
+    Ok(run.agent.command(&Invocation {
+        model: &run.model,
+        effort: &run.effort,
+        dirs: &[writable.as_path()],
+        allowed: &permissions.allowed,
+        disallowed: &permissions.disallowed,
+        extra,
+    }))
+}
+
 /// Starts the harness of `run` and waits for it; output goes to the run's log.
 fn launch(
+    db: &crate::db::Db,
     project: &Project,
-    task_id: i64,
+    task: &Task,
     dir: &TaskDir,
     run: &RunRecord,
     extra: &[String],
 ) -> Result<Option<i32>> {
     let prompt = std::fs::read_to_string(dir.run_prompt_path(run.n))?;
     let log = crate::files::create_private(&dir.run_log_path(run.n))?;
-    let writable = agent_dir(dir);
-    let (program, args) = run.agent.command(&Invocation {
-        model: &run.model,
-        effort: &run.effort,
-        dirs: &[writable.as_path()],
-        allowed: &crate::config::config().agent.allowed_tools,
-        extra,
-    });
+    let (program, args) = harness_command(db, project, task, dir, run, extra)?;
     let cwd = run.worktree.as_deref().unwrap_or(&project.base_path);
     let env = [
-        (crate::locate::ENV_TASK, task_id.to_string()),
+        (crate::locate::ENV_TASK, task.id().to_string()),
         (crate::locate::ENV_PROJECT, project.id().to_string()),
     ];
     let status = exec::run_logged(program, &args, Path::new(cwd), &env, &prompt, log)?;
@@ -390,13 +413,14 @@ fn launch(
 
 /// Runs the harness to the end and records the outcome; a run that cannot start is failed, reason in its log.
 fn work(
+    db: &crate::db::Db,
     project: &Project,
-    task_id: i64,
+    task: &Task,
     dir: &TaskDir,
     mut run: RunRecord,
     extra: &[String],
 ) -> Result<RunRecord> {
-    let outcome = launch(project, task_id, dir, &run, extra);
+    let outcome = launch(db, project, task, dir, &run, extra);
     // an agent that wrote the plan itself leaves the steps without ids: number them now
     let _ = dir.update_plan(|text| {
         Ok((
@@ -443,7 +467,7 @@ pub fn worker(app: &App, task_id: i64, n: u32, extra: &[String]) -> Result<()> {
     let mut run = dir.run(n)?;
     run.pid = Some(std::process::id());
     dir.write_run(&run)?;
-    work(&project, task.id(), &dir, run, extra).map(|_| ())
+    work(&app.db, &project, &task, &dir, run, extra).map(|_| ())
 }
 
 /// The arguments of the detached worker: `iter task run-worker <task> <run> -- <extra..>`.
@@ -704,6 +728,53 @@ mod tests {
             let (_, stored, _) = locate(&app, Some("app/Fix it")).unwrap();
             assert_eq!((task.status, stored.status), (after, after));
         }
+    }
+
+    /// R4 of task 245: the harness a run starts may run the project's commands, and is denied
+    /// what the run's instruction denies. `harness_command(&Db, &Project, &Task, &TaskDir,
+    /// &RunRecord, extra) -> Result<(&'static str, Vec<String>)>` is what `launch` runs.
+    /// Fails today: there is no `harness_command`, and launch passes only the config's list.
+    #[test]
+    fn a_run_may_run_the_project_commands_and_not_what_its_instruction_denies() {
+        crate::config::load_defaults();
+        let app = world("permissions");
+        let name = "app/Fix it";
+        let (mut project, task, dir) = locate(&app, Some(name)).unwrap();
+        project.agent_commands = vec!["cargo test".into()];
+        app.db.update(project.id(), &project).unwrap();
+        let notes = std::path::PathBuf::from(&project.notes_path);
+        std::fs::write(
+            notes.join("instructions").join("review.md"),
+            "---\ndescription: Reviews\npermission:\n  webfetch: deny\n---\n\nReview it.\n",
+        )
+        .unwrap();
+        let n = create(&app, name, "review", &spec("haiku"), "", Some("Review it.")).unwrap();
+        let run = dir.run(n).unwrap();
+
+        let (program, args) =
+            harness_command(&app.db, &project, &task, &dir, &run, &["--verbose".into()]).unwrap();
+        assert_eq!(program, "claude");
+        let at = args
+            .iter()
+            .position(|a| a == "--allowedTools")
+            .expect("allowed");
+        let config = &crate::config::config().agent.allowed_tools;
+        assert_eq!(
+            args[at + 1..at + 1 + config.len()],
+            config[..],
+            "the config's list first: {args:?}"
+        );
+        assert_eq!(
+            args[at + 1 + config.len()],
+            "Bash(cargo test *)",
+            "{args:?}"
+        );
+        assert!(
+            args.windows(2)
+                .any(|w| w == ["--disallowedTools", "WebFetch"]),
+            "{args:?}"
+        );
+        assert_eq!(args.last().map(String::as_str), Some("--verbose"));
     }
 
     /// Characterisation: a run's stamp is the local time as `YYYY-MM-DD HH:MM:SS`.

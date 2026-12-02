@@ -699,6 +699,35 @@ interactive: true   # it leads subagents from a session: printed, never run head
 `interactive: true`. Older run records, which said `kind: develop`, still
 load and show their instruction's name.
 
+### What a headless agent may run
+
+Nobody can approve a command in a headless run (`iter task solve`, the
+web's agents, the wiki ingest), so the agent may run only what is allowed:
+iter.yaml's `agent.allowed_tools`, then the project's own `agent_commands`
+(its tests and build, one command per line, each allowed with any
+arguments), then what the instruction's `permission` says:
+
+```yaml
+# iter project edit myproj
+agent_commands: [cargo test, cargo clippy]
+```
+
+```yaml
+# instructions/review.md
+---
+permission:
+  bash:
+    "make *": allow       # Bash(make *) allowed
+    "git push*": deny     # Bash(git push*) denied
+  edit: deny              # Edit, Write and NotebookEdit denied
+  webfetch: allow         # WebFetch allowed (deny denies it)
+---
+```
+
+`bash: allow` allows every command; `bash: deny` takes every command away.
+`ask` and keys iter does not know add nothing. An agent's page lists what
+its run may run (Allowed) and may not (Denied).
+
 ## Browsing in the browser: `iter serve`
 
 ```sh
