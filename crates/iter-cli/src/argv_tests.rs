@@ -505,3 +505,59 @@ fn the_old_claude_hook_with_a_task_id_still_parses() {
         (None, AgentState::Working)
     );
 }
+
+/// R5 of task 240: `iter task done` takes `--keep` alone or with `--save` or `--pick`, and
+/// `--pick` one or more commits; `--save` and `--pick` together are refused, as is a bare
+/// `--pick`.
+#[test]
+fn task_done_takes_keep_and_pick() {
+    let done = |argv: &[&str]| {
+        let parsed = Args::try_parse_from(argv).unwrap_or_else(|e| panic!("{argv:?}: {e}"));
+        let Command::Task {
+            action:
+                Some(TaskCommand::Done {
+                    task,
+                    save,
+                    keep,
+                    pick,
+                }),
+        } = parsed.command
+        else {
+            panic!("{argv:?} is not `task done`");
+        };
+        (task.name().map(str::to_string), save, keep, pick)
+    };
+    let none: Vec<String> = Vec::new();
+    let t = Some("p/t".to_string());
+    assert_eq!(
+        done(&["iter", "task", "done", "p/t"]),
+        (t.clone(), false, false, none.clone())
+    );
+    assert_eq!(
+        done(&["iter", "task", "done", "p/t", "--keep"]),
+        (t.clone(), false, true, none.clone())
+    );
+    assert_eq!(
+        done(&["iter", "task", "done", "p/t", "--keep", "--save"]),
+        (t.clone(), true, true, none.clone())
+    );
+    assert_eq!(
+        done(&["iter", "task", "done", "p/t", "--keep", "--pick", "abc"]),
+        (t.clone(), false, true, vec!["abc".to_string()])
+    );
+    assert_eq!(
+        done(&["iter", "task", "done", "p/t", "--pick", "abc", "def"]),
+        (t, false, false, vec!["abc".to_string(), "def".to_string()])
+    );
+    assert_eq!(
+        done(&["iter", "task", "done", "--keep"]),
+        (None, false, true, none)
+    );
+    for argv in [
+        &["iter", "task", "done", "p/t", "--save", "--pick", "abc"][..],
+        &["iter", "task", "done", "p/t", "--pick", "abc", "--save"],
+        &["iter", "task", "done", "p/t", "--pick"],
+    ] {
+        assert!(Args::try_parse_from(argv).is_err(), "{argv:?}");
+    }
+}
