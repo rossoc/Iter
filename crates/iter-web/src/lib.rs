@@ -19,6 +19,8 @@ mod board_toast_tests;
 mod chat_js_tests;
 #[cfg(test)]
 mod chat_tests;
+#[cfg(test)]
+mod consistency_tests;
 mod cx;
 #[cfg(test)]
 mod date_tests;

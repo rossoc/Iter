@@ -30,18 +30,18 @@ const CHROME: &str = "ITER_SHOTS_CHROME";
 const DEFAULT_CHROME: &str = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 
 /// The day the agenda shows and the report's period: fixed, so two runs draw the same pages.
-const DAY: &str = "2026-12-02";
-const PERIOD: &str = "from=2026-11-01&to=2026-12-31";
+pub(super) const DAY: &str = "2026-12-02";
+pub(super) const PERIOD: &str = "from=2026-11-01&to=2026-12-31";
 
-/// The ids of the seeded rows the pages are about.
-struct Store {
-    org: i64,
-    app: i64,
-    loose: i64,
-    board: i64,
-    empty_board: i64,
-    task: i64,
-    unplaced: i64,
+/// The ids of the seeded rows the pages are about (`consistency_tests` seeds the same store).
+pub(super) struct Store {
+    pub(super) org: i64,
+    pub(super) app: i64,
+    pub(super) loose: i64,
+    pub(super) board: i64,
+    pub(super) empty_board: i64,
+    pub(super) task: i64,
+    pub(super) unplaced: i64,
 }
 
 fn tag_ids(names: &[&str]) -> Vec<i64> {
@@ -84,7 +84,7 @@ fn at(text: &str) -> chrono::NaiveDateTime {
 /// An organization with two projects (one on the board), a project of no organization, a
 /// board, an empty board, and tasks in every place the board has: scheduled, overdue,
 /// important, urgent, neither, placed in the matrix, done; sessions in the report's period.
-fn seed(home: &Path) -> Store {
+pub(super) fn seed(home: &Path) -> Store {
     let db = db();
     let org = db
         .insert(&Organization {
