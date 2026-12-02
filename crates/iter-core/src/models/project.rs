@@ -78,6 +78,23 @@ impl Project {
         project
     }
 
+    /// The template of a new project, everywhere one is made (CLI, web): a member of
+    /// `organization` with its defaults, else the config file's project defaults.
+    /// `defaults` is the config file's project settings (`config().project`).
+    pub fn template_in(defaults: &Settings, organization: Option<&Organization>) -> Self {
+        let mut project = Project::template(defaults);
+        if let Some(organization) = organization {
+            project.inherit_from(organization);
+        }
+        project
+    }
+
+    /// The fixed part of the `branch_template` (`"feat/"` out of `"feat/{task}"`): a new task's
+    /// branch prefix, and the fallback of a task with none.
+    pub fn branch_prefix(&self) -> String {
+        branch_prefix(&self.branch_template)
+    }
+
     /// Beyond a name: no comma ([`require_no_comma`]) and a `base_path`. Callers that write a
     /// project absolutise the path first ([`crate::scaffold::absolutise_base_path`]).
     fn check(&mut self) -> Result<()> {
@@ -99,5 +116,47 @@ impl Project {
     pub fn inherit_from(&mut self, organization: &Organization) {
         self.organization_id = organization.id;
         self.set_settings(organization.settings());
+    }
+}
+
+/// The fixed part of a `branch_template`; a template without `{task}` is returned whole.
+fn branch_prefix(template: &str) -> String {
+    match template.split_once("{task}") {
+        Some((prefix, _)) => prefix.to_string(),
+        None => template.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Task 174 R3: a new project's template inherits its organization's defaults and membership;
+    /// without one it is the config file's project defaults.
+    #[test]
+    fn a_project_template_starts_from_its_organization_else_the_config() {
+        let defaults = Settings {
+            branch_template: "cfg/{task}".into(),
+            ..Settings::default()
+        };
+        let bare = Project::template_in(&defaults, None);
+        assert_eq!(bare.settings(), Project::template(&defaults).settings());
+        assert_eq!(bare.organization_id, None);
+
+        let mut org = Organization::template(&Settings::default());
+        org.id = Some(8);
+        org.branch_template = "org/{task}".into();
+        org.github = true;
+        let member = Project::template_in(&defaults, Some(&org));
+        assert_eq!(member.organization_id, Some(8));
+        assert_eq!(member.settings(), org.settings());
+    }
+
+    /// The template up to the placeholder; one without a placeholder is the whole thing.
+    #[test]
+    fn branch_prefix_is_the_template_up_to_the_placeholder() {
+        for (template, prefix) in [("feat/{task}", "feat/"), ("{task}", ""), ("wip/", "wip/")] {
+            assert_eq!(branch_prefix(template), prefix, "{template}");
+        }
     }
 }

@@ -2,7 +2,7 @@
 //! form and the task edit form (the write-side twin of the task page).
 
 use crate::{forms::TaskForm, prelude::*};
-use iter_core::models::TaskStatus;
+use iter_core::models::{TaskStatus, duration_hint, start_time_hint};
 
 /// `(value, label)` per status, in workflow order (a `<select>`'s options).
 pub(crate) fn status_options() -> Vec<(String, String)> {
@@ -18,6 +18,7 @@ pub async fn task_fields(
     #[default] error: Option<&FormError>,
 ) -> Result<impl View> {
     let statuses = status_options();
+    let (start_hint, length_hint) = (start_time_hint(), duration_hint());
     Ok(view! {
         select(name: TaskForm::STATUS, label: "Status", options: &statuses, current: &form.status, error: error)
         field(name: TaskForm::TAGS, label: "Tags", value: &form.tags, identifier: true, error: error,
@@ -25,9 +26,9 @@ pub async fn task_fields(
         field_group(
             title: "Schedule",
             field(name: TaskForm::START_TIME, label: "Start", value: &form.start_time, identifier: true, error: error,
-                hint: "When the task starts, as year-month-day hours:minutes, for example 2026-09-29 14:30. Leave empty for none.")
+                hint: start_hint.as_str())
             field(name: TaskForm::DURATION, label: "Duration", value: &form.duration, identifier: true, error: error,
-                hint: "How long the task takes, as hours:minutes, for example 01:30. Leave empty for none.")
+                hint: length_hint.as_str())
         )
         field_group(
             title: "GitHub",

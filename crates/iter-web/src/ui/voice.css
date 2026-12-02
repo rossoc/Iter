@@ -87,11 +87,13 @@
    and stays the same while the mode lasts, hovered, focused or not. At rest (the bar's slot; or
    #voice before voice.js, and at Q's pie) the AI's. In the open chat and on the chat page, by
    #voice's data-mode (voice.js): text mode → the mic with an empty composer, send with a draft;
-   mic mode (listening, thinking, speaking, ingesting) → stop. */
+   mic mode (listening, thinking, speaking, ingesting) → stop; ingest mode (only a closed
+   conversation's ingest runs, task 422: it cannot be stopped from the chat) → the mic. */
 .voice-icon{display:none;align-items:center;justify-content:center}
 .voice-slot [data-voice-icon="ai"],
 .voice:not([data-open],[data-page]) [data-voice-icon="ai"],
 .voice:is([data-open],[data-page])[data-mode="text"]:not([data-draft]) [data-voice-icon="mic"],
+.voice:is([data-open],[data-page])[data-mode="ingest"]:not([data-draft]) [data-voice-icon="mic"],
 .voice:is([data-open],[data-page])[data-mode="text"][data-draft] [data-voice-icon="send"],
 .voice:is([data-open],[data-page])[data-mode="mic"] [data-voice-icon="stop"]{display:flex}
 /* the early restore's open chat, before voice.js says data-open: the field's empty, the mic */
