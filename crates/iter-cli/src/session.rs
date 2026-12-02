@@ -196,8 +196,10 @@ fn session_new(
 
     // a marker the last session left (claude stopped, then the session closed) would make the
     // new one Awaiting before claude has said anything
+    // nor may the transcript its claude was interrupted in (task 425)
     if let Ok(dir) = iter_core::agent::taskdir::of(db, &project, &task) {
         let _ = dir.set_awaiting(None);
+        let _ = dir.forget_transcript();
     }
     // before claude starts in its window: its hooks tell iter when it waits for the user
     if std::path::Path::new(&cwd).is_dir()
@@ -349,8 +351,8 @@ fn live_session(app: &App, tmux: &dyn Multiplexer, task: &Task, label: &str) -> 
     }
 }
 
-/// What the claude of the task waits for: the marker's content when the task is Awaiting
-/// (its tmux session exists), else none.
+/// What the claude of the task waits for: the marker's content, or the question an Esc left
+/// (task 425), when the task is Awaiting (its tmux session exists), else none.
 fn waiting_on(
     app: &App,
     tmux: &dyn Multiplexer,
@@ -360,7 +362,7 @@ fn waiting_on(
     if iter_core::agent::state::task_state(&app.db, tmux, task)? != TaskState::Awaiting {
         return Ok(None);
     }
-    Ok(iter_core::agent::taskdir::of(&app.db, project, task)?.asked())
+    Ok(iter_core::agent::taskdir::of(&app.db, project, task)?.waiting())
 }
 
 /// The first line `session last` prints for a dialog.
@@ -474,7 +476,10 @@ fn session_say(
     if !entered.taken {
         return Err(not_sent(app, &project, &task, &label, &target)?);
     }
-    iter_core::agent::taskdir::of(&app.db, &project, &task)?.set_awaiting(None)?;
+    let dir = iter_core::agent::taskdir::of(&app.db, &project, &task)?;
+    dir.set_awaiting(None)?;
+    // answered: an Esc before it no longer counts (task 425), before the prompt's hook says so
+    dir.restamp_transcript()?;
     Ok(done)
 }
 
@@ -1116,6 +1121,66 @@ mod tests {
         assert!(first.to_lowercase().contains("dialog"), "{out:?}");
         assert_ne!(first, text);
         assert!(out.trim_end().ends_with(text), "{out:?}");
+    }
+
+    /// Task 425: the task's claude was interrupted with Esc (no hook fired): its recorded
+    /// transcript ends on the interrupt entry, written after the last hook.
+    fn interrupt(a: &Arranged, tag: &str) {
+        let path = fixtures::scratch(tag).join("session.jsonl");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let prompt = r#"{"type":"user","message":{"role":"user","content":"Write an essay."}}"#;
+        std::fs::write(&path, format!("{prompt}\n")).unwrap();
+        a.dir.record_transcript(&path).unwrap();
+        let after = [
+            r#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Rivers"}]}}"#,
+            r#"{"type":"user","message":{"role":"user","content":[{"type":"text","text":"[Request interrupted by user]"}]},"rowSource":"harness"}"#,
+            r#"{"type":"last-prompt"}"#,
+            r#"{"type":"mode"}"#,
+        ];
+        let mut text = std::fs::read_to_string(&path).unwrap();
+        text.push_str(&(after.join("\n") + "\n"));
+        std::fs::write(&path, text).unwrap();
+    }
+
+    /// Task 425 R2: an interrupted claude waits for the user though no marker was written:
+    /// `session last` says it waits with nothing recorded, not that it is not waiting. Fails
+    /// today: only the marker is read.
+    #[test]
+    fn session_last_says_an_interrupted_claude_is_waiting() {
+        let a = arrange_here("last-interrupted", None, "claude", true);
+        interrupt(&a, "last-interrupted-transcript");
+        let out = session_last(
+            &a.app,
+            &TmuxClient::new(&a.runner, false),
+            Some("app/Fix it"),
+        )
+        .unwrap();
+        let out = out.trim();
+        assert_ne!(out, format!("{} is not waiting.", a.label));
+        assert!(out.to_lowercase().contains("nothing"), "{out:?}");
+    }
+
+    /// Task 425 R2, R5: Esc on a dialog leaves its notice behind (no hook fires); the interrupt
+    /// makes it a question, so `session last` no longer says a dialog is open and `session say`
+    /// sends instead of refusing. Fails today: the stale notice refuses.
+    #[test]
+    fn session_say_sends_to_a_claude_interrupted_on_a_dialog() {
+        let marker = "notice\nClaude asks permission to use Bash:\ntouch made.txt";
+        let a = arrange_here("say-interrupted", Some(marker), "claude", true);
+        interrupt(&a, "say-interrupted-transcript");
+        let tmux = TmuxClient::new(&a.runner, false);
+        let last = session_last(&a.app, &tmux, Some("app/Fix it")).unwrap();
+        assert!(!last.to_lowercase().contains("dialog"), "{last:?}");
+        let out = session_say(&a.app, &tmux, Some("app/Fix it"), Some("Go on.")).unwrap();
+        assert_eq!(out.trim_end(), format!("sent to {}", a.label));
+        assert!(
+            a.runner
+                .calls()
+                .iter()
+                .any(|c| c.starts_with("tmux paste-buffer")),
+            "{:?}",
+            a.runner.calls()
+        );
     }
 
     /// Decision 4: the answer is pasted bracketed into the `claude` window of exactly that

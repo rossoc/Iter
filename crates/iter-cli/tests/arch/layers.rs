@@ -25,10 +25,13 @@ const INTERFACE: [(&str, &str); 4] = [
 
 /// The core modules and their rank: a module imports only modules of a lower rank (sketch
 /// `architecture`, section 1). `agent` is the top of what the others may not reach.
-const RANKS: [(&str, u8); 29] = [
+const RANKS: [(&str, u8); 30] = [
     ("error", 0),
     ("text", 1),
     ("files", 1),
+    // task 425: where a claude's transcript stood at its last hook, read by the task folder
+    // (agent) and the live version
+    ("claude_transcript", 1),
     // task 346: the bus is std only (unix sockets beside `iter.db`); `db` and the task folder publish on it
     ("bus", 2),
     ("process", 2),

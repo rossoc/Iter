@@ -19,6 +19,19 @@ pub fn headless(entrypoint: Option<&str>) -> bool {
     entrypoint.is_some_and(|e| e.starts_with("sdk-"))
 }
 
+// ---- the transcript a hook's claude writes (task 425) ----
+
+/// The payload's `transcript_path`: the transcript the hook's claude writes; none when the
+/// payload names none (or is no JSON).
+pub fn transcript_path(payload: &str) -> Option<std::path::PathBuf> {
+    let payload: Value = serde_json::from_str(payload).ok()?;
+    payload
+        .get("transcript_path")
+        .and_then(Value::as_str)
+        .filter(|path| !path.is_empty())
+        .map(std::path::PathBuf::from)
+}
+
 // ---- what a hook's payload says was asked (task 344, round 5, decisions 2 and 7) ----
 
 /// What the `awaiting` marker should hold after a hook with `payload` (its JSON on standard

@@ -2,10 +2,12 @@
 //! app can update itself (`GET /live`). It moves when iter.db gets a commit from another
 //! connection (SQLite's `data_version`, read on a connection kept open only for that) and when a
 //! `.md` or `.yaml` file, a run's log or a task's `awaiting` marker, is made, changed or removed under an organization's or project's notes
-//! folder or the config folder's `tasks/` (a task's notes, sketches, runs and plan). Anything
+//! folder or the config folder's `tasks/` (a task's notes, sketches, runs and plan), and when a
+//! task's claude is interrupted (Esc) after its last hook, or a hook ends that (task 425). Anything
 //! else leaves it alone. Asking costs a pragma, two small selects and a walk of those folders.
 
 use crate::app::App;
+use crate::claude_transcript::{self, Mark};
 use crate::config::config_dir;
 use crate::db::Db;
 use crate::error::{IterError, Result};
@@ -138,8 +140,22 @@ fn is_awaiting_marker(path: &Path) -> bool {
             .is_some_and(|dir| dir == "tasks")
 }
 
-/// The `.md` and `.yaml` files, the run logs and the awaiting markers, under `dir`, hidden files and folders (`.git`, `.obsidian`) and
-/// links skipped.
+/// The record of the transcript a task's claude writes, `tasks/<id>/transcript` (task 425):
+/// rewritten by every hook, so only whether the transcript ends on an interrupt after it is
+/// looked at, not its size or time; claude working moves nothing.
+fn is_transcript_record(path: &Path) -> bool {
+    path.file_name()
+        .is_some_and(|n| n == claude_transcript::RECORD)
+        && path
+            .parent()
+            .and_then(Path::parent)
+            .and_then(Path::file_name)
+            .is_some_and(|dir| dir == "tasks")
+}
+
+/// The `.md` and `.yaml` files, the run logs and the awaiting markers, under `dir`, and for each
+/// transcript record whether its claude was interrupted; hidden files and folders (`.git`,
+/// `.obsidian`) and links skipped.
 fn walk(dir: &Path, depth: usize, out: &mut Vec<Seen>) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
@@ -157,6 +173,13 @@ fn walk(dir: &Path, depth: usize, out: &mut Vec<Seen>) {
             if depth > 0 {
                 walk(&path, depth - 1, out);
             }
+        } else if kind.is_file() && is_transcript_record(&path) {
+            let interrupted = Mark::read(&path).is_some_and(|m| m.interrupted());
+            out.push(Seen {
+                path,
+                len: u64::from(interrupted),
+                modified: None,
+            });
         } else if kind.is_file()
             && (matches!(ext, Some("md" | "yaml" | "yml"))
                 || is_run_log(&path)
