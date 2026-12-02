@@ -1,7 +1,7 @@
 //! Typing into a session's claude: the paste worker (`iter internal paste`) and the send that
 //! `paste --send` and `session say` share (paste, wait for it to show, Enter, check, retry).
 
-use iter_core::agent::taskdir::{Asked, AskedKind};
+use iter_core::agent::taskdir::{Asked, AskedKind, TaskDir};
 use iter_core::app::App;
 use iter_core::db::Table;
 use iter_core::error::{IterError, Result};
@@ -165,14 +165,15 @@ fn paste_and_send(
         tmux.paste_buffer(&buffer, target)?;
         return Ok(Outcome::Pasted);
     }
-    // read before the paste, so the paste can be seen landing
-    let before = tmux.capture_pane(target);
-    let mut entered = send_text(tmux, target, &buffer, text, before)?;
+    let dir = iter_core::agent::taskdir::of(&app.db, project, task)?;
+    // read before the paste, so the paste can be seen landing; claude's box is waited for first
+    let before = wait_for_box(tmux, target);
+    let mut entered = send_text(tmux, target, &buffer, text, before, &dir)?;
     let mut outcome = Outcome::Sent;
-    if lost(tmux, target, entered.pane.as_deref()) {
-        entered = send_text(tmux, target, &buffer, text, entered.pane)?;
+    if !entered.taken && lost(tmux, target, entered.pane.as_deref()) {
+        entered = send_text(tmux, target, &buffer, text, entered.pane, &dir)?;
         outcome = Outcome::SentAgain;
-        if lost(tmux, target, entered.pane.as_deref()) {
+        if !entered.taken && lost(tmux, target, entered.pane.as_deref()) {
             let label = task.label(project).to_string();
             return Err(lost_twice(app, project, task, &label, target)?);
         }
@@ -182,6 +183,25 @@ fn paste_and_send(
         return Err(not_sent(app, project, task, &label, target)?);
     }
     Ok(outcome)
+}
+
+/// How many reads the first paste waits for claude's input box (15 s).
+const BOX_POLLS: usize = 60;
+
+/// Reads the pane until it shows claude's empty input box (the splash and the trust dialog show
+/// none), at most [`BOX_POLLS`] reads: a paste into a claude still booting is lost or typed into
+/// a dialog. Gives back the last pane read (none: it cannot be read, so nothing is waited for);
+/// the box never showing, the paste comes anyway.
+fn wait_for_box(tmux: &dyn Multiplexer, target: &str) -> Option<String> {
+    let mut pane = tmux.capture_pane(target);
+    for _ in 0..BOX_POLLS {
+        if pane.as_deref().is_none_or(input_box_is_empty) {
+            break;
+        }
+        std::thread::sleep(SEND_POLL);
+        pane = tmux.capture_pane(target);
+    }
+    pane
 }
 
 /// How many more reads after Enter's last one must show the box empty and claude idle before
@@ -209,8 +229,9 @@ const SEND_POLL: std::time::Duration = if cfg!(test) {
 };
 /// How many reads a paste is given to show and hold still (10 s), before Enter is pressed anyway.
 const SETTLE_POLLS: usize = 40;
-/// How many reads claude is given to show it took an Enter (3 s).
-const TAKEN_POLLS: usize = 12;
+/// How many reads claude is given to fire a hook after an Enter (5 s; a real one fires in
+/// ~50 ms, UserPromptSubmit).
+const HOOK_POLLS: usize = 20;
 
 /// Waits until the pane `target` shows something other than `before` (the paste landed; Claude
 /// Code folds a long one to `[Pasted text #1 +N lines]`, so the text itself is not looked for)
@@ -245,43 +266,50 @@ pub(super) fn send_text(
     buffer: &str,
     text: &str,
     before: Option<String>,
+    dir: &TaskDir,
 ) -> Result<Entered> {
     tmux.set_buffer(buffer, text)?;
     tmux.paste_buffer(buffer, target)?;
-    let shown = before.and_then(|before| paste_shown(tmux, target, &before));
-    enter_taken(tmux, target, shown)
+    if let Some(before) = before {
+        paste_shown(tmux, target, &before);
+    }
+    enter_taken(tmux, target, dir)
 }
 
-/// Presses Enter in `target`, which shows `shown`, and checks claude took it: the pane
-/// changes. Unchanged, Enter is pressed once more; still unchanged, not taken. A pane that
-/// cannot be read (`shown` none) cannot be checked: one Enter, taken.
-pub(super) fn enter_taken(
-    tmux: &dyn Multiplexer,
-    target: &str,
-    shown: Option<String>,
-) -> Result<Entered> {
-    let Some(shown) = shown else {
-        tmux.press_enter(target)?;
-        return Ok(Entered {
-            taken: true,
-            pane: None,
-        });
-    };
+/// What the task's transcript record says now: its text and when it was written. Every iter
+/// hook rewrites it, UserPromptSubmit the first, ~50 ms after Enter.
+fn record_stamp(dir: &TaskDir) -> (Option<String>, Option<std::time::SystemTime>) {
+    let path = dir.transcript_record_path();
+    (
+        std::fs::read_to_string(&path).ok(),
+        std::fs::metadata(&path).and_then(|m| m.modified()).ok(),
+    )
+}
+
+/// Presses Enter in `target` and checks claude took it: a hook rewrote the task's transcript
+/// record within [`HOOK_POLLS`] reads. A pane change alone is not taken (a redraw of the
+/// pasted prompt is one). No hook, Enter is pressed once more, unless the pane shows an empty
+/// idle box (the paste is gone, Enter would do nothing); still none, not taken.
+pub(super) fn enter_taken(tmux: &dyn Multiplexer, target: &str, dir: &TaskDir) -> Result<Entered> {
+    let mut pane = None;
     for _ in 0..2 {
+        let stamp = record_stamp(dir);
         tmux.press_enter(target)?;
-        for _ in 0..TAKEN_POLLS {
+        for _ in 0..HOOK_POLLS {
             std::thread::sleep(SEND_POLL);
-            // a pane that can no longer be read cannot say the Enter was lost
-            match tmux.capture_pane(target) {
-                Some(now) if now == shown => {}
-                pane => return Ok(Entered { taken: true, pane }),
+            pane = tmux.capture_pane(target);
+            if record_stamp(dir) != stamp {
+                return Ok(Entered { taken: true, pane });
             }
         }
+        if record_stamp(dir) != stamp {
+            return Ok(Entered { taken: true, pane });
+        }
+        if pane.as_deref().is_some_and(input_box_is_empty) {
+            break;
+        }
     }
-    Ok(Entered {
-        taken: false,
-        pane: Some(shown),
-    })
+    Ok(Entered { taken: false, pane })
 }
 
 /// How the awaiting marker iter leaves on a twice-lost Enter starts: `session say` reads it as
@@ -353,8 +381,8 @@ fn shows_an_unsent_paste(pane: &str) -> bool {
 
 /// Whether the pane's input box is empty and claude idle: a line of its last ones is only the
 /// prompt mark (`>` or `❯`, maybe inside the box's `│ … │`), or the mark and Claude Code's
-/// placeholder (`Try "…`), and none says claude works (`esc to interrupt`). Strict: anything
-/// else, a pane with no such line included, is not empty.
+/// placeholder (`Try "…`), and claude does not work ([`claude_works`]: its box is empty then
+/// too). Strict: anything else, a pane with no such line included, is not empty.
 fn input_box_is_empty(pane: &str) -> bool {
     let tail = tail(pane);
     let bare = |line: &&str| {
@@ -364,7 +392,25 @@ fn input_box_is_empty(pane: &str) -> bool {
             .map(str::trim)
             .is_some_and(|rest| rest.is_empty() || rest.starts_with("Try \""))
     };
-    !tail.iter().any(|line| line.contains("esc to interrupt")) && tail.iter().any(bare)
+    tail.iter().any(bare) && !claude_works(pane)
+}
+
+/// Whether claude works: one of the last lines is its spinner, `<glyph> <Word>…`
+/// (`✶ Razzle-dazzling… (1s · ↓ 38 tokens)`), shown above the box. Claude Code 2.1.334 prints no
+/// `esc to interrupt`. A finished turn's line (`✻ Churned for 1s`) has no ellipsis.
+fn claude_works(pane: &str) -> bool {
+    tail(pane).iter().any(|line| {
+        let mut chars = line.trim().chars();
+        let (Some(glyph), Some(' ')) = (chars.next(), chars.next()) else {
+            return false;
+        };
+        let word = chars.as_str().split_whitespace().next().unwrap_or("");
+        let word = word.strip_suffix('…').or_else(|| word.strip_suffix("..."));
+        !glyph.is_alphanumeric()
+            && !matches!(glyph, '>' | '❯' | '│')
+            && word
+                .is_some_and(|w| !w.is_empty() && w.chars().all(|c| c.is_alphabetic() || c == '-'))
+    })
 }
 
 /// The last lines of the claude pane: its input box and the status under it.
@@ -374,7 +420,7 @@ fn tail(pane: &str) -> Vec<&str> {
 }
 
 /// How many last lines of the claude pane [`tail`] gives.
-const PANE_TAIL: usize = 8;
+const PANE_TAIL: usize = 10;
 
 #[cfg(test)]
 mod tests {
@@ -503,6 +549,7 @@ mod tests {
             "tmux capture-pane",
             &[EMPTY_BOX, EMPTY_BOX, PASTED, PASTED, WORKING],
         );
+        hook_on_enter(&a, 1);
         let tmux = TmuxClient::new(&a.runner, false);
         let outcome = paste(&a.app, &tmux, &a.session, "claude", "complete", true).unwrap();
         assert_eq!(outcome, Outcome::Sent);
@@ -552,6 +599,7 @@ mod tests {
             }
             .to_string()
         });
+        hook_on_enter(&a, 2);
         let tmux = TmuxClient::new(&a.runner, false);
         let outcome = paste(&a.app, &tmux, &a.session, "claude", "complete", true).unwrap();
         assert_eq!(outcome, Outcome::Sent, "a lost Enter is not a lost paste");
@@ -656,6 +704,9 @@ mod tests {
             }
             .to_string()
         });
+        hook_after(&a, "tmux send-keys", |calls| {
+            positions(calls, "tmux paste-buffer").len() == 2
+        });
         let tmux = TmuxClient::new(&a.runner, false);
         let outcome = paste(&a.app, &tmux, &a.session, "claude", "complete", true).unwrap();
 
@@ -741,6 +792,9 @@ mod tests {
             }
             .to_string()
         });
+        hook_after(&a, "tmux send-keys", |calls| {
+            positions(calls, "tmux paste-buffer").len() == 2
+        });
         let tmux = TmuxClient::new(&a.runner, false);
         let outcome = paste(&a.app, &tmux, &a.session, "claude", "complete", true).unwrap();
 
@@ -767,6 +821,7 @@ mod tests {
             }
             .to_string()
         });
+        hook_on_enter(&a, 1);
         let tmux = TmuxClient::new(&a.runner, false);
         let outcome = paste(&a.app, &tmux, &a.session, "claude", "complete", true);
 

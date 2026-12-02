@@ -444,6 +444,7 @@ fn session_say(
             "claude no longer runs in '{target}': the text would run in its shell, so nothing was sent"
         )));
     }
+    let dir = iter_core::agent::taskdir::of(&app.db, &project, &task)?;
     let before = tmux.capture_pane(&target);
     let unsent = unsent(asked.as_ref(), before.as_deref());
     let say = format!(
@@ -462,13 +463,13 @@ fn session_say(
             )));
         }
         (true, None) => (
-            enter_taken(tmux, &target, before)?,
+            enter_taken(tmux, &target, &dir)?,
             format!("sent the pasted prompt to {label}"),
         ),
         (false, Some(text)) => {
             let buffer = format!("iter-say-{}", task.id());
             (
-                send_text(tmux, &target, &buffer, text, before)?,
+                send_text(tmux, &target, &buffer, text, before, &dir)?,
                 format!("sent to {label}"),
             )
         }
@@ -476,7 +477,6 @@ fn session_say(
     if !entered.taken {
         return Err(not_sent(app, &project, &task, &label, &target)?);
     }
-    let dir = iter_core::agent::taskdir::of(&app.db, &project, &task)?;
     dir.set_awaiting(None)?;
     // answered: an Esc before it no longer counts (task 425), before the prompt's hook says so
     dir.restamp_transcript()?;
@@ -1168,6 +1168,7 @@ mod tests {
         let marker = "notice\nClaude asks permission to use Bash:\ntouch made.txt";
         let a = arrange_here("say-interrupted", Some(marker), "claude", true);
         interrupt(&a, "say-interrupted-transcript");
+        hook_on_enter(&a, 1);
         let tmux = TmuxClient::new(&a.runner, false);
         let last = session_last(&a.app, &tmux, Some("app/Fix it")).unwrap();
         assert!(!last.to_lowercase().contains("dialog"), "{last:?}");
@@ -1190,6 +1191,7 @@ mod tests {
     #[test]
     fn session_say_pastes_the_answer_and_presses_enter_once() {
         let a = arrange_here("say-goes", Some(QUESTION), "claude", true);
+        hook_on_enter(&a, 1);
         let tmux = TmuxClient::new(&a.runner, false);
         let text = "-yes, use SQLite\nand keep the tests";
         let out = session_say(&a.app, &tmux, Some("app/Fix it"), Some(text)).unwrap();
@@ -1347,6 +1349,7 @@ mod tests {
         let home = std::path::PathBuf::from(std::env::var_os("HOME").expect("a scratch home"));
         let app = App::open().expect("the scratch config and database open");
         let a = arrange(app, &home.join("notes"), Some(QUESTION), "claude", true);
+        hook_on_enter(&a, 1);
         session_say(
             &a.app,
             &TmuxClient::new(&a.runner, false),
@@ -1618,6 +1621,7 @@ mod tests {
     fn say_sends_to_an_idle_claude_that_is_not_waiting() {
         let a = arrange_here("say-412-idle", None, "claude", true);
         pane_taking(&a.runner, EMPTY_BOX, "> Use SQLite.", 1);
+        hook_on_enter(&a, 1);
         let tmux = TmuxClient::new(&a.runner, false);
         let out = session_say(&a.app, &tmux, Some("app/Fix it"), Some("Use SQLite.")).unwrap();
         assert_eq!(out.trim_end(), format!("sent to {}", a.label));
@@ -1678,6 +1682,7 @@ mod tests {
     fn say_without_a_message_presses_enter_on_a_pasted_prompt() {
         let a = arrange_here("say-412-pasted", None, "claude", true);
         pane_taking(&a.runner, PASTED, PASTED, 1);
+        hook_on_enter(&a, 1);
         let tmux = TmuxClient::new(&a.runner, false);
         let out = session_say(&a.app, &tmux, Some("app/Fix it"), None).unwrap();
         assert_eq!(
@@ -1702,6 +1707,7 @@ mod tests {
     fn say_without_a_message_sends_the_prompt_the_paste_worker_left_unsent() {
         let a = arrange_paste("say-412-resend");
         pane_taking(&a.runner, EMPTY_BOX, "> You lead the task \"Fix it\"", 3);
+        hook_on_enter(&a, 3);
         let tmux = TmuxClient::new(&a.runner, false);
         paste(&a.app, &tmux, &a.session, "claude", "complete", true).expect_err("Enter lost twice");
         assert!(a.dir.is_awaiting(), "the worker left its question");
