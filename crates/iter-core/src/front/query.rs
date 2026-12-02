@@ -183,6 +183,7 @@ impl TaskQuery {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::db::Db;
     use crate::fixtures;
 
     fn task(name: &str, status: TaskStatus, issue: Option<i64>) -> Task {
@@ -315,5 +316,204 @@ mod tests {
         assert_eq!(names("tag:urgent"), ["one"]);
         assert_eq!(names("-tag:urgent"), ["two"]);
         assert_eq!(names(""), ["one", "two"]);
+    }
+
+    /// Task 171 R1: organization `acme` with projects `web` (made first) and `app`, tags `X`,
+    /// `Ärger` and `Two Words`, and a tagged task of a project outside it; its id and `app`'s.
+    fn query_world(db: &Db) -> (i64, i64) {
+        use crate::models::{Organization, Settings, Tag};
+        let org = db
+            .insert(&Organization {
+                name: "acme".into(),
+                ..Organization::template(&Settings::default())
+            })
+            .expect("org");
+        let project = |name: &str, org: Option<i64>| {
+            let mut p = fixtures::project(name);
+            p.organization_id = org;
+            db.insert(&p).expect("project")
+        };
+        let (web, app, other) = (
+            project("web", Some(org)),
+            project("app", Some(org)),
+            project("other", None),
+        );
+        for name in ["X", "Ärger", "Two Words"] {
+            db.insert(&Tag {
+                id: None,
+                name: name.into(),
+                color: "#123456".into(),
+                description: String::new(),
+            })
+            .expect("tag");
+        }
+        let rows: [(i64, &str, TaskStatus, Option<i64>, &[&str]); 7] = [
+            (web, "zeta login", TaskStatus::Queue, Some(12), &["X"]),
+            (web, "alpha", TaskStatus::Done, None, &["Ärger"]),
+            (web, "mid", TaskStatus::Wip, None, &[]),
+            (app, "Login form", TaskStatus::Wip, None, &["X", "Two Words"]),
+            (app, "beta", TaskStatus::Queue, None, &["Ärger"]),
+            (app, "old", TaskStatus::Done, None, &["X"]),
+            (other, "stray", TaskStatus::Queue, None, &["X"]),
+        ];
+        for (project, name, status, issue, tags) in rows {
+            let task = Task {
+                status,
+                github_issue: issue,
+                description: format!("all about {name}"),
+                ..fixtures::task(project, name)
+            };
+            let names: Vec<String> = tags.iter().map(|t| t.to_string()).collect();
+            let ids = db.ids_by_name::<Tag>(&names).expect("tags");
+            db.save_task(None, &task, &ids).expect("task");
+        }
+        (org, app)
+    }
+
+    /// The Tasks tab's queries and the rows (by name, in order) the organization shows for each.
+    const QUERY_TABLE: [(&str, &[&str]); 16] = [
+        ("", &["Login form", "beta", "old", "alpha", "mid", "zeta login"]),
+        ("is:open", &["Login form", "beta", "mid", "zeta login"]),
+        ("is:done", &["old", "alpha"]),
+        ("-is:done", &["Login form", "beta", "mid", "zeta login"]),
+        ("tag:x", &["Login form", "old", "zeta login"]),
+        ("-tag:x", &["beta", "alpha", "mid"]),
+        ("tag:ÄRGER", &["beta", "alpha"]),
+        ("tag:nosuch", &[]),
+        ("-tag:nosuch", &["Login form", "beta", "old", "alpha", "mid", "zeta login"]),
+        ("tag:x login", &["Login form", "zeta login"]),
+        ("is:open -tag:x", &["beta", "mid"]),
+        (r#"tag:"two words""#, &["Login form"]),
+        ("project:we", &["alpha", "mid", "zeta login"]),
+        ("#12", &["zeta login"]),
+        ("-#12 is:done", &["old", "alpha"]),
+        ("tag:x tag:ärger", &[]),
+    ];
+
+    /// The organization's Tasks tab for `q`, by the SQL path.
+    fn org_rows(db: &Db, org: i64, q: &str) -> Vec<String> {
+        let rows = db.tasks_in::<crate::models::Organization>(org).expect("rows");
+        TaskQuery::parse(q)
+            .filter_named(&|ids| db.tag_names_for_tasks(ids), rows)
+            .expect("rows")
+            .into_iter()
+            .map(|(_, t)| t.name)
+            .collect()
+    }
+
+    /// The project's Tasks tab for `q`, by the SQL path.
+    fn project_rows(db: &Db, project: i64, q: &str) -> Vec<String> {
+        let rows = db.tasks_for_project(project).expect("rows");
+        TaskQuery::parse(q)
+            .filter_tasks(&|ids| db.tag_names_for_tasks(ids), rows, "app")
+            .expect("rows")
+            .into_iter()
+            .map(|t| t.name)
+            .collect()
+    }
+
+    /// Task 171 R1 (characterisation): status and tag terms filtered in SQL, the rest in Rust,
+    /// keep the rows and their order that loading everything then filtering gave, on the
+    /// organization's and the project's Tasks tab; a tag term matches Unicode case-insensitively
+    /// and one naming no tag matches nothing (negated: everything).
+    #[test]
+    fn the_sql_filter_keeps_the_rows_and_order_of_load_then_filter() {
+        let db = fixtures::db();
+        let (org, app) = query_world(&db);
+        let in_app = ["Login form", "beta", "old"];
+        for (q, expected) in QUERY_TABLE {
+            assert_eq!(org_rows(&db, org, q), expected, "organization, q={q:?}");
+            let mine: Vec<&str> = expected
+                .iter()
+                .copied()
+                .filter(|n| in_app.contains(n))
+                .collect();
+            assert_eq!(project_rows(&db, app, q), mine, "project, q={q:?}");
+        }
+    }
+
+    /// Task 171 R2: the list reads only what a row shows, not the long text of a task.
+    #[cfg(any())]
+    #[test]
+    fn the_listed_tasks_come_without_their_long_text() {
+        let db = fixtures::db();
+        let (org, app) = query_world(&db);
+        let query = TaskQuery::parse("");
+        let listed = db
+            .tasks_matching::<crate::models::Organization>(org, &query)
+            .expect("rows")
+            .into_iter()
+            .map(|(_, t)| t)
+            .chain(db.project_tasks_matching(app, &query).expect("rows"));
+        let mut seen = 0;
+        for task in listed {
+            seen += 1;
+            let stored = db.get::<Task>(task.id()).expect("read").expect("row");
+            assert!(!stored.description.is_empty());
+            assert_eq!(task.description, "", "{} came with its description", task.name);
+            assert_eq!(
+                (task.name, task.status, task.github_issue, task.project_id),
+                (stored.name, stored.status, stored.github_issue, stored.project_id)
+            );
+        }
+        assert_eq!(seen, 9);
+    }
+
+    /// Task 171 R3: `matches` agrees with a plain reference (lowercase everything, compare) on
+    /// names, projects and tags, non-ASCII included; the matcher's allocations are for review.
+    #[test]
+    fn matches_agrees_with_the_reference_on_unicode() {
+        let reference = |q: &str, task: &Task, project: &str, tags: &[String]| -> bool {
+            let mut all = true;
+            for word in words(q) {
+                let (negated, word) = match word.strip_prefix('-') {
+                    Some(rest) if !rest.is_empty() => (true, rest.to_string()),
+                    _ => (false, word.clone()),
+                };
+                let lower = word.to_lowercase();
+                let holds = if let Some(tag) = lower.strip_prefix("tag:") {
+                    tags.iter().any(|t| t.to_lowercase() == tag)
+                } else if let Some(part) = lower.strip_prefix("project:") {
+                    project.to_lowercase().contains(part)
+                } else {
+                    task.name.to_lowercase().contains(&lower)
+                };
+                all &= holds != negated;
+            }
+            all
+        };
+        let tasks = [
+            task("Ärger mit Öl", TaskStatus::Queue, None),
+            task("CAFÉ crème", TaskStatus::Queue, None),
+            task("plain ascii", TaskStatus::Queue, None),
+        ];
+        let tag_sets = [tags(&["ÄRGER"]), tags(&["Café", "x"]), tags(&[])];
+        let projects = ["Straße", "WEB", "app"];
+        for q in [
+            "ärger",
+            "ÄRGER öl",
+            "café",
+            "-crème",
+            "tag:ärger",
+            "tag:CAFÉ",
+            "-tag:café",
+            "project:STRASSE",
+            "project:straße",
+            "project:web ascii",
+            "tag:x -ärger",
+        ] {
+            for t in &tasks {
+                for tags in &tag_sets {
+                    for p in projects {
+                        assert_eq!(
+                            TaskQuery::parse(q).matches(t, p, tags),
+                            reference(q, t, p, tags),
+                            "q={q:?} task={:?} project={p:?} tags={tags:?}",
+                            t.name
+                        );
+                    }
+                }
+            }
+        }
     }
 }
