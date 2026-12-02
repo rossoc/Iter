@@ -38,6 +38,13 @@
 // polls nothing (R12). Version 1 of the page has 09:05 and 14:30, version 2 adds 15:00 (a live
 // swap). The stub does no layout: a scenario puts the session in view at the top (`_rect`) and
 // tells the observers.
+//
+// Task 371: the markup is the server's as voice.rs and chat.rs write it (a heading's <time> says
+// HH:MM, a bubble is its text then a .voice-meta with who and when, a tick has an aria-label and
+// no title; the day's section is .chat-day with its h1). Version 0 is a day with no sessions: the
+// section has the empty state (`div.empty`) and there is no `nav.chat-index`. `voiceDraws` plays
+// voice.js's day-page render of the open conversation (its heading and bubbles in the log, built
+// as voice.js builds them), then tells the page with `iter:voice-drawn` on document.
 "use strict";
 const fs = require("fs");
 const vm = require("vm");
@@ -56,26 +63,52 @@ const SESSIONS = {
     { id: "s-1430", time: "14:30", lines: [["user", "What is left"], ["iter", "Only the docs"]] },
     { id: "s-1500", time: "15:00", lines: [["user", "One more thing"], ["iter", "Noted"]] },
   ],
+  // task 371: a day with no sessions yet
+  0: [],
 };
+
+const EMPTY = "No conversations on this day yet. Type below, or press the AI button, to start one.";
+
+// A line as a bubble, as voice.rs's voice_bubble and voice.js's bubble write it: the text first,
+// then who said it (for screen readers) and when.
+function bubble(doc, who, text, at) {
+  const e = (...a) => h(doc, ...a);
+  return e(
+    "li.voice-bubble." + who,
+    null,
+    text,
+    e("span.voice-meta", null, e("span.sr", null, ", " + (who === "iter" ? "iter" : "you") + " at "), e("time", null, at))
+  );
+}
 
 // The chat inside <main> at `version`.
 function chat(doc, version) {
   const e = (...a) => h(doc, ...a);
   const sessions = SESSIONS[version];
-  const label = (s) => s.time + " " + s.lines[0][1];
+  // chat.rs's tick_label: the time and the first user line (else the first line)
+  const label = (s) => {
+    const first = s.lines.find(([who]) => who === "user") || s.lines[0];
+    return first ? s.time + " " + first[1] : s.time;
+  };
   return e(
     "div.chat",
     null,
     e("nav.chat-days", { "aria-label": "Days" }, e("a", { href: "/chat/2026-11-30", "aria-current": "page" }, "Today " + sessions.length)),
     e(
-      "section.voice-page",
+      "section.voice-page.chat-day",
       { "data-voice-page": "" },
+      e("h1.chat-title", null, "Today"),
+      ...(sessions.length ? [] : [e("div.empty", null, e("svg.i", { "aria-hidden": "true" }), e("p", null, EMPTY))]),
       e(
         "ol.voice-list.voice-log",
-        { "data-voice-log": "" },
+        { "data-voice-log": "", "aria-label": "Conversations" },
         ...sessions.flatMap((s) => [
-          e("li.voice-started.chat-session", { id: s.id, "data-voice-conversation": "2026-11-30/" + s.id.slice(2) }, e("time", null, "2026-11-30 " + s.time)),
-          ...s.lines.map(([who, text]) => e("li.voice-bubble." + who, null, text)),
+          e(
+            "li.voice-started.chat-session",
+            { id: s.id, "data-voice-conversation": "2026-11-30/" + s.id.slice(2) },
+            e("time", { datetime: "2026-11-30T" + s.time }, s.time)
+          ),
+          ...s.lines.map(([who, text]) => bubble(doc, who, text, s.time)),
         ])
       ),
       e(
@@ -84,11 +117,9 @@ function chat(doc, version) {
         e("textarea", { name: "text" })
       )
     ),
-    e(
-      "nav.chat-index",
-      { "aria-label": "Sessions", "data-chat-index": "" },
-      ...sessions.map((s) => e("a", { href: "#" + s.id, title: label(s), "aria-label": label(s) }))
-    )
+    ...(sessions.length
+      ? [e("nav.chat-index", { "aria-label": "Sessions", "data-chat-index": "" }, ...sessions.map((s) => e("a", { href: "#" + s.id, "aria-label": label(s) })))]
+      : [])
   );
 }
 
@@ -113,9 +144,52 @@ function page(doc, version) {
 
 // ---- the world -------------------------------------------------------------------------------------
 
-function build() {
+// The siblings a script walks the log with (task 371: a session's lines are the bubbles after its
+// heading, up to the next heading), as a browser's nodes have them.
+function sibling(n, step, elementsOnly) {
+  const p = n.parentNode;
+  if (!p) return null;
+  for (let i = p.childNodes.indexOf(n) + step; i >= 0 && i < p.childNodes.length; i += step) {
+    if (!elementsOnly || p.childNodes[i].nodeType === 1) return p.childNodes[i];
+  }
+  return null;
+}
+for (const [name, step, elementsOnly] of [
+  ["nextSibling", 1, false],
+  ["previousSibling", -1, false],
+  ["nextElementSibling", 1, true],
+  ["previousElementSibling", -1, true],
+]) {
+  Object.defineProperty(live.NodeStub.prototype, name, {
+    get() {
+      return sibling(this, step, elementsOnly);
+    },
+    configurable: true,
+  });
+}
+Object.defineProperty(live.NodeStub.prototype, "lastChild", {
+  get() {
+    return this.childNodes[this.childNodes.length - 1] || null;
+  },
+  configurable: true,
+});
+Object.defineProperty(live.NodeStub.prototype, "lastElementChild", {
+  get() {
+    const c = this.children;
+    return c[c.length - 1] || null;
+  },
+  configurable: true,
+});
+Object.defineProperty(live.NodeStub.prototype, "nodeValue", {
+  get() {
+    return this.nodeType === 3 ? this.data : null;
+  },
+  configurable: true,
+});
+
+function build(version) {
   const document = new DocumentStub();
-  page(document, "1");
+  page(document, version || "1");
   const window = new Listening();
   world.window = window;
   world.document = document;
@@ -329,6 +403,50 @@ async function liveSwap(version) {
   await advance(50);
 }
 
+// Task 371: voice.js's day-page render of the open conversation `c` ({ id: "s-1500", time:
+// "15:00", lines: [[who, text], ...] }): a new one gets its heading at the end of the log, as
+// voice.js's heading() builds it; an open one has its bubbles after its heading redrawn. Then the
+// page is told: `iter:voice-drawn` on document, as voice.js sends it after it drew.
+async function voiceDraws(c) {
+  const doc = world.document;
+  const log = $("#main [data-voice-log]");
+  const key = "2026-11-30/" + c.id.slice(2);
+  let head = log.querySelector('[data-voice-conversation="' + key + '"]');
+  if (head) {
+    while (head.nextSibling) log.removeChild(head.nextSibling);
+  } else {
+    head = doc.createElement("li");
+    head.className = "voice-started chat-session";
+    head.setAttribute("data-voice-conversation", key);
+    head.setAttribute("id", c.id);
+    const time = doc.createElement("time");
+    time.textContent = c.time;
+    head.appendChild(time);
+    log.appendChild(head);
+  }
+  c.lines.forEach(([who, text]) => log.appendChild(bubble(doc, who, text, c.time)));
+  doc.dispatchEvent(new CustomEventStub(DRAWN));
+  await advance(50);
+}
+
+const DRAWN = "iter:voice-drawn";
+
+const hrefs = () => ticks().map((a) => a.getAttribute("href"));
+const labelOf = (id) => {
+  const a = tick(id);
+  return a ? a.getAttribute("aria-label") : null;
+};
+
+// R4 (task 371): one IntersectionObserver is on, and it watches each session once.
+function watchedOnce(where) {
+  const on = world.observers.filter((o) => o.on);
+  check(on.length === 1, where + ": " + on.length + " IntersectionObservers are on, not one");
+  for (const s of sections()) {
+    const n = on[0].targets.filter((t) => t === s).length;
+    check(n === 1, where + ": " + s.id + " is watched " + n + " times, not once");
+  }
+}
+
 function fetchesOf(path, method) {
   return world.fetches.filter((f) => f.path === path && (!method || f.method === method));
 }
@@ -401,7 +519,93 @@ const scenarios = {
     check(world.fetches.length === 0, "chat.js sent the band: " + JSON.stringify(world.fetches));
     check(sections().length === 2, "the page is as it was");
   },
+
+  // ---- task 371: a session started while the newest day is open --------------------------------
+
+  // R1, R4: a conversation voice.js draws on the open newest day gets its tick at once, after the
+  // others (log order), a link to its heading; the server's ticks keep their labels; one
+  // observer watches every session once, the new one too, and its tick is marked in view.
+  // voice.js draws on every poll that changed: more draws add no tick. Fails today: chat.js hears
+  // only iter:live, so no tick appears.
+  async a_session_drawn_by_voice_gets_its_tick() {
+    const before = ticks().map((a) => [a.getAttribute("href"), a.getAttribute("aria-label")]);
+    await voiceDraws({ id: "s-1500", time: "15:00", lines: [["user", "One more thing"]] });
+    check(
+      JSON.stringify(hrefs()) === JSON.stringify(["#s-0905", "#s-1430", "#s-1500"]),
+      "after voice.js drew 15:00 the ticks are " + JSON.stringify(hrefs()) + ", not 09:05, 14:30, 15:00"
+    );
+    for (const [href, label] of before) {
+      const now = labelOf(href.slice(1));
+      check(now === label, "the server's tick " + href + " now says " + JSON.stringify(now) + ", not " + JSON.stringify(label));
+    }
+    watchedOnce("after the draw");
+    await voiceDraws({ id: "s-1500", time: "15:00", lines: [["user", "One more thing"], ["iter", "Noted"]] });
+    await voiceDraws({ id: "s-1500", time: "15:00", lines: [["user", "One more thing"], ["iter", "Noted"], ["user", "Thanks"]] });
+    check(
+      JSON.stringify(hrefs()) === JSON.stringify(["#s-0905", "#s-1430", "#s-1500"]),
+      "after three draws of 15:00 the ticks are " + JSON.stringify(hrefs())
+    );
+    watchedOnce("after three draws");
+    await inView("s-1500");
+    check(JSON.stringify(currentTicks()) === '["#s-1500"]', "15:00 in view: only its new tick is current, not " + JSON.stringify(currentTicks()));
+    await inView("s-0905");
+    check(JSON.stringify(currentTicks()) === '["#s-0905"]', "back to 09:05: only its tick is current, not " + JSON.stringify(currentTicks()));
+  },
+
+  // R2: the new tick's aria-label is chat.rs's tick_label: the heading's time alone until a line
+  // comes, then the time and the first user line, else the first line (the bubble's text, not
+  // its "you at" meta), cut at 80 characters with "…"; it follows the lines as they arrive, and a
+  // session's lines end at the next heading. Fails today: no tick.
+  async a_drawn_tick_says_the_time_and_the_first_user_words() {
+    const says = (id, want, when) =>
+      check(labelOf(id) === want, when + ": the tick of " + id + " says " + JSON.stringify(labelOf(id)) + ", not " + JSON.stringify(want));
+    await voiceDraws({ id: "s-1500", time: "15:00", lines: [] });
+    says("s-1500", "15:00", "the heading alone");
+    await voiceDraws({ id: "s-1500", time: "15:00", lines: [["iter", "Hello"]] });
+    says("s-1500", "15:00 Hello", "only iter's line");
+    await voiceDraws({ id: "s-1500", time: "15:00", lines: [["iter", "Hello"], ["user", "Plan the evening"]] });
+    says("s-1500", "15:00 Plan the evening", "a user line after iter's");
+    await voiceDraws({ id: "s-1530", time: "15:30", lines: [] });
+    says("s-1530", "15:30", "a second new session, its heading alone");
+    const long = "Tell me everything that is left on the board before the release, one by one please";
+    check(long.length > 80, "the harness: the long line is " + long.length + " characters");
+    await voiceDraws({ id: "s-1600", time: "16:00", lines: [["user", long]] });
+    says("s-1600", "16:00 " + long.slice(0, 80) + "…", "a line over 80 characters");
+    says("s-1530", "15:30", "the next session's line (a session's lines end at the next heading)");
+    says("s-1500", "15:00 Plan the evening", "after later sessions");
+  },
+
+  // R3, R4: on a day with no sessions the server writes no index and an empty state; the first
+  // session voice.js draws gets a nav.chat-index[aria-label="Sessions"][data-chat-index] inside
+  // .chat with its tick, the empty state goes, the session is watched and its tick marked in
+  // view; a second draw makes no second index. Fails today: nothing makes the index.
+  async an_empty_day_gets_its_index_with_the_first_session() {
+    check(
+      !$("#main [data-chat-index]") && /No conversations on this day yet/.test($("#main").textContent),
+      "the harness: the empty day has an index or no empty state"
+    );
+    await voiceDraws({ id: "s-0900", time: "09:00", lines: [["user", "Good morning"]] });
+    const navs = $$("#main nav.chat-index");
+    check(navs.length === 1, "after the first session the page has " + navs.length + " nav.chat-index, not one");
+    const nav = navs[0];
+    check(nav.parentElement === $("#main .chat"), "the new index is not a child of .chat (grid-area index): it is in " + describe(nav.parentElement));
+    check(nav.getAttribute("aria-label") === "Sessions", "the new index's aria-label is " + JSON.stringify(nav.getAttribute("aria-label")) + ", not Sessions");
+    check(nav.hasAttribute("data-chat-index"), "the new index has no data-chat-index");
+    check(JSON.stringify(hrefs()) === '["#s-0900"]', "the new index's ticks are " + JSON.stringify(hrefs()) + ", not 09:00's");
+    check(labelOf("s-0900") === "09:00 Good morning", "the tick says " + JSON.stringify(labelOf("s-0900")));
+    check(!$("#main .chat-day .empty") && !/No conversations on this day yet/.test($("#main").textContent), "the empty state is still on the page");
+    watchedOnce("the first session of the day");
+    await voiceDraws({ id: "s-0900", time: "09:00", lines: [["user", "Good morning"], ["iter", "Morning"]] });
+    const n = $$("#main nav.chat-index").length;
+    check(n === 1 && JSON.stringify(hrefs()) === '["#s-0900"]', "a second draw: " + n + " indexes, ticks " + JSON.stringify(hrefs()));
+    watchedOnce("after a second draw");
+    await inView("s-0900");
+    check(JSON.stringify(currentTicks()) === '["#s-0900"]', "09:00 in view: its tick is not current: " + JSON.stringify(currentTicks()));
+  },
 };
+
+// The page a scenario starts on, when it is not version 1.
+const STARTS = { an_empty_day_gets_its_index_with_the_first_session: "0" };
 
 async function main() {
   const [script, name] = process.argv.slice(2);
@@ -414,7 +618,7 @@ async function main() {
     console.error("usage: node harness.js <chat.js> <scenario>; scenarios: " + Object.keys(scenarios).join(", "));
     process.exit(2);
   }
-  const window = build();
+  const window = build(STARTS[name]);
   if (name === "chat_js_sends_and_polls_nothing") {
     // a reply is due when the page loads: round 1's chat.js polled for it
     world.now = { listening: false, thinking: true, conversation: { id: "2026-11-30/1430", lines: [{ at: "14:30:00", who: "user", text: "What is left" }] }, log: null };
