@@ -17,11 +17,6 @@ const NOTIFICATION_SECONDS: &str = "notification_seconds";
 /// The longest a toast may stay, in seconds; the shortest is one.
 const MAX_NOTIFICATION_SECONDS: u32 = 60;
 
-#[query_params(error = bad_request)]
-struct SavedQuery {
-    saved: Option<String>,
-}
-
 #[derive(Deserialize)]
 pub(super) struct SettingsPage {
     editor: String,
@@ -125,12 +120,10 @@ impl Values {
 }
 
 #[page("/settings")]
-pub(super) async fn show(cx: &Cx) -> Result<impl View> {
-    // the toast says "Settings saved."; with the toasts off, this notice says it
-    let saved = query_params::<SavedQuery>(cx)?.saved.is_some()
-        && !iter_core::config::config().notifications.enabled;
+pub(super) async fn show() -> Result<impl View> {
+    // a save is said by the toast region ("Settings saved."), also with the toasts off
     let values = Values::of(&Config::load()?);
-    Ok(view! { screen(values: &values, saved: saved) })
+    Ok(view! { screen(values: &values) })
 }
 
 #[page(POST "/settings")]
@@ -154,7 +147,6 @@ pub(super) async fn save(Form(page): Form<SettingsPage>) -> Result<impl View> {
 async fn screen(
     values: &Values,
     #[default] error: Option<&FormError>,
-    #[default] saved: bool,
 ) -> Result<impl View> {
     let path = config_file()
         .map(|p| crate::parts::project_rows::tilde(&p.to_string_lossy()))
@@ -166,9 +158,6 @@ async fn screen(
             error: error,
             current: SETTINGS,
             page_header(title: "Settings", kicker: Kicker::Eyebrow("Global"))
-            if saved {
-                notice(id: "saved", <span>"Saved."</span>)
-            }
             form_shell(action: SETTINGS, error: error, cancel: "/",
                 field(name: EDITOR, label: "Editor", value: &values.editor, required: true, identifier: true, error: error,
                     hint: "Opened to fill in a new or edited organization, project or task in the terminal.")
@@ -177,7 +166,8 @@ async fn screen(
                 select(name: STATUS, label: "Status of a new task", options: &statuses, current: &values.status, error: error)
                 settings_fields(s: &values.settings)
                 field_group(title: "Notifications",
-                    checkbox(name: NOTIFICATIONS, label: "Notifications", on: values.notifications)
+                    checkbox(name: NOTIFICATIONS, label: "Notifications", on: values.notifications,
+                        hint: "Off, a success is only read out to a screen reader; errors still show.")
                     field(name: NOTIFICATION_SECONDS, label: "Seconds shown", value: &values.notification_seconds, required: true, numeric: true, error: error,
                         hint: "How long a notification stays in the top right corner before it goes, from 1 to 60.")
                 )

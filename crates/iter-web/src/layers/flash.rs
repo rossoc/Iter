@@ -3,7 +3,10 @@
 //! handler knows about it: a POST that redirects (303) gets a success message, and a refused
 //! POST sent by a form (`Sec-Fetch-Mode: navigate`) goes back to the page it came from with
 //! the refusal as an error message. A script's `fetch` keeps its status. With
-//! `notifications.enabled: false` nothing here happens.
+//! `notifications.enabled: false` the success cookie is still set (`toast.js` then says it to a
+//! screen reader without showing it), and a refused form is not sent back: its own error box
+//! is the feedback. A board move's redirect gets no message: the page it lands on hands the
+//! toasts its own "Moved X to Y" (task 333).
 
 use iter_core::{config::config, text::percent_encode};
 use topcoat::{
@@ -40,8 +43,6 @@ const MESSAGES: &[(&str, &str)] = &[
     ("/org/{}/share", "Report shared."),
     ("/org/{}/project/quick", "Project created."),
     ("/board/{}/project/quick", "Project created."),
-    ("/board/{}/matrix", "Task moved."),
-    ("/board/{}/schedule", "Task moved."),
     ("/task/{}/notes", "Note saved."),
     ("/task/{}/sessions", "Session saved."),
     ("/project/{}/notes/today", "Today's note is open."),
@@ -59,6 +60,10 @@ const MESSAGES: &[(&str, &str)] = &[
 
 /// When no pattern matches.
 const SAVED: &str = "Saved.";
+
+/// Redirecting POSTs that get no success message: a board move lands on `?moved=<task>`, whose
+/// page says "Moved X to Y" through the toasts itself (one toast, not two).
+const SILENT: &[&str] = &["/board/{}/matrix", "/board/{}/schedule"];
 
 /// Whether `path` is an instance of `pattern`.
 fn matches(pattern: &str, path: &str) -> bool {
@@ -148,22 +153,28 @@ fn refusal(error: &topcoat::Error, status: StatusCode) -> String {
 #[layer("/")]
 pub async fn flash(cx: &Cx, body: Body, next: Next<'_>) -> Result<Response> {
     let result = next.run(cx, body).await;
-    // read after the handler: the settings save that turns toasts on is confirmed by one,
-    // and the one that turns them off leaves no cookie behind
-    if method(cx).as_str() != "POST" || !config().notifications.enabled {
+    if method(cx).as_str() != "POST" {
         return result;
     }
     let error = result.as_ref().err().cloned();
     let mut response = result.into_response(cx)?;
     let status = response.status();
+    let path = uri(cx).path();
     if status == StatusCode::SEE_OTHER {
-        add_cookie(&mut response, Kind::Ok, success_message(uri(cx).path()));
+        // whatever the setting: toast.js shows it, or with the toasts off only says it
+        if !SILENT.iter().any(|pattern| matches(pattern, path)) {
+            add_cookie(&mut response, Kind::Ok, success_message(path));
+        }
         return Ok(response);
     }
-    if !matches!(
-        status,
-        StatusCode::BAD_REQUEST | StatusCode::INTERNAL_SERVER_ERROR
-    ) {
+    // read after the handler, which may have changed it; off, a refused form stays on its
+    // page with its own error box (and the frame's error toast)
+    if !config().notifications.enabled
+        || !matches!(
+            status,
+            StatusCode::BAD_REQUEST | StatusCode::INTERNAL_SERVER_ERROR
+        )
+    {
         return Ok(response);
     }
     let h = headers(cx);
