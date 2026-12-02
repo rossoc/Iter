@@ -634,13 +634,22 @@ fn wait_reports_a_result_sketch() {
 
 /// A `tmux` that logs its calls and answers `claude` to every question, and a session row for the
 /// task named `s1`; `internal paste` is what `session new` starts for the `claude` window.
+/// `capture-pane` shows a pane like claude's: an empty input box, the paste once `paste-buffer`
+/// ran, claude working once `send-keys` ran, so a worker that checks the pane sees its paste land
+/// and its Enter taken.
 fn pasted(send: bool, tag: &str) -> Vec<String> {
     let home = Home::new(tag);
+    let pane = home.root.join("pane");
     home.script(
         "tmux",
         &format!(
-            "#!/bin/sh\necho \"$*\" >> '{}'\necho claude\n",
-            home.root.join("tmux.log").display()
+            "#!/bin/sh\necho \"$*\" >> '{log}'\ncase \"$1\" in\n\
+             paste-buffer) echo '> [Pasted text #1 +40 lines]' > '{pane}' ;;\n\
+             send-keys) echo '* Working...' > '{pane}' ;;\n\
+             capture-pane) cat '{pane}' 2>/dev/null || echo '> '; exit 0 ;;\n\
+             esac\necho claude\n",
+            log = home.root.join("tmux.log").display(),
+            pane = pane.display(),
         ),
     );
     install_shipped_complete(&home);
@@ -667,8 +676,8 @@ fn pasted(send: bool, tag: &str) -> Vec<String> {
         .collect()
 }
 
-/// R4: the paste worker with `--send` presses Enter after the paste; without it nothing does (the
-/// prompt stays unsent, as today). Fails today: `--send` is not an argument of `internal paste`.
+/// R4: the paste worker with `--send` presses Enter after the paste, once the pane shows it, and only
+/// once when claude starts on it; without it nothing does (the prompt stays unsent, as today).
 #[test]
 fn the_paste_worker_presses_enter_only_with_send() {
     let sent = pasted(true, "r4-send");
@@ -676,6 +685,17 @@ fn the_paste_worker_presses_enter_only_with_send() {
     let paste = at("paste-buffer").unwrap_or_else(|| panic!("paste-buffer: {sent:?}"));
     let enter = at("send-keys").unwrap_or_else(|| panic!("send-keys: {sent:?}"));
     assert!(enter > paste, "Enter comes after the paste: {sent:?}");
+    assert!(
+        sent[paste..enter]
+            .iter()
+            .any(|c| c.starts_with("capture-pane")),
+        "the pane is read between the paste and Enter: {sent:?}"
+    );
+    assert_eq!(
+        sent.iter().filter(|c| c.starts_with("send-keys")).count(),
+        1,
+        "one Enter: the pane changed after it, so no retry: {sent:?}"
+    );
     assert!(sent[enter].contains("Enter"), "{}", sent[enter]);
     assert!(
         sent[enter].contains("s1"),
