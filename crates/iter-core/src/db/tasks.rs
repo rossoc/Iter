@@ -12,8 +12,10 @@ impl Db {
         Ok(Some((project, task)))
     }
 
-    /// Points `task` (row `id`, in project `from`) at project `to`; nothing is written. A task
-    /// with a session cannot move: its worktree and branch live in `from`'s repo.
+    /// Points `task` (row `id`, in project `from`) at project `to`; nothing is written. The move
+    /// lands when [`Self::save_task`] writes the row, in the same transaction as its tags, so a
+    /// failed save leaves the task in `from`. A task with a session cannot move: its worktree
+    /// and branch live in `from`'s repo.
     pub fn move_task(&self, id: i64, task: &mut Task, from: &Project, to: &Project) -> Result<()> {
         if to.id() != from.id() {
             if self.find_session_config_by_task(id)?.is_some() {

@@ -213,7 +213,8 @@ fn task_edit(app: &App, task_ref: Option<&str>) -> Result<()> {
 }
 
 /// Writes the task saved from `iter task edit`'s buffer, row and tags in one transaction, and says
-/// what was saved. A move to another project runs first, outside that transaction, as on the web.
+/// what was saved. A move to another project is part of that transaction, as on the web:
+/// `move_task` only points the task at the new project, and `save_task` writes it.
 fn save_edited_task(db: &Db, id: i64, opened: &Project, mut edit: TaskEdit) -> Result<String> {
     let tag_ids = db.checked_tag_ids(&edit.task, &edit.tags)?;
     let target = chosen_project(db, opened, &edit.project)?;
