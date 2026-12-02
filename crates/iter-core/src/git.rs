@@ -64,10 +64,12 @@ pub fn current_branch(path: &str) -> Option<String> {
 
 /// Merges `branch` into what `dir` has checked out, git printing its own output; reports whether
 /// it was clean. A `false` is not an error and nothing is rolled back: the half-done merge state
-/// (`git status` in `dir`) is the point, and the caller stops and says where.
+/// (`git status` in `dir`) is the point, and the caller stops and says where. `--no-edit`: the
+/// landing runs while the database's write lock is held, so git must never wait on an editor for
+/// the merge message (it would from a terminal); git's default message is kept.
 pub fn merge(dir: &str, branch: &str) -> Result<bool> {
     refuse_option(branch)?;
-    Git(Some(dir)).run_status(&["merge", branch])
+    Git(Some(dir)).run_status(&["merge", "--no-edit", branch])
 }
 
 /// A commit of a branch: its full sha and its subject line.
