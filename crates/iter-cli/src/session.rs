@@ -2034,8 +2034,9 @@ mod tests {
         );
     }
 
-    /// R8: an empty input box and no message: nothing to send, refused, nothing typed. And R7: a
-    /// dialog refuses a message-less say too.
+    /// R8: an empty input box and no message: refused as "nothing to send" (not as "not
+    /// waiting", which today's refusal says), nothing typed. And R7: a dialog refuses a
+    /// message-less say too.
     #[test]
     fn say_with_nothing_to_send_refuses() {
         let a = arrange_here("say-412-nothing", None, "claude", true);
@@ -2047,7 +2048,9 @@ mod tests {
             None,
         )
         .unwrap_err();
-        assert!(one_line(&e).to_lowercase().contains("nothing"), "{e}");
+        let text = one_line(&e).to_lowercase();
+        assert!(text.contains("nothing to send"), "{text}");
+        assert!(!text.contains("not waiting"), "{text}");
         assert!(
             typed(&a.runner.calls()).is_empty(),
             "{:?}",
