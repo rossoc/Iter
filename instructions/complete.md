@@ -22,9 +22,9 @@ write the tests and the code, one at a time; you decide. The user is there.
 
 Every subagent is a run, so the user can follow it in iter:
 1. `iter task solve -i <instruction> --subagent --model <model> --effort <effort>`
-   prints its prompt (its run number `<n>` on standard error). Use `inherit` for what
-   the subagent takes from the session.
-2. Start a fresh subagent with that model and effort and that prompt, nothing else.
+   prints the line to give the subagent, which fetches its prompt (its run number
+   `<n>` on standard error). Use `inherit` for what the subagent takes from the session.
+2. Start a fresh subagent with that model and effort and that line, nothing else.
 3. When it returns: `iter task runs --close <n> --status done|failed -m "<its report>"`.
    Never leave a run open.
 
