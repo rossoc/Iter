@@ -61,6 +61,14 @@ struct Tool {
 
 const TASK: Arg = Arg("task", "string", "The task: `#12`, `12` or `project/title`");
 const RUN: Arg = Arg("run", "integer", "The run's number");
+// The fields task_create and task_edit share ([`Fields`]): one wording for both.
+const NAME: Arg = Arg("name", "string", "The task's name");
+const DESCRIPTION: Arg = Arg("description", "string", "What the task is");
+const STATUS: Arg = Arg(
+    "status",
+    "string",
+    "queue (a new task's default), wip (started) or done",
+);
 const START_TIME: Arg = Arg(
     "start_time",
     "string",
@@ -174,14 +182,14 @@ const TOOLS: &[Tool] = &[
         description: "Makes a task, like `iter task new --name`; tags that do not exist are made. A title the project already has is refused (naming that task) unless duplicate: true. Answers {id, task, name, project, status, tags, changed}.",
         args: &[
             Arg("project", "string", "The project"),
-            Arg("name", "string", "The task's name"),
-            Arg("description", "string", "What the task is"),
+            NAME,
+            DESCRIPTION,
             Arg(
                 "tags",
                 "array",
                 "Tag names; `urgent` and `important` set its priority",
             ),
-            Arg("status", "string", "queue (default), wip or done"),
+            STATUS,
             START_TIME,
             DURATION,
             BRANCH_PREFIX,
@@ -200,9 +208,9 @@ const TOOLS: &[Tool] = &[
         description: "Changes the fields of a task given, and only those, like `iter task edit --status wip`: starting a task is status wip, finishing it is task_done. Its tags change with task_tag. Answers {id, task, name, project, status, tags, changed}; changed empty is no change.",
         args: &[
             TASK,
-            Arg("name", "string", "The new name"),
-            Arg("description", "string", "The new description"),
-            Arg("status", "string", "queue, wip (started) or done"),
+            NAME,
+            DESCRIPTION,
+            STATUS,
             START_TIME,
             DURATION,
             BRANCH_PREFIX,
@@ -643,16 +651,37 @@ fn issue_text(issue: Option<Value>) -> Option<String> {
     }
 }
 
+/// The fields task_create and task_edit share, as both take them.
 #[derive(Deserialize)]
-struct Create {
-    project: String,
-    name: String,
+struct Fields {
+    name: Option<String>,
     description: Option<String>,
-    tags: Option<Vec<String>>,
     status: Option<String>,
     start_time: Option<String>,
     duration: Option<String>,
     branch_prefix: Option<String>,
+}
+
+impl Fields {
+    fn changes(self) -> tasks::TaskChanges {
+        tasks::TaskChanges {
+            name: self.name,
+            description: self.description,
+            status: self.status,
+            start_time: self.start_time,
+            duration: self.duration,
+            branch_prefix: self.branch_prefix,
+            ..tasks::TaskChanges::default()
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct Create {
+    project: String,
+    #[serde(flatten)]
+    fields: Fields,
+    tags: Option<Vec<String>>,
     #[serde(default)]
     duplicate: bool,
     #[serde(default)]
@@ -662,18 +691,10 @@ struct Create {
 fn task_create(cx: &Cx, arguments: &Value) -> Done {
     let a: Create = args(arguments)?;
     let app = cx.ctx.app()?;
-    // the name first, so a refused task makes no tag
-    iter_core::models::require_name("task", &a.name)?;
     let project = project_of(&app, &a.project)?;
     let changes = tasks::TaskChanges {
-        name: Some(a.name),
-        description: a.description,
-        status: a.status,
-        start_time: a.start_time,
-        duration: a.duration,
-        branch_prefix: a.branch_prefix,
         tags: a.tags.unwrap_or_default(),
-        ..tasks::TaskChanges::default()
+        ..a.fields.changes()
     };
     json_of(tasks::create_with(&app, &project, &changes, a.duplicate, a.dry_run).map_err(failed)?)
 }
@@ -681,12 +702,8 @@ fn task_create(cx: &Cx, arguments: &Value) -> Done {
 #[derive(Deserialize)]
 struct Edit {
     task: String,
-    name: Option<String>,
-    description: Option<String>,
-    status: Option<String>,
-    start_time: Option<String>,
-    duration: Option<String>,
-    branch_prefix: Option<String>,
+    #[serde(flatten)]
+    fields: Fields,
     issue: Option<Value>,
     #[serde(default)]
     dry_run: bool,
@@ -695,14 +712,8 @@ struct Edit {
 fn task_edit(cx: &Cx, arguments: &Value) -> Done {
     let a: Edit = args(arguments)?;
     let changes = tasks::TaskChanges {
-        name: a.name,
-        description: a.description,
-        status: a.status,
-        start_time: a.start_time,
-        duration: a.duration,
-        branch_prefix: a.branch_prefix,
         github_issue: issue_text(a.issue),
-        ..tasks::TaskChanges::default()
+        ..a.fields.changes()
     };
     if changes.is_empty() {
         return Err(Failed("give a field to change".into()));
