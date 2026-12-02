@@ -2,7 +2,7 @@
 //! and transcribed by whisper, whose VAD drops what is not speech. The hardware half: the pure
 //! parts are `audio` and `gate`, tested on their own.
 
-use crate::audio::{SAMPLE_RATE, to_mono_16k};
+use crate::audio::{SAMPLE_RATE, samples_in, to_mono_16k};
 use crate::gate::Gate;
 use crate::listen::Heard;
 use chrono::{Local, NaiveDateTime};
@@ -108,11 +108,6 @@ pub const WORDS_EVERY: Duration = Duration::from_secs(1);
 /// While iter talks, how much of the open turn's end is transcribed for its words.
 const WORDS_OF: Duration = Duration::from_secs(3);
 
-/// `duration` in samples.
-fn samples_in(duration: Duration) -> usize {
-    duration.as_millis() as usize * SAMPLE_RATE as usize / 1000
-}
-
 /// The words in `audio`; a failure is a warning and no words. With `ITER_LISTEN_TIMING` set, how
 /// long whisper took is printed.
 fn transcribed(transcribe: &mut Transcribe, audio: &[f32]) -> String {
@@ -157,7 +152,9 @@ pub struct Ears<S: FnMut() -> Chunk> {
     /// Set by the loop while iter talks (and for `ECHO_TAIL` after): the open turn's words are
     /// then given every [`WORDS_EVERY`].
     talking: Arc<AtomicBool>,
-    /// While a turn is open, the audio time (samples) its next words are due.
+    /// While a turn is open, the audio time (samples) its next words are due: [`WORDS_EVERY`]
+    /// after it opened, then after the last words given. Due stays due while iter is silent, so
+    /// a flag raised late in a long turn gives its words at once.
     words_due: Option<usize>,
 }
 
@@ -237,9 +234,8 @@ impl<S: FnMut() -> Chunk> Ears<S> {
     /// The held turn, once [`JOIN_WITHIN`] of audio passed since its speech ended and no turn is
     /// open.
     fn ripe(&mut self) -> Option<Heard> {
-        let window = JOIN_WITHIN.as_millis() as usize * SAMPLE_RATE as usize / 1000;
         let held = self.held.as_ref()?;
-        if self.gate.is_open() || self.gate.seen() < held.end + window {
+        if self.gate.is_open() || self.gate.seen() < held.end + samples_in(JOIN_WITHIN) {
             return None;
         }
         self.release()
