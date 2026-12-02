@@ -79,8 +79,7 @@ fn the_snapshot_has_no_feature_gated_command() {
             "`iter {name}` is a feature's, its section is left out of the snapshot"
         );
         assert!(
-            !top
-                .lines()
+            !top.lines()
                 .any(|l| l.split_whitespace().next() == Some(name)),
             "`{name}` is a feature's, its row is left out of `iter --help`"
         );

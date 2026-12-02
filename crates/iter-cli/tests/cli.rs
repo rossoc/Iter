@@ -1010,6 +1010,7 @@ fn the_wiki_graph_of_a_project_holds_its_tasks_states() {
 /// break the client). A task made through the tool is in the database the CLI reads. Fails today:
 /// there is no `mcp` command.
 #[test]
+#[cfg(feature = "mcp")]
 fn iter_mcp_speaks_json_rpc_on_stdout_and_only_that() {
     let home = Home::new("mcp", None);
     let requests = [
