@@ -20,9 +20,24 @@ pub fn fresh_db() -> Result<Db> {
     Ok(app()?.db)
 }
 
-/// The local wall time, without a zone.
+/// The local wall time, without a zone. In tests, the time `set_now` gave, if any.
 pub fn now() -> NaiveDateTime {
+    #[cfg(test)]
+    if let Some(t) = *CLOCK.lock().unwrap_or_else(|e| e.into_inner()) {
+        return t;
+    }
     chrono::Local::now().naive_local()
+}
+
+// Process-wide, not thread-local: the router runs handlers on other threads. Tests that set it
+// run in a child process, so one test's clock never reaches another.
+#[cfg(test)]
+static CLOCK: std::sync::Mutex<Option<NaiveDateTime>> = std::sync::Mutex::new(None);
+
+/// Stops the web clock at `t` for the rest of this process.
+#[cfg(test)]
+pub fn set_now(t: NaiveDateTime) {
+    *CLOCK.lock().unwrap_or_else(|e| e.into_inner()) = Some(t);
 }
 
 #[cfg(test)]
