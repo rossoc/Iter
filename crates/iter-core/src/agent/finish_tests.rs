@@ -365,3 +365,70 @@ fn a_pick_of_every_commit_deletes_the_branch_and_a_partial_one_keeps_it() {
     assert_eq!(part.main_subjects(), ["M", "A"]);
     assert!(branch_exists(&part), "B is only on the branch: it is kept");
 }
+
+/// Task 436 R8: while a run of the task works, a plain keep (land nothing, keep the workspace)
+/// changes nothing on disk, so it marks the task done; a pick and a discard would land work or
+/// tear the worktree down under the agent, so they are refused and change nothing. Pins the one
+/// behaviour change of 436: `iter task done --keep` used to be refused while a run worked.
+#[test]
+fn a_plain_keep_is_done_while_a_run_works_and_a_pick_is_refused() {
+    use crate::agent::run::{Harness, RunRecord, Status};
+    let w = World::new("keep-running");
+    let a = commit(&w.worktree, "a.txt", "a\n", "A");
+    let dir = crate::agent::taskdir::of(&w.app.db, &w.project, &w.task).expect("the task folder");
+    dir.ensure().expect("the folder is made");
+    dir.write_run(&RunRecord {
+        n: 1,
+        agent: Harness::Claude,
+        model: "haiku".into(),
+        effort: "low".into(),
+        instruction: "develop".into(),
+        wants_worktree: false,
+        status: Status::Running,
+        started: "2026-11-29 10:00:00".into(),
+        ended: None,
+        exit_code: None,
+        branch: None,
+        worktree: None,
+        // this test process: alive while the test runs
+        pid: Some(std::process::id()),
+        subagent: false,
+    })
+    .expect("the working run");
+    let head = w.main_head();
+
+    for (finish, why) in [
+        (
+            Finish {
+                land: Land::Pick(vec![a.clone()]),
+                keep: false,
+            },
+            "a pick",
+        ),
+        (
+            Finish {
+                land: Land::Pick(vec![a.clone()]),
+                keep: true,
+            },
+            "a pick that keeps",
+        ),
+        (Finish::DISCARD, "a discard"),
+    ] {
+        let refused = w.done(&finish).expect_err("a run works");
+        assert!(
+            refused.to_string().contains("still working"),
+            "{why}: {refused}"
+        );
+        w.assert_untouched(&head, why);
+    }
+
+    w.done(&Finish {
+        land: Land::Nothing,
+        keep: true,
+    })
+    .expect("a plain keep is done while the run works");
+    assert_eq!(w.status(), TaskStatus::Done);
+    assert!(w.has_session_config(), "the session config row stays");
+    assert!(w.worktree.join("a.txt").is_file(), "the worktree stays");
+    assert_eq!(w.main_head(), head, "main is not moved");
+}
