@@ -1,14 +1,21 @@
 /* Toasts (toast.rs): fixed in the top right corner, under the bar, above a modal. Blue for a
    success and red for an error in both themes (the dark --accent is orange, so the blue is
-   its own token). The error also has a thicker left edge: a cue that is not a color. */
-:root{--toast-ok:#3b5bd3;--toast-error:#b42318;--on-toast:#fff}
+   its own token). The fill is translucent with a light blur, so the page under a toast shows
+   through, and a solid 1px border of the same color keeps its edge. --toast-alpha is chosen so
+   the text keeps 4.5:1 over the toast laid on a white and on a black page, in both themes
+   (toast_style_tests.rs computes it); the light blue is a shade darker than the accent for it.
+   The error also has a thicker left edge: a cue that is not a color. */
+:root{--toast-ok:#3350c4;--toast-error:#b42318;--on-toast:#fff;--toast-alpha:85%}
 @media (prefers-color-scheme:dark){:root{--toast-ok:#7aa2f7;--toast-error:#f7768e;--on-toast:#1a1b26}}
 .toasts{position:fixed;top:calc(var(--bar-h) + 12px);right:16px;z-index:40;display:flex;flex-direction:column;align-items:flex-end;gap:8px;
   width:max-content;max-width:min(24rem,calc(100vw - 32px));pointer-events:none}
 .toast{pointer-events:auto;display:flex;align-items:flex-start;gap:8px;padding:10px 8px 10px 14px;border-radius:var(--r-md);
-  background:var(--toast-ok);color:var(--on-toast);box-shadow:var(--shadow-lift);font-size:.875rem;font-weight:500;overflow-wrap:anywhere}
-.toast.error{background:var(--toast-error);border-left:5px solid color-mix(in srgb,var(--on-toast) 55%,var(--toast-error))}
-.toast.ok{background:var(--toast-ok)}
+  background:color-mix(in srgb,var(--toast-ok) var(--toast-alpha),transparent);border:1px solid var(--toast-ok);
+  -webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px);
+  color:var(--on-toast);box-shadow:var(--shadow-lift);font-size:.875rem;font-weight:500;overflow-wrap:anywhere}
+.toast.error{background:color-mix(in srgb,var(--toast-error) var(--toast-alpha),transparent);border-color:var(--toast-error);
+  border-left:5px solid color-mix(in srgb,var(--on-toast) 55%,var(--toast-error))}
+.toast.ok{background:color-mix(in srgb,var(--toast-ok) var(--toast-alpha),transparent);border-color:var(--toast-ok)}
 .toast-text{margin:0;padding:2px 0;flex:1}
 .toast-close{flex:none;display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;margin:-2px 0;padding:0;
   border:0;border-radius:var(--r-sm);background:transparent;color:inherit;font:inherit;font-size:1.125rem;line-height:1;cursor:pointer}
