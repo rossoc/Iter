@@ -88,7 +88,7 @@ iter task pull myproj               # issues -> tasks (and issue state -> task s
 iter task push myproj               # tasks -> issues (and task status -> issue state)
 iter task push myproj --task mytask --body   # ...just that task, description included
 iter task prompt [myproj/mytask] -i complete  # the orchestrator prompt (see "Letting Claude lead a task")
-iter task solve -i test --subagent  # record a subagent's run, print its prompt
+iter task solve -i test --subagent  # record a subagent's run, print the line that fetches its prompt
 iter task runs --close 3 --status done -m "report"   # ...and close it
 
 # notes: one a day; the ingest sorts its ideas into wiki pages and tasks
@@ -584,8 +584,9 @@ starts another round or writes the sketch `result`.
 
 The agents talk through sketches (`iter note sketch list`): `plan`, `test`,
 `develop`, `check`, `rounds`, `result`. Each subagent is a run of the task:
-`iter task solve -i <instruction> --subagent` records it and prints the prompt
-Claude hands over verbatim, and `iter task runs --close <n> --status
+`iter task solve -i <instruction> --subagent` records it and prints one line
+for Claude to hand over, which tells the subagent to fetch its prompt with
+`iter task prompt '#<id>' --run <n>`, and `iter task runs --close <n> --status
 done|failed|cancelled -m "<report>"` closes it with the subagent's report as
 its log. So `iter task runs` and the task's Agent tab show every step. A
 subagent's run has no process for iter to watch, so it is never shown
