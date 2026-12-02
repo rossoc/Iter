@@ -245,4 +245,142 @@ mod tests {
         let tasks: Vec<_> = reports[0].tasks.iter().map(|t| t.name.as_str()).collect();
         assert_eq!(tasks, ["amp", "zed"]);
     }
+
+    /// [`project_reports`] as it was before task 171: every task of the projects read
+    /// (`tasks_for_projects`), the ones without a session in range dropped in Rust.
+    fn read_every_task(
+        db: &Db,
+        projects: &[Project],
+        range: DateRange,
+        now: NaiveDateTime,
+    ) -> (Vec<ProjectReport>, Vec<Session>) {
+        let ids: Vec<i64> = projects.iter().map(Project::id).collect();
+        let mut by_task = sessions_by_task(
+            db.sessions_for_projects_in_range(&ids, range.from, range.to)
+                .expect("sessions"),
+        );
+        let mut tasks_of = grouped(db.tasks_for_projects(&ids).expect("tasks"), |t| {
+            t.project_id
+        });
+        let dated = range.single_day().is_none();
+        let mut reports = Vec::new();
+        let mut all = Vec::new();
+        for project in projects {
+            let tasks = tasks_of.remove(&project.id()).unwrap_or_default();
+            let (tasks, sessions) = build_task_reports(tasks, &mut by_task, now, dated);
+            if tasks.is_empty() {
+                continue;
+            }
+            reports.push(ProjectReport {
+                id: project.id(),
+                name: project.name.clone(),
+                total: Total::new(total_minutes(&sessions, now)),
+                description: non_empty(&project.description),
+                tasks,
+            });
+            all.extend(sessions);
+        }
+        (reports, all)
+    }
+
+    /// Projects `alpha`, `beta`, `gamma` with tasks done and open, described or not, without
+    /// sessions, with sessions only outside 2026-09-28..29, and with sessions straddling its
+    /// edges; the projects in order and the ids of `alpha`'s tasks `zed`, `amp`, `quiet`.
+    fn report_world(db: &Db) -> ([Project; 3], [i64; 3]) {
+        let (a, b, c) = (
+            project(db, "alpha"),
+            project(db, "beta"),
+            project(db, "gamma"),
+        );
+        let zed = task(db, &a, "zed");
+        let amp = task(db, &a, "amp");
+        let quiet = task(db, &a, "quiet");
+        let mut finished = db.get::<Task>(amp).expect("read").expect("row");
+        finished.status = TaskStatus::Done;
+        finished.description = "the amp, done".into();
+        db.update(amp, &finished).expect("done");
+        let old = task(db, &b, "old");
+        let solo = task(db, &c, "solo");
+        let edge = task(db, &c, "edge");
+        // in range, two of the same task
+        session(db, zed, "2026-09-28 09:30", Some("2026-09-28 11:00"));
+        session(db, zed, "2026-09-29 08:00", Some("2026-09-29 08:45"));
+        session(db, amp, "2026-09-28 09:00", Some("2026-09-28 10:00"));
+        // outside the range only
+        session(db, old, "2026-01-05 09:00", Some("2026-01-05 10:00"));
+        // starts the day before, ends inside; starts on the last day, ends the day after
+        session(db, edge, "2026-09-27 23:00", Some("2026-09-28 01:00"));
+        session(db, solo, "2026-09-29 23:30", Some("2026-09-30 00:30"));
+        session(db, solo, "2026-09-30 13:00", None);
+        ([a, b, c], [zed, amp, quiet])
+    }
+
+    /// Task 171 R4 (characterisation): reading only the tasks with a session in range gives the
+    /// same report as reading every task, for a day, an interval and all time.
+    #[test]
+    fn the_report_is_the_same_as_when_every_task_was_read() {
+        let db = fixtures::db();
+        let (projects, _) = report_world(&db);
+        let now = dt("2026-09-30 15:00");
+        for range in [
+            DateRange::day(fixtures::day("2026-09-28")),
+            DateRange::day(fixtures::day("2026-09-30")),
+            DateRange {
+                from: Some(fixtures::day("2026-09-28")),
+                to: fixtures::day("2026-09-29"),
+            },
+            DateRange {
+                from: None,
+                to: fixtures::day("2026-09-30"),
+            },
+        ] {
+            let now_read = project_reports(&db, &projects, range, now).expect("report");
+            let before = read_every_task(&db, &projects, range, now);
+            assert_eq!(
+                format!("{now_read:?}"),
+                format!("{before:?}"),
+                "{range:?}"
+            );
+        }
+    }
+
+    /// Task 171 R4: one query hands the tasks of the projects with a session starting in the
+    /// range, each once however many sessions it has, by project then name, description read.
+    #[cfg(any())]
+    #[test]
+    fn the_tasks_with_a_session_in_range_come_once_each() {
+        let db = fixtures::db();
+        let (projects, [zed, amp, _quiet]) = report_world(&db);
+        let ids: Vec<i64> = projects.iter().map(Project::id).collect();
+        let names = |from: Option<&str>, to: &str| -> Vec<String> {
+            db.tasks_with_sessions_in_range(&ids, from.map(fixtures::day), fixtures::day(to))
+                .expect("tasks")
+                .into_iter()
+                .map(|t| t.name)
+                .collect()
+        };
+        assert_eq!(
+            names(Some("2026-09-28"), "2026-09-29"),
+            ["amp", "zed", "solo"]
+        );
+        assert_eq!(names(Some("2026-09-27"), "2026-09-27"), ["edge"]);
+        assert_eq!(names(Some("2026-09-30"), "2026-09-30"), ["solo"]);
+        assert!(names(Some("2026-10-01"), "2026-10-09").is_empty());
+        assert_eq!(
+            names(None, "2026-09-30"),
+            ["amp", "zed", "old", "edge", "solo"]
+        );
+        // only the projects asked for
+        let alpha = db
+            .tasks_with_sessions_in_range(&ids[..1], None, fixtures::day("2026-09-30"))
+            .expect("tasks");
+        let mut got: Vec<i64> = alpha.iter().map(Task::id).collect();
+        got.sort();
+        let mut want = vec![zed, amp];
+        want.sort();
+        assert_eq!(got, want);
+        let amp_row = alpha.iter().find(|t| t.id() == amp).expect("amp");
+        assert_eq!(amp_row.description, "the amp, done");
+        assert_eq!(amp_row.status, TaskStatus::Done);
+    }
 }
