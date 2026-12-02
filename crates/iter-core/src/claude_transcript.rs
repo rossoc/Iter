@@ -19,7 +19,7 @@ pub const RECORD: &str = "transcript";
 pub const INTERRUPT: &str = "[Request interrupted by user";
 
 /// The most of a transcript read past the record: the last entries are the ones that count.
-const TAIL: u64 = 1024 * 1024;
+const TAIL: u64 = 64 * 1024;
 
 /// A transcript and its length when a hook last ran.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -134,6 +134,13 @@ mod tests {
         assert!(is_interrupt(
             &json!({"type": "user", "message": {"content": "[Request interrupted by user]"}})
         ));
+    }
+
+    /// Task 430 R4: the read past the mark is at most 64 KiB (it was 1 MiB).
+    #[test]
+    #[allow(clippy::assertions_on_constants)]
+    fn the_window_is_at_most_64_kib() {
+        assert!(TAIL <= 64 * 1024, "TAIL is {TAIL} bytes");
     }
 
     #[test]

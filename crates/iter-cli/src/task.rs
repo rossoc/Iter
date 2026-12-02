@@ -1,8 +1,8 @@
 //! `iter task` -- the CRUD and reporting half. The GitHub sync half is
 //! [`super::sync`].
 
-use crate::args::{ReportOpts, TaskCommand};
-use crate::editor::{buffer_from_arg, edit_in_editor, edited, print_buffer, read_arg, unchanged};
+use crate::args::{ReportOpts, TaskCommand, TaskFieldArgs};
+use crate::editor::{edit_in_editor, edited, print_buffer, read_arg, unchanged};
 use crate::ingest::say_auto;
 use crate::output::{Format, emit, errors_as_json, print_yaml, report_header};
 use crate::sync::{task_pull, task_push};
@@ -27,87 +27,45 @@ impl Run for TaskCommand {
             Self::New {
                 project,
                 issue,
-                name,
-                description,
-                description_file,
-                tags,
-                status,
-                start_time,
-                duration,
-                branch_prefix,
+                fields,
                 duplicate,
                 from_file,
                 dry_run,
                 format,
             } => {
                 let out = Out::new(*format, *dry_run);
-                match name {
-                    Some(name) => {
-                        let description = match description {
-                            Some(d) => d.clone(),
-                            None => match description_file {
-                                Some(path) => read_arg("--description-file", path)?,
-                                None => piped_text()?,
-                            },
-                        };
-                        let changes = TaskChanges {
-                            name: Some(name.clone()),
-                            description: Some(description),
-                            status: status.clone(),
-                            start_time: start_time.clone(),
-                            duration: duration.clone(),
-                            branch_prefix: branch_prefix.clone(),
-                            tags: tags.clone(),
-                            ..TaskChanges::default()
-                        };
+                match fields.name {
+                    Some(_) => {
+                        let changes = fields.changes(true)?;
                         task_named(app, project.as_deref(), &changes, *duplicate, out)
                     }
                     None => {
-                        buffer_from_arg(from_file.as_deref())?;
+                        from_file.load()?;
                         task_new(app, project.as_deref(), *issue, out)
                     }
                 }
             }
             Self::Edit {
                 task,
-                name,
-                description,
-                description_file,
-                status,
-                start_time,
-                duration,
-                branch_prefix,
+                fields,
                 issue,
-                tags,
                 untags,
-                from_file,
+                buffer,
                 dry_run,
                 format,
-                print,
             } => {
-                if *print {
+                if buffer.print {
                     return task_print(app, task.name());
                 }
                 let out = Out::new(*format, *dry_run);
-                let description = match (description, description_file) {
-                    (Some(d), _) => Some(d.clone()),
-                    (None, Some(path)) => Some(read_arg("--description-file", path)?),
-                    (None, None) => None,
-                };
                 let changes = TaskChanges {
-                    name: name.clone(),
-                    description,
-                    status: status.clone(),
-                    start_time: start_time.clone(),
-                    duration: duration.clone(),
-                    branch_prefix: branch_prefix.clone(),
                     github_issue: issue.clone(),
-                    tags: tags.clone(),
                     untags: untags.clone(),
+                    ..fields.changes(false)?
                 };
                 match changes.is_empty() {
                     true => {
-                        buffer_from_arg(from_file.as_deref())?;
+                        buffer.from_file.load()?;
                         task_edit(app, task.name(), out)
                     }
                     false => task_edit_fields(app, task.name(), &changes, out),
@@ -335,6 +293,29 @@ fn task_named(
     say_saved(&saved, "created", "create", out)
 }
 
+impl TaskFieldArgs {
+    /// The fields the flags set. The description is `-d`, else `--description-file`'s, else
+    /// (`piped`: `task new --name`) standard input when it is not a terminal.
+    fn changes(&self, piped: bool) -> Result<TaskChanges> {
+        let description = match (&self.description, &self.description_file) {
+            (Some(d), _) => Some(d.clone()),
+            (None, Some(path)) => Some(read_arg("--description-file", path)?),
+            (None, None) if piped => Some(piped_text()?),
+            (None, None) => None,
+        };
+        Ok(TaskChanges {
+            name: self.name.clone(),
+            description,
+            status: self.status.clone(),
+            start_time: self.start_time.clone(),
+            duration: self.duration.clone(),
+            branch_prefix: self.branch_prefix.clone(),
+            tags: self.tags.clone(),
+            ..TaskChanges::default()
+        })
+    }
+}
+
 /// Standard input when it is not a terminal (an agent's or a pipe's), else nothing.
 fn piped_text() -> Result<String> {
     use std::io::{IsTerminal, Read};
@@ -472,6 +453,12 @@ fn task_info(app: &App, task_ref: Option<&str>, opts: &ReportOpts) -> Result<()>
             &sessions,
             now,
         )?,
+        id: task.id(),
+        tags: db
+            .tags_for_task(task.id())?
+            .into_iter()
+            .map(|t| t.name)
+            .collect(),
         sessions: session_rows(&sessions, now, range.single_day().is_none()),
     };
     print_report(&info, opts.format)

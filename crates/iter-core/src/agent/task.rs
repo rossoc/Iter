@@ -301,12 +301,11 @@ pub fn create_with(
     let task = changes.apply(&template)?;
     let tags = changes.tags_from(&[])?;
     if !duplicate && let Some(found) = db.tasks_titled(project.id(), &task.name)?.first() {
-        return Err(IterError::CommandFailed(format!(
-            "task '{}' already exists in project '{}' (#{}): edit it, or make another with duplicate",
-            task.name,
-            project.name,
-            found.id()
-        )));
+        return Err(IterError::DuplicateTitle {
+            title: task.name,
+            project: project.name.clone(),
+            id: found.id(),
+        });
     }
     let mut saved = Saved::of(project, (&template, &[]), &task, &tags, dry_run);
     if dry_run {

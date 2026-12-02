@@ -309,3 +309,34 @@ fn the_snapshot_has_print_on_every_edit_of_task_184() {
         );
     }
 }
+
+/// R1 of task 431: `project new|edit` and `organization new|edit` say "the editor" (the one
+/// `ITER_EDITOR`, `editor:`, `$VISUAL` or `$EDITOR` picks), not "nvim", like `task new|edit` do;
+/// read from the commands themselves, so it does not lean on the snapshot. Fails today: they say
+/// "in nvim".
+#[test]
+fn project_and_organization_help_name_the_editor_not_nvim() {
+    let mut command = super::run::command();
+    command.build();
+    for group in ["project", "organization"] {
+        let group_command = command
+            .find_subcommand_mut(group)
+            .unwrap_or_else(|| panic!("`iter {group}`"));
+        let listing = group_command.render_long_help().to_string();
+        assert!(
+            !listing.contains("nvim"),
+            "`iter {group} --help` names nvim:\n{listing}"
+        );
+        for verb in ["new", "edit"] {
+            let help = group_command
+                .find_subcommand_mut(verb)
+                .unwrap_or_else(|| panic!("`iter {group} {verb}`"))
+                .render_long_help()
+                .to_string();
+            assert!(
+                !help.contains("nvim") && help.contains("editor"),
+                "`iter {group} {verb} --help` should say the editor, not nvim:\n{help}"
+            );
+        }
+    }
+}

@@ -15,10 +15,11 @@ use iter_core::models::Project;
 use serde_yaml::Value;
 use std::path::{Path, PathBuf};
 
-/// The instructions the repo ships: the seven a task's agent follows, and `voice`, the one
-/// `iter listen` starts its Claude session with (task 344).
-const SHIPPED: [&str; 8] = [
-    "plan", "develop", "test", "check", "fix", "complete", "ingest", "voice",
+/// The instructions the repo ships: the seven a task's agent follows, `voice`, the one
+/// `iter listen` starts its Claude session with (task 344), and `resume`, pasted into a claude
+/// `session new` started again after a reboot (task 444).
+const SHIPPED: [&str; 9] = [
+    "plan", "develop", "test", "check", "fix", "complete", "ingest", "voice", "resume",
 ];
 
 /// The repo's root, where `instructions/` lives (read at run time, not `include_str!`).
@@ -468,6 +469,52 @@ fn the_voice_instruction_names_its_commands_and_its_rules() {
     assert!(
         !body.contains("iter session start"),
         "voice.md says `iter session start`"
+    );
+}
+
+/// R5 of task 444: `instructions/resume.md` is what `session new` pastes into the claude it
+/// started again with `claude --continue` after a reboot. It says what it is for, is valid, and
+/// renders for a task with the shipped placeholders only (`iter task prompt -i resume`, here
+/// through the run record of `task solve --subagent`). Short, since the conversation is back:
+/// the machine restarted, check `git status`, the sketches and the plan, carry on. Fails today:
+/// there is no `resume.md`.
+#[test]
+fn the_resume_instruction_says_to_carry_on_where_it_stopped() {
+    let path = shipped_dir().join("resume.md");
+    let raw = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    let description = front_of(&raw)
+        .get("description")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    assert!(!description.is_empty(), "resume.md has no description");
+    iter_core::agent::instruction::check("resume", &raw).unwrap_or_else(|e| panic!("resume: {e}"));
+
+    let (app, notes) = world("resume");
+    put(&notes, "resume", &raw);
+    task(&app, &["task", "prompt", TASK, "-i", "resume"]).unwrap();
+    subagent(&app, "resume").unwrap();
+    let text = prompt_of_run(&notes, 1);
+    assert!(!text.contains("{{"), "a placeholder is left: {text}");
+    assert!(text.contains("Fix it"), "names the task: {text}");
+    let lower = text.to_lowercase();
+    for piece in [
+        "restart",
+        "git status",
+        "sketch",
+        "plan",
+        "where you stopped",
+    ] {
+        assert!(
+            lower.contains(piece),
+            "resume.md does not say `{piece}`: {text}"
+        );
+    }
+    // not the full prompt again: the conversation came back with `--continue`
+    assert!(
+        text.len() < 1200,
+        "resume.md is short ({} bytes): {text}",
+        text.len()
     );
 }
 

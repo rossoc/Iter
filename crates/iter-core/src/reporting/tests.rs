@@ -274,6 +274,8 @@ fn sample_info() -> TaskInfo {
             DateRange::day(day("2026-09-04")),
             120,
         ),
+        id: 1,
+        tags: Vec::new(),
         sessions: one_row(),
     }
 }
@@ -309,6 +311,8 @@ fn the_description_is_the_body_not_a_front_matter_field() {
             DateRange::day(day("2026-09-04")),
             0,
         ),
+        id: 1,
+        tags: Vec::new(),
         sessions: Vec::new(),
     };
     let out = info.render(Format::Text).unwrap();
@@ -332,6 +336,8 @@ fn an_open_ended_range_omits_from() {
             },
             0,
         ),
+        id: 1,
+        tags: Vec::new(),
         sessions: Vec::new(),
     };
     let out = info.render(Format::Yaml).unwrap();
@@ -359,6 +365,8 @@ fn an_interval_report_says_from_and_to_and_dates_every_row() {
     };
     let info = TaskInfo {
         header: Header::new("proj/task".to_string(), "", Mapping::new(), range, 60),
+        id: 1,
+        tags: Vec::new(),
         sessions: session_rows(
             &[sess(1, "2026-09-01 09:00", Some("2026-09-01 10:00"), None)],
             now(),
@@ -383,6 +391,8 @@ fn an_ongoing_session_has_no_end_and_says_so() {
             DateRange::day(day("2026-09-04")),
             180,
         ),
+        id: 1,
+        tags: Vec::new(),
         sessions: session_rows(&[sess(1, "2026-09-04 09:00", None, None)], now(), false),
     };
     let out = info.render(Format::Text).unwrap();
@@ -481,6 +491,8 @@ fn a_pipe_in_a_message_cannot_break_the_table() {
             DateRange::day(day("2026-09-04")),
             60,
         ),
+        id: 1,
+        tags: Vec::new(),
         sessions: rows,
     };
     let out = info.render(Format::Text).unwrap();

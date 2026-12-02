@@ -192,24 +192,24 @@ impl TaskDir {
         Mark::read(&self.transcript_record_path()).map(|m| m.path)
     }
 
-    /// Whether the user interrupted claude (Esc) after its last hook: no hook fires on it, but
-    /// the recorded transcript ends on the interrupt entry.
-    pub fn is_interrupted(&self) -> bool {
-        Mark::read(&self.transcript_record_path()).is_some_and(|m| m.interrupted())
-    }
-
-    /// What claude waits for: the marker, or, when it was interrupted after its last hook, a
-    /// question: the marker's when it holds one, else with nothing recorded (a dialog's notice
-    /// went with the Esc). Nothing is written. [`TaskDir::asked`] stays the raw marker.
+    /// What claude waits for. An interrupt (Esc, which fires no hook) after the last hook is
+    /// settled first: the marker becomes a question (its own, else empty: a dialog's notice
+    /// went with the Esc), told to the bus, then the mark moves to the transcript's end. A
+    /// failed write still answers.
     pub fn waiting(&self) -> Option<Asked> {
         let asked = self.asked();
-        if !self.is_interrupted() {
+        if !Mark::read(&self.transcript_record_path()).is_some_and(|m| m.interrupted()) {
             return asked;
         }
-        Some(match asked {
+        let question = match asked {
             Some(asked) if asked.kind == AskedKind::Question => asked,
             _ => Asked::new(AskedKind::Question, ""),
-        })
+        };
+        // the marker first: a crash before the restamp settles again rather than losing it
+        if self.set_awaiting(Some(&question)).is_ok() {
+            let _ = self.restamp_transcript();
+        }
+        Some(question)
     }
 
     pub fn ensure(&self) -> AgentResult<()> {

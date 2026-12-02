@@ -53,8 +53,7 @@ pub fn render<T: Serialize>(
     Ok(match format {
         Format::Text => text(),
         Format::Yaml => serde_yaml::to_string(value)?,
-        Format::Json => serde_json::to_string_pretty(value)
-            .map_err(|e| IterError::CommandFailed(e.to_string()))?,
+        Format::Json => serde_json::to_string_pretty(value)?,
     })
 }
 
@@ -94,6 +93,7 @@ fn field_of(error: &IterError) -> Option<&'static str> {
 pub fn error_text(error: &IterError) -> String {
     match error {
         IterError::InvalidField { field, message } => format!("{}: {message}", flag_of(field)),
+        IterError::DuplicateTitle { .. } => format!("{error} with --duplicate"),
         _ => error.to_string(),
     }
 }

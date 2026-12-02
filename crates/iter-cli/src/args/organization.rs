@@ -18,32 +18,20 @@ impl OrgRef {
 
 #[derive(clap::Subcommand, Debug)]
 pub enum OrganizationCommand {
-    /// Open a blank organization in nvim; saving & quitting creates it
+    /// Open a blank organization in the editor; saving & quitting creates it
     New {
-        /// Take the whole buffer (front matter and description, as the
-        /// editor shows it) from this file, `-` for standard input, instead
-        /// of opening the editor
-        #[clap(long, value_name = "PATH")]
-        from_file: Option<String>,
+        #[clap(flatten)]
+        from_file: FromFile,
     },
 
     /// Edit an existing organization (and which projects are in it) in
-    /// nvim; saving & quitting updates it
+    /// the editor; saving & quitting updates it
     Edit {
         #[clap(flatten)]
         name: OrgRef,
 
-        /// Take the whole buffer (front matter and description, as the
-        /// editor shows it) from this file, `-` for standard input, instead
-        /// of opening the editor
-        #[clap(long, value_name = "PATH")]
-        from_file: Option<String>,
-
-        /// Print the buffer the editor would open (front matter and
-        /// description) and change nothing: edit it and hand it back with
-        /// --from-file
-        #[clap(long, conflicts_with = "from_file")]
-        print: bool,
+        #[clap(flatten)]
+        buffer: EditBuffer,
     },
 
     /// Delete an organization; its projects are kept, no longer in one

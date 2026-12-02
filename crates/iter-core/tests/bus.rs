@@ -267,6 +267,36 @@ fn the_awaiting_marker_publishes_the_task_id() {
     assert_eq!(drain(&site.listener), [id], "removed");
 }
 
+/// Task 430 R3: a state read that finds an Esc after the last hook settles it into the marker,
+/// and so tells the bus (the MCP observer refreshes on it); the next read finds nothing new and
+/// publishes nothing. Fails before 430: `waiting` wrote nothing, so nothing was published.
+#[test]
+fn settling_an_interrupt_publishes_the_task_id() {
+    let site = site("interrupt");
+    let id = site.task.id();
+    let dir = taskdir::of(&site.db, &site.project, &site.task).expect("the task's folder");
+    let path = site.root.join("claude").join("session.jsonl");
+    std::fs::create_dir_all(path.parent().unwrap()).expect("the folder");
+    let prompt = r#"{"type":"user","message":{"role":"user","content":"Write an essay."}}"#;
+    std::fs::write(&path, format!("{prompt}\n")).expect("the transcript");
+    dir.record_transcript(&path).expect("UserPromptSubmit");
+    assert_eq!(
+        drain(&site.listener),
+        Vec::<i64>::new(),
+        "a hook's record is quiet"
+    );
+    let esc = r#"{"type":"user","message":{"role":"user","content":[{"type":"text","text":"[Request interrupted by user]"}]}}"#;
+    std::fs::write(
+        &path,
+        format!("{prompt}\n{esc}\n{{\"type\":\"last-prompt\"}}\n"),
+    )
+    .expect("the Esc");
+    assert!(dir.waiting().is_some(), "claude waits");
+    assert_eq!(drain(&site.listener), [id], "settled: told");
+    assert!(dir.waiting().is_some(), "still waits");
+    assert_eq!(drain(&site.listener), Vec::<i64>::new(), "nothing new");
+}
+
 #[test]
 fn saving_and_marking_a_plan_publish_the_task_id() {
     let site = site("plan");

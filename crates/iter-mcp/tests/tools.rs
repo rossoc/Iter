@@ -636,6 +636,59 @@ fn task_create_takes_the_schedule_and_refuses_a_duplicate() {
     server.finish();
 }
 
+/// R2 of task 431: from the MCP tool the duplicate refusal names the argument as the tool spells
+/// it (`duplicate: true`), never the CLI's `--duplicate`, and still names the existing task.
+/// Fails today: the core words it "with duplicate", no `duplicate: true`.
+#[test]
+fn the_duplicate_refusal_names_the_duplicate_argument() {
+    let (world, mut server, _) = with_task("t431-duplicate");
+    let again = server.call("task_create", json!({"project": "app", "name": "Fix it"}));
+    let text = text_of(&again);
+    assert!(is_error(&again), "a duplicate was made: {text}");
+    assert!(
+        text.contains(&format!("#{}", world.task_id)),
+        "the existing id: {text}"
+    );
+    assert!(
+        text.contains("duplicate: true"),
+        "names `duplicate: true`: {text}"
+    );
+    assert!(
+        !text.contains("--duplicate"),
+        "the CLI's flag, not the tool's: {text}"
+    );
+    server.finish();
+}
+
+/// R5 of task 431: `task_create` and `task_edit` take their shared fields from one list, so
+/// `tools/list` offers each of them (type and description) identically in both. Fails today:
+/// `name`, `description` and `status` are worded twice, differently.
+#[test]
+fn task_create_and_task_edit_describe_the_shared_fields_alike() {
+    let (_world, mut server, _) = with_task("t431-shared-fields");
+    let answer = server.request("tools/list", json!({}));
+    let tools = answer["result"]["tools"].as_array().expect("tools");
+    let properties = |name: &str| {
+        tools.iter().find(|t| t["name"] == name).expect(name)["inputSchema"]["properties"].clone()
+    };
+    let (create, edit) = (properties("task_create"), properties("task_edit"));
+    for field in [
+        "name",
+        "description",
+        "status",
+        "start_time",
+        "duration",
+        "branch_prefix",
+    ] {
+        assert!(
+            !create[field].is_null(),
+            "task_create has no {field}: {create:#}"
+        );
+        assert_eq!(create[field], edit[field], "{field} is described twice");
+    }
+    server.finish();
+}
+
 /// R11: the tool descriptions tell an agent that priority is the `urgent`/`important` tags and
 /// that starting a task is status `wip`. Fails today: they do not say so.
 #[test]
