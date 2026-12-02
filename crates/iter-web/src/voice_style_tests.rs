@@ -2395,6 +2395,9 @@ fn place_holds(simple: &str, place: Place) -> Option<(bool, (u32, u32, u32))> {
             ".in-preview" => false,
             ".palette-open" => place.palette,
             ".voice-open" => place.early,
+            // task 403: on the chat page and at Q's pie the button is in #voice, not in the bar's
+            // slot (in the open chat the slot says `data-open`, which its rules read)
+            ".voice-slot" => !(place.page || place.cursor),
             _ => true,
         };
         return Some((holds, class));
@@ -5713,11 +5716,23 @@ fn el_holds(compound: &str, el: El) -> Option<bool> {
         let holds = if let Some(class) = simple.strip_prefix('.') {
             el.classes.contains(&class)
         } else if let Some(inner) = simple.strip_prefix('[') {
+            let inner = inner.trim_end_matches(']');
             let name: String = inner
                 .chars()
                 .take_while(|c| !matches!(c, '=' | ']' | '~' | '|' | '^' | '$' | '*'))
                 .collect();
-            el.attrs.contains(&name.trim())
+            // task 403: an attribute may carry its value (`data-mode=mic`); a selector that asks
+            // a value holds only on that value
+            let wanted = inner
+                .split_once('=')
+                .map(|(_, v)| v.trim().trim_matches(['"', '\'']));
+            el.attrs.iter().any(|a| {
+                let (n, v) = match a.split_once('=') {
+                    Some((n, v)) => (n, Some(v)),
+                    None => (*a, None),
+                };
+                n == name.trim() && (wanted.is_none() || v == wanted)
+            })
         } else if simple.starts_with('#') {
             el.attrs.contains(&simple.as_str())
         } else if let Some(rest) = simple.strip_prefix(':') {
@@ -5734,7 +5749,9 @@ fn el_holds(compound: &str, el: El) -> Option<bool> {
                 ("not", Some(a)) => !any(a),
                 ("is" | "where", Some(a)) => any(a),
                 ("root", None) => el.tag == "html",
-                _ => false,
+                // task 403: a state the element is in (`:hover`, `:focus-visible`, `:has(.chat)`)
+                // is listed among its attributes
+                _ => el.attrs.contains(&simple.as_str()),
             }
         } else {
             simple == "*" || simple == el.tag
@@ -6068,4 +6085,886 @@ fn the_round_4_358_readers_read_right() {
         Some("none")
     );
     assert!(el_holds(":not(.field)", PAGE_FIELD_BOX) == Some(false));
+}
+
+// ---- task 403: the AI button inside the chat field, a voice state that reads as a status -------
+
+/// The narrowest phone task 403 checks (R8).
+const NARROW: Units = Units {
+    width: 320.0,
+    em: 16.0,
+};
+
+/// The windows task 403 measures the composer in (R8): desktop, a phone and the narrowest phone,
+/// each with a fine and a coarse pointer.
+const FIELD_WINDOWS: [(&str, Units, bool); 6] = [
+    ("1280px, fine pointer", WIDE, false),
+    ("1280px, coarse pointer", WIDE, true),
+    ("390px, fine pointer", PHONE, false),
+    ("390px, coarse pointer", PHONE, true),
+    ("320px, fine pointer", NARROW, false),
+    ("320px, coarse pointer", NARROW, true),
+];
+
+/// The sheets the composers are drawn with, in `/style.css`'s order (base.css, the controls, the
+/// fields, voice.css, chat.css), comments removed, as a window `units` wide sees them: light,
+/// motion allowed, no forced colors; the narrow-screen blocks only at 700px and below (all of
+/// them, chat.css's 900px too), the coarse-pointer blocks only with a coarse pointer.
+fn field_sheet(units: Units, coarse: bool) -> String {
+    [
+        "base.css",
+        "ui/control.css",
+        "ui/field.css",
+        SHEET,
+        CHAT_SHEET,
+    ]
+    .iter()
+    .map(|path| {
+        let mut css = uncommented(&source(path));
+        for q in [
+            "forced-colors",
+            "prefers-color-scheme:dark",
+            "prefers-reduced-motion:reduce",
+        ] {
+            css = without_media(&css, q);
+        }
+        if units.width > 700.0 {
+            css = without_media(&css, "max-width");
+        }
+        if !coarse {
+            css = without_media(&css, "pointer:coarse");
+        }
+        css
+    })
+    .collect::<Vec<_>>()
+    .join("\n")
+}
+
+/// An element for [`el_cascade`]; an attribute may carry its value (`data-mode=mic`), a state the
+/// element is in is listed with them (`:first-child`, `:has(.chat)`).
+const fn node(
+    tag: &'static str,
+    classes: &'static [&'static str],
+    attrs: &'static [&'static str],
+) -> El {
+    El {
+        tag,
+        classes,
+        attrs,
+    }
+}
+
+const HTML: El = node("html", &[], &[]);
+/// `<html>` on the chat page, where chat.css's `:root:has(.chat)` holds.
+const HTML_CHAT: El = node(
+    "html",
+    &[],
+    &[":has(.chat)", ":has([data-voice-page])", ":has(.voice-page)"],
+);
+const BODY: El = node("body", &[], &[]);
+/// `#voice` with the bottom chat open, in text mode (listen off) and in mic mode (listening);
+/// `data-mode` is what voice.js says the mode is (task 403's plan).
+const VOICE_OPEN: El = node(
+    "div",
+    &["voice"],
+    &["#voice", "data-open", "data-activity=idle", "data-mode=text"],
+);
+const VOICE_OPEN_MIC: El = node(
+    "div",
+    &["voice"],
+    &["#voice", "data-open", "data-activity=listening", "data-mode=mic"],
+);
+/// `#voice` on the chat page, in text mode and in mic mode.
+const VOICE_PAGE: El = node(
+    "div",
+    &["voice"],
+    &["#voice", "data-page=voice", "data-activity=idle", "data-mode=text"],
+);
+const VOICE_PAGE_MIC: El = node(
+    "div",
+    &["voice"],
+    &[
+        "#voice",
+        "data-page=voice",
+        "data-activity=listening",
+        "data-mode=mic",
+    ],
+);
+const AI_BUTTON: El = node(
+    "a",
+    &["voice-button"],
+    &["#voice-button", "href", "aria-label", "title"],
+);
+const CHAT_SECTION: El = node("section", &["voice-chat"], &["#voice-chat", "aria-label"]);
+const CHAT_CORE: El = node("div", &["voice-core"], &[]);
+const CHAT_DOCK: El = node("div", &["voice-dock"], &[]);
+/// The bottom chat's field box: its form; in mic mode voice.js marks it `data-mic`.
+const CHAT_BOX: El = node(
+    "form",
+    &["voice-compose"],
+    &["data-voice-compose", "method", "action"],
+);
+const CHAT_BOX_MIC: El = node(
+    "form",
+    &["voice-compose"],
+    &["data-voice-compose", "method", "action", "data-mic"],
+);
+const CHAT_TEXT: El = node(
+    "textarea",
+    &["control"],
+    &["#voice-text", "rows", "placeholder"],
+);
+const CHAT_TEXT_MIC: El = node(
+    "textarea",
+    &["control"],
+    &["#voice-text", "rows", "placeholder", "hidden"],
+);
+/// The chat page's frame round its composer (frame.rs, chat.rs), outermost first after `<body>`.
+const PAGE_FRAME: El = node("div", &["page"], &[]);
+const PAGE_MAIN: El = node(
+    "main",
+    &[],
+    &[
+        "#main",
+        "data-live",
+        "tabindex",
+        ":has(.chat)",
+        ":has(.voice-page)",
+    ],
+);
+const PAGE_CHAT: El = node("div", &["chat"], &[]);
+const PAGE_SECTION: El = node("section", &["voice-page", "chat-day"], &["data-voice-page"]);
+const PAGE_FORM: El = node(
+    "form",
+    &["voice-page-send", "voice-dock"],
+    &["data-voice-page-send", "method", "action"],
+);
+const PAGE_FORM_MIC: El = node(
+    "form",
+    &["voice-page-send", "voice-dock"],
+    &["data-voice-page-send", "method", "action", "data-mic"],
+);
+/// The chat page's field box: the textarea's `div.field`, the form's first child; voice.js hides
+/// it in mic mode.
+const PAGE_BOX: El = node("div", &["field"], &[":first-child"]);
+const PAGE_BOX_MIC: El = node("div", &["field"], &[":first-child", "hidden"]);
+const PAGE_TEXT: El = node(
+    "textarea",
+    &["control"],
+    &["#text", "name=text", "rows", "required"],
+);
+/// Mic mode's state word (`mic_parts`).
+const STATE_WORD: El = node("span", &["voice-state"], &["data-voice-state", "aria-live"]);
+
+/// One composer as task 403 measures it: `#voice` in its state (after `<html>` and `<body>`), the
+/// chain of boxes round the field's box (outermost first, `<html>` included), the field's box, its
+/// textarea, and where the state word sits (in the box, or beside it).
+struct Composer {
+    what: &'static str,
+    page: bool,
+    voice: Vec<El>,
+    outside: Vec<El>,
+    field_box: El,
+    text: El,
+}
+
+impl Composer {
+    /// The bottom chat's composer (`page` false) or the chat page's, in text mode or mic mode.
+    fn of(page: bool, mic: bool) -> Composer {
+        if page {
+            Composer {
+                what: "the chat page",
+                page,
+                voice: vec![
+                    HTML_CHAT,
+                    BODY,
+                    if mic { VOICE_PAGE_MIC } else { VOICE_PAGE },
+                ],
+                outside: vec![
+                    HTML_CHAT,
+                    BODY,
+                    PAGE_FRAME,
+                    PAGE_MAIN,
+                    PAGE_CHAT,
+                    PAGE_SECTION,
+                    if mic { PAGE_FORM_MIC } else { PAGE_FORM },
+                ],
+                field_box: if mic { PAGE_BOX_MIC } else { PAGE_BOX },
+                text: PAGE_TEXT,
+            }
+        } else {
+            let voice = if mic { VOICE_OPEN_MIC } else { VOICE_OPEN };
+            Composer {
+                what: "the bottom chat",
+                page,
+                voice: vec![HTML, BODY, voice],
+                outside: vec![HTML, BODY, voice, CHAT_SECTION, CHAT_CORE, CHAT_DOCK],
+                field_box: if mic { CHAT_BOX_MIC } else { CHAT_BOX },
+                text: if mic { CHAT_TEXT_MIC } else { CHAT_TEXT },
+            }
+        }
+    }
+
+    /// The chain down to the field's box, the box last.
+    fn inside(&self) -> Vec<El> {
+        let mut chain = self.outside.clone();
+        chain.push(self.field_box);
+        chain
+    }
+
+    /// What holds the state word: the field's box in the bottom chat (the form), the form beside
+    /// the box on the chat page.
+    fn state_parents(&self) -> Vec<El> {
+        if self.page {
+            self.outside.clone()
+        } else {
+            self.inside()
+        }
+    }
+}
+
+/// [`el_cascade`] over several properties: the value of the best ranked rule (`!important`, then
+/// specificity, then the later) that sets any of `properties` on `el`.
+fn el_first(css: &str, el: El, ancestors: &[El], properties: &[&str]) -> Option<String> {
+    type Rank = (bool, (u32, u32, u32));
+    let mut best: Option<(Rank, String)> = None;
+    for (list, d) in rules(css) {
+        for s in selectors(&list) {
+            if !el_picks(&s, el, ancestors) {
+                continue;
+            }
+            for p in properties {
+                let Some(v) = value(&d, p) else {
+                    continue;
+                };
+                let key = (v.contains("!important"), rough_specificity(&s));
+                if best.as_ref().is_none_or(|(b, _)| key >= *b) {
+                    best = Some((key, v.replace("!important", "").trim().to_string()));
+                }
+            }
+        }
+    }
+    best.map(|(_, v)| v)
+}
+
+/// [`el_cascade`] for a side (0 top, 1 right, 2 bottom, 3 left) of `margin` or `padding`, from its
+/// long form or its shorthand.
+fn el_side_value(css: &str, el: El, ancestors: &[El], property: &str, side: usize) -> Option<String> {
+    type Rank = (bool, (u32, u32, u32));
+    let mut best: Option<(Rank, String)> = None;
+    for (list, d) in rules(css) {
+        for s in selectors(&list) {
+            if !el_picks(&s, el, ancestors) {
+                continue;
+            }
+            let Some(v) = box_side(&d, property, side) else {
+                continue;
+            };
+            let key = (v.contains("!important"), rough_specificity(&s));
+            if best.as_ref().is_none_or(|(b, _)| key >= *b) {
+                best = Some((key, v.replace("!important", "").trim().to_string()));
+            }
+        }
+    }
+    best.map(|(_, v)| v)
+}
+
+/// The custom properties as the last element of `chain` (outermost first) sees them: set on it,
+/// else on its nearest ancestor that sets them, else base.css's `:root`.
+fn el_vars(css: &str, chain: &[El], narrow: bool) -> impl Fn(&str) -> Option<String> + use<> {
+    let base = vars_of("", &[], narrow);
+    let css = css.to_string();
+    let chain = chain.to_vec();
+    move |name: &str| {
+        (0..chain.len())
+            .rev()
+            .find_map(|i| el_cascade(&css, chain[i], &chain[..i], name))
+            .or_else(|| base(name))
+    }
+}
+
+/// The width of `el`'s border in px: the width in the winning `border` or `border-width`; 0 when
+/// it is `0` or `none`, or none is set.
+fn el_border(
+    css: &str,
+    el: El,
+    ancestors: &[El],
+    units: Units,
+    vars: &dyn Fn(&str) -> Option<String>,
+) -> f64 {
+    el_first(css, el, ancestors, &["border", "border-width"])
+        .and_then(|b| {
+            b.split_whitespace().find_map(|t| match t {
+                "0" | "none" => Some(0.0),
+                t => length(t, units, vars),
+            })
+        })
+        .unwrap_or(0.0)
+}
+
+/// Whether `el` draws a border: some width, in a colour that is not `transparent`.
+fn el_draws_border(css: &str, el: El, ancestors: &[El], units: Units) -> bool {
+    let vars = vars_of("", &[], units.width < 700.0);
+    el_border(css, el, ancestors, units, &vars) > 0.0
+        && !el_first(css, el, ancestors, &["border", "border-color"])
+            .is_some_and(|c| c.contains("transparent") && !c.contains("color-mix"))
+}
+
+/// Whether `el` paints a background (a colour, a mix, an image): not unset, `transparent` or
+/// `none`.
+fn el_paints(css: &str, el: El, ancestors: &[El]) -> bool {
+    el_first(css, el, ancestors, &["background", "background-color"])
+        .is_some_and(|v| !matches!(v.as_str(), "transparent" | "none" | "0" | "unset" | "initial"))
+}
+
+/// The height of `el`, a `rows=1` textarea sized to its content (`box-sizing:border-box`), with one
+/// line: the larger of its `min-height` and its padding, line and border; its font the cascade's,
+/// else the body's 15px/1.55 (base.css).
+fn el_one_line(
+    css: &str,
+    el: El,
+    ancestors: &[El],
+    units: Units,
+    vars: &dyn Fn(&str) -> Option<String>,
+) -> f64 {
+    let px = |v: Option<String>, u: Units| v.and_then(|v| length(&v, u, vars)).unwrap_or(0.0);
+    let pad = |side: usize| px(el_side_value(css, el, ancestors, "padding", side), units);
+    let border = el_border(css, el, ancestors, units, vars);
+    let mut size = 15.0;
+    let mut line = "1.55".to_string();
+    if let Some(font) = el_cascade(css, el, ancestors, "font")
+        && let Some(tok) = font.split_whitespace().find(|t| t.contains('/'))
+        && let Some((s, l)) = tok.split_once('/')
+    {
+        size = px(Some(s.to_string()), units);
+        line = l.to_string();
+    }
+    if let Some(s) = el_cascade(css, el, ancestors, "font-size") {
+        size = length(&s, Units { em: 15.0, ..units }, vars).unwrap_or(size);
+    }
+    if let Some(l) = el_cascade(css, el, ancestors, "line-height") {
+        line = l;
+    }
+    let line = match line.parse::<f64>() {
+        Ok(k) => k * size,
+        Err(_) if line == "normal" => 1.2 * size,
+        Err(_) => length(&line, Units { em: size, ..units }, vars).unwrap_or(1.55 * size),
+    };
+    let min = px(el_cascade(css, el, ancestors, "min-height"), units);
+    (pad(0) + pad(2) + line + 2.0 * border).max(min)
+}
+
+/// Where a composer's field box and the AI button are, in px from the window's right and bottom
+/// edges.
+#[derive(Debug)]
+struct FieldPlace {
+    /// The box's outer right and bottom edges.
+    right: f64,
+    bottom: f64,
+    /// Its border's width.
+    border: f64,
+    /// Its height with one line of text: its border and padding round the textarea's one line, or
+    /// its own `min-height`.
+    line: f64,
+    /// Where the text stops: the box's inner edge plus its right padding, the textarea's border and
+    /// right padding.
+    text_end: f64,
+    /// The button's right and bottom edges (`#voice`'s `right` and `bottom`) and its width and
+    /// height (`.voice-button`'s).
+    button: (f64, f64, f64, f64),
+}
+
+/// The geometry of composer `c` in `css` (a [`field_sheet`]) in a window `units` wide. The bottom
+/// chat is centred (`--chat-w`), its band at the core's bottom; the chat page's day is chat.css's
+/// grid's middle cell (beside the days and the ticks over 900px, alone at 900px and below), its
+/// column centred in it at most `max-width` wide, the form sticky at the window's bottom.
+fn field_place(css: &str, c: &Composer, units: Units) -> FieldPlace {
+    let narrow = units.width < 700.0;
+    let w = units.width;
+    let len = |chain: &[El], v: Option<String>| -> f64 {
+        let vars = el_vars(css, chain, narrow);
+        match v.as_deref() {
+            None | Some("auto") => 0.0,
+            Some(v) => length(v, units, &vars)
+                .unwrap_or_else(|| panic!("{}: `{v}` is not a length", c.what)),
+        }
+    };
+    let at = |chain: &[El], properties: &[&str]| {
+        let (el, ancestors) = chain.split_last().expect("an element");
+        el_first(css, *el, ancestors, properties)
+    };
+    let side = |chain: &[El], property: &str, s: usize| {
+        let (el, ancestors) = chain.split_last().expect("an element");
+        len(chain, el_side_value(css, *el, ancestors, property, s))
+    };
+    let out = &c.outside;
+    let (mut right, mut bottom);
+    if c.page {
+        let html = &out[..1];
+        let var = |n: &str| len(html, Some(format!("var({n})")));
+        let (days, index) = (var("--chat-days-w"), var("--chat-index-w"));
+        let (cell, after) = if w > 900.0 {
+            (w - days - index, index)
+        } else {
+            (w, 0.0)
+        };
+        let section = &out[..6];
+        let max = match at(section, &["max-width"]).as_deref() {
+            None | Some("none") => cell,
+            Some(m) => len(section, Some(m.to_string())),
+        };
+        let column = max.min(cell);
+        let form = &out[..7];
+        right = after
+            + (cell - column) / 2.0
+            + side(section, "padding", 1)
+            + side(form, "margin", 1)
+            + side(form, "padding", 1);
+        bottom = len(form, at(form, &["bottom"])) + side(form, "margin", 2) + side(form, "padding", 2);
+    } else {
+        let section = &out[..4];
+        let chat_w = len(section, at(section, &["width"]));
+        right = (w - chat_w) / 2.0 + side(section, "padding", 1);
+        bottom = len(section, at(section, &["bottom"])) + side(section, "padding", 2);
+        for k in 5..=out.len() {
+            let chain = &out[..k];
+            right += side(chain, "margin", 1) + side(chain, "padding", 1);
+            bottom += side(chain, "margin", 2) + side(chain, "padding", 2);
+        }
+    }
+    let inside = c.inside();
+    right += side(&inside, "margin", 1);
+    bottom += side(&inside, "margin", 2);
+    let box_vars = el_vars(css, &inside, narrow);
+    let border = el_border(css, c.field_box, out, units, &box_vars);
+    let mut text_chain = inside.clone();
+    text_chain.push(c.text);
+    let text_vars = el_vars(css, &text_chain, narrow);
+    let text_line = el_one_line(css, c.text, &inside, units, &text_vars);
+    let line = (2.0 * border
+        + side(&inside, "padding", 0)
+        + side(&inside, "padding", 2)
+        + text_line)
+        .max(len(&inside, at(&inside, &["min-height"])));
+    let text_end = right
+        + border
+        + side(&inside, "padding", 1)
+        + el_border(css, c.text, &inside, units, &text_vars)
+        + side(&text_chain, "padding", 1);
+    let voice = &c.voice[..];
+    let mut button = voice.to_vec();
+    button.push(AI_BUTTON);
+    FieldPlace {
+        right,
+        bottom,
+        border,
+        line,
+        text_end,
+        button: (
+            len(voice, at(voice, &["right"])),
+            len(voice, at(voice, &["bottom"])),
+            len(&button, at(&button, &["width"])),
+            len(&button, at(&button, &["height"])),
+        ),
+    }
+}
+
+/// R1 (task 403): in text mode the AI button sits inside the text field's box, at its right end,
+/// in the open bottom chat (the box: `form.voice-compose`) and on the chat page (the box: the
+/// textarea's `div.field` in `form.voice-page-send`), at 1280px, 390px and 320px with a fine and a
+/// coarse pointer (R8). The box draws the field (a border and a background) and the textarea in it
+/// draws neither. Measured from the window's right and bottom edges, the button (`#voice`'s
+/// `right` and `bottom`, the button's `width` and `height`) lies inside the box's border, its right
+/// edge at most 12px in from the box's inner right edge; it fits in the box's one-line height; and
+/// the text stops left of the button (the box's and the textarea's right padding and border reach
+/// past the button's left edge), so a long line never runs under it. The button's place stays
+/// fixed lengths (R53 of 351, `the_open_place_is_fixed`), so it keeps its bottom-right corner as
+/// the textarea grows upward. Fails today: the button sits right of the field, outside it, and the
+/// textarea draws the field.
+#[test]
+fn the_ai_button_sits_inside_the_fields_box() {
+    let mut wrong = Vec::new();
+    for (window, units, coarse) in FIELD_WINDOWS {
+        let css = field_sheet(units, coarse);
+        for c in [Composer::of(false, false), Composer::of(true, false)] {
+            let at = format!("{window}, {}", c.what);
+            let inside = c.inside();
+            if !el_draws_border(&css, c.field_box, &c.outside, units) {
+                wrong.push(format!("{at}: the field's box draws no border"));
+            }
+            if !el_paints(&css, c.field_box, &c.outside) {
+                wrong.push(format!("{at}: the field's box paints no background"));
+            }
+            if el_draws_border(&css, c.text, &inside, units) {
+                wrong.push(format!(
+                    "{at}: the textarea draws a border of its own inside the box"
+                ));
+            }
+            if el_paints(&css, c.text, &inside) {
+                wrong.push(format!(
+                    "{at}: the textarea paints a background of its own inside the box: {:?}",
+                    el_first(&css, c.text, &inside, &["background", "background-color"])
+                ));
+            }
+            let p = field_place(&css, &c, units);
+            let (b_right, b_bottom, b_w, b_h) = p.button;
+            let in_right = p.right + p.border;
+            let in_bottom = p.bottom + p.border;
+            if b_right < in_right - 0.5 {
+                wrong.push(format!(
+                    "{at}: the button's right edge is {b_right}px from the window's right, the box's inside edge {in_right}px: it sticks out of the box ({p:?})"
+                ));
+            } else if b_right > in_right + 12.0 {
+                wrong.push(format!(
+                    "{at}: the button's right edge is {}px in from the box's, not at its right end ({p:?})",
+                    b_right - in_right
+                ));
+            }
+            if b_bottom < in_bottom - 0.5 {
+                wrong.push(format!(
+                    "{at}: the button's bottom is {b_bottom}px up, the box's inside bottom {in_bottom}px: it sticks out below ({p:?})"
+                ));
+            }
+            if b_bottom + b_h > p.bottom + p.line - p.border + 0.5 {
+                wrong.push(format!(
+                    "{at}: the button's top is {}px up, the one-line box's inside top {}px: it sticks out above ({p:?})",
+                    b_bottom + b_h,
+                    p.bottom + p.line - p.border
+                ));
+            }
+            if p.text_end < b_right + b_w - 0.5 {
+                wrong.push(format!(
+                    "{at}: the text stops {}px from the window's right, the button's left edge is {}px: a long line runs under it ({p:?})",
+                    p.text_end,
+                    b_right + b_w
+                ));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{SHEET}, {CHAT_SHEET}:\n{}", wrong.join("\n"));
+}
+
+/// R1 (task 403; replaces round 4's `the_button_sits_on_the_composers_row`, R34, and round 5's
+/// `the_button_is_centred_on_the_input_bar`, R49, which took the textarea for the field and the
+/// button for as tall as its line): the AI button is centred on the field's one line, within 1px,
+/// in the bottom chat and on the chat page, in every window of R8: its bottom plus half its height
+/// is the box's bottom plus half its one-line height. Passes today (the textarea is the field and
+/// the button as tall); it holds the centre through the move into the box.
+#[test]
+fn the_ai_button_is_centred_on_the_fields_one_line() {
+    let mut wrong = Vec::new();
+    for (window, units, coarse) in FIELD_WINDOWS {
+        let css = field_sheet(units, coarse);
+        for c in [Composer::of(false, false), Composer::of(true, false)] {
+            let p = field_place(&css, &c, units);
+            let (_, b_bottom, _, b_h) = p.button;
+            let (button, field) = (b_bottom + b_h / 2.0, p.bottom + p.line / 2.0);
+            if (button - field).abs() > 1.0 {
+                wrong.push(format!(
+                    "{window}, {}: the button's centre is {button}px above the window's bottom, the field's one line's {field}px ({p:?})",
+                    c.what
+                ));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{SHEET}, {CHAT_SHEET}:\n{}", wrong.join("\n"));
+}
+
+/// R2 (task 403; replaces the second half of round 4's
+/// `at_rest_the_button_looks_like_the_bars_controls`, which kept "the accent fill" off the bar):
+/// in the open chat, on the chat page, at Q's pie and in the early restore's open chat the AI
+/// button looks like iter's other buttons, as at rest: `.button`'s background, border and corner
+/// (`ui/button.css`), a muted icon (`--muted` or `.button`'s colour); no `--accent` fill, border or
+/// colour, no `--on-accent`, no circle. In the bottom chat and on the chat page it is about 32px
+/// (28 to 34px wide and tall), to fit in a 40px field. Fails today: off the bar it is a round
+/// accent disc, 40px in the chat.
+#[test]
+fn off_the_bar_the_button_is_a_plain_button() {
+    let css = look_css();
+    let mut wrong = Vec::new();
+    for (what, place) in [
+        ("the open chat", OPEN),
+        ("the chat page", PAGE),
+        ("Q's pie", CURSOR),
+        ("the early restore's open chat", EARLY),
+    ] {
+        let get = |p: &[&str]| cascade(&css, "voice-button", place, p);
+        let background = get(&["background", "background-color"]);
+        if background.as_deref() != Some(button_look("background").as_str()) {
+            wrong.push(format!(
+                "{what}: background {background:?}, not .button's {}",
+                button_look("background")
+            ));
+        }
+        let border = get(&["border"]);
+        if border.as_deref() != Some(button_look("border").as_str()) {
+            wrong.push(format!(
+                "{what}: border {border:?}, not .button's {}",
+                button_look("border")
+            ));
+        }
+        let radius = get(&["border-radius"]);
+        if radius.as_deref() != Some(button_look("border-radius").as_str()) {
+            wrong.push(format!(
+                "{what}: border-radius {radius:?}, not .button's {}",
+                button_look("border-radius")
+            ));
+        }
+        let colour = get(&["color"]);
+        if !colour
+            .as_deref()
+            .is_some_and(|c| c == "var(--muted)" || c == button_look("color"))
+        {
+            wrong.push(format!("{what}: colour {colour:?}, not --muted or .button's"));
+        }
+        for p in ["background", "background-color", "border-color", "color"] {
+            if let Some(v) = get(&[p])
+                && (v.contains("--accent") || v.contains("--on-accent"))
+            {
+                wrong.push(format!("{what}: {p}:{v}, an accent button"));
+            }
+        }
+    }
+    let css = field_sheet(WIDE, false);
+    for c in [Composer::of(false, false), Composer::of(true, false)] {
+        let (_, _, w, h) = field_place(&css, &c, WIDE).button;
+        if !(28.0..=34.0).contains(&w) || !(28.0..=34.0).contains(&h) {
+            wrong.push(format!(
+                "{}: the button is {w} x {h}px, not about 32px",
+                c.what
+            ));
+        }
+    }
+    assert!(wrong.is_empty(), "{SHEET}:\n{}", wrong.join("\n"));
+}
+
+/// Whether `selector` names the AI button, its icons or what they draw (task 351's moving lines).
+fn names_the_buttons_icons(selector: &str) -> bool {
+    selector.contains("voice-icon")
+        || selector.contains("voice-button")
+        || selector.contains("data-activity")
+        || simple_selectors(selector).iter().any(|x| {
+            matches!(
+                x.as_str(),
+                ".wave" | ".stub" | ".w1" | ".w2" | ".w3" | ".w4" | ".w5" | ".w6"
+            )
+        })
+}
+
+/// R3 (task 403; replaces task 351's `each_activity_has_its_own_animation`, R9, and
+/// `the_icons_move_only_with_motion`, R28/R39, which asked the icons to move): the button's icons
+/// never move, with or without reduced motion: no rule of the sheet that names the button, its
+/// icons or an activity sets an `animation` (other than `none`); no rule is left for the wave's
+/// lines (`.wave`, `.stub`, `.w1`..`.w6`); and every `@keyframes` left is used by some rule (the
+/// wave's, the spokes' and the icon swap's go with them). Fails today: the icons fade in on a swap,
+/// the loader's spokes chase and the bars wave.
+#[test]
+fn the_buttons_icons_never_move() {
+    let css = uncommented(&source(SHEET));
+    let defined = keyframes(&css);
+    let mut used = Vec::new();
+    let mut wrong = Vec::new();
+    for (list, d) in rules(&css) {
+        for s in selectors(&list) {
+            let animation = value(&d, "animation").or(value(&d, "animation-name"));
+            if let Some(a) = animation {
+                used.extend(
+                    defined
+                        .iter()
+                        .filter(|k| a.split([' ', ',']).any(|w| w == k.as_str()))
+                        .cloned(),
+                );
+            }
+            if names_the_buttons_icons(&s) && animation.is_some_and(|a| a != "none") {
+                wrong.push(format!("`{s}` animates: {}", animation.unwrap_or_default()));
+            }
+            if simple_selectors(&s).iter().any(|x| {
+                matches!(
+                    x.as_str(),
+                    ".wave" | ".stub" | ".w1" | ".w2" | ".w3" | ".w4" | ".w5" | ".w6"
+                )
+            }) {
+                wrong.push(format!("`{s}`: a rule for the retired wave"));
+            }
+        }
+    }
+    for k in &defined {
+        if !used.contains(k) {
+            wrong.push(format!("@keyframes {k} is used by no rule"));
+        }
+    }
+    assert!(wrong.is_empty(), "{SHEET}:\n{}", wrong.join("\n"));
+}
+
+/// R5 (task 403): in the open chat, on the chat page and in the early restore's open chat the
+/// button hovers like `.button`: hovered, its colour and its border turn `--accent` and its
+/// background takes `.button:hover`'s (`ui/button.css`, the usual hover tint), never the accent.
+/// Keyboard focus draws task 320's line on the button's own border, there and at rest: a 2px solid
+/// `--accent` outline at `outline-offset:-2px` (as `focus_border_tests` asks of the controls).
+/// Fails today: in the chat the button is filled accent and the hover changes nothing; the focus
+/// ring sits 3px outside.
+#[test]
+fn the_chat_button_hovers_and_focuses_like_a_button() {
+    let css = look_css();
+    let hover_fill = rules(&uncommented(&source("ui/button.css")))
+        .into_iter()
+        .filter(|(l, _)| selectors(l).iter().any(|s| s == ".button:hover"))
+        .filter_map(|(_, d)| value(&d, "background").map(str::to_string))
+        .next_back()
+        .expect("ui/button.css: .button:hover has a background");
+    let mut wrong = Vec::new();
+    for (what, place) in [
+        ("the open chat", OPEN),
+        ("the chat page", PAGE),
+        ("the early restore's open chat", EARLY),
+    ] {
+        let hovered = Place {
+            hover: true,
+            ..place
+        };
+        let get = |p: &[&str]| cascade(&css, "voice-button", hovered, p);
+        let colour = get(&["color"]);
+        if !colour.as_deref().is_some_and(|c| c == "var(--accent)") {
+            wrong.push(format!("{what}, hovered: colour {colour:?}, not var(--accent)"));
+        }
+        let border = get(&["border-color", "border"]);
+        if !border.as_deref().is_some_and(|b| b.contains("var(--accent)")) {
+            wrong.push(format!("{what}, hovered: border {border:?}, not the accent"));
+        }
+        let fill = get(&["background", "background-color"]);
+        if fill.as_deref() != Some(hover_fill.as_str()) {
+            wrong.push(format!(
+                "{what}, hovered: background {fill:?}, not .button:hover's {hover_fill}"
+            ));
+        }
+    }
+    for (what, place) in [
+        ("at rest", REST),
+        ("the open chat", OPEN),
+        ("the chat page", PAGE),
+    ] {
+        let focused = Place {
+            hover: true,
+            ..place
+        };
+        let outline = cascade(&css, "voice-button", focused, &["outline"]);
+        if !outline
+            .as_deref()
+            .is_some_and(|o| o.contains("2px") && o.contains("solid") && o.contains("var(--accent)"))
+        {
+            wrong.push(format!(
+                "{what}, focused: outline {outline:?}, not a 2px solid accent line"
+            ));
+        }
+        let offset = cascade(&css, "voice-button", focused, &["outline-offset"]);
+        if offset.as_deref().and_then(px_of) != Some(-2.0) {
+            wrong.push(format!(
+                "{what}, focused: outline-offset {offset:?}, not -2px (on the button's own border)"
+            ));
+        }
+    }
+    assert!(wrong.is_empty(), "{SHEET}:\n{}", wrong.join("\n"));
+}
+
+/// R6 (task 403): in mic mode the state reads as a status, not as an input, in the bottom chat
+/// and on the chat page, at 1280px and on a touch phone. voice.js marks mic mode (`#voice
+/// [data-mode="mic"]`, the composer's form `[data-mic]`) and hides the text field (the textarea in
+/// the bottom chat, the field's `div.field` on the chat page). The state word
+/// (`.voice-state[data-voice-state]`) has the default cursor (`cursor:default`, not the text
+/// I-beam), no border, no background, muted text (`--muted`); the field's box that stays (the
+/// bottom chat's form) draws no border and no background and has no text cursor, unless it is not
+/// drawn at all. The AI button stays where it is in text mode (its right, bottom, width and
+/// height). Fails today: the state word is drawn in a box like the field's (border, frost) with
+/// the text cursor.
+#[test]
+fn in_mic_mode_the_state_reads_as_a_status() {
+    let mut wrong = Vec::new();
+    for (window, units, coarse) in [("1280px", WIDE, false), ("390px, touch", PHONE, true)] {
+        let css = field_sheet(units, coarse);
+        for page in [false, true] {
+            let (text, mic) = (Composer::of(page, false), Composer::of(page, true));
+            let at = format!("{window}, {}, mic mode", mic.what);
+            let parents = mic.state_parents();
+            let cursor = el_first(&css, STATE_WORD, &parents, &["cursor"]);
+            if cursor.as_deref() != Some("default") {
+                wrong.push(format!("{at}: the state word's cursor is {cursor:?}, not default"));
+            }
+            if el_draws_border(&css, STATE_WORD, &parents, units) {
+                wrong.push(format!("{at}: the state word draws a border, like a field"));
+            }
+            if el_paints(&css, STATE_WORD, &parents) {
+                wrong.push(format!(
+                    "{at}: the state word paints a background, like a field: {:?}",
+                    el_first(&css, STATE_WORD, &parents, &["background", "background-color"])
+                ));
+            }
+            let colour = el_first(&css, STATE_WORD, &parents, &["color"]);
+            if !colour.as_deref().is_some_and(|c| c.contains("--muted")) {
+                wrong.push(format!("{at}: the state word's colour is {colour:?}, not muted"));
+            }
+            let drawn = el_first(&css, mic.field_box, &mic.outside, &["display"]).as_deref()
+                != Some("none");
+            if drawn {
+                if el_draws_border(&css, mic.field_box, &mic.outside, units) {
+                    wrong.push(format!("{at}: the field's box still draws its border"));
+                }
+                if el_paints(&css, mic.field_box, &mic.outside) {
+                    wrong.push(format!("{at}: the field's box still paints its background"));
+                }
+                let cursor = el_first(&css, mic.field_box, &mic.outside, &["cursor"]);
+                if cursor.as_deref() == Some("text") {
+                    wrong.push(format!("{at}: the field's box keeps the text cursor"));
+                }
+            }
+            let (t, m) = (
+                field_place(&css, &text, units).button,
+                field_place(&css, &mic, units).button,
+            );
+            if [t.0 - m.0, t.1 - m.1, t.2 - m.2, t.3 - m.3]
+                .iter()
+                .any(|d| d.abs() > 0.5)
+            {
+                wrong.push(format!(
+                    "{at}: the button moves with the mode: text {t:?}, mic {m:?} (right, bottom, width, height)"
+                ));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{SHEET}, {CHAT_SHEET}:\n{}", wrong.join("\n"));
+}
+
+/// The task 403 readers read right (passes today).
+#[test]
+fn the_task_403_readers_read_right() {
+    let mode = node("div", &["voice"], &["data-mode=mic", ":hover"]);
+    assert_eq!(el_holds("[data-mode=\"mic\"]", mode), Some(true));
+    assert_eq!(el_holds("[data-mode=\"text\"]", mode), Some(false));
+    assert_eq!(el_holds("[data-mode]", mode), Some(true));
+    assert_eq!(el_holds(".voice:hover", mode), Some(true));
+    assert_eq!(el_holds(".voice:focus-visible", mode), Some(false));
+    let css = ".a{border:1px solid red;padding:2px 3px}.b .a{border:0;padding-right:9px}\
+               .c{background:transparent}.d{background:color-mix(in srgb,var(--x) 88%,transparent)}";
+    let a = node("i", &["a"], &[]);
+    let b = node("p", &["b"], &[]);
+    assert!(el_draws_border(css, a, &[], WIDE));
+    assert!(!el_draws_border(css, a, &[b], WIDE));
+    assert_eq!(el_side_value(css, a, &[], "padding", 1).as_deref(), Some("3px"));
+    assert_eq!(el_side_value(css, a, &[b], "padding", 1).as_deref(), Some("9px"));
+    assert!(!el_paints(css, node("i", &["c"], &[]), &[]));
+    assert!(el_paints(css, node("i", &["d"], &[]), &[]));
+    assert!(!el_paints(css, a, &[]));
+    let vars = el_vars(":root{--w:5px}.b{--w:7px}", &[HTML, b, a], false);
+    assert_eq!(vars("--w").as_deref(), Some("7px"));
+    assert!(names_the_buttons_icons(".voice [data-voice-icon=\"stop\"]"));
+    assert!(names_the_buttons_icons(":is(.voice,.voice-slot) .wave.w2"));
+    assert!(!names_the_buttons_icons(".voice-dot"));
+    let slot = ".voice-slot:not([data-open]) .voice-button:hover{color:a}";
+    assert_eq!(
+        cascade(slot, "voice-button", HOVER, &["color"]).as_deref(),
+        Some("a")
+    );
+    assert_eq!(
+        cascade(slot, "voice-button", Place { hover: true, ..PAGE }, &["color"]),
+        None
+    );
 }
