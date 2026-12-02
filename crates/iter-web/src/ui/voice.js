@@ -14,7 +14,9 @@
 //   per mode, #voice[data-mode]): send the draft (#voice[data-draft]); with an empty composer it
 //   toggles the mode (task 358, R25): mic mode (the loop runs, not paused) → stop (the loop
 //   pauses), text mode (paused, or listen off) → start listening; it never opens the pie there (Q
-//   does). In mic mode the composer (marked data-mic) shows the agent's state as a status, not a
+//   does). While only a closed conversation's ingest runs (ingest mode, task 422) the composer
+//   says "Ingesting…" but the button shows the mic and starts listening: the ingest runs
+//   detached, so the chat cannot stop it. In mic mode the composer (marked data-mic) shows the agent's state as a status, not a
 //   field: "Listening…", "Thinking…", "Speaking…", "Ingesting…"; in text mode (off or paused) the
 //   field (R26, R27). No "thinking" row: the word says it (R29). The
 //   first keystroke in the composer while the loop listens pauses it; sending the draft, or
@@ -634,7 +636,8 @@
       return ingestOnly() || (!!(now && (now.listening || now.starting)) && activity() !== "paused");
     }
 
-    // Only the closing ingest runs (R32): no loop to pause, the button starts one.
+    // Only the closing ingest runs (R32): no loop to pause, the button starts one (task 422: the
+    // ingest mode, data-mode "ingest").
     function ingestOnly() {
       return activity() === "ingesting" && !(now && (now.listening || now.starting));
     }
@@ -642,15 +645,15 @@
     // What the button does in the open chat and on the chat page: what its icon says. With a draft
     // it sends; with an empty composer it toggles the mode (R25): text mode → listening (paused →
     // resume, listen off → start it), mic mode → stop (the loop pauses). While only the closing
-    // ingest runs (R32) there is no loop to stop: the click does nothing (task 403: the icon is
-    // stop there, as in all of mic mode).
+    // ingest runs (R32, task 422) there is no loop to stop and the detached ingest cannot be
+    // stopped from here: the click starts listen, as in text mode (its icon is the mic).
     function act() {
       if (drafting && compose) {
         submit(compose);
       } else if (activity() === "paused") {
         hold(false);
       } else if (ingestOnly()) {
-        return;
+        toggleListen(true);
       } else if (micMode()) {
         hold(true);
       } else {
@@ -675,13 +678,15 @@
     }
 
     // What the button says it does (its label), in the open chat and on the chat page: by the mode
-    // alone, as its icon (task 403, R4): a draft → send; text mode (listen off or paused) → start
-    // listening; mic mode → stop listening.
+    // alone, as its icon (task 403, R4): a draft → send; text mode (listen off or paused) and the
+    // ingest mode (only the closing ingest runs, task 422) → start listening; mic mode → stop
+    // listening.
     function drawButton() {
       drawBadge();
       drawMode();
       if (!open && !onPage) return;
-      var words = drafting ? "Send the message" : micMode() ? "Stop listening" : "Start listening";
+      var stop = micMode() && !ingestOnly();
+      var words = drafting ? "Send the message" : stop ? "Stop listening" : "Start listening";
       button.setAttribute("aria-label", words);
       button.setAttribute("title", words);
     }
@@ -702,14 +707,15 @@
     }
 
     // Shows the composer in the mode the mic is in (only in the open chat and on the chat page):
-    // #voice's data-mode ("text" or "mic") picks the button's icon (voice.css); in mic mode the form
-    // says data-mic (the sheet drops the field's look) and the state word takes the field's place,
-    // a status that takes no focus (task 403, R6).
+    // #voice's data-mode ("text", "mic", or "ingest" while only the closing ingest runs, task 422)
+    // picks the button's icon (voice.css); in mic and ingest mode the form says data-mic (the
+    // sheet drops the field's look) and the state word takes the field's place, a status that takes
+    // no focus (task 403, R6).
     function drawMode() {
       var mic = (open || onPage) && micMode();
       var box = fieldBox();
       var word = part("state");
-      var m = mic ? "mic" : "text";
+      var m = !mic ? "text" : ingestOnly() ? "ingest" : "mic";
       if (root.getAttribute("data-mode") !== m) root.setAttribute("data-mode", m);
       if (compose) {
         if (mic) compose.setAttribute("data-mic", "");
