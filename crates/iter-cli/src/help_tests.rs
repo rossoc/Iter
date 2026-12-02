@@ -3,8 +3,9 @@
 //! what a person reads. The snapshot is `crates/iter-cli/src/help_snapshot.txt`; after a change to the help on
 //! purpose, `ITER_UPDATE_HELP=1 cargo test help_tests` rewrites it.
 //!
-//! `serve` exists only with the `web` feature and `listen` only with the `voice` feature, so
-//! both are left out of the snapshot: it is the same with and without them.
+//! `serve` exists only with the `web` feature, `listen` only with `voice` and `mcp` only with
+//! `mcp`, so all three ([`FEATURE_GATED`]) are left out of the snapshot: it is the same with and
+//! without them.
 
 use clap::Command;
 
@@ -12,19 +13,24 @@ use clap::Command;
 /// the snapshot so it is the same with and without default features.
 const FEATURE_GATED: [&str; 3] = ["serve", "listen", "mcp"];
 
+/// Whether `name` is a command a cargo feature gates.
+fn gated(name: &str) -> bool {
+    FEATURE_GATED.contains(&name)
+}
+
 fn render(command: &mut Command, path: &str, out: &mut String) {
     let help = command.render_long_help().to_string();
     out.push_str(&format!("===== {path}\n"));
     for line in help
         .lines()
-        .filter(|l| !l.trim_start().starts_with("serve ") && !l.trim_start().starts_with("listen "))
+        .filter(|l| !l.split_whitespace().next().is_some_and(gated))
     {
         out.push_str(line.trim_end());
         out.push('\n');
     }
     for sub in command.get_subcommands_mut() {
         let name = sub.get_name().to_string();
-        if name != "serve" && name != "listen" && name != "help" {
+        if !gated(&name) && name != "help" {
             render(sub, &format!("{path} {name}"), out);
         }
     }
