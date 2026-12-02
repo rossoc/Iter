@@ -394,7 +394,10 @@ fn a_pick_of_every_commit_deletes_the_branch_and_a_partial_one_keeps_it() {
     })
     .expect("picked");
     assert_eq!(all.main_subjects(), ["M", "A", "B"]);
-    assert!(!branch_exists(&all), "every commit picked: the branch is deleted");
+    assert!(
+        !branch_exists(&all),
+        "every commit picked: the branch is deleted"
+    );
 
     let part = World::new("pick-part");
     let a = commit(&part.worktree, "a.txt", "a\n", "A");

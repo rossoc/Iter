@@ -261,7 +261,10 @@ mod tests {
         assert!(!delete_branch(base, "feat/x").unwrap());
 
         run(&dir, &["cherry-pick", "feat/x"]);
-        assert!(is_merged(base, "feat/x"), "every commit is on main by patch");
+        assert!(
+            is_merged(base, "feat/x"),
+            "every commit is on main by patch"
+        );
         assert!(delete_branch(base, "feat/x").unwrap());
         assert!(!exists("feat/x", base));
         std::fs::remove_dir_all(&dir).unwrap();
