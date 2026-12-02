@@ -2025,3 +2025,36 @@ fn each_composer_holds_the_state_word_and_no_meter() {
         );
     }
 }
+
+// ---- Task 357, R5: the words heard so far -----------------------------------------------------
+
+/// R5: `GET /voice/heard` is `{"text": ...}`: what the running loop wrote to
+/// `<transcripts>/listen.heard` (its draft of what the user is saying), `""` with no loop, no
+/// draft, a paused loop, or a draft left by a loop that is gone. Fails today: 404.
+#[cfg(unix)]
+#[test]
+fn heard_serves_the_draft_of_a_running_loop_only() {
+    if isolated_in(
+        module_path!(),
+        "heard_serves_the_draft_of_a_running_loop_only",
+        None,
+    ) {
+        return;
+    }
+    let dir = transcripts();
+    std::fs::create_dir_all(&dir).unwrap();
+    let text = |answer: &Answer| json(answer)["text"].clone();
+    assert_eq!(text(&get("/voice/heard")), "", "no loop, no draft");
+    std::fs::write(dir.join("listen.pid"), std::process::id().to_string()).unwrap();
+    assert_eq!(text(&get("/voice/heard")), "", "a loop, no draft yet");
+    std::fs::write(dir.join("listen.heard"), "what are my ta\n").unwrap();
+    assert_eq!(text(&get("/voice/heard")), "what are my ta");
+    std::fs::write(dir.join("listen.paused"), "").unwrap();
+    assert_eq!(text(&get("/voice/heard")), "", "paused: nothing is heard");
+    std::fs::remove_file(dir.join("listen.paused")).unwrap();
+    let mut gone = std::process::Command::new("true").spawn().unwrap();
+    let dead = gone.id();
+    gone.wait().unwrap();
+    std::fs::write(dir.join("listen.pid"), dead.to_string()).unwrap();
+    assert_eq!(text(&get("/voice/heard")), "", "the loop is gone");
+}
