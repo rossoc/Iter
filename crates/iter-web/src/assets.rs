@@ -155,4 +155,52 @@ mod tests {
         assert!(!matches(value("\"b\"").as_ref(), "\"a\""));
         assert!(!matches(None, "\"a\""));
     }
+
+    /// Task 181 R6, through the router: a fresh GET is a 200 with the tag, the type and
+    /// `no-cache`; the tag back (alone, weak, in the middle of a list, or `*`) is a bodiless 304
+    /// with the same tag; another tag is a 200 again.
+    #[test]
+    fn a_revalidation_is_a_bodiless_304() {
+        use crate::testutil::{HOST, send};
+        let fresh = send(Method::GET, "/style.css", &[("host", HOST)], "");
+        assert_eq!(fresh.status, StatusCode::OK);
+        let tag = fresh.header("etag").expect("an ETag").to_string();
+        assert!(tag.starts_with('"') && tag.ends_with('"'), "{tag}");
+        assert_eq!(fresh.header("cache-control"), Some("no-cache"));
+        assert!(
+            fresh
+                .header("content-type")
+                .is_some_and(|t| t.starts_with("text/css")),
+            "{:?}",
+            fresh.header("content-type")
+        );
+        assert!(!fresh.body.is_empty());
+
+        let again = |value: &str| {
+            send(
+                Method::GET,
+                "/style.css",
+                &[("host", HOST), ("if-none-match", value)],
+                "",
+            )
+        };
+        for value in [
+            tag.clone(),
+            format!("W/{tag}"),
+            format!("\"x\", {tag}, \"y\""),
+            "*".into(),
+        ] {
+            let cached = again(&value);
+            assert_eq!(
+                cached.status,
+                StatusCode::NOT_MODIFIED,
+                "If-None-Match: {value}"
+            );
+            assert!(cached.body.is_empty(), "If-None-Match: {value}: no body");
+            assert_eq!(cached.header("etag"), Some(tag.as_str()), "{value}");
+        }
+        let changed = again("\"0000000000000000\"");
+        assert_eq!(changed.status, StatusCode::OK);
+        assert_eq!(changed.body, fresh.body);
+    }
 }

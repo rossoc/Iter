@@ -221,6 +221,7 @@ pub enum TaskCommand {
 
     /// Mark a task done: closes any open session, tears down its
     /// session-config (tmux session + worktree), and deletes that row
+    /// (unless --keep)
     Done {
         #[clap(flatten)]
         task: TaskRef,
@@ -229,8 +230,23 @@ pub enum TaskCommand {
         /// the task's worktree, then the task's branch into
         /// `default_branch`. A merge that stops is left half-done for you
         /// to finish, and the task stays as it was
-        #[clap(long)]
+        #[clap(long, conflicts_with = "pick")]
         save: bool,
+
+        /// Land only these commits of the task's branch instead: cherry-picked
+        /// onto `default_branch` in the branch's order, whatever order they
+        /// are given in. A commit not on the branch, already on
+        /// `default_branch` or a merge commit is refused before anything
+        /// changes; a pick that stops is left for you to finish, and the task
+        /// stays as it was
+        #[clap(long, value_name = "COMMIT", num_args = 1..)]
+        pick: Vec<String>,
+
+        /// Keep the workspace: the task is done, but its tmux session,
+        /// worktree and branch stay, so it can be re-specified and worked on
+        /// again where it was. Combines with --save or --pick
+        #[clap(long)]
+        keep: bool,
     },
 
     /// Bring the project's GitHub issues down as tasks: an issue nothing

@@ -17,7 +17,7 @@ pub use board::BoardForm;
 pub use org::OrgForm;
 pub(crate) use pairs::Pairs;
 pub use project::ProjectForm;
-pub use task::TaskForm;
+pub use task::{FINISHES, TaskForm};
 
 use edit::{DESCRIPTION, NAME};
 

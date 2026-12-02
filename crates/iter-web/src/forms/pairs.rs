@@ -15,6 +15,15 @@ impl Pairs<'_> {
             .map(|(_, v)| v.as_str())
     }
 
+    /// Every value of `key`, in the order posted (the ticked boxes of a checklist).
+    pub(crate) fn all(&self, key: &str) -> Vec<String> {
+        self.0
+            .iter()
+            .filter(|(k, _)| k == key)
+            .map(|(_, v)| v.clone())
+            .collect()
+    }
+
     pub(crate) fn ids(&self, key: &str) -> Vec<i64> {
         let mut ids: Vec<i64> = self
             .0

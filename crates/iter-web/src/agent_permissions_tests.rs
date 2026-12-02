@@ -9,7 +9,7 @@
 //! project falls back to.
 //! Fails today: there is no `agent_commands`, and neither page shows any of it.
 
-use super::toast_tests::{get, isolated_in};
+use super::testutil::{get, isolated_in};
 use iter_core::{
     agent::run::{Harness, RunRecord, Status},
     agent::taskdir,

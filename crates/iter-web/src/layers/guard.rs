@@ -159,6 +159,49 @@ mod tests {
         // A GET may be framed (the palette preview); the headers decide who may frame it.
         assert!(allowed_with_dest(true, host, None, None, Some("iframe")));
     }
+
+    /// Task 181 R3: a loopback host without a port is served, and so is its own origin.
+    #[test]
+    fn a_loopback_host_without_a_port_is_served() {
+        for host in ["localhost", "127.0.0.1"] {
+            assert!(allowed(true, Some(host), None, None), "{host}");
+            let origin = format!("http://{host}");
+            assert!(
+                allowed(false, Some(host), Some(&origin), Some("same-origin")),
+                "{host} posting from {origin}"
+            );
+        }
+    }
+
+    /// Task 181 R3: names that only start or end like loopback are another site (DNS rebinding),
+    /// and so is IPv6 loopback: `serve` binds 127.0.0.1 only, so `[::1]` never reaches it
+    /// legitimately (pinned as `host_of` documents).
+    #[test]
+    fn look_alike_and_ipv6_hosts_are_refused() {
+        for host in [
+            "127.0.0.1.evil.com",
+            "127.0.0.1.evil.com:3000",
+            "localhost.evil.com",
+            "evil.com:3000",
+            "[::1]:3000",
+            "[::1]",
+        ] {
+            assert!(
+                !allowed(true, Some(host), None, None),
+                "GET with host {host}"
+            );
+        }
+        let host = Some("127.0.0.1:3000");
+        for origin in [
+            "http://127.0.0.1.evil.com:3000",
+            "http://localhost.evil.com",
+        ] {
+            assert!(
+                !allowed(false, host, Some(origin), Some("same-origin")),
+                "POST from {origin}"
+            );
+        }
+    }
 }
 
 /// The real router, in process (no socket): see `doc/review_tools/testing/testproof/`.

@@ -21,12 +21,20 @@ mod chat_js_tests;
 mod chat_tests;
 mod cx;
 #[cfg(test)]
+mod date_tests;
+#[cfg(test)]
 mod edge_style_tests;
 #[cfg(test)]
 mod field_group_tests;
 #[cfg(test)]
 mod focus_border_tests;
 mod forms;
+#[cfg(test)]
+mod http_tests;
+#[cfg(test)]
+mod input_tests;
+#[cfg(test)]
+mod js_contract_tests;
 mod layers;
 #[cfg(test)]
 mod live_js_tests;
@@ -45,9 +53,15 @@ mod script_tests;
 #[cfg(test)]
 mod serve_tests;
 #[cfg(test)]
+mod structure_tests;
+#[cfg(test)]
+mod task_finish_tests;
+#[cfg(test)]
 mod task_note_tests;
 #[cfg(test)]
 mod task_state_tests;
+#[cfg(test)]
+mod testutil;
 #[cfg(test)]
 mod toast_js_tests;
 #[cfg(test)]

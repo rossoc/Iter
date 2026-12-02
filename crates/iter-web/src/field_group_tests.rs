@@ -4,7 +4,7 @@
 //! Like `modal_tests`, each page test runs again in a child process whose config folder and
 //! database are a scratch folder, so the user's own are never read or written.
 
-use super::toast_tests::{get, isolated_in};
+use super::testutil::{get, isolated_in};
 use crate::{
     forms::ProjectForm,
     ui::field_ids::{field_id, hint_id},

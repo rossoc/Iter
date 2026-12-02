@@ -4,7 +4,7 @@
 //! Like `toast_tests`, each test runs again in a child process whose config folder and database
 //! are a scratch folder, so the user's own are never read or written.
 
-use super::toast_tests::{get, isolated_in};
+use super::testutil::{get, isolated_in};
 use iter_core::{config::config, db::Db, fixtures};
 
 /// The page of task 1 with `tab` and `new` in its query, in a scratch database holding it.
