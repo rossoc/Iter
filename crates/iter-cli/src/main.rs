@@ -90,8 +90,10 @@ fn main() -> ExitCode {
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
+        // the command said what did not change; 2 tells a script nothing was saved
+        Err(IterError::Unchanged) => ExitCode::from(2),
         Err(e) => {
-            eprintln!("error: {e}");
+            output::report_error(&e);
             ExitCode::FAILURE
         }
     }

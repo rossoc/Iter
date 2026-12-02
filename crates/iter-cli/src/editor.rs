@@ -1,13 +1,14 @@
 //! Editing a record in `$EDITOR`: the YAML-front-matter buffer, the save-or-abort decision and the
 //! plain-text variant.
 
-use iter_core::config::config;
+use iter_core::config::{DEFAULT_EDITOR, config};
 use iter_core::error::{IterError, Result};
 use iter_core::models::MarkdownBody;
 use iter_core::process;
 use iter_core::text::split_front;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
+use std::sync::OnceLock;
 
 /// Renders `item` as the editor buffer: YAML front matter between `---` lines, then the description.
 fn render_template<T: Serialize + MarkdownBody>(item: &T) -> Result<String> {
@@ -19,6 +20,13 @@ fn render_template<T: Serialize + MarkdownBody>(item: &T) -> Result<String> {
         out.push('\n');
     }
     Ok(out)
+}
+
+/// `--print`: the buffer the editor would open on `template`, on standard output byte for byte,
+/// for an agent to change and hand back with `--from-file`.
+pub fn print_buffer<T: Serialize + MarkdownBody>(template: &T) -> Result<()> {
+    print!("{}", render_template(template)?);
+    Ok(())
 }
 
 /// Splits an editor buffer into YAML front matter and markdown body; the opening is optional and
@@ -50,17 +58,91 @@ pub fn resolve_edit<T: DeserializeOwned + MarkdownBody>(
     Ok(Some(item))
 }
 
-/// Opens `template` in the configured editor (`nvim` by default). `Ok(None)` if it exited
-/// without saving. Unparseable front matter is an error carrying the path the buffer is left at.
+/// The editor to open, first named of: `$ITER_EDITOR`, iter.yaml's `editor`, `$VISUAL`,
+/// `$EDITOR`; else `nvim`. A blank value names none.
+pub fn choose_editor(
+    iter_editor: Option<String>,
+    configured: Option<&str>,
+    visual: Option<String>,
+    editor: Option<String>,
+) -> String {
+    [iter_editor, configured.map(str::to_string), visual, editor]
+        .into_iter()
+        .flatten()
+        .map(|name| name.trim().to_string())
+        .find(|name| !name.is_empty())
+        .unwrap_or_else(|| DEFAULT_EDITOR.to_string())
+}
+
+/// [`choose_editor`] from this process's environment and config, chosen once (`run_status` takes
+/// a `&'static str`).
+fn editor() -> &'static str {
+    static CHOSEN: OnceLock<String> = OnceLock::new();
+    CHOSEN.get_or_init(|| {
+        let var = |key| std::env::var(key).ok();
+        choose_editor(
+            var("ITER_EDITOR"),
+            config().editor_named(),
+            var("VISUAL"),
+            var("EDITOR"),
+        )
+    })
+}
+
+/// The buffer `--from-file` gave: every editor round trip of this process reads it instead of
+/// opening the editor.
+static BUFFER: OnceLock<String> = OnceLock::new();
+
+/// The text of a file argument: the file at `path`, or standard input for `-`.
+pub fn read_arg(flag: &str, path: &str) -> Result<String> {
+    use std::io::Read;
+    let mut text = String::new();
+    let read = match path {
+        "-" => std::io::stdin().read_to_string(&mut text).map(|_| ()),
+        path => std::fs::read_to_string(path).map(|t| text = t),
+    };
+    read.map_err(|e| IterError::CommandFailed(format!("{flag} {path}: {e}")))?;
+    Ok(text)
+}
+
+/// `--from-file <path|->`: from now on the editor is not opened; the buffer is this file's (or
+/// standard input's) text, saved as the editor's save would be. Read once, before any round trip.
+pub fn buffer_from(path: &str) -> Result<()> {
+    let text = read_arg("--from-file", path)?;
+    let _ = BUFFER.set(text);
+    Ok(())
+}
+
+/// [`buffer_from`] when `--from-file` was given.
+pub fn buffer_from_arg(path: Option<&str>) -> Result<()> {
+    match path {
+        Some(path) => buffer_from(path),
+        None => Ok(()),
+    }
+}
+
+/// Opens `template` in the configured editor (`nvim` by default), or takes the `--from-file`
+/// buffer ([`buffer_from`]). `Ok(None)` if it exited without saving or the buffer is the one it
+/// was given. Unparseable front matter is an error carrying the path the buffer is left at.
 pub fn edit_in_editor<T: Serialize + DeserializeOwned + MarkdownBody>(
     template: &T,
 ) -> Result<Option<T>> {
     let original = render_template(template)?;
+    if let Some(given) = BUFFER.get() {
+        return match resolve_edit::<T>(&original, given) {
+            Ok(item) => Ok(item.map(|mut item| {
+                item.carry_over(template);
+                item
+            })),
+            Err(source) => Err(IterError::CommandFailed(format!(
+                "--from-file: the front matter does not read: {source}"
+            ))),
+        };
+    }
 
     let path = iter_core::files::temp_buffer(&original)?;
 
-    // `config()` is `&'static`, so the editor name satisfies `run_status`'s `&'static str`.
-    let saved = process::run_status(&config().editor, None, &[&path])?;
+    let saved = process::run_status(editor(), None, &[&path])?;
 
     let outcome = match saved {
         true => read_edited(&path, &original).map(|item: Option<T>| {
@@ -97,7 +179,7 @@ fn read_edited<T: DeserializeOwned + MarkdownBody>(
 /// editor quit without saving, or saved it unchanged.
 pub fn edit_text(initial: &str) -> Result<Option<String>> {
     let path = iter_core::files::temp_buffer(initial)?;
-    let saved = process::run_status(&config().editor, None, &[&path]);
+    let saved = process::run_status(editor(), None, &[&path]);
     let text = std::fs::read_to_string(&path);
     let _ = std::fs::remove_file(&path);
     Ok(match (saved?, text?) {
@@ -109,12 +191,12 @@ pub fn edit_text(initial: &str) -> Result<Option<String>> {
 /// Opens the file at `path` in the configured editor, as it is: the editor writes it.
 pub fn open_file(path: &std::path::Path) -> Result<()> {
     let path = path.display().to_string();
-    process::run_status(&config().editor, None, &[&path])?;
+    process::run_status(editor(), None, &[&path])?;
     Ok(())
 }
 
 /// Opens `template` and hands the result to `save`, which writes and returns the line to print.
-/// The no-change message is shared (`noun`/`verb`: "no changes -- project not updated").
+/// Nothing saved prints the shared no-change line and is [`IterError::Unchanged`] (exit 2).
 pub fn edited<T: Serialize + DeserializeOwned + MarkdownBody>(
     template: &T,
     noun: &str,
@@ -123,13 +205,20 @@ pub fn edited<T: Serialize + DeserializeOwned + MarkdownBody>(
 ) -> Result<()> {
     match edit_in_editor(template)? {
         Some(item) => println!("{}", save(item)?),
-        None => println!("{}", no_changes(noun, verb)),
+        None => return unchanged(noun, verb),
     }
     Ok(())
 }
 
 pub fn no_changes(noun: &str, verb: &str) -> String {
     format!("no changes -- {noun} not {verb}")
+}
+
+/// Says nothing was saved ("no changes -- project not updated") and ends the command with the
+/// no-change status.
+pub fn unchanged(noun: &str, verb: &str) -> Result<()> {
+    println!("{}", no_changes(noun, verb));
+    Err(IterError::Unchanged)
 }
 
 #[cfg(test)]
@@ -159,6 +248,21 @@ mod tests {
             name: name.to_string(),
             description: description.to_string(),
         }
+    }
+
+    /// Task 184 R4: `ITER_EDITOR`, then the config's `editor`, then `$VISUAL`, `$EDITOR`, nvim.
+    #[test]
+    fn the_editor_is_the_first_named() {
+        let some = |s: &str| Some(s.to_string());
+        let all = choose_editor(some("mine"), Some("vim"), some("code"), some("nano"));
+        assert_eq!(all, "mine");
+        assert_eq!(choose_editor(None, Some("vim"), some("code"), None), "vim");
+        assert_eq!(
+            choose_editor(some(" "), None, some("code"), some("nano")),
+            "code"
+        );
+        assert_eq!(choose_editor(None, None, None, some("nano")), "nano");
+        assert_eq!(choose_editor(None, None, None, None), "nvim");
     }
 
     #[test]

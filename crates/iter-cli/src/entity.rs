@@ -3,7 +3,7 @@
 //! check beyond [`Named::validate`] -- and the editor round trip, the write
 //! and the message come from here.
 
-use crate::editor::{edit_in_editor, edited, no_changes};
+use crate::editor::{edit_in_editor, edited, print_buffer, unchanged};
 use iter_core::db::{Db, Table};
 use iter_core::error::Result;
 use iter_core::models::{Editable, GroupEdit, Named, Project, ProjectGroup};
@@ -28,10 +28,7 @@ pub(crate) fn update<T: Named + Editable + Clone>(
     let mut item = match edit_in_editor(existing)? {
         Some(item) => item,
         None if pending => existing.clone(),
-        None => {
-            println!("{}", no_changes(T::KIND, "updated"));
-            return Ok(());
-        }
+        None => return unchanged(T::KIND, "updated"),
     };
     fixup(&mut item)?;
     item.validate()?;
@@ -40,18 +37,28 @@ pub(crate) fn update<T: Named + Editable + Clone>(
     Ok(())
 }
 
-/// Edits a group and its roster together; saving makes the listed projects the membership.
-pub(crate) fn update_group<G: ProjectGroup + Table + Editable>(db: &Db, existing: G) -> Result<()> {
-    let id = existing.id();
+/// What a group's edit opens: the group and the names of its projects.
+fn group_edit<G: ProjectGroup + Table>(db: &Db, existing: G) -> Result<GroupEdit<G>> {
     let projects = db
-        .projects_in::<G>(id)?
+        .projects_in::<G>(existing.id())?
         .into_iter()
         .map(|p| p.name)
         .collect();
-    let template = GroupEdit {
+    Ok(GroupEdit {
         group: existing,
         projects,
-    };
+    })
+}
+
+/// `iter <group> edit --print`: the buffer [`update_group`] would open.
+pub(crate) fn print_group<G: ProjectGroup + Table + Editable>(db: &Db, existing: G) -> Result<()> {
+    print_buffer(&group_edit(db, existing)?)
+}
+
+/// Edits a group and its roster together; saving makes the listed projects the membership.
+pub(crate) fn update_group<G: ProjectGroup + Table + Editable>(db: &Db, existing: G) -> Result<()> {
+    let id = existing.id();
+    let template = group_edit(db, existing)?;
     edited(&template, G::KIND, "updated", |edit| {
         let mut group = edit.group;
         group.validate()?;

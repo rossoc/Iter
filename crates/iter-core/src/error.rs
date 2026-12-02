@@ -66,6 +66,12 @@ pub enum IterError {
         message: String,
     },
 
+    /// Nothing was saved (an editor quit without saving, a buffer or flags equal to what is
+    /// stored). The command has already said so; a front end ends with its "no change" status
+    /// (`iter` exits 2).
+    #[error("no changes")]
+    Unchanged,
+
     /// The agent workflow's own errors.
     #[error("{0}")]
     Agent(#[from] AgentError),

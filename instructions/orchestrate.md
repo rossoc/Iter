@@ -24,7 +24,11 @@ Your state lives in the folder `orchestrator/` of the project's notes (`iter not
 where): `vision.md` and `schedule.md` are yours to write and keep up to date. Sessions
 ask you questions through `iter project ask`; the ones you must answer wait in
 `orchestrator/questions/<task>-<n>.md`. Never touch the real tmux server by hand: only
-the `iter` commands below start, answer or stop a session.
+the `iter` commands below start, answer or stop a session. Never run an `iter` command
+that opens an editor: make a task with `iter task new <project> --name ...` and change
+one with flags (`iter task edit <task> --status wip --tag urgent`; for the whole buffer
+`iter task edit <task> --print`, changed and handed back with `--from-file -`); exit code
+2 means nothing changed, 1 an error.
 
 ## Steps
 

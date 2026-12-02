@@ -146,3 +146,67 @@ pub(super) fn pane_taking(
         .to_string()
     });
 }
+
+/// Panes captured from a real Claude Code 2.1.334 in a scratch tmux server (task 429).
+pub(super) const FX_TRUST: &str = include_str!("panes/trust-dialog.txt");
+pub(super) const FX_BOOTING: &str = include_str!("panes/booting.txt");
+pub(super) const FX_EMPTY: &str = include_str!("panes/empty-box.txt");
+pub(super) const FX_PASTED: &str = include_str!("panes/pasted-unsent.txt");
+pub(super) const FX_MESSAGE: &str = include_str!("panes/message-unsent.txt");
+pub(super) const FX_WORKING_START: &str = include_str!("panes/working-start.txt");
+pub(super) const FX_WORKING: &str = include_str!("panes/working.txt");
+pub(super) const FX_WORKING_TIP: &str = include_str!("panes/working-tip.txt");
+pub(super) const FX_IDLE: &str = include_str!("panes/idle-after-turn.txt");
+
+/// A hook of claude firing: once, after the first tmux call starting with `prefix` for which
+/// `when` holds (given the calls so far), it appends an entry to the task's transcript and
+/// records it as every iter hook does (the record is `<taskdir>/transcript`).
+pub(super) fn hook_after(a: &Arranged, prefix: &str, when: impl Fn(&[String]) -> bool + 'static) {
+    let root = a.dir.root().to_path_buf();
+    let fired = std::cell::Cell::new(false);
+    a.runner.on_call(prefix, move |calls| {
+        if fired.get() || !when(calls) {
+            return;
+        }
+        fired.set(true);
+        use std::io::Write;
+        let transcript = root.join("session.jsonl");
+        std::fs::create_dir_all(&root).unwrap();
+        let mut file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&transcript)
+            .unwrap();
+        writeln!(file, r#"{{"type":"user","message":{{"content":"hi"}}}}"#).unwrap();
+        TaskDir::new(root.clone())
+            .record_transcript(&transcript)
+            .unwrap();
+    });
+}
+
+/// The hook fires as the `n`-th Enter is pressed (UserPromptSubmit, ~50 ms after it).
+pub(super) fn hook_on_enter(a: &Arranged, n: usize) {
+    hook_after(a, "tmux send-keys", move |calls| {
+        positions(calls, "tmux send-keys").len() >= n
+    });
+}
+
+/// A pane that shows `before` until paste-buffer, `pasted` after it, and, once `enters` Enters
+/// were pressed since the last paste, `after`.
+pub(super) fn pane_after_enters(
+    runner: &FakeRunner,
+    before: &'static str,
+    pasted: &'static str,
+    enters: usize,
+    after: &'static str,
+) {
+    runner.reply_with("tmux capture-pane", move |calls| {
+        let paste = positions(calls, "tmux paste-buffer").last().copied();
+        match paste {
+            None => before,
+            Some(p) if positions(&calls[p..], "tmux send-keys").len() >= enters => after,
+            Some(_) => pasted,
+        }
+        .to_string()
+    });
+}

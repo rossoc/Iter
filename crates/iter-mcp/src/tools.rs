@@ -14,10 +14,9 @@ use iter_core::agent::state::task_state;
 use iter_core::agent::task as tasks;
 use iter_core::agent::taskdir::{self, TaskDir};
 use iter_core::app::App;
-use iter_core::config::config;
 use iter_core::error::IterError;
 use iter_core::locate;
-use iter_core::models::{Board, Project, Task, TaskState, TaskStatus};
+use iter_core::models::{Board, Project, Task, TaskState};
 use iter_core::wiki::retrieve::{self, Depth};
 use iter_core::wiki::scope as wiki_scope;
 use serde::Deserialize;
@@ -48,7 +47,7 @@ fn json_of(value: impl serde::Serialize) -> Done {
     Ok(Reply::Json(serde_json::to_value(value)?))
 }
 
-/// An argument of a tool: its name, its kind in the schema and what it is.
+/// An argument of a tool: its name, its kind in the schema (`a|b` for either) and what it is.
 struct Arg(&'static str, &'static str, &'static str);
 
 struct Tool {
@@ -62,6 +61,26 @@ struct Tool {
 
 const TASK: Arg = Arg("task", "string", "The task: `#12`, `12` or `project/title`");
 const RUN: Arg = Arg("run", "integer", "The run's number");
+const START_TIME: Arg = Arg(
+    "start_time",
+    "string",
+    "When it starts, `yyyy-mm-dd hh:mm`; \"none\" for none",
+);
+const DURATION: Arg = Arg(
+    "duration",
+    "string",
+    "How long it takes, `hh:mm`; \"none\" for none",
+);
+const BRANCH_PREFIX: Arg = Arg(
+    "branch_prefix",
+    "string",
+    "Put before the branch's name, e.g. `fix/`",
+);
+const DRY_RUN: Arg = Arg(
+    "dry_run",
+    "boolean",
+    "Check and answer what would be saved, writing nothing",
+);
 
 const TOOLS: &[Tool] = &[
     Tool {
@@ -152,31 +171,54 @@ const TOOLS: &[Tool] = &[
     },
     Tool {
         name: "task_create",
-        description: "Makes a task, like `iter task new --name`; tags that do not exist are made.",
+        description: "Makes a task, like `iter task new --name`; tags that do not exist are made. A title the project already has is refused (naming that task) unless duplicate. Answers {id, task, name, project, status, tags, changed}.",
         args: &[
             Arg("project", "string", "The project"),
             Arg("name", "string", "The task's name"),
             Arg("description", "string", "What the task is"),
-            Arg("tags", "array", "Tag names"),
+            Arg(
+                "tags",
+                "array",
+                "Tag names; `urgent` and `important` set its priority",
+            ),
             Arg("status", "string", "queue (default), wip or done"),
+            START_TIME,
+            DURATION,
+            BRANCH_PREFIX,
+            Arg(
+                "duplicate",
+                "boolean",
+                "Make it even if the project has a task of that title",
+            ),
+            DRY_RUN,
         ],
         required: &["project", "name"],
         run: task_create,
     },
     Tool {
         name: "task_edit",
-        description: "Changes a task's name and description (those given); its tags stay.",
+        description: "Changes the fields of a task given, and only those, like `iter task edit --status wip`: starting a task is status wip, finishing it is task_done. Its tags change with task_tag. Answers {id, task, name, project, status, tags, changed}; changed empty is no change.",
         args: &[
             TASK,
             Arg("name", "string", "The new name"),
             Arg("description", "string", "The new description"),
+            Arg("status", "string", "queue, wip (started) or done"),
+            START_TIME,
+            DURATION,
+            BRANCH_PREFIX,
+            Arg(
+                "issue",
+                "integer|string",
+                "The GitHub issue it tracks; \"none\" for none",
+            ),
+            DRY_RUN,
         ],
         required: &["task"],
         run: task_edit,
     },
     Tool {
         name: "task_tag",
-        description: "Adds and removes tags of a task, like `iter task edit --tag --untag`.",
+        description: "Adds and removes tags of a task, like `iter task edit --tag --untag`. Priority is two tags: `urgent` and `important` (both is do first, important alone is schedule, urgent alone is delegate).",
         args: &[
             TASK,
             Arg("add", "array", "Tag names to add (made when new)"),
@@ -275,7 +317,13 @@ pub(crate) fn list() -> Value {
                 .args
                 .iter()
                 .map(|Arg(name, kind, doc)| {
-                    let mut property = json!({"type": kind, "description": doc});
+                    // `integer|string`: either type
+                    let types: Vec<&str> = kind.split('|').collect();
+                    let kind_json = match types.as_slice() {
+                        [one] => json!(one),
+                        many => json!(many),
+                    };
+                    let mut property = json!({"type": kind_json, "description": doc});
                     if *kind == "array" {
                         property["items"] = json!({"type": "string"});
                     }
@@ -577,6 +625,23 @@ fn instruction_show(cx: &Cx, arguments: &Value) -> Done {
 
 // ---- writing ----
 
+/// A failed core call; a value that does not parse is named by its field (`duration: ...`).
+fn failed(error: IterError) -> Failed {
+    match &error {
+        IterError::InvalidField { field, message } => Failed(format!("{field}: {message}")),
+        _ => Failed(error.to_string()),
+    }
+}
+
+/// The GitHub issue as given: a number, or a text (`none` clears it).
+fn issue_text(issue: Option<Value>) -> Option<String> {
+    match issue? {
+        Value::String(text) => Some(text),
+        Value::Null => Some("none".to_string()),
+        other => Some(other.to_string()),
+    }
+}
+
 #[derive(Deserialize)]
 struct Create {
     project: String,
@@ -584,6 +649,13 @@ struct Create {
     description: Option<String>,
     tags: Option<Vec<String>>,
     status: Option<String>,
+    start_time: Option<String>,
+    duration: Option<String>,
+    branch_prefix: Option<String>,
+    #[serde(default)]
+    duplicate: bool,
+    #[serde(default)]
+    dry_run: bool,
 }
 
 fn task_create(cx: &Cx, arguments: &Value) -> Done {
@@ -592,21 +664,17 @@ fn task_create(cx: &Cx, arguments: &Value) -> Done {
     // the name first, so a refused task makes no tag
     iter_core::models::require_name("task", &a.name)?;
     let project = project_of(&app, &a.project)?;
-    let status = match &a.status {
-        Some(s) => TaskStatus::parse(s).ok_or_else(|| IterError::InvalidStatus(s.clone()))?,
-        None => config().task.status,
+    let changes = tasks::TaskChanges {
+        name: Some(a.name),
+        description: a.description,
+        status: a.status,
+        start_time: a.start_time,
+        duration: a.duration,
+        branch_prefix: a.branch_prefix,
+        tags: a.tags.unwrap_or_default(),
+        ..tasks::TaskChanges::default()
     };
-    let task = tasks::create(
-        &app,
-        &project,
-        &a.name,
-        a.description.as_deref().unwrap_or(""),
-        a.tags.as_deref().unwrap_or(&[]),
-        status,
-    )?;
-    Ok(Reply::Json(
-        json!({"id": task.id, "task": task.label(&project).to_string()}),
-    ))
+    json_of(tasks::create_with(&app, &project, &changes, a.duplicate, a.dry_run).map_err(failed)?)
 }
 
 #[derive(Deserialize)]
@@ -614,23 +682,33 @@ struct Edit {
     task: String,
     name: Option<String>,
     description: Option<String>,
+    status: Option<String>,
+    start_time: Option<String>,
+    duration: Option<String>,
+    branch_prefix: Option<String>,
+    issue: Option<Value>,
+    #[serde(default)]
+    dry_run: bool,
 }
 
 fn task_edit(cx: &Cx, arguments: &Value) -> Done {
-    let Edit {
-        task,
-        name,
-        description,
-    } = args(arguments)?;
-    if name.is_none() && description.is_none() {
-        return Err(Failed("give a name or a description to change".into()));
+    let a: Edit = args(arguments)?;
+    let changes = tasks::TaskChanges {
+        name: a.name,
+        description: a.description,
+        status: a.status,
+        start_time: a.start_time,
+        duration: a.duration,
+        branch_prefix: a.branch_prefix,
+        github_issue: issue_text(a.issue),
+        ..tasks::TaskChanges::default()
+    };
+    if changes.is_empty() {
+        return Err(Failed("give a field to change".into()));
     }
     let app = cx.ctx.app()?;
-    let (project, task) = task_of(&app, &task)?;
-    let edited = tasks::edit_fields(&app.db, &task, name.as_deref(), description.as_deref())?;
-    Ok(Reply::Json(
-        json!({"task": edited.label(&project).to_string()}),
-    ))
+    let (project, task) = task_of(&app, &a.task)?;
+    json_of(tasks::edit(&app, &project, &task, &changes, a.dry_run).map_err(failed)?)
 }
 
 #[derive(Deserialize)]

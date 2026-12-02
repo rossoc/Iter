@@ -2,12 +2,12 @@
 //! [`super::sync`].
 
 use crate::args::{ReportOpts, TaskCommand};
-use crate::editor::edited;
+use crate::editor::{buffer_from_arg, edit_in_editor, edited, print_buffer, read_arg, unchanged};
 use crate::ingest::say_auto;
-use crate::output::{Format, emit, print_yaml, report_header};
+use crate::output::{Format, emit, errors_as_json, print_yaml, report_header};
 use crate::sync::{task_pull, task_push};
 use crate::{Run, agent, solve};
-use iter_core::agent::task;
+use iter_core::agent::task::{self, Saved, TaskChanges};
 use iter_core::app::App;
 use iter_core::config::config;
 use iter_core::db::{Db, Table};
@@ -16,7 +16,7 @@ use iter_core::git;
 use iter_core::github::{self, GhCli, IssueTracker};
 use iter_core::locate::{project_or_current, require_git_repo, require_github, task_or_current};
 use iter_core::models::require_name;
-use iter_core::models::{Project, SessionConfig, Task, TaskEdit, TaskLabel, TaskState, TaskStatus};
+use iter_core::models::{Project, SessionConfig, Task, TaskEdit, TaskLabel, TaskState};
 use iter_core::reporting::{TaskInfo, WeekdayReport, print_report, session_rows, weekday_averages};
 use iter_core::tmux::{Multiplexer, TmuxClient};
 use iter_core::workspace::teardown_and_kill;
@@ -27,24 +27,93 @@ impl Run for TaskCommand {
         match self {
             Self::New {
                 project,
-                name: Some(name),
+                issue,
+                name,
                 description,
+                description_file,
                 tags,
                 status,
-                ..
-            } => task_named(
-                app,
-                project.as_deref(),
-                name,
-                description.as_deref(),
-                tags,
-                status.as_deref(),
-            ),
-            Self::New { project, issue, .. } => task_new(app, project.as_deref(), *issue),
-            Self::Edit { task, tags, untags } if !tags.is_empty() || !untags.is_empty() => {
-                task_retag(app, task.name(), tags, untags)
+                start_time,
+                duration,
+                branch_prefix,
+                duplicate,
+                from_file,
+                dry_run,
+                format,
+            } => {
+                let out = Out::new(*format, *dry_run);
+                match name {
+                    Some(name) => {
+                        let description = match description {
+                            Some(d) => d.clone(),
+                            None => match description_file {
+                                Some(path) => read_arg("--description-file", path)?,
+                                None => piped_text()?,
+                            },
+                        };
+                        let changes = TaskChanges {
+                            name: Some(name.clone()),
+                            description: Some(description),
+                            status: status.clone(),
+                            start_time: start_time.clone(),
+                            duration: duration.clone(),
+                            branch_prefix: branch_prefix.clone(),
+                            tags: tags.clone(),
+                            ..TaskChanges::default()
+                        };
+                        task_named(app, project.as_deref(), &changes, *duplicate, out)
+                    }
+                    None => {
+                        buffer_from_arg(from_file.as_deref())?;
+                        task_new(app, project.as_deref(), *issue, out)
+                    }
+                }
             }
-            Self::Edit { task, .. } => task_edit(app, task.name()),
+            Self::Edit {
+                task,
+                name,
+                description,
+                description_file,
+                status,
+                start_time,
+                duration,
+                branch_prefix,
+                issue,
+                tags,
+                untags,
+                from_file,
+                dry_run,
+                format,
+                print,
+            } => {
+                if *print {
+                    return task_print(app, task.name());
+                }
+                let out = Out::new(*format, *dry_run);
+                let description = match (description, description_file) {
+                    (Some(d), _) => Some(d.clone()),
+                    (None, Some(path)) => Some(read_arg("--description-file", path)?),
+                    (None, None) => None,
+                };
+                let changes = TaskChanges {
+                    name: name.clone(),
+                    description,
+                    status: status.clone(),
+                    start_time: start_time.clone(),
+                    duration: duration.clone(),
+                    branch_prefix: branch_prefix.clone(),
+                    github_issue: issue.clone(),
+                    tags: tags.clone(),
+                    untags: untags.clone(),
+                };
+                match changes.is_empty() {
+                    true => {
+                        buffer_from_arg(from_file.as_deref())?;
+                        task_edit(app, task.name(), out)
+                    }
+                    false => task_edit_fields(app, task.name(), &changes, out),
+                }
+            }
             Self::Delete { task } => task_delete(app, &TmuxClient::system(), task.name()),
             Self::Info { task, report } => task_info(app, task.name(), report),
             Self::List {
@@ -105,7 +174,77 @@ impl Run for TaskCommand {
     }
 }
 
-fn task_new(app: &App, project_name: Option<&str>, issue: Option<i64>) -> Result<()> {
+/// How `task new` and `task edit` answer: the format asked for, and whether only to say what would
+/// be saved.
+#[derive(Clone, Copy)]
+struct Out {
+    format: Format,
+    dry_run: bool,
+}
+
+impl Out {
+    /// Asked for JSON, an error is JSON too, from here on.
+    fn new(format: Format, dry_run: bool) -> Out {
+        if format == Format::Json {
+            errors_as_json();
+        }
+        Out { format, dry_run }
+    }
+
+    /// The editor's way as it always was: a line said, nothing to show of what was saved.
+    fn plain(self) -> bool {
+        self.format == Format::Text && !self.dry_run
+    }
+}
+
+/// What a field of `saved` is now, as the flag takes it.
+fn shown(saved: &Saved, field: &str) -> String {
+    let row = &saved.row;
+    match field {
+        task::NAME => row.name.clone(),
+        task::DESCRIPTION => format!("{} lines", row.description.lines().count()),
+        task::STATUS => row.status.as_str().to_string(),
+        task::START_TIME => none_or(row.start_text()),
+        task::DURATION => none_or(row.duration_text()),
+        task::BRANCH_PREFIX => row.branch_prefix.clone(),
+        task::GITHUB_ISSUE => row.github_issue.map_or("none".into(), |n| n.to_string()),
+        task::TAGS => saved.tags.join(", "),
+        task::PROJECT => saved.project.clone(),
+        _ => String::new(),
+    }
+}
+
+fn none_or(text: String) -> String {
+    match text.is_empty() {
+        true => "none".into(),
+        false => text,
+    }
+}
+
+/// Says what a create or an edit saved (`done`: "created"), or would save (`would`: "create"),
+/// in the format asked for. Nothing changed is the no-change line (or the JSON with `changed`
+/// empty) and [`IterError::Unchanged`] (exit 2).
+fn say_saved(saved: &Saved, done: &str, would: &str, out: Out) -> Result<()> {
+    if saved.unchanged() && out.format == Format::Text {
+        return unchanged("task", done);
+    }
+    emit(out.format, saved, || match saved.dry_run {
+        true => {
+            let mut text = format!("would {would} task '{}'", saved.task);
+            for field in &saved.changed {
+                text.push_str(&format!("\n  {field}: {}", shown(saved, field)));
+            }
+            text
+        }
+        false => format!("{done} task '{}'", saved.task),
+    })?;
+    match saved.unchanged() {
+        true => Err(IterError::Unchanged),
+        false => Ok(()),
+    }
+}
+
+fn task_new(app: &App, project_name: Option<&str>, issue: Option<i64>, out: Out) -> Result<()> {
     let db = &app.db;
     let project = project_or_current(db, project_name)?;
 
@@ -125,47 +264,63 @@ fn task_new(app: &App, project_name: Option<&str>, issue: Option<i64>) -> Result
         tags: Vec::new(),
         project: project.name.clone(),
     };
-    edited(&template, "task", "created", |edit| {
-        save_new_task(db, &project, edit)
-    })
+    if out.plain() {
+        return edited(&template, "task", "created", |edit| {
+            save_new_task(db, &project, edit)
+        });
+    }
+    let blank = Task::for_project(&project, config().task.status);
+    let Some(edit) = edit_in_editor(&template)? else {
+        let nothing = Saved::of(&project, (&blank, &[]), &blank, &[], out.dry_run);
+        return say_saved(&nothing, "created", "create", out);
+    };
+    let saved = match out.dry_run {
+        true => {
+            let target = chosen_project(db, &project, &edit.project)?;
+            db.checked_tag_ids(&edit.task, &edit.tags)?;
+            let mut task = edit.task;
+            (task.id, task.project_id) = (None, target.id());
+            Saved::of(&target, (&blank, &[]), &task, &edit.tags, true)
+        }
+        false => {
+            let tags = edit.tags.clone();
+            let (task, target) = insert_new_task(db, &project, edit)?;
+            Saved::of(&target, (&blank, &[]), &task, &tags, false)
+        }
+    };
+    say_saved(&saved, "created", "create", out)
 }
 
 /// Writes the task saved from `iter task new`'s buffer and says what was made. The inserted id is
 /// set on the task before it is labelled, since a label names the task by its id.
-fn save_new_task(db: &Db, opened: &Project, mut edit: TaskEdit) -> Result<String> {
+fn save_new_task(db: &Db, opened: &Project, edit: TaskEdit) -> Result<String> {
+    let (task, project) = insert_new_task(db, opened, edit)?;
+    Ok(format!("created task '{}'", task.label(&project)))
+}
+
+/// [`save_new_task`]'s write: the task as stored (with its id) and the project it went to.
+fn insert_new_task(db: &Db, opened: &Project, mut edit: TaskEdit) -> Result<(Task, Project)> {
     let tag_ids = db.checked_tag_ids(&edit.task, &edit.tags)?;
     let project = chosen_project(db, opened, &edit.project)?;
     edit.task.project_id = project.id();
     let id = db.save_task(None, &edit.task, &tag_ids)?;
     edit.task.id = Some(id);
-    Ok(format!("created task '{}'", edit.task.label(&project)))
+    Ok((edit.task, project))
 }
 
-/// `iter task new --name`: the task made at once, no editor (an agent's way, or a script's). The
-/// description is `--description`, else standard input when something is piped. Tags that do not
-/// exist are made, after the name is checked, so a refused task leaves no tag behind.
+/// `iter task new --name`: the task made at once, no editor (an agent's way, or a script's), from
+/// the fields given; a title the project already has is refused unless `duplicate`.
 fn task_named(
     app: &App,
     project_name: Option<&str>,
-    name: &str,
-    description: Option<&str>,
-    tags: &[String],
-    status: Option<&str>,
+    changes: &TaskChanges,
+    duplicate: bool,
+    out: Out,
 ) -> Result<()> {
-    let db = &app.db;
-    require_name("task", name)?;
-    let project = project_or_current(db, project_name)?;
-    let description = match description {
-        Some(d) => d.to_string(),
-        None => piped_text()?,
-    };
-    let status = match status {
-        Some(s) => TaskStatus::parse(s).ok_or_else(|| IterError::InvalidStatus(s.to_string()))?,
-        None => config().task.status,
-    };
-    let task = task::create(app, &project, name, &description, tags, status)?;
-    println!("created task '{}'", task.label(&project));
-    Ok(())
+    require_name("task", changes.name.as_deref().unwrap_or(""))?;
+    let project = project_or_current(&app.db, project_name)?;
+    let saved = task::create_with(app, &project, changes, duplicate, out.dry_run)?;
+    say_saved(&saved, "created", "create", out)
 }
 
 /// Standard input when it is not a terminal (an agent's or a pipe's), else nothing.
@@ -179,12 +334,19 @@ fn piped_text() -> Result<String> {
     Ok(text)
 }
 
-/// `iter task edit --tag/--untag`: only the task's tags change, no editor.
-fn task_retag(app: &App, task_ref: Option<&str>, tags: &[String], untags: &[String]) -> Result<()> {
-    let (project, task) = task_or_current(&app.db, task_ref)?;
-    task::retag(&app.db, &task, tags, untags)?;
-    println!("updated task '{}'", task.label(&project));
-    Ok(())
+/// `iter task edit` with field flags: only those fields change, no editor.
+fn task_edit_fields(
+    app: &App,
+    task_ref: Option<&str>,
+    changes: &TaskChanges,
+    out: Out,
+) -> Result<()> {
+    let (project, existing) = task_or_current(&app.db, task_ref)?;
+    let saved = task::edit(app, &project, &existing, changes, out.dry_run)?;
+    if let (Some(finished), Format::Text) = (&saved.finished, out.format) {
+        say_finished(&project, "the task", &finished.bridged, &finished.ingest);
+    }
+    say_saved(&saved, "updated", "update", out)
 }
 
 /// The project named in the edited buffer; empty or unchanged means the
@@ -197,30 +359,73 @@ fn chosen_project(db: &Db, current: &Project, typed: &str) -> Result<Project> {
     }
 }
 
-fn task_edit(app: &App, task_ref: Option<&str>) -> Result<()> {
-    let db = &app.db;
-    let (project, existing) = task_or_current(db, task_ref)?;
-    let id = existing.id();
-    let tags = db.tags_for_task(id)?.into_iter().map(|t| t.name).collect();
-    let template = TaskEdit {
-        task: existing,
-        tags,
+/// The buffer `iter task edit` opens on `existing`: the task, its tags and its project.
+fn edit_template(db: &Db, project: &Project, existing: &Task) -> Result<TaskEdit> {
+    let tags = db.tags_for_task(existing.id())?;
+    Ok(TaskEdit {
+        task: existing.clone(),
+        tags: tags.into_iter().map(|t| t.name).collect(),
         project: project.name.clone(),
-    };
-    edited(&template, "task", "updated", |edit| {
-        save_edited_task(db, id, &project, edit)
     })
 }
 
-/// Writes the task saved from `iter task edit`'s buffer, row and tags in one transaction, and says
-/// what was saved. A move to another project is part of that transaction, as on the web:
-/// `move_task` only points the task at the new project, and `save_task` writes it.
-fn save_edited_task(db: &Db, id: i64, opened: &Project, mut edit: TaskEdit) -> Result<String> {
+/// `iter task edit --print`: the buffer the editor would open, for `--from-file` to take back.
+fn task_print(app: &App, task_ref: Option<&str>) -> Result<()> {
+    let (project, existing) = task_or_current(&app.db, task_ref)?;
+    print_buffer(&edit_template(&app.db, &project, &existing)?)
+}
+
+/// `iter task edit` without field flags: the editor's buffer (or `--from-file`'s) is saved. A save
+/// that makes the task done brings its notes into today's note, as the flag path does; nothing
+/// saved is the flag path's no-change answer, in the format asked for.
+fn task_edit(app: &App, task_ref: Option<&str>, out: Out) -> Result<()> {
+    let db = &app.db;
+    let (project, existing) = task_or_current(db, task_ref)?;
+    let id = existing.id();
+    let template = edit_template(db, &project, &existing)?;
+    let tags = &template.tags;
+    let Some(edit) = edit_in_editor(&template)? else {
+        let nothing = Saved::of(&project, (&existing, tags), &existing, tags, out.dry_run);
+        return say_saved(&nothing, "updated", "update", out);
+    };
+    let target = chosen_project(db, &project, &edit.project)?;
+    let mut after = edit.task.clone();
+    (after.id, after.project_id) = (Some(id), target.id());
+    let mut saved = Saved::of(&target, (&existing, tags), &after, &edit.tags, out.dry_run);
+    if out.dry_run {
+        db.checked_tag_ids(&edit.task, &edit.tags)?;
+        return say_saved(&saved, "updated", "update", out);
+    }
+    let (stored, target) = save_edited_task(db, id, &project, edit)?;
+    saved.finished = task::finished(app, &target, &existing, &stored);
+    if let (Some(finished), Format::Text) = (&saved.finished, out.format) {
+        say_finished(&target, "the task", &finished.bridged, &finished.ingest);
+    }
+    if out.plain() {
+        // the editor's own line: a buffer saved changed counts as an update even when no field
+        // `changed` lists differs (`matrix_placed`, say)
+        println!("updated task '{}'", stored.label(&target));
+        return Ok(());
+    }
+    say_saved(&saved, "updated", "update", out)
+}
+
+/// Writes the task saved from `iter task edit`'s buffer, row and tags in one transaction, and
+/// returns it as stored with the project it is in. A move to another project is part of that
+/// transaction, as on the web: `move_task` only points the task at the new project, and
+/// `save_task` writes it.
+fn save_edited_task(
+    db: &Db,
+    id: i64,
+    opened: &Project,
+    mut edit: TaskEdit,
+) -> Result<(Task, Project)> {
     let tag_ids = db.checked_tag_ids(&edit.task, &edit.tags)?;
     let target = chosen_project(db, opened, &edit.project)?;
     db.move_task(id, &mut edit.task, opened, &target)?;
     db.save_task(Some(id), &edit.task, &tag_ids)?;
-    Ok(format!("updated task '{}'", edit.task.label(&target)))
+    edit.task.id = Some(id);
+    Ok((edit.task, target))
 }
 
 fn task_delete(app: &App, mux: &dyn Multiplexer, task_ref: Option<&str>) -> Result<()> {

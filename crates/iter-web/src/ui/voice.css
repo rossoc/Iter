@@ -19,7 +19,14 @@
    Under a pop-up it stays with the bar, below it. #voice's own box lets the pointer through: at
    rest it lies over the bar's slot, and the button there must get the click, the tap and the
    hover (R60); the button, the pie's dots and the chat's parts take it back. */
-.voice{position:fixed;top:10px;right:20px;z-index:10;width:var(--voice-size);height:var(--voice-size);--voice-size:32px;
+/* the field's and the button's geometry, declared once for voice.css and chat.css (task 423): the
+   button's size, its inset in the field (the field's 1px border and 3px), the field's one line
+   (1 + 8 + 22 + 8 + 1), the text's min height inside the border, the field's right padding that
+   keeps the text clear of the button, and the list's side inset where the field's box starts and
+   ends. On :root, as chat.css and the chat page's composer sit outside #voice. */
+:root{--voice-button:32px;--voice-inset:4px;--voice-line:40px;--voice-text:calc(var(--voice-line) - 2px);
+  --voice-room:calc(var(--voice-inset) + var(--voice-button));--voice-gutter:22px}
+.voice{position:fixed;top:10px;right:20px;z-index:10;width:var(--voice-size);height:var(--voice-size);--voice-size:var(--voice-button);
   --chat-w:min(46rem,calc(100% - 24px));--chat-pad:20px;pointer-events:none}
 .voice[data-place="cursor"],.voice-open .voice[data-place="cursor"]{--voice-size:48px}
 .voice:is([data-open],[data-place="cursor"],[data-page="voice"]),.voice-open .voice:not([inert],[data-page]){z-index:45}
@@ -31,7 +38,7 @@
 /* the resting button's slot in the bar's row, after Search (the bar's 24px gap less 12: the gap
    Search kept from the fixed button before); it keeps its width while the button is in the chat
    or at Q's pie, so nothing in the bar moves */
-.voice-slot{position:relative;display:flex;flex:none;width:32px;height:32px;margin-left:-12px;--voice-size:32px}
+.voice-slot{position:relative;display:flex;flex:none;width:var(--voice-button);height:var(--voice-button);margin-left:-12px;--voice-size:var(--voice-button)}
 /* while the chat is open the button is out of the bar (voice.js marks the slot data-open; the
    early restore's .voice-open from the first paint; the chat page has it from its first paint
    too): the slot goes, and Search takes its place at the bar's right edge (R17, task 358) */
@@ -43,7 +50,8 @@
    so its centre is the one-line field's (14 + 20 = 18 + 16). Fixed lengths only: it never moves
    with the chat's content (R53), and keeps the field's bottom right as the text grows upward; the
    same under the early .voice-open */
-.voice[data-open],.voice-open .voice:not([inert],[data-page]){top:calc(100% - var(--voice-size) - 18px);bottom:18px;right:calc((100% - var(--chat-w)) / 2 + 26px)}
+.voice[data-open],.voice-open .voice:not([inert],[data-page]){top:calc(100% - var(--voice-size) - 14px - var(--voice-inset));bottom:calc(14px + var(--voice-inset));
+  right:calc((100% - var(--chat-w)) / 2 + var(--voice-gutter) + var(--voice-inset))}
 .voice[data-open] .voice-button,.voice-open .voice:not([inert],[data-page]) .voice-button{position:relative}
 /* Q's pie has the button itself in its middle, at the mouse (voice.js sets --voice-x/--voice-y);
    it jumps there and back (data-jump), it does not slide */
@@ -51,7 +59,7 @@
 /* the chat page: the button stays at the bottom right, inside the page's composer's field (the
    band's 16px under the 40px field, the button 4px in: 20px up), the field ending at the page's
    column's edge (main's, frame.css; chat.css's day column), where the user's messages end */
-.voice[data-page="voice"]{top:auto;bottom:20px;right:calc((100% - min(var(--main-w),100%)) / 2 + var(--main-pad) + 4px)}
+.voice[data-page="voice"]{top:auto;bottom:calc(16px + var(--voice-inset));right:calc((100% - min(var(--main-w),100%)) / 2 + var(--main-pad) + var(--voice-inset))}
 /* under a pop-up (frame.rs makes #voice inert) the chat is not shown at all; voice.js keeps its
    saved state for the next page */
 .voice[inert] .voice-chat{display:none}
@@ -148,7 +156,7 @@
 .voice-tool[hidden]{display:none}
 .voice-chat button,.voice-tool{pointer-events:auto}
 
-.voice-list{display:grid;align-content:safe end;gap:10px;flex:1 1 auto;min-height:0;margin:0;padding:8px 22px 0;list-style:none;
+.voice-list{display:grid;align-content:safe end;gap:10px;flex:1 1 auto;min-height:0;margin:0;padding:8px var(--voice-gutter) 0;list-style:none;
   overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;isolation:isolate}
 .voice-bubble{position:relative;max-width:85%;padding:8px 12px;border-radius:var(--r-md);font-size:.9375rem;line-height:1.45;
   white-space:pre-line;overflow-wrap:anywhere;pointer-events:auto;
@@ -194,18 +202,18 @@
    the button's 32px), so a long line wraps before it. One line is 40px (the border, 8 + 22 + 8);
    the box grows upward with the text, the button staying at its bottom right. The keyboard's
    focus draws task 320's line on the box's border, not the textarea's. */
-.voice-compose{position:relative;isolation:isolate;display:flex;align-items:flex-end;margin:0 22px 14px;padding:0 36px 0 0;
+.voice-compose{position:relative;isolation:isolate;display:flex;align-items:flex-end;margin:0 var(--voice-gutter) 14px;padding:0 var(--voice-room) 0 0;
   border:1px solid var(--control-line);border-radius:var(--r-md);background:color-mix(in srgb,var(--bg-2) 88%,transparent);
   backdrop-filter:saturate(1.4) blur(32px);-webkit-backdrop-filter:saturate(1.4) blur(32px);pointer-events:auto}
 .voice-compose[hidden]{display:none}
 .voice-compose:focus-within{outline:2px solid var(--accent);outline-offset:-2px}
-.voice-compose textarea{flex:1;min-width:0;min-height:38px;max-height:8rem;padding:8px 8px 8px 14px;line-height:22px;
+.voice-compose textarea{flex:1;min-width:0;min-height:var(--voice-text);max-height:8rem;padding:8px 8px 8px 14px;line-height:22px;
   border:0;border-radius:var(--r-md);background:transparent;resize:none;field-sizing:content}
 .voice-compose textarea:focus{outline:0}
 /* mic mode (task 358, R27; task 403, R6): the field gives its place to the agent's state in one
    word ("Listening…"), plain muted text in the box, with no input look: no border, no fill, the
    default cursor, nothing to focus; the AI button stays the row's one control */
-.voice-state{flex:1;display:flex;align-items:center;box-sizing:border-box;min-width:0;min-height:38px;padding:8px 14px;
+.voice-state{flex:1;display:flex;align-items:center;box-sizing:border-box;min-width:0;min-height:var(--voice-text);padding:8px 14px;
   color:var(--muted);font-size:.9375rem;line-height:22px;font-weight:550;cursor:default}
 .voice-state[hidden]{display:none}
 @media (pointer:coarse){
@@ -237,13 +245,13 @@ main:has(.voice-page){padding-bottom:0}
    padding keeping the text clear of the button (4 + 32). It has no row gap above the textarea:
    its head is only the visually hidden label, so the last message sits on the field as on a
    message (R31, task 358). The keyboard's focus draws task 320's line on the box's border. */
-.voice-page-send .field{gap:0;padding-right:36px;border:1px solid var(--control-line);border-radius:var(--r-md);background:var(--bg-2)}
+.voice-page-send .field{gap:0;padding-right:var(--voice-room);border:1px solid var(--control-line);border-radius:var(--r-md);background:var(--bg-2)}
 .voice-page-send .field:focus-within{outline:2px solid var(--accent);outline-offset:-2px}
 /* one line is 40px with the box's border (8 + 22 + 8), the button's 32px centred on it */
-.voice-page-send textarea{min-height:38px;max-height:12rem;line-height:22px;border:0;background:transparent;resize:none;field-sizing:content}
+.voice-page-send textarea{min-height:var(--voice-text);max-height:12rem;line-height:22px;border:0;background:transparent;resize:none;field-sizing:content}
 .voice-page-send textarea:focus{outline:0}
 /* mic mode: the state word takes the hidden field's place, as tall, its text clear of the button */
-.voice-page-send .voice-state{min-height:40px;padding-right:44px}
+.voice-page-send .voice-state{min-height:var(--voice-line);padding-right:calc(var(--voice-room) + 8px)}
 
 /* the bar is two rows (82px, base.css): the pie round the resting button drops below them */
 @media (max-width:700px){

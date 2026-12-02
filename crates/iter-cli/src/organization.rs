@@ -2,7 +2,8 @@
 
 use crate::Run;
 use crate::args::{OrgPushArgs, OrganizationCommand, ReportOpts};
-use crate::entity::{create, delete_group, update_group};
+use crate::editor::buffer_from_arg;
+use crate::entity::{create, delete_group, print_group, update_group};
 use crate::output::{list_names, report_header};
 use iter_core::app::App;
 use iter_core::config::config;
@@ -21,9 +22,20 @@ use std::io::IsTerminal;
 impl Run for OrganizationCommand {
     fn run(&self, app: &App) -> Result<()> {
         match self {
-            Self::New => create(&app.db, &Organization::template(&config().project)),
-            Self::Edit { name } => {
+            Self::New { from_file } => {
+                buffer_from_arg(from_file.as_deref())?;
+                create(&app.db, &Organization::template(&config().project))
+            }
+            Self::Edit {
+                name,
+                from_file,
+                print,
+            } => {
+                buffer_from_arg(from_file.as_deref())?;
                 let existing = group_or_current::<Organization>(&app.db, name.name())?;
+                if *print {
+                    return print_group(&app.db, existing);
+                }
                 let (id, old) = (existing.id(), existing.name.clone());
                 update_group(&app.db, existing)?;
                 // an edit that was cancelled or failed has the same name

@@ -230,21 +230,30 @@ Options:
 ===== iter organization new
 Open a blank organization in nvim; saving & quitting creates it
 
-Usage: iter organization new
+Usage: iter organization new [OPTIONS]
 
 Options:
+      --from-file <PATH>
+          Take the whole buffer (front matter and description, as the editor shows it) from this file, `-` for standard input, instead of opening the editor
+
   -h, --help
           Print help
 ===== iter organization edit
 Edit an existing organization (and which projects are in it) in nvim; saving & quitting updates it
 
-Usage: iter organization edit [NAME]
+Usage: iter organization edit [OPTIONS] [NAME]
 
 Arguments:
   [NAME]
           Default: the organization of the tmux session's project
 
 Options:
+      --from-file <PATH>
+          Take the whole buffer (front matter and description, as the editor shows it) from this file, `-` for standard input, instead of opening the editor
+
+      --print
+          Print the buffer the editor would open (front matter and description) and change nothing: edit it and hand it back with --from-file
+
   -h, --help
           Print help
 ===== iter organization delete
@@ -284,6 +293,7 @@ Options:
           Possible values:
           - text:    A readable markdown report: YAML front matter, a `---` divider, then the description and a breakdown of the period's sessions
           - yaml:    The same report as plain YAML, for piping somewhere else
+          - json:    The YAML report as JSON
           - worklog: One line per task worked on in the period: `Completed <task>` when the task is done, `Worked on <task>` otherwise -- what is pushed to a time platform
 
           [default: text]
@@ -330,6 +340,7 @@ Options:
           Possible values:
           - text:    A readable markdown report: YAML front matter, a `---` divider, then the description and a breakdown of the period's sessions
           - yaml:    The same report as plain YAML, for piping somewhere else
+          - json:    The YAML report as JSON
           - worklog: One line per task worked on in the period: `Completed <task>` when the task is done, `Worked on <task>` otherwise -- what is pushed to a time platform
 
           [default: text]
@@ -386,6 +397,9 @@ Options:
   -b, --board <BOARD>
           Board to bind the project to (optional)
 
+      --from-file <PATH>
+          Take the whole buffer (front matter and description, as the editor shows it) from this file, `-` for standard input, instead of opening the editor
+
   -h, --help
           Print help
 ===== iter project edit
@@ -406,6 +420,12 @@ Options:
 
       --no-board
           Unbind the project from its board
+
+      --from-file <PATH>
+          Take the whole buffer (front matter and description, as the editor shows it) from this file, `-` for standard input, instead of opening the editor
+
+      --print
+          Print the buffer the editor would open (front matter and description) and change nothing: edit it and hand it back with --from-file
 
   -h, --help
           Print help
@@ -446,6 +466,7 @@ Options:
           Possible values:
           - text:    A readable markdown report: YAML front matter, a `---` divider, then the description and a breakdown of the period's sessions
           - yaml:    The same report as plain YAML, for piping somewhere else
+          - json:    The YAML report as JSON
           - worklog: One line per task worked on in the period: `Completed <task>` when the task is done, `Worked on <task>` otherwise -- what is pushed to a time platform
 
           [default: text]
@@ -500,8 +521,8 @@ Manage tasks; with no subcommand, lists every unfinished (queue or wip) task
 Usage: iter task [COMMAND]
 
 Commands:
-  new      Open a new task in nvim (optionally pre-filled from a GitHub issue); saving & quitting creates it. With --name it is made at once, no editor, and its label printed
-  edit     Edit an existing task in nvim; saving & quitting updates it. With --tag or --untag only its tags change, without the editor
+  new      Open a new task in the editor (optionally pre-filled from a GitHub issue); saving & quitting creates it. With --name it is made at once, no editor, and its label printed; with --from-file the buffer is read from a file
+  edit     Edit an existing task in the editor; saving & quitting updates it. With field flags only those fields change, without the editor; with --from-file the buffer is read from a file
   delete   Delete a task (and its session-config and sessions)
   info     Name, description, and every session on a day or over an interval (default: today)
   list     List tasks, optionally filtered by project and/or status
@@ -519,7 +540,7 @@ Options:
   -h, --help
           Print help
 ===== iter task new
-Open a new task in nvim (optionally pre-filled from a GitHub issue); saving & quitting creates it. With --name it is made at once, no editor, and its label printed
+Open a new task in the editor (optionally pre-filled from a GitHub issue); saving & quitting creates it. With --name it is made at once, no editor, and its label printed; with --from-file the buffer is read from a file
 
 Usage: iter task new [OPTIONS] [PROJECT]
 
@@ -537,18 +558,53 @@ Options:
   -d, --description <DESCRIPTION>
           With --name: the description (else standard input when it is not a terminal)
 
+      --description-file <PATH>
+          With --name: the description from this file (`-` for standard input)
+
       --tag <TAGS>
           With --name: a tag, made if it does not exist (repeatable)
 
       --status <STATUS>
-          With --name: queue or wip (default: the configured status)
+          With --name: queue, wip or done (default: the configured status)
 
-          [possible values: queue, wip]
+      --start-time <WHEN>
+          With --name: when it starts, `yyyy-mm-dd hh:mm`
+
+      --duration <HH:MM>
+          With --name: how long it takes, `hh:mm`
+
+      --branch-prefix <PREFIX>
+          With --name: put before the branch's name, e.g. `fix/`
+
+      --duplicate
+          With --name: make it even if the project has a task of that title (else that is refused, naming the task)
+
+      --from-file <PATH>
+          Take the whole buffer (front matter and description, as `iter task edit` opens it) from this file, `-` for standard input, instead of opening the editor
+
+      --dry-run
+          With --name: check and print what would be made, make nothing
+
+  -f, --format <FORMAT>
+          Output format of what was made
+
+          Possible values:
+          - text: Readable lines
+          - yaml: The same answer as YAML
+          - json: The same answer as JSON
+
+          [default: text]
 
   -h, --help
-          Print help
+          Print help (see a summary with '-h')
+
+Without an editor (for agents and scripts):
+  iter task new app --name 'Fix the retry' -d 'Retries hammer the api.' --tag urgent
+  iter task new app --name 'Fix the retry' --start-time '2026-12-03 09:00' --duration 1:30 -f json
+  iter task new app --from-file buffer.md   # front matter and description, as the editor shows them
+Exit codes: 0 made, 1 error (a bad value names its flag), 2 nothing made.
 ===== iter task edit
-Edit an existing task in nvim; saving & quitting updates it. With --tag or --untag only its tags change, without the editor
+Edit an existing task in the editor; saving & quitting updates it. With field flags only those fields change, without the editor; with --from-file the buffer is read from a file
 
 Usage: iter task edit [OPTIONS] [TASK]
 
@@ -557,14 +613,65 @@ Arguments:
           `<project>/<task>` (default: the task of the tmux session you're in)
 
 Options:
+      --name <NAME>
+          The new name
+
+  -d, --description <DESCRIPTION>
+          The new description
+
+      --description-file <PATH>
+          The new description from this file (`-` for standard input)
+
+      --status <STATUS>
+          queue, wip (started) or done
+
+      --start-time <WHEN>
+          When it starts, `yyyy-mm-dd hh:mm`; `none` for none
+
+      --duration <HH:MM>
+          How long it takes, `hh:mm`; `none` for none
+
+      --branch-prefix <PREFIX>
+          Put before the branch's name, e.g. `fix/`
+
+      --issue <N>
+          The GitHub issue number the task tracks; `none` for none
+
       --tag <TAGS>
           Add a tag, made if it does not exist (repeatable)
 
       --untag <UNTAGS>
           Take a tag off; the tag itself stays (repeatable)
 
+      --from-file <PATH>
+          Take the whole buffer (front matter and description, as the editor shows it) from this file, `-` for standard input, instead of opening the editor
+
+      --dry-run
+          Check and print what would be saved, save nothing (exit 2 when nothing would change)
+
+      --print
+          Print the buffer the editor would open (front matter and description) and change nothing: edit it and hand it back with --from-file
+
+  -f, --format <FORMAT>
+          Output format of what was saved
+
+          Possible values:
+          - text: Readable lines
+          - yaml: The same answer as YAML
+          - json: The same answer as JSON
+
+          [default: text]
+
   -h, --help
-          Print help
+          Print help (see a summary with '-h')
+
+Without an editor (for agents and scripts):
+  iter task edit '#12' --status wip
+  iter task edit app/Fix\ it --duration 1:30 --start-time none --tag urgent --untag later
+  iter task edit '#12' --description-file - < notes.md
+  iter task edit '#12' --print > buffer.md         # the whole buffer the editor would show...
+  iter task edit '#12' --from-file - < buffer.md   # ...changed, and handed back
+Exit codes: 0 updated, 1 error (a bad value names its flag), 2 no change.
 ===== iter task delete
 Delete a task (and its session-config and sessions)
 
@@ -602,6 +709,7 @@ Options:
           Possible values:
           - text:    A readable markdown report: YAML front matter, a `---` divider, then the description and a breakdown of the period's sessions
           - yaml:    The same report as plain YAML, for piping somewhere else
+          - json:    The YAML report as JSON
           - worklog: One line per task worked on in the period: `Completed <task>` when the task is done, `Worked on <task>` otherwise -- what is pushed to a time platform
 
           [default: text]

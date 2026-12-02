@@ -224,3 +224,88 @@ fn the_snapshot_and_the_readme_have_the_voice_of_task_344() {
         );
     }
 }
+
+/// R10 of task 184: the snapshot is regenerated with the non-interactive flags, and the help of
+/// `task new` / `task edit` shows an example an agent can copy (a line running the command with
+/// its flags). Fails today: none of the flags is there.
+#[test]
+fn the_snapshot_has_the_agent_flags_of_task_184() {
+    let snapshot = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/src/help_snapshot.txt"
+    ))
+    .expect("crates/iter-cli/src/help_snapshot.txt");
+    let wanted: [(&str, &[&str]); 5] = [
+        (
+            "iter task new",
+            &[
+                "--from-file",
+                "--description-file",
+                "--start-time",
+                "--duration",
+                "--branch-prefix",
+                "--dry-run",
+                "--duplicate",
+                "--format",
+            ],
+        ),
+        (
+            "iter task edit",
+            &[
+                "--from-file",
+                "--name",
+                "--description-file",
+                "--status",
+                "--start-time",
+                "--duration",
+                "--branch-prefix",
+                "--issue",
+                "--dry-run",
+                "--format",
+            ],
+        ),
+        ("iter task info", &["json"]),
+        ("iter project edit", &["--from-file"]),
+        ("iter organization edit", &["--from-file"]),
+    ];
+    for (command, flags) in wanted {
+        let help = section(&snapshot, command);
+        for flag in flags {
+            assert!(
+                help.contains(flag),
+                "`{command}` --help has no {flag}:\n{help}"
+            );
+        }
+    }
+    for (command, flag) in [("iter task new", "--name"), ("iter task edit", "--status")] {
+        let help = section(&snapshot, command);
+        assert!(
+            help.lines()
+                .any(|l| l.trim_start().starts_with(command) && l.contains(flag)),
+            "`{command}` --help has no example running `{command} ... {flag}`:\n{help}"
+        );
+    }
+}
+
+/// R14 of task 184 (round 2): `task edit`, `project edit` and `organization edit` take `--print`
+/// (the editor buffer on stdout, for the `--from-file` round trip), and the snapshot shows it.
+/// Fails today: no `--print` on any of them.
+#[test]
+fn the_snapshot_has_print_on_every_edit_of_task_184() {
+    let snapshot = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/src/help_snapshot.txt"
+    ))
+    .expect("crates/iter-cli/src/help_snapshot.txt");
+    for command in [
+        "iter task edit",
+        "iter project edit",
+        "iter organization edit",
+    ] {
+        let help = section(&snapshot, command);
+        assert!(
+            help.contains("--print"),
+            "`{command}` --help has no --print:\n{help}"
+        );
+    }
+}
