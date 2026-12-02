@@ -324,18 +324,29 @@ function paletteDom(e) {
 // the bottom chat, marked data-page="voice". No Older link: the days replace 351's paging. An
 // older day (`world.pageKind = "olderDay"`) is marked `data-voice-before` (not the newest page).
 // The document is 3000 px tall in an 800 px window. Round 3 (R19) took the site footer out.
+// Task 372 (R1): the section says the day it shows in `data-voice-day` (chat.rs): the newest
+// page's is 2026-11-29 (its conversations' day), the older day's 2026-11-28; `world.day` sets
+// another; `world.day = null` is the empty `/` (no conversations at all): no day, an empty log.
 function voicePageDom(doc, e, button, pie) {
   const said = (l) => e("li.voice-bubble." + (l.who === "iter" ? "iter" : "user"), null, l.text);
   const older = conversation("2026-11-29/1130", "d");
+  const day = world.day !== undefined ? world.day : world.pageKind === "olderDay" ? "2026-11-28" : "2026-11-29";
   const log = e(
     "ol.voice-list.voice-log",
     { "data-voice-log": "" },
-    // task 358, round 3 (R23): a divider is the session's time only
-    e("li.voice-started.chat-session", { id: "s-1130", "data-voice-conversation": older.id }, older.started.slice(11)),
-    ...older.lines.map(said),
-    e("li.voice-started.chat-session", { id: "s-1405", "data-voice-conversation": OPEN.id }, OPEN.started.slice(11)),
-    ...OPEN.lines.map(said)
+    ...(day === null
+      ? []
+      : [
+          // task 358, round 3 (R23): a divider is the session's time only
+          e("li.voice-started.chat-session", { id: "s-1130", "data-voice-conversation": older.id }, older.started.slice(11)),
+          ...older.lines.map(said),
+          e("li.voice-started.chat-session", { id: "s-1405", "data-voice-conversation": OPEN.id }, OPEN.started.slice(11)),
+          ...OPEN.lines.map(said),
+        ])
   );
+  const section = { "data-voice-page": "" };
+  if (world.pageKind === "olderDay") section["data-voice-before"] = "";
+  if (day !== null) section["data-voice-day"] = day;
   const html = e(
     "html",
     null,
@@ -349,7 +360,7 @@ function voicePageDom(doc, e, button, pie) {
         { "data-live": "", tabindex: "-1" },
         e(
           "section.voice-page",
-          world.pageKind === "olderDay" ? { "data-voice-page": "", "data-voice-before": "" } : { "data-voice-page": "" },
+          section,
           log,
           e(
             "form.voice-page-send.voice-dock",
@@ -453,14 +464,20 @@ function build() {
   const path = world.pageKind === "voice" ? "/" : world.pageKind === "olderDay" ? "/chat/2026-11-28" : "/task/1";
   const loc = { origin: "http://127.0.0.1:3000", pathname: path, search: "", hash: "" };
   let href = "http://127.0.0.1:3000" + path;
-  Object.defineProperty(loc, "href", {
-    get: () => href,
-    set: (v) => world.navigated.push(new URL(String(v), href).pathname),
-    enumerable: true,
-  });
-  loc.assign = (v) => world.navigated.push(new URL(String(v), href).pathname);
-  loc.replace = loc.assign;
-  loc.reload = () => {};
+  // Task 372 (R3, R4): a reload of this page (location.reload(), or a navigation to its own URL
+  // by replace, assign or href) is recorded in `world.reloads`; a navigation is still in
+  // `world.navigated` too. The harness does not load the next page itself: a scenario calls
+  // navigate() to play it.
+  world.reloads = [];
+  const go = (how) => (v) => {
+    const to = new URL(String(v), href);
+    world.navigated.push(to.pathname);
+    if (to.pathname + to.search === path) world.reloads.push(how);
+  };
+  Object.defineProperty(loc, "href", { get: () => href, set: go("href"), enumerable: true });
+  loc.assign = go("assign");
+  loc.replace = go("replace");
+  loc.reload = () => world.reloads.push("reload");
   loc.toString = () => href;
   world.location = loc;
   world.fetches = [];
@@ -2522,6 +2539,51 @@ const scenarios = {
     check(head.textContent.trim() === "16:00", "the new conversation's divider says " + JSON.stringify(head.textContent.trim()) + ", not its time 16:00");
   },
 
+  // Task 371 (R1, R5): when voice.js draws the open conversation on the newest day's page it
+  // tells chat.js, which keeps the tick index: `iter:voice-drawn` on document, once the log holds
+  // what it drew (a new session's heading is there when the event comes). Not in the bottom chat
+  // nor on an older day (`data-voice-before`), where nothing joins a day's log. Fails today: no
+  // event, so a session started while the page is open gets no tick until a reload.
+  async the_day_render_tells_the_chat_index() {
+    const DRAWN = "iter:voice-drawn";
+    const fresh = (id, hhmm, text) => ({ id, started: id.slice(0, 10) + " " + hhmm, lines: [{ at: hhmm + ":00", who: "user", text }] });
+    // Counts the events from now on, and whether the log held `id`'s heading at each.
+    const listen = (id) => {
+      const heard = [];
+      world.document.addEventListener(DRAWN, () => heard.push(!!$('[data-voice-conversation="' + id + '"]')));
+      return heard;
+    };
+    // the bottom chat (any other page): its list is not a day's log
+    world.now = { ...quiet(), conversation: OPEN };
+    await openChat();
+    await advance(2000);
+    let heard = listen("2026-11-29/1600");
+    world.now = { ...quiet(), conversation: fresh("2026-11-29/1600", "16:00", "In the bottom chat.") };
+    await advance(3000);
+    check(textOf(list()).includes("In the bottom chat."), "the harness: the bottom chat did not show the new conversation");
+    check(heard.length === 0, "the bottom chat sent " + DRAWN + " " + heard.length + " times");
+    // an older day
+    world.pageKind = "olderDay";
+    world.now = { ...quiet(), conversation: OPEN };
+    await navigate();
+    await advance(2000);
+    heard = listen("2026-11-30/0900");
+    world.now = { ...quiet(), conversation: fresh("2026-11-30/0900", "09:00", "Not on an older day.") };
+    await advance(3000);
+    check(heard.length === 0, "an older day sent " + DRAWN + " " + heard.length + " times");
+    // the newest day: a new conversation joins the log, and the page is told
+    world.pageKind = "voice";
+    world.now = { ...quiet(), conversation: OPEN };
+    await navigate();
+    await advance(2000);
+    heard = listen("2026-11-29/1630");
+    world.now = { ...quiet(), conversation: fresh("2026-11-29/1630", "16:30", "Started while the page is open.") };
+    await advance(3000);
+    check(!!$('[data-voice-conversation="2026-11-29/1630"]'), "the harness: the newest day did not draw the new conversation");
+    check(heard.length >= 1, "the newest day drew a new conversation and did not send " + DRAWN);
+    check(heard.every(Boolean), DRAWN + " came before the new heading was in the log: " + JSON.stringify(heard));
+  },
+
   // ---- task 358, round 4 ------------------------------------------------------------------------
 
   // R32: the closing ingest outlives the listen: /voice/now says activity "ingesting" with
@@ -2637,7 +2699,155 @@ const scenarios = {
       check(!form.hasAttribute("data-mic"), where + ", text mode: the composer's form still says data-mic");
     }
   },
+
+  // ---- task 372: today's first conversation on yesterday's page -------------------------------
+  //
+  // The newest page shows 2026-11-29 (`data-voice-day`); /voice/now's open conversation is of a
+  // later day when it was started after midnight (`started` "2026-11-30 …"). Such a conversation
+  // is not drawn on the page; the page reloads once for it, so the server shows it under Today.
+
+  // R2, R3: on the newest page of 2026-11-29 a conversation started 2026-11-30 is not drawn: no
+  // heading, no bubble, no iter:voice-drawn; the page reloads itself once (location.replace of its
+  // own URL, or reload), and the polls after it do not reload again. Fails today: voice.js draws
+  // it into yesterday's log and never reloads.
+  async a_later_days_conversation_is_not_drawn_and_the_page_reloads_once() {
+    world.pageKind = "voice";
+    world.now = { ...quiet(), conversation: OPEN };
+    await navigate();
+    await advance(2000);
+    check(world.reloads.length === 0, "the page reloaded for a conversation of its own day: " + JSON.stringify(world.reloads));
+    const before = textOf($("[data-voice-log]"));
+    const heard = drawnEvents();
+    world.now = { ...quiet(), conversation: NEXT_DAY };
+    await advance(3000);
+    notDrawn(before, "the newest page of 2026-11-29");
+    check(heard.length === 0, "the page sent iter:voice-drawn " + heard.length + " times for a conversation it does not show");
+    check(world.reloads.length === 1, "a conversation of a later day: the page reloaded " + world.reloads.length + " times, not once: " + JSON.stringify(world.reloads));
+    world.now = { ...quiet(), conversation: { ...NEXT_DAY, lines: NEXT_DAY.lines.concat([{ at: "09:00:04", who: "iter", text: "Good morning." }]) } };
+    await advance(6000);
+    notDrawn(before, "the next polls");
+    check(world.reloads.length === 1, "the next polls reloaded the page again: " + JSON.stringify(world.reloads));
+  },
+
+  // R3: the empty `/` (no conversations at all, so no data-voice-day) does not draw the first
+  // conversation ever either: it reloads once, and the server shows it under Today. Fails today:
+  // voice.js draws it into the empty page and never reloads.
+  async the_empty_home_reloads_once_for_the_first_conversation() {
+    world.pageKind = "voice";
+    world.day = null;
+    world.now = quiet();
+    await navigate();
+    await advance(2000);
+    check(!$("[data-voice-page]").hasAttribute("data-voice-day"), "the harness: the empty / says a day");
+    check(world.reloads.length === 0, "the empty / reloaded with no conversation: " + JSON.stringify(world.reloads));
+    world.now = { ...quiet(), conversation: NEXT_DAY };
+    await advance(3000);
+    notDrawn("", "the empty /");
+    check(world.reloads.length === 1, "the first conversation on the empty /: the page reloaded " + world.reloads.length + " times, not once: " + JSON.stringify(world.reloads));
+  },
+
+  // R4: no loop: a page loaded after the reload that still shows 2026-11-29 (the server has not
+  // caught up) neither draws the same conversation nor reloads again for it, poll after poll; a
+  // conversation of a later day with another id does reload once more. Fails today: the first
+  // page never reloads.
+  async a_conversation_reloads_the_page_only_once() {
+    world.pageKind = "voice";
+    world.now = { ...quiet(), conversation: NEXT_DAY };
+    await navigate();
+    await advance(3000);
+    check(world.reloads.length === 1, "a conversation of a later day: the page reloaded " + world.reloads.length + " times, not once: " + JSON.stringify(world.reloads));
+    await navigate();
+    const before = textOf($("[data-voice-log]"));
+    await advance(6000);
+    notDrawn(before, "the page after the reload, still of 2026-11-29");
+    check(world.reloads.length === 0, "the page after the reload reloaded again for the same conversation: " + JSON.stringify(world.reloads));
+    const another = { id: "2026-11-30/1000", started: "2026-11-30 10:00", lines: [{ at: "10:00:00", who: "user", text: "Another one." }] };
+    world.now = { ...quiet(), conversation: another };
+    await advance(3000);
+    check(world.reloads.length === 1, "another conversation of a later day: the page reloaded " + world.reloads.length + " times, not once: " + JSON.stringify(world.reloads));
+  },
+
+  // R5: unchanged: a conversation of the page's own day is drawn and never reloads, also one
+  // started on 2026-11-29 that goes on after midnight (its lines say 00:10); an older day
+  // (data-voice-before) and the bottom chat never reload for a later day's conversation. Passes
+  // today; a guard for the day check.
+  async a_conversation_of_the_pages_day_is_drawn_and_never_reloads() {
+    world.pageKind = "voice";
+    world.now = { ...quiet(), conversation: OPEN };
+    await navigate();
+    await advance(2000);
+    const heard = drawnEvents();
+    const late = { ...OPEN, lines: OPEN.lines.concat([{ at: "00:10:00", who: "user", text: "Still up after midnight." }]) };
+    world.now = { ...quiet(), conversation: late };
+    await advance(3000);
+    check(textOf($("[data-voice-log]")).includes("Still up after midnight."), "yesterday's open conversation going on after midnight was not drawn on its day's page");
+    const fresh = { id: "2026-11-29/1600", started: "2026-11-29 16:00", lines: [{ at: "16:00:00", who: "user", text: "Hello again." }] };
+    world.now = { ...quiet(), conversation: fresh };
+    await advance(3000);
+    check(!!$('[data-voice-conversation="2026-11-29/1600"]'), "a new conversation of the page's day was not drawn: " + textOf($("[data-voice-log]")));
+    check(heard.length >= 2, "the page's own day: iter:voice-drawn came " + heard.length + " times");
+    check(world.reloads.length === 0, "the page reloaded for conversations of its own day: " + JSON.stringify(world.reloads));
+    world.pageKind = "olderDay";
+    world.now = { ...quiet(), conversation: OPEN };
+    await navigate();
+    await advance(2000);
+    world.now = { ...quiet(), conversation: NEXT_DAY };
+    await advance(3000);
+    check(world.reloads.length === 0, "an older day reloaded for a later day's conversation: " + JSON.stringify(world.reloads));
+    world.pageKind = undefined;
+    world.now = { ...quiet(), conversation: OPEN };
+    await navigate();
+    await openChat();
+    world.now = { ...quiet(), conversation: NEXT_DAY };
+    await advance(3000);
+    check(world.reloads.length === 0, "the bottom chat (a task's page) reloaded for a later day's conversation: " + JSON.stringify(world.reloads));
+  },
+
+  // R3, R6: the reload keeps the chat page's composer as it was: its unsent draft is in the
+  // composer of the page that comes after it (now of 2026-11-30), and the focus too, since the
+  // composer had it; that page, of the conversation's day, does not reload. Fails today: the page
+  // never reloads, and nothing saves the chat page's draft or focus.
+  async a_reload_keeps_the_draft_and_the_focus_of_the_chat_page() {
+    world.pageKind = "voice";
+    world.now = { ...quiet(), conversation: OPEN };
+    await navigate();
+    await advance(2000);
+    const text = () => $("form[data-voice-page-send] textarea");
+    text().focus();
+    text().value = "half a thought";
+    text().dispatchEvent(new EventStub("input", { bubbles: true }));
+    await advance(100);
+    world.now = { ...quiet(), conversation: NEXT_DAY };
+    await advance(3000);
+    check(world.reloads.length === 1, "a conversation of a later day: the page reloaded " + world.reloads.length + " times, not once: " + JSON.stringify(world.reloads));
+    world.day = "2026-11-30";
+    await navigate();
+    check(text().value === "half a thought", "after the reload the draft is " + JSON.stringify(text().value) + ", not \"half a thought\"");
+    check(world.document.activeElement === text(), "the composer had the focus before the reload and not after it: " + describe(world.document.activeElement));
+    await advance(3000);
+    check(world.reloads.length === 0, "the page of the conversation's own day reloaded: " + JSON.stringify(world.reloads));
+  },
 };
+
+// Task 372: the open conversation of the day after the newest page's (2026-11-29).
+const NEXT_DAY = { id: "2026-11-30/0900", started: "2026-11-30 09:00", lines: [{ at: "09:00:00", who: "user", text: "A new day." }] };
+
+// Task 372: the `iter:voice-drawn` events from now on (task 371's).
+function drawnEvents() {
+  const heard = [];
+  world.document.addEventListener("iter:voice-drawn", () => heard.push(true));
+  return heard;
+}
+
+// Task 372 (R2): NEXT_DAY is not on the chat page: no heading of it, none of its lines, the log's
+// text as it was (`before`).
+function notDrawn(before, where) {
+  const log = $("[data-voice-log]");
+  const now = textOf(log);
+  check(!$('[data-voice-conversation="' + NEXT_DAY.id + '"]'), where + ": a later day's conversation got a heading in the log: " + now);
+  check(!now.includes("A new day.") && !now.includes("Good morning."), where + ": a later day's conversation was drawn: " + now);
+  check(now === before, where + ": the log changed: " + now);
+}
 
 // What is set and removed on #voice from now on (across navigations), in order.
 function recordVoiceAttributes() {

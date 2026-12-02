@@ -67,7 +67,7 @@ fn every_scenario_of_the_voice_harness_has_a_test() {
     assert_eq!(listed, tested);
 }
 
-const SCENARIOS: [&str; 67] = [
+const SCENARIOS: [&str; 73] = [
     "a_click_shows_the_dots_and_does_not_leave_the_page",
     "a_click_on_chat_opens_the_chat",
     "a_release_picks_the_nearest_dot",
@@ -133,8 +133,14 @@ const SCENARIOS: [&str; 67] = [
     "no_thinking_row_on_the_chat_page",
     "a_new_session_on_the_day_page_shows_only_its_time",
     "ingesting_shows_until_the_ingest_ends_after_listen_stopped",
+    "the_day_render_tells_the_chat_index",
     "the_button_says_what_a_click_does_by_mode",
     "in_mic_mode_the_state_is_a_status_not_a_field",
+    "a_later_days_conversation_is_not_drawn_and_the_page_reloads_once",
+    "the_empty_home_reloads_once_for_the_first_conversation",
+    "a_conversation_reloads_the_page_only_once",
+    "a_conversation_of_the_pages_day_is_drawn_and_never_reloads",
+    "a_reload_keeps_the_draft_and_the_focus_of_the_chat_page",
 ];
 
 /// R1 (347 R2, kept): a click on the resting button shows the three dots (chat, talk, open) round
@@ -649,6 +655,14 @@ fn ingesting_shows_until_the_ingest_ends_after_listen_stopped() {
     scenario("ingesting_shows_until_the_ingest_ends_after_listen_stopped");
 }
 
+/// Task 371, R1 and R5: drawing the open conversation on the newest day's page sends
+/// `iter:voice-drawn` on document, after the log holds it, so chat.js can tick the new session;
+/// the bottom chat and an older day send nothing. Fails at a9eb818: voice.js sends no event.
+#[test]
+fn the_day_render_tells_the_chat_index() {
+    scenario("the_day_render_tells_the_chat_index");
+}
+
 // ---- task 403 -------------------------------------------------------------------------------------
 
 /// Task 403, R4: `#voice[data-mode]` says the mode ("text" or "mic") and the button's label what a
@@ -668,4 +682,46 @@ fn the_button_says_what_a_click_does_by_mode() {
 #[test]
 fn in_mic_mode_the_state_is_a_status_not_a_field() {
     scenario("in_mic_mode_the_state_is_a_status_not_a_field");
+}
+
+// ---- task 372 -------------------------------------------------------------------------------------
+
+/// Task 372, R2 and R3: on the newest page of a day (`data-voice-day`), a conversation started on
+/// a later day (today, while `/` still shows yesterday) is not drawn there (no heading, no bubble,
+/// no `iter:voice-drawn`), and the page reloads itself once to show it under Today. Fails today:
+/// voice.js draws it into yesterday's log and never reloads.
+#[test]
+fn a_later_days_conversation_is_not_drawn_and_the_page_reloads_once() {
+    scenario("a_later_days_conversation_is_not_drawn_and_the_page_reloads_once");
+}
+
+/// Task 372, R3: the empty `/` (no `data-voice-day`) does not draw the first conversation ever
+/// either: it reloads once. Fails today: voice.js draws it into the empty page.
+#[test]
+fn the_empty_home_reloads_once_for_the_first_conversation() {
+    scenario("the_empty_home_reloads_once_for_the_first_conversation");
+}
+
+/// Task 372, R4: no reload loop: a page loaded after the reload that still does not show the
+/// conversation's day draws nothing and does not reload again for the same conversation id;
+/// another id does reload once. Fails today: the first page never reloads.
+#[test]
+fn a_conversation_reloads_the_page_only_once() {
+    scenario("a_conversation_reloads_the_page_only_once");
+}
+
+/// Task 372, R5: a conversation of the page's own day (also yesterday's going on after midnight)
+/// is drawn as before and never reloads; an older day and the bottom chat never reload. Passes
+/// today; a guard for the day check.
+#[test]
+fn a_conversation_of_the_pages_day_is_drawn_and_never_reloads() {
+    scenario("a_conversation_of_the_pages_day_is_drawn_and_never_reloads");
+}
+
+/// Task 372, R3 and R6: the reload keeps the chat page's composer: the next page has the unsent
+/// draft in its composer and the focus there (the composer had it), and does not reload again.
+/// Fails today: the page never reloads, and nothing saves the chat page's draft or focus.
+#[test]
+fn a_reload_keeps_the_draft_and_the_focus_of_the_chat_page() {
+    scenario("a_reload_keeps_the_draft_and_the_focus_of_the_chat_page");
 }

@@ -66,10 +66,13 @@ fn every_scenario_of_the_chat_harness_has_a_test() {
     assert_eq!(listed, tested);
 }
 
-const SCENARIOS: [&str; 3] = [
+const SCENARIOS: [&str; 6] = [
     "the_tick_of_the_session_in_view_is_marked",
     "the_ticks_follow_a_live_swap_without_double_binding",
     "chat_js_sends_and_polls_nothing",
+    "a_session_drawn_by_voice_gets_its_tick",
+    "a_drawn_tick_says_the_time_and_the_first_user_words",
+    "an_empty_day_gets_its_index_with_the_first_session",
 ];
 
 /// R5: an IntersectionObserver watches the sessions; the tick of the one in view says
@@ -93,4 +96,29 @@ fn the_ticks_follow_a_live_swap_without_double_binding() {
 #[test]
 fn chat_js_sends_and_polls_nothing() {
     scenario("chat_js_sends_and_polls_nothing");
+}
+
+/// Task 371, R1 and R4: a conversation voice.js draws on the open newest day (`iter:voice-drawn`)
+/// gets its tick at once, after the others and never twice; the server's ticks keep their labels;
+/// one observer watches each session once and the new tick is marked in view. Fails at a9eb818:
+/// chat.js hears only `iter:live`.
+#[test]
+fn a_session_drawn_by_voice_gets_its_tick() {
+    scenario("a_session_drawn_by_voice_gets_its_tick");
+}
+
+/// Task 371, R2: the new tick says what chat.rs's `tick_label` would: the time alone, then the
+/// time and the first user line (else the first line), cut at 80 characters with `…`, following
+/// the lines as they arrive. Fails at a9eb818: no tick.
+#[test]
+fn a_drawn_tick_says_the_time_and_the_first_user_words() {
+    scenario("a_drawn_tick_says_the_time_and_the_first_user_words");
+}
+
+/// Task 371, R3: on a day with no sessions (no index in the markup) the first drawn session gets a
+/// `nav.chat-index[aria-label=Sessions][data-chat-index]` in `.chat` with its tick, and the empty
+/// state goes. Fails at a9eb818: nothing makes the index.
+#[test]
+fn an_empty_day_gets_its_index_with_the_first_session() {
+    scenario("an_empty_day_gets_its_index_with_the_first_session");
 }

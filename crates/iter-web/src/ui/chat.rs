@@ -5,7 +5,8 @@
 //! of ticks along the right edge to jump between the sessions. `chat.js` marks the tick of the
 //! session in view; without it the ticks are anchors and the band a plain form. On the newest day
 //! `voice.js` puts the open conversation on live; an older day says `data-voice-before`, so it
-//! does not (and, with no Older link, nothing older is loaded into a day).
+//! does not (and, with no Older link, nothing older is loaded into a day). The section says its day
+//! in `data-voice-day` (task 372), so `voice.js` draws there only a conversation of that day.
 
 use super::{all::*, kit::*};
 use chrono::NaiveDate;
@@ -57,14 +58,19 @@ fn sessions_word(n: usize) -> &'static str {
 }
 
 /// The chat: `title` heads the day, `days` is the sidebar, `sessions` the day's conversations
-/// oldest first; `newest` when the day is the newest one (it goes on live).
+/// oldest first; `newest` when the day is the newest one (it goes on live); `day` the day shown
+/// (none on the empty home), said in `data-voice-day`.
 #[component]
 pub async fn chat_view(
     title: &str,
     days: &[ChatDay],
     sessions: &[Conversation],
     newest: bool,
+    day: Option<NaiveDate>,
 ) -> Result<impl View> {
+    let day_text = day
+        .map(|d| d.format("%Y-%m-%d").to_string())
+        .unwrap_or_default();
     Ok(view! {
         <div class="chat">
             <nav class="chat-days" aria-label="Days">
@@ -85,7 +91,7 @@ pub async fn chat_view(
                     </ol>
                 }
             </nav>
-            <section class="voice-page chat-day" data-voice-page="" if !newest { data-voice-before="" }>
+            <section class="voice-page chat-day" data-voice-page="" if !newest { data-voice-before="" } if day.is_some() { data-voice-day=(day_text.as_str()) }>
                 <h1 class="chat-title">(title)</h1>
                 if sessions.is_empty() {
                     empty_state(svg: MESSAGE, "No conversations on this day yet. Type below, or press the AI button, to start one.")
