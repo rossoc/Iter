@@ -289,6 +289,9 @@ fn shoot(chrome: &str, profile: &Path, html: &Path, png: &Path) -> Result<(), St
     let out = Command::new(chrome)
         .args([
             "--headless=new",
+            // a fresh profile must never ask the macOS keychain for Chrome Safe Storage
+            "--use-mock-keychain",
+            "--password-store=basic",
             "--disable-gpu",
             "--hide-scrollbars",
             "--no-first-run",
