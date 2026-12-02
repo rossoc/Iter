@@ -1,10 +1,12 @@
 //! Lookups shared by several pages' `load` functions.
 
 use crate::prelude::*;
+#[cfg(test)]
+use iter_core::models::Card;
 use iter_core::{
     agent::state::task_states,
     db::{Db, Table},
-    models::{Board, Card, Organization, Project, ProjectGroup, Task, TaskState},
+    models::{Board, Organization, Project, ProjectGroup, Task, TaskState},
     tmux::TmuxClient,
 };
 use std::collections::HashMap;
@@ -45,7 +47,9 @@ pub fn board_of(db: &Db, id: i64) -> topcoat::Result<Board> {
     Ok(db.get::<Board>(id)?.ok_or_not_found()?)
 }
 
-/// Unfinished cards, urgent first, then by label; finished tasks are left out in the SQL.
+/// Unfinished cards, urgent first, then by label; finished tasks are left out in the SQL. A
+/// board page sorts its cards once by its own order instead (`board_page::load_board`).
+#[cfg(test)]
 pub fn unfinished(db: &Db, board_id: i64) -> iter_core::error::Result<Vec<Card>> {
     let mut cards = db.cards_unfinished(board_id)?;
     cards.sort_by(|a, b| (b.priority.urgent, &a.label).cmp(&(a.priority.urgent, &b.label)));
@@ -60,21 +64,6 @@ pub fn states_of<'a>(
 ) -> iter_core::error::Result<HashMap<i64, TaskState>> {
     let tasks: Vec<Task> = tasks.into_iter().cloned().collect();
     task_states(db, &TmuxClient::system(), &tasks)
-}
-
-/// Rows only when `wanted`; on other tabs just a `COUNT` for the badge.
-pub fn tasks_or_count<T>(
-    wanted: bool,
-    rows: impl FnOnce() -> iter_core::error::Result<Vec<T>>,
-    count: impl FnOnce() -> iter_core::error::Result<usize>,
-) -> iter_core::error::Result<(Vec<T>, usize)> {
-    if wanted {
-        let rows = rows()?;
-        let n = rows.len();
-        Ok((rows, n))
-    } else {
-        Ok((Vec::new(), count()?))
-    }
 }
 
 pub struct Parents {

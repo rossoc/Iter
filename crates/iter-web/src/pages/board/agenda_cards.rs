@@ -9,6 +9,7 @@ use crate::{
 };
 use chrono::NaiveDate;
 use iter_core::{db::Table, front::day::Day, models::Card};
+use std::sync::Arc;
 
 pub const NOT_SCHEDULED: &str = "not-scheduled";
 
@@ -46,25 +47,36 @@ pub fn day_url(id: i64, day: NaiveDate, picked: Option<i64>) -> String {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub struct Cards<'s> {
-    pub board: i64,
-    pub day: NaiveDate,
     pub folded: bool,
     pub ctx: CardCtx<'s>,
+    /// A card's pick link around its id, built once per page (task 171) and shared by the page's
+    /// views: what `with_side(links(board, day).pick(id), folded)` writes.
+    pick: Arc<(String, String)>,
 }
 
-impl Cards<'_> {
+impl<'s> Cards<'s> {
+    pub fn new(board: i64, day: NaiveDate, folded: bool, ctx: CardCtx<'s>) -> Self {
+        let kept = if folded { "&side=off" } else { "" };
+        Cards {
+            folded,
+            ctx,
+            pick: Arc::new((
+                format!("{}&pick=", board_day_url(board, day)),
+                format!("{kept}#{PICK_ANCHOR}"),
+            )),
+        }
+    }
+
     pub fn view<'a>(&self, card: &'a Card) -> CardView<'a> {
         let label = if card.task.start_time.is_some() {
             "Move"
         } else {
             "Schedule"
         };
-        let href = with_side(
-            links(self.board, self.day).pick(card.task.id()),
-            self.folded,
-        );
+        let (before, after) = &*self.pick;
+        let href = format!("{before}{}{after}", card.task.id());
         self.ctx.view(card, label, href)
     }
 
@@ -85,11 +97,18 @@ pub struct Fold {
 }
 
 /// The lists of tasks not on the day: overdue first, then waiting (drop zones that unschedule), or one hint when the board has no unfinished task.
+/// Folded, the rail shows `counted` (unscheduled, overdue) when the lists' cards were not read.
 #[component]
-pub async fn side(split: &Day, ctx: &Cards<'_>, to: &Fold) -> Result<impl View> {
+pub async fn side(
+    split: &Day,
+    counted: Option<(usize, usize)>,
+    ctx: &Cards<'_>,
+    to: &Fold,
+) -> Result<impl View> {
+    let (total, overdue) = counted.unwrap_or((split.unscheduled(), split.overdue.len()));
     Ok(view! {
         if ctx.folded {
-            side_rail(href: to.unfold.as_str(), label: LABEL, total: split.unscheduled(), overdue: split.overdue.len())
+            side_rail(href: to.unfold.as_str(), label: LABEL, total: total, overdue: overdue)
         } else {
             side_lists(id: NOT_SCHEDULED, label: LABEL,
                 side_fold(href: to.fold.as_str(), label: LABEL)

@@ -8,7 +8,7 @@ use iter_core::{
 
 #[page("/boards")]
 pub(super) async fn boards_page() -> Result<impl View> {
-    let boards = grouped::<Board>(&fresh_db()?)?.groups;
+    let boards = grouped::<Board>(&*fresh_db()?)?.groups;
     Ok(view! { boards_view(boards: &boards) })
 }
 

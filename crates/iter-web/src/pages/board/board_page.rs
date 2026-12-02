@@ -1,7 +1,7 @@
 //! Lookups and screen shared by the agenda and the matrix.
 
 use crate::{
-    load::{board_of, states_of, unfinished},
+    load::{board_of, states_of},
     pages::board::{
         board_cards::{BOARD_EMPTY, Colors},
         pick::{Picked, picked_in},
@@ -9,10 +9,13 @@ use crate::{
     parts::all::*,
     prelude::*,
 };
-use iter_core::models::{Board, Card, TaskState};
-use std::collections::HashMap;
+use iter_core::{
+    db::Db,
+    models::{Board, Card, TaskState},
+};
+use std::{cmp::Ordering, collections::HashMap};
 
-pub struct BoardPage<D> {
+pub struct BoardPage<D, S> {
     pub board: Board,
     pub colors: Colors,
     pub picked: Option<Picked>,
@@ -20,19 +23,34 @@ pub struct BoardPage<D> {
     /// What each card's task is doing now.
     pub states: HashMap<i64, TaskState>,
     pub data: D,
+    /// What the folded side shows, counted without reading its cards; none when every card was
+    /// read (`data` then holds the side's cards).
+    pub side: Option<S>,
 }
 
-/// Unfinished cards of board `id` split by `split`; a `pick`/`moved` task not on the board is ignored.
-pub fn load_board<D>(
+/// Unfinished cards of board `id`, sorted once by `order` and split by `split`; a `pick`/`moved`
+/// task not on the board is ignored. With the side `folded` and nothing picked or moved (which
+/// may be a card of the side), only the main part's cards are read, the side counted: `lean`.
+pub fn load_board<D, S>(
     id: i64,
     pick: Option<&str>,
     moved: Option<&str>,
+    folded: bool,
+    order: impl Fn(&Card, &Card) -> Ordering,
+    lean: impl FnOnce(&Db) -> iter_core::error::Result<(Vec<Card>, S)>,
     split: impl FnOnce(Vec<Card>) -> D,
-) -> topcoat::Result<BoardPage<D>> {
+) -> topcoat::Result<BoardPage<D, S>> {
     let db = fresh_db()?;
     let board = board_of(&db, id)?;
     let colors = Colors::load(&db)?;
-    let cards = unfinished(&db, id)?;
+    let (mut cards, side) = match folded && pick.is_none() && moved.is_none() {
+        true => {
+            let (cards, side) = lean(&db)?;
+            (cards, Some(side))
+        }
+        false => (db.cards_unfinished(id)?, None),
+    };
+    cards.sort_by(order);
     let states = states_of(&db, cards.iter().map(|c| &c.task))?;
     Ok(BoardPage {
         states,
@@ -41,6 +59,7 @@ pub fn load_board<D>(
         board,
         colors,
         data: split(cards),
+        side,
     })
 }
 

@@ -45,13 +45,22 @@ pub(super) async fn place_task(cx: &Cx, Form(drop): Form<Drop>) -> Result<Json<b
 pub(super) async fn matrix_page(cx: &Cx) -> Result<impl View> {
     let id = path_id(cx)?;
     let query = query_params::<MatrixQuery>(cx)?;
-    let page = load_board(id, query.pick.as_deref(), query.moved.as_deref(), split)?;
+    let folded = query.side.as_deref() == Some("off");
+    // folded, the backlog is a count: only the placed cards are read
+    let page = load_board(
+        id,
+        query.pick.as_deref(),
+        query.moved.as_deref(),
+        folded,
+        matrix::order,
+        |db| Ok((db.cards_placed(id)?, db.count_unplaced(id)?)),
+        split,
+    )?;
     let lead = page
         .picked
         .as_ref()
         .map(|p| pick_words(p).title(&p.title))
         .unwrap_or_default();
-    let folded = query.side.as_deref() == Some("off");
     Ok(view! {
         screen(page: &page, lead: &lead, folded: folded)
     })
@@ -76,7 +85,7 @@ fn pick_words(task: &Picked) -> PickWords {
 }
 
 #[component]
-async fn screen(page: &BoardPage<Matrix>, lead: &str, folded: bool) -> Result<impl View> {
+async fn screen(page: &BoardPage<Matrix, usize>, lead: &str, folded: bool) -> Result<impl View> {
     let BoardPage {
         board,
         colors,
@@ -84,7 +93,11 @@ async fn screen(page: &BoardPage<Matrix>, lead: &str, folded: bool) -> Result<im
         moved,
         states,
         data: matrix,
+        side,
     } = page;
+    // the backlog's size: counted when folded, else the cards read
+    let waiting = side.unwrap_or(matrix.waiting.len());
+    let empty = matrix.is_empty() && waiting == 0;
     let id = board.id();
     let ctx = CardCtx {
         picked: picked.as_ref().map(|p| p.id),
@@ -111,10 +124,10 @@ async fn screen(page: &BoardPage<Matrix>, lead: &str, folded: bool) -> Result<im
     // the side's view owns its own (`ctx` is copied)
     let side_links = links.clone();
     Ok(view! {
-        board_screen(board: board, section: BoardSection::Matrix, title: &title, post: &base, style: &style, said: &note, folded: folded, empty: matrix.is_empty(),
+        board_screen(board: board, section: BoardSection::Matrix, title: &title, post: &base, style: &style, said: &note, folded: folded, empty: empty,
             side: Child::new(view! {
                 if folded {
-                    side_rail(href: here.as_str(), label: "Backlog", total: matrix.waiting.len(), overdue: 0, target: "left")
+                    side_rail(href: here.as_str(), label: "Backlog", total: waiting, overdue: 0, target: "left")
                 } else {
                     side_lists(id: NOT_PLACED, label: "Backlog",
                         side_fold(href: fold.as_str(), label: "Backlog")
