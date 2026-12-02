@@ -1,8 +1,11 @@
 //! V1 of task 344: whisper small.en q5_1 and the Silero VAD are fetched with `curl` into
 //! `<config dir>/models/` on the first run. No test downloads: the names, the URLs, what counts
 //! as present, and the `curl` arguments.
+//!
+//! Task 357, R4: whisper tiny.en q5_1 is the third model (`DRAFT`), the one that drafts the words
+//! heard while the user speaks.
 
-use crate::models::{MODELS, VAD, WHISPER, curl_args, missing};
+use crate::models::{DRAFT, MODELS, VAD, WHISPER, curl_args, missing};
 use std::path::PathBuf;
 
 fn scratch(tag: &str) -> PathBuf {
@@ -13,14 +16,19 @@ fn scratch(tag: &str) -> PathBuf {
 }
 
 #[test]
-fn the_models_are_whisper_small_en_q5_1_and_the_silero_vad() {
+fn the_models_are_whisper_small_en_q5_1_the_silero_vad_and_tiny_en_for_drafts() {
     assert_eq!(WHISPER.file, "ggml-small.en-q5_1.bin");
+    assert_eq!(DRAFT.file, "ggml-tiny.en-q5_1.bin");
     assert!(
         VAD.file.contains("silero") && VAD.file.ends_with(".bin"),
         "{}",
         VAD.file
     );
-    assert_eq!(MODELS.len(), 2);
+    assert_eq!(MODELS.len(), 3);
+    assert!(
+        MODELS.iter().any(|m| m.file == DRAFT.file),
+        "iter listen fetches the draft model"
+    );
     for model in MODELS {
         assert!(
             model.url.starts_with("https://huggingface.co/"),
@@ -36,9 +44,10 @@ fn the_models_are_whisper_small_en_q5_1_and_the_silero_vad() {
 fn a_model_is_present_only_as_a_whole_file() {
     let dir = scratch("models-missing");
     let files = |list: Vec<&crate::models::Model>| list.iter().map(|m| m.file).collect::<Vec<_>>();
-    assert_eq!(files(missing(&dir)), [WHISPER.file, VAD.file]);
+    assert_eq!(files(missing(&dir)), [WHISPER.file, VAD.file, DRAFT.file]);
     std::fs::write(dir.join(format!("{}.part", WHISPER.file)), b"half").unwrap();
     std::fs::write(dir.join(VAD.file), b"").unwrap();
+    std::fs::write(dir.join(DRAFT.file), b"weights").unwrap();
     assert_eq!(files(missing(&dir)), [WHISPER.file, VAD.file]);
     std::fs::write(dir.join(WHISPER.file), b"weights").unwrap();
     std::fs::write(dir.join(VAD.file), b"weights").unwrap();
