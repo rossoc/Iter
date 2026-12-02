@@ -99,37 +99,38 @@ fn session_new(
     let (project, mut task) = locate::task(db, &task_ref.parse()?)?;
     let task_id = task.id();
 
-    // an agent's workspace (`iter task solve`) has a worktree and no tmux session: give it one
+    // an agent's workspace (`iter task solve`) has a worktree and no tmux session: give it one;
+    // a reboot (task 444) leaves a worktree and a tmux name that is gone: resume it
     let mut adopted = None;
+    let mut resumed = false;
     if let Some(existing) = db.find_session_config_by_task(task_id)? {
         let worktree_exists = |path: &str| std::path::Path::new(path).exists();
-        if project.tmux
-            && existing.tmux_session_name.is_none()
-            && existing
-                .worktree_path
-                .as_deref()
-                .is_some_and(worktree_exists)
-        {
-            adopted = Some(existing);
-        } else {
-            // a restart or kill leaves a row with nothing to tear down; only a row whose tmux session and worktree are both gone is dropped
-            let tmux_gone = existing
-                .tmux_session_name
-                .as_deref()
-                .is_some_and(|name| !tmux.session_exists(name));
-            let worktree_gone = !existing
-                .worktree_path
-                .as_deref()
-                .is_some_and(worktree_exists);
-            match (tmux_gone, worktree_gone, existing.id) {
-                (true, true, Some(id)) => {
-                    db.delete::<SessionConfig>(id)?;
-                    eprintln!(
-                        "note: dropped a stale session for '{task_ref}' (its tmux session and worktree are gone)"
-                    );
-                }
-                _ => return Err(IterError::SessionAlreadyExists(task_ref.to_string())),
+        let worktree = existing
+            .worktree_path
+            .as_deref()
+            .filter(|path| worktree_exists(path));
+        // a restart or kill leaves a row with nothing to tear down
+        let tmux_gone = existing
+            .tmux_session_name
+            .as_deref()
+            .is_some_and(|name| !tmux.session_exists(name));
+        match (&existing.tmux_session_name, worktree, existing.id) {
+            (None, Some(_), _) if project.tmux => adopted = Some(existing),
+            (Some(old), Some(path), _) if project.tmux && tmux_gone => {
+                eprintln!(
+                    "note: resuming '{task_ref}': its tmux session '{old}' is gone, its worktree {path} is kept"
+                );
+                resumed = true;
+                adopted = Some(existing);
             }
+            // only a row whose tmux session and worktree are both gone is dropped
+            (_, None, Some(id)) if tmux_gone => {
+                db.delete::<SessionConfig>(id)?;
+                eprintln!(
+                    "note: dropped a stale session for '{task_ref}' (its tmux session and worktree are gone)"
+                );
+            }
+            _ => return Err(IterError::SessionAlreadyExists(task_ref.to_string())),
         }
     }
     let adopt = adopted.is_some();
@@ -171,7 +172,10 @@ fn session_new(
     if project.tmux {
         tmux.start_tracked_session(&tmux_session_name, &cwd)
             .inspect_err(|_| undo(&config, None))?;
-        say(started_line(&tmux_session_name, adopt));
+        say(match resumed {
+            true => format!("session '{tmux_session_name}' started again in its worktree"),
+            false => started_line(&tmux_session_name, adopt),
+        });
         config.tmux_session_name = Some(tmux_session_name);
     } else {
         say(format!(
