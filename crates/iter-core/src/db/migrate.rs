@@ -109,7 +109,18 @@ impl Db {
         Step::copying(Self::task_titles_repeat),
         // `projects.agent_commands`, declared in `add_missing_columns`
         Step::new(Self::add_missing_columns),
+        Step::new(Self::index_unfinished_tasks),
     ];
+
+    /// A partial index of the unfinished tasks by project: a board reads only those, and done
+    /// tasks pile up (task 171).
+    pub(super) fn index_unfinished_tasks(&self) -> Result<()> {
+        self.conn.execute_batch(
+            "CREATE INDEX IF NOT EXISTS idx_tasks_unfinished
+                ON tasks(project_id) WHERE status <> 'done';",
+        )?;
+        Ok(())
+    }
 
     pub(super) fn add_pushes(&self) -> Result<()> {
         self.conn.execute_batch(

@@ -2,7 +2,7 @@
 
 use crate::{
     assets::{Asset, serve},
-    load::{states_of, tasks_or_count},
+    load::states_of,
     pages::org::{
         org_report::{
             self, Report, report_url, report_view, share_dialog as share_dialog_of, tab_url,
@@ -48,13 +48,17 @@ pub fn load(
 ) -> Result<Loaded> {
     let org = db.get::<Organization>(id)?.ok_or_not_found()?;
     let projects = db.projects_in::<Organization>(id)?;
-    let (tasks, task_count) = tasks_or_count(
-        section == Section::Tasks,
-        || db.tasks_in::<Organization>(id),
-        || db.count_tasks_in::<Organization>(id),
-    )?;
-    // the badge keeps the total; the rows are the ones the search lets by
-    let tasks = TaskQuery::of(q).filter_named(&|ids| db.tag_names_for_tasks(ids), tasks)?;
+    // only the Tasks tab lists (and filters) tasks; the badge is the total, the rows the ones
+    // the search lets by: its status and tag terms in SQL, the rest here
+    let (tasks, task_count) = match section {
+        Section::Tasks => {
+            let query = TaskQuery::of(q);
+            let (rows, total) =
+                db.tasks_matching_counted::<Organization>(id, &query.list_filter())?;
+            (query.keep(rows), total)
+        }
+        _ => (Vec::new(), db.count_tasks_in::<Organization>(id)?),
+    };
     let states = states_of(db, tasks.iter().map(|(_, t)| t))?;
     let report = match section {
         Section::Report => Some(org_report::load(db, &projects, from, to, now)?),
@@ -222,4 +226,40 @@ pub async fn screen(
             }
         )
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use iter_core::{fixtures, models::Settings};
+
+    /// Task 171 R6: off the Tasks tab there is nothing to filter, so `?q=` with a tag term runs
+    /// no tag query: with the tags table gone, every other tab still loads. Failed before #171:
+    /// the old filter asked for the (empty) rows' tags.
+    #[test]
+    fn only_the_tasks_tab_filters() {
+        let db = fixtures::db();
+        let org = db
+            .insert(&Organization {
+                name: "acme".into(),
+                ..Organization::template(&Settings::default())
+            })
+            .expect("org");
+        let mut p = fixtures::project("app");
+        p.organization_id = Some(org);
+        let project = db.insert(&p).expect("project");
+        fixtures::add_task(&db, project, "Fix it");
+        db.drop_task_tags();
+        let now = fixtures::dt("2026-09-04 18:00");
+        // (the Notes tab reads a folder: left out, it reads no tasks either)
+        for section in [Section::Info, Section::Report, Section::Projects] {
+            let page = load(&db, org, section, None, None, Some("tag:x"), now);
+            assert!(
+                page.is_ok(),
+                "{section:?} read the tags: {:?}",
+                page.as_ref().err()
+            );
+            assert_eq!(page.expect("loads").task_count, 1);
+        }
+    }
 }

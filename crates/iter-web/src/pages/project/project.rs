@@ -2,7 +2,7 @@
 
 use crate::pages::project::project_wiki;
 use crate::{
-    load::{Parents, parents_of, states_of, tasks_or_count},
+    load::{Parents, parents_of, states_of},
     pages::project::project_wiki::{WikiTab, wiki_tab},
     parts::all::*,
     prelude::*,
@@ -35,17 +35,17 @@ pub struct Loaded {
 
 pub fn load(db: &Db, id: i64, section: Section, q: Option<&str>) -> Result<Loaded> {
     let parents = parents_of(db, id)?;
-    let (tasks, task_count) = tasks_or_count(
-        section == Section::Tasks,
-        || db.tasks_for_project(id),
-        || db.count_tasks_for_project(id),
-    )?;
-    // the badge keeps the total; the rows are the ones the search lets by
-    let tasks = TaskQuery::of(q).filter_tasks(
-        &|ids| db.tag_names_for_tasks(ids),
-        tasks,
-        &parents.project.name,
-    )?;
+    // only the Tasks tab lists (and filters) tasks; the badge is the total, the rows the ones
+    // the search lets by: its status and tag terms in SQL, the rest here
+    let tasks = match section {
+        Section::Tasks => {
+            let query = TaskQuery::of(q);
+            let rows = db.project_tasks_matching(id, &query.list_filter())?;
+            query.keep(rows).into_iter().map(|(_, task)| task).collect()
+        }
+        _ => Vec::new(),
+    };
+    let task_count = db.count_tasks_for_project(id)?;
     let states = states_of(db, &tasks)?;
     let notes = NotesTab::load(
         iter_core::notes::project_dir(&parents.project, &parents.org),
@@ -68,7 +68,7 @@ pub(super) async fn show(cx: &Cx) -> Result<impl View> {
     let query = query_params::<TabQuery>(cx)?;
     let tab = section(query.tab.as_deref());
     let q = landing_query(query.tab.as_deref(), query.q.as_deref());
-    let page = load(&fresh_db()?, id, tab, q)?;
+    let page = load(&*fresh_db()?, id, tab, q)?;
     let Loaded {
         parents: Parents { project, org },
         tasks,

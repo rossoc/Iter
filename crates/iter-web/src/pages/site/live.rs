@@ -30,7 +30,7 @@ async fn check(version: Version) -> Option<(Version, Parts)> {
 pub(super) async fn live() -> Result<Sse<impl Stream<Item = Result<Event>> + use<>>> {
     // the handler only opens the connection; the stream runs after it returned, on the
     // workers, so it holds no blocking thread between checks
-    let version = Version::open(&app()?)?;
+    let version = Version::open(&*app()?)?;
     let watch = Watch {
         version,
         last: None,

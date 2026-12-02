@@ -73,7 +73,7 @@ pub(super) async fn now_json(cx: &Cx) -> Result<Response> {
     let starting = talk::starting(&dir);
     let open = open_conversation(&dir)?;
     let thinking = thinking(&dir, open.as_ref());
-    let waiting = awaiting_count(&fresh_db()?, &TmuxClient::system());
+    let waiting = awaiting_count(&*fresh_db()?, &TmuxClient::system());
     let body = serde_json::json!({
         "activity": activity(&dir, listening),
         "waiting": waiting,

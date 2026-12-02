@@ -130,7 +130,7 @@ fn to_json(hits: &[Hit]) -> String {
 #[route(GET "/search")]
 pub(super) async fn results(cx: &Cx) -> Result<Response> {
     let query = query_params::<SearchQuery>(cx)?;
-    let all = entries(&fresh_db()?)?;
+    let all = entries(&*fresh_db()?)?;
     let hits = search(&all, query.q.as_deref().unwrap_or_default(), LIMIT);
     let body = to_json(&hits);
     json(cx, body, true)

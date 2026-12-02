@@ -1,6 +1,6 @@
 //! The routes that write a task's agent runs (create, amend, run, cancel, and the prompt an instruction makes), and the parts of a run the agent pages share: its label, state pill and action buttons.
 
-use crate::{assets::json, layers::errors::refused, parts::all::*, prelude::*};
+use crate::{assets::json, cx::KeptApp, layers::errors::refused, parts::all::*, prelude::*};
 use iter_core::{
     agent::{
         instruction::{self, Instruction, Layers},
@@ -118,12 +118,11 @@ fn parse_run(form: &RunForm, layers: &Layers) -> std::result::Result<(Instructio
 }
 
 /// The task's app, name, row and project; a task without a place for its folder has no runs to act on.
-fn world(id: i64) -> Result<(App, String, Task, Project)> {
-    let db = fresh_db()?;
-    let (task, project) = crate::load::task_with_project(&db, id)?;
-    taskdir::of(&db, &project, &task)?;
+fn world(id: i64) -> Result<(KeptApp, String, Task, Project)> {
+    let app = crate::cx::app()?;
+    let (task, project) = crate::load::task_with_project(&app.db, id)?;
+    taskdir::of(&app.db, &project, &task)?;
     let name = task.label(&project).to_string();
-    let app = App::over(db, chrono::Local::now().naive_local());
     Ok((app, name, task, project))
 }
 

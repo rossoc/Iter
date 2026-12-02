@@ -106,6 +106,8 @@ fn plural(n: usize, one: &str) -> String {
     }
 }
 
+/// "{project}:" then "- {task}: {status}" per task. The Copy of the Share pop-up builds the same
+/// text from the rendered report in `org.js` (`statusList`), so the page holds the list once.
 fn status_list(report: &Report) -> String {
     let lines: Vec<String> = report
         .projects
@@ -313,10 +315,7 @@ pub fn share_dialog(
         org,
         base,
         &report.range,
-        (
-            share_text(report, ShareFormat::Worklog),
-            share_text(report, ShareFormat::Status),
-        ),
+        share_text(report, ShareFormat::Worklog),
         close,
     )
 }
