@@ -65,7 +65,7 @@
 
 ## `/board/{id}/matrix` Board: Eisenhower matrix
 - Header: breadcrumb `Boards`, board name, tabs Agenda / Matrix / Info / Settings.
-- Four numbered quadrants on the left (1 Important, urgent; 2 Important, not urgent; 3 Not important, urgent; 4 Not important, not urgent), each headed by its number, that label and its task count and a top edge in the priority colors; "Unplaced" list on the right (below, with the skip link "Skip to unplaced tasks", when narrow). Cards as on the agenda (chips only in Unplaced).
+- Four numbered quadrants on the left (1 Important, urgent; 2 Important, not urgent; 3 Not important, urgent; 4 Not important, not urgent), each headed by its number, that label and its task count (a quiet label like the breadcrumb: the `<h2>` takes the shared `.label` recipe, small, uppercase, tracked and muted; the number in its circle and the count pill stay `--t-small` mono, task 448) and a top edge in the priority colors; "Unplaced" list on the right (below, with the skip link "Skip to unplaced tasks", when narrow). Cards as on the agenda (chips only in Unplaced).
 - Drag a card to a quadrant or back to Unplaced (`board.js` posts to `/board/{id}/matrix`, flags follow the quadrant); without a mouse, Place / Move opens a pick mode (`?pick=`) with "Place here" / "Move here" per quadrant (a placed task is moved, as on the agenda) and Unplace; a form post is answered with a redirect back to the card (`?moved=<task>`), and that page hands the toasts "Moved X to Important, not urgent" (drag too): a blue toast, no banner in the board. The agenda says the same ("Moved X to Tue 29 Sep, 10:00"). A failed drop is a red toast.
 - Plan and checks: `doc/web_board_matrix.md`.
 
