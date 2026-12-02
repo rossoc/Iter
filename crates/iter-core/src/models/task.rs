@@ -102,58 +102,8 @@ pub fn parse_start_time(text: &str) -> Option<NaiveDateTime> {
     NaiveDateTime::parse_from_str(text.trim(), START_TIME_FMT).ok()
 }
 
-// The wording of the schedule fields, the one place the web form, its hints, the agenda drop and
-// the editor buffer take it from. Each example is a fixed value rendered by the parser's own
-// format, so it always parses.
-
-/// A start time as it is typed, rendered with [`START_TIME_FMT`].
-pub fn start_time_example() -> String {
-    chrono::NaiveDate::from_ymd_opt(2026, 9, 29)
-        .and_then(|day| day.and_hms_opt(14, 30, 0))
-        .expect("a valid example date")
-        .format(START_TIME_FMT)
-        .to_string()
-}
-
-/// The start-time field's hint.
-pub fn start_time_hint() -> String {
-    format!(
-        "When the task starts, as year-month-day hours:minutes, for example {}. Leave empty for none.",
-        start_time_example()
-    )
-}
-
-/// The refusal of a start time `raw` that does not parse.
-pub fn start_time_error(raw: &str) -> String {
-    format!(
-        "Start time '{raw}' is not valid. Use year-month-day hours:minutes, such as {}.",
-        start_time_example()
-    )
-}
-
-/// A duration as it is typed, rendered by [`Duration`]'s `Display`.
-pub fn duration_example() -> String {
-    Duration(90).to_string()
-}
-
-/// The duration field's hint.
-pub fn duration_hint() -> String {
-    format!(
-        "How long the task takes, as hours:minutes, for example {}. Leave empty for none.",
-        duration_example()
-    )
-}
-
-/// The refusal of a duration `raw` that does not parse.
-pub fn duration_error(raw: &str) -> String {
-    format!(
-        "Duration '{raw}' is not valid. Use hours:minutes, such as {}.",
-        duration_example()
-    )
-}
-
 mod datetime_opt {
-    use super::{START_TIME_FMT, parse_start_time, start_time_error};
+    use super::{START_TIME_FMT, parse_start_time};
     use chrono::NaiveDateTime;
     use serde::{Deserialize, Deserializer, Serializer};
 
@@ -173,9 +123,11 @@ mod datetime_opt {
         let raw = Option::<String>::deserialize(deserializer)?;
         match raw.as_deref().map(str::trim) {
             None | Some("") => Ok(None),
-            Some(text) => parse_start_time(text)
-                .map(Some)
-                .ok_or_else(|| serde::de::Error::custom(start_time_error(text))),
+            Some(text) => parse_start_time(text).map(Some).ok_or_else(|| {
+                serde::de::Error::custom(format!(
+                    "invalid start_time `{text}`, expected yyyy-mm-dd hh:mm"
+                ))
+            }),
         }
     }
 }
@@ -219,7 +171,9 @@ impl Serialize for Duration {
 impl<'de> Deserialize<'de> for Duration {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let text = String::deserialize(deserializer)?;
-        Duration::parse(&text).ok_or_else(|| serde::de::Error::custom(duration_error(text.trim())))
+        Duration::parse(&text).ok_or_else(|| {
+            serde::de::Error::custom(format!("invalid duration `{text}`, expected hh:mm"))
+        })
     }
 }
 
@@ -302,16 +256,6 @@ impl Task {
             duration: None,
         }
     }
-
-    /// The template of a new task of `project`, everywhere one is made (CLI, web, agent, sync):
-    /// the project's id and the branch prefix of its `branch_template`.
-    pub fn for_project(project: &crate::models::Project, status: TaskStatus) -> Self {
-        Task::template(
-            crate::models::Table::id(project),
-            project.branch_prefix(),
-            status,
-        )
-    }
 }
 
 #[cfg(test)]
@@ -340,24 +284,6 @@ mod tests {
     }
 
     use super::*;
-
-    /// Task 174 R3: a new task of a project takes the project's id and the branch prefix of its
-    /// branch template, and the status asked for.
-    #[test]
-    fn a_task_for_a_project_takes_its_id_and_branch_prefix() {
-        let project = crate::models::Project {
-            id: Some(5),
-            branch_template: "hotfix/{task}".into(),
-            ..Default::default()
-        };
-        let task = Task::for_project(&project, TaskStatus::Wip);
-        assert_eq!(
-            (task.id, task.project_id, task.branch_prefix.as_str()),
-            (None, 5, "hotfix/")
-        );
-        assert_eq!(task.status, TaskStatus::Wip);
-        assert_eq!(task.name, "");
-    }
 
     /// `branch_prefix` reaches the YAML editor as an ordinary field, unlike `project_id`/`description`.
     #[test]
@@ -439,41 +365,6 @@ mod tests {
         ] {
             assert!(serde_yaml::from_str::<Task>(front).is_err(), "{front:?}");
         }
-    }
-
-    /// Task 174 R6/R8: the start-time and duration wording lives here. Each example parses with
-    /// its own parser and is rendered back the same, and the hint and the error name that one
-    /// example; the error also quotes what was typed.
-    #[test]
-    fn every_hint_and_error_names_an_example_that_parses() {
-        let start = start_time_example();
-        let at = parse_start_time(&start).unwrap_or_else(|| panic!("{start} parses"));
-        assert_eq!(at.format(START_TIME_FMT).to_string(), start);
-        let length = duration_example();
-        let span = Duration::parse(&length).unwrap_or_else(|| panic!("{length} parses"));
-        assert_eq!(span.to_string(), length);
-        for (example, hint, error) in [
-            (&start, start_time_hint(), start_time_error("tomorrow")),
-            (&length, duration_hint(), duration_error("tomorrow")),
-        ] {
-            assert!(hint.contains(example.as_str()), "{hint}");
-            assert!(error.contains(example.as_str()), "{error}");
-            assert!(error.contains("tomorrow"), "{error}");
-        }
-    }
-
-    /// Task 174 R6: the editor buffer's parse errors say what the form says.
-    #[test]
-    fn a_bad_schedule_in_the_editor_is_reported_in_the_shared_wording() {
-        let error = |front: &str| {
-            serde_yaml::from_str::<Task>(front)
-                .expect_err("refused")
-                .to_string()
-        };
-        let start = error("name: t\nstart_time: tomorrow\n");
-        assert!(start.contains(&start_time_error("tomorrow")), "{start}");
-        let length = error("name: t\nduration: soon\n");
-        assert!(length.contains(&duration_error("soon")), "{length}");
     }
 
     #[test]

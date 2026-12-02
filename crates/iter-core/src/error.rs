@@ -57,15 +57,6 @@ pub enum IterError {
     #[error("{0}")]
     CommandFailed(String),
 
-    /// A value typed into a form field that does not parse. `field` is the form's field name, so
-    /// a form ties the error to its field by the variant, never by the message's words; it
-    /// displays only `message`.
-    #[error("{message}")]
-    InvalidField {
-        field: &'static str,
-        message: String,
-    },
-
     /// The agent workflow's own errors.
     #[error("{0}")]
     Agent(#[from] AgentError),

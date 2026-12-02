@@ -8,10 +8,7 @@ use crate::{
 use iter_core::{
     db::Db,
     error::{IterError, Result},
-    models::{
-        Duration, Project, Task, TaskStatus, duration_error, parse_start_time, require_name,
-        start_time_error,
-    },
+    models::{Duration, Project, Tag, Task, TaskStatus, parse_start_time, require_name},
 };
 use serde::Deserialize;
 
@@ -54,11 +51,17 @@ impl TaskForm {
         }
     }
 
-    /// Checked before anything is written ([`Db::checked_tag_ids`]), so an unknown name writes nothing.
-    fn tag_ids(&self, db: &Db, task: &Task) -> Result<Vec<i64>> {
-        db.checked_tag_ids(task, &names(&self.tags))
+    /// Tags are resolved first so an unknown name writes nothing.
+    fn tag_ids(&self, db: &Db) -> Result<Vec<i64>> {
+        db.ids_by_name::<Tag>(&names(&self.tags))
     }
 }
+
+/// How the messages of `TaskForm::apply` begin, which is how
+/// `TaskForm::field` tells which field one is about.
+const BAD_ISSUE: &str = "GitHub issue";
+const BAD_START: &str = "Start time";
+const BAD_DURATION: &str = "Duration";
 
 impl EditForm for TaskForm {
     type Row = Task;
@@ -71,7 +74,9 @@ impl EditForm for TaskForm {
                 kind: "project", ..
             }
             | IterError::TaskHasSession(_) => Some(Self::MOVE_TO),
-            IterError::InvalidField { field: name, .. } => Some(name),
+            IterError::CommandFailed(m) if m.starts_with(BAD_ISSUE) => Some(Self::GITHUB_ISSUE),
+            IterError::CommandFailed(m) if m.starts_with(BAD_START) => Some(Self::START_TIME),
+            IterError::CommandFailed(m) if m.starts_with(BAD_DURATION) => Some(Self::DURATION),
             _ => name_field(error),
         }
     }
@@ -88,11 +93,10 @@ impl EditForm for TaskForm {
             &mut task.github_issue,
             &self.github_issue,
             |s| s.parse().ok(),
-            |raw| IterError::InvalidField {
-                field: Self::GITHUB_ISSUE,
-                message: format!(
-                    "GitHub issue '{raw}' is not valid. Use a whole number such as 42."
-                ),
+            |raw| {
+                IterError::CommandFailed(format!(
+                    "{BAD_ISSUE} '{raw}' is not valid. Use a whole number such as 42."
+                ))
             },
         ));
         match TaskStatus::parse(&self.status) {
@@ -103,18 +107,20 @@ impl EditForm for TaskForm {
             &mut task.start_time,
             &self.start_time,
             parse_start_time,
-            |raw| IterError::InvalidField {
-                field: Self::START_TIME,
-                message: start_time_error(raw),
+            |raw| {
+                IterError::CommandFailed(format!(
+                    "{BAD_START} '{raw}' is not valid. Use 2026-09-29 14:30."
+                ))
             },
         ));
         valid = valid.and(optional(
             &mut task.duration,
             &self.duration,
             Duration::parse,
-            |raw| IterError::InvalidField {
-                field: Self::DURATION,
-                message: duration_error(raw),
+            |raw| {
+                IterError::CommandFailed(format!(
+                    "{BAD_DURATION} '{raw}' is not valid. Use hours:minutes, such as 01:30."
+                ))
             },
         ));
         task.name = self.name.trim().to_string();
@@ -126,7 +132,7 @@ impl EditForm for TaskForm {
     /// Tags are resolved first, so an unknown tag is reported before a taken name (only the write checks the name).
     /// A save that makes the task done bridges its notes as `iter task done` does (see [`became_done`]).
     fn save(&self, db: &Db, id: i64, task: &Task) -> Result<()> {
-        let tag_ids = self.tag_ids(db, task)?;
+        let tag_ids = self.tag_ids(db)?;
         let was_done = db
             .get::<Task>(id)?
             .is_some_and(|stored| stored.status == TaskStatus::Done);
@@ -154,7 +160,7 @@ impl EditForm for TaskForm {
     }
 
     fn insert(&self, db: &Db, task: &Task) -> Result<i64> {
-        db.save_task(None, task, &self.tag_ids(db, task)?)
+        db.save_task(None, task, &self.tag_ids(db)?)
     }
 }
 
@@ -193,7 +199,6 @@ mod tests {
     use super::*;
     use crate::forms::edit::NAME;
     use iter_core::fixtures;
-    use iter_core::models::Tag;
 
     fn task_form(name: &str, issue: &str, status: &str) -> TaskForm {
         TaskForm {
@@ -233,41 +238,6 @@ mod tests {
             .ids_by_name::<Tag>(&["typo".to_string()])
             .expect_err("unknown tag");
         assert_eq!(TaskForm::field(&unknown), Some(TaskForm::TAGS));
-    }
-
-    /// Task 174 R5: a field that does not parse is an `InvalidField` naming its field, whose
-    /// text is only the message; the field is told by the variant, never by the message's words.
-    #[test]
-    fn a_bad_field_is_an_invalid_field_error_mapped_by_its_field() {
-        let error = |form: TaskForm| form.apply(task()).1.expect_err("refused");
-        let issue = task_form("x", "abc", "wip");
-        let mut start = task_form("x", "", "wip");
-        start.start_time = "tomorrow".into();
-        let mut duration = task_form("x", "", "wip");
-        duration.duration = "1h".into();
-        for (form, want, typed) in [
-            (issue, TaskForm::GITHUB_ISSUE, "abc"),
-            (start, TaskForm::START_TIME, "tomorrow"),
-            (duration, TaskForm::DURATION, "1h"),
-        ] {
-            let e = error(form);
-            match &e {
-                IterError::InvalidField {
-                    field: got,
-                    message,
-                } => {
-                    assert_eq!(*got, want);
-                    assert_eq!(e.to_string(), *message);
-                    assert!(message.contains(typed), "{message}");
-                }
-                other => panic!("{want}: not an InvalidField: {other:?}"),
-            }
-            assert_eq!(TaskForm::field(&e), Some(want));
-        }
-        for words in ["Start time 'x' is bad", "Duration 'x'", "GitHub issue 'x'"] {
-            let failed = IterError::CommandFailed(words.into());
-            assert_eq!(TaskForm::field(&failed), None, "{words}");
-        }
     }
 
     #[test]

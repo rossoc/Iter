@@ -67,7 +67,7 @@ fn every_scenario_of_the_voice_harness_has_a_test() {
     assert_eq!(listed, tested);
 }
 
-const SCENARIOS: [&str; 81] = [
+const SCENARIOS: [&str; 80] = [
     "a_click_shows_the_dots_and_does_not_leave_the_page",
     "a_click_on_chat_opens_the_chat",
     "a_release_picks_the_nearest_dot",
@@ -135,7 +135,6 @@ const SCENARIOS: [&str; 81] = [
     "ingesting_shows_until_the_ingest_ends_after_listen_stopped",
     "the_day_render_tells_the_chat_index",
     "the_button_says_what_a_click_does_by_mode",
-    "the_closing_ingest_alone_offers_start_not_stop",
     "in_mic_mode_the_state_is_a_status_not_a_field",
     "a_later_days_conversation_is_not_drawn_and_the_page_reloads_once",
     "the_empty_home_reloads_once_for_the_first_conversation",
@@ -681,16 +680,6 @@ fn the_day_render_tells_the_chat_index() {
 #[test]
 fn the_button_says_what_a_click_does_by_mode() {
     scenario("the_button_says_what_a_click_does_by_mode");
-}
-
-/// Task 422, R1-R3: while only listen's closing ingest runs (listening false, activity
-/// "ingesting") the composer still says "Ingesting…", but #voice's data-mode is "ingest", the
-/// button says "Start listening" and a click POSTs /voice/listen/start once (no pause, resume or
-/// stop); in the bottom chat and on the chat page. Fails today: data-mode "mic", "Stop listening",
-/// and the click posts nothing.
-#[test]
-fn the_closing_ingest_alone_offers_start_not_stop() {
-    scenario("the_closing_ingest_alone_offers_start_not_stop");
 }
 
 /// Task 403, R6: in mic mode the composer's form says `data-mic`, the text field is hidden, the

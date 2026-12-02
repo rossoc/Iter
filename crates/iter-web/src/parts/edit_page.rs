@@ -1,6 +1,9 @@
 //! The skeleton of every edit and create page: frame, header, form with error box, Name and Description, Save / Cancel.
 
-use crate::{parts::form_groups::*, prelude::*};
+use crate::{
+    forms::edit::{DESCRIPTION, NAME},
+    prelude::*,
+};
 
 fn heading(kind: &str, subject: &str, creating: bool) -> (String, [String; 2]) {
     if creating {
@@ -62,7 +65,8 @@ pub async fn edit_page(
                 tabs(label: "Sections", items: items)
             }
             form_shell(action: action, error: error, cancel: cancel, submit_label: submit_label,
-                name_and_description(name: name, description: description, error: error)
+                field(name: NAME, label: "Name", value: name, required: true, identifier: true, error: error)
+                textarea(name: DESCRIPTION, label: "Description", value: description)
                 (child)
             )
         )

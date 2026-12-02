@@ -9,6 +9,7 @@ use crate::agent::taskdir;
 use crate::app::App;
 use crate::db::{Db, Table};
 use crate::error::{IterError, Result};
+use crate::git;
 use crate::models::{
     Named, Project, SessionConfig, Tag, Task, TaskState, TaskStatus, require_name,
 };
@@ -57,7 +58,11 @@ pub fn create(
 ) -> Result<Task> {
     let db = &app.db;
     require_name("task", name)?;
-    let mut task = Task::for_project(project, status);
+    let mut task = Task::template(
+        project.id(),
+        git::branch_prefix(&project.branch_template),
+        status,
+    );
     task.name = name.trim().to_string();
     task.description = description.trim_end().to_string();
     let id = db.atomically(|| {

@@ -265,14 +265,6 @@ impl Db {
             .collect()
     }
 
-    /// The one check before a task is saved, shared by the CLI editor and the web form: the task
-    /// must have a name, then its tags must all exist. Nothing is written, so a refusal leaves the
-    /// task untouched.
-    pub fn checked_tag_ids(&self, task: &Task, tags: &[String]) -> Result<Vec<i64>> {
-        crate::models::require_name("task", &task.name)?;
-        self.ids_by_name::<Tag>(tags)
-    }
-
     /// Every `T`'s name in listing order. Reads only `name`: completion runs this on every TAB.
     pub fn names<T: Named>(&self) -> Result<Vec<String>> {
         self.query_all(
@@ -418,19 +410,5 @@ impl Db {
 
     pub fn list<T: Table>(&self) -> Result<Vec<T>> {
         self.find_all(T::LIST_TAIL, [])
-    }
-}
-
-#[cfg(any(test, feature = "test-support"))]
-impl Db {
-    /// Test support: from now on every write of a task's tag aborts, so a test can prove a save
-    /// that fails at its tag step leaves nothing behind.
-    pub fn fail_task_tag_writes(&self) {
-        self.conn
-            .execute_batch(
-                "CREATE TRIGGER fail_task_tags BEFORE INSERT ON task_tags
-                 BEGIN SELECT RAISE(ABORT, 'injected tag failure'); END;",
-            )
-            .expect("the failure trigger installs");
     }
 }

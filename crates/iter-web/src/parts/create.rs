@@ -3,10 +3,18 @@
 //! host page (organization, project, board) can show one without importing the module that
 //! handles its POST (`pages/project/project_new.rs`, `pages/task/task_new.rs`), which in turn renders the host.
 
-use crate::{forms::TaskForm, parts::all::*, prelude::*};
+use crate::{
+    forms::{
+        ProjectForm, TaskForm,
+        edit::{DESCRIPTION, NAME},
+    },
+    parts::all::*,
+    prelude::*,
+};
 use iter_core::{
     config::config,
     db::Table,
+    git,
     models::{Board, Configured, Organization, Project, Settings, Task},
 };
 
@@ -62,19 +70,18 @@ impl Home {
 
     pub(crate) fn template(self) -> Result<Project> {
         let db = fresh_db()?;
-        Ok(match self {
+        let mut template = Project::template(&config().project);
+        match self {
             Home::Org(id) => {
                 let org = db.get::<Organization>(id)?.ok_or_not_found()?;
-                Project::template_in(&config().project, Some(&org))
+                template.inherit_from(&org);
             }
             Home::Board(id) => {
                 db.get::<Board>(id)?.ok_or_not_found()?;
-                Project {
-                    board_id: Some(id),
-                    ..Project::template_in(&config().project, None)
-                }
+                template.board_id = Some(id);
             }
-        })
+        }
+        Ok(template)
     }
 }
 
@@ -94,8 +101,10 @@ pub async fn project_modal(create: &ProjectCreate) -> Result<impl View> {
     Ok(view! {
         modal(id: "new-project-title", title: "New project", close: close.as_str(),
             form_shell(action: create.home.quick_url(), error: error, cancel: close.as_str(), submit_label: "Create project",
-                name_and_description(name: &create.name, description: &create.description, error: error, autofocus: error.is_none())
-                base_path_field(value: &create.base_path, error: error)
+                field(name: NAME, label: "Name", value: &create.name, required: true, identifier: true, error: error, autofocus: error.is_none())
+                textarea(name: DESCRIPTION, label: "Description", value: &create.description)
+                path_field(name: ProjectForm::BASE_PATH, label: "Base path", value: &create.base_path, required: true, error: error,
+                    hint: "The project's directory on disk, such as ~/src/app. ~ is expanded and a relative path is made absolute.")
                 settings_fields(s: &create.settings)
             )
         )
@@ -126,7 +135,11 @@ impl TaskHome {
 }
 
 pub(crate) fn template(project: &Project) -> Task {
-    Task::for_project(project, config().task.status)
+    Task::template(
+        project.id(),
+        git::branch_prefix(&project.branch_template),
+        config().task.status,
+    )
 }
 
 pub struct TaskCreate {
@@ -197,7 +210,8 @@ pub async fn task_modal(create: &TaskCreate) -> Result<impl View> {
                 } else {
                     select(name: TaskCreate::PROJECT, label: "Project", options: &create.projects, current: &create.project, required: true, error: error)
                 }
-                name_and_description(name: &values.name, description: &values.description, error: error, autofocus: error.is_none())
+                field(name: NAME, label: "Name", value: &values.name, required: true, identifier: true, error: error, autofocus: error.is_none())
+                textarea(name: DESCRIPTION, label: "Description", value: &values.description)
                 task_fields(form: values, error: error)
             )
         )

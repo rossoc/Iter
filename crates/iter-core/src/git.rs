@@ -10,6 +10,15 @@ pub fn is_git_repo(path: &str) -> bool {
     Path::new(path).join(".git").exists()
 }
 
+/// The fixed part of a `branch_template` (`"feat/"` out of `"feat/{task}"`); a template without
+/// `{task}` is returned whole.
+pub fn branch_prefix(template: &str) -> String {
+    match template.split_once("{task}") {
+        Some((prefix, _)) => prefix.to_string(),
+        None => template.to_string(),
+    }
+}
+
 pub fn create_worktree(base_path: &str, branch: &str, worktree_path: &str) -> Result<()> {
     Git(Some(base_path)).run(&["worktree", "add", "-b", branch, worktree_path])
 }
@@ -177,5 +186,13 @@ mod tests {
             Some(base),
             &["rev-parse", "--verify", "--quiet", branch],
         )
+    }
+
+    /// The template up to the placeholder; one without a placeholder is the whole thing.
+    #[test]
+    fn branch_prefix_is_the_template_up_to_the_placeholder() {
+        for (template, prefix) in [("feat/{task}", "feat/"), ("{task}", ""), ("wip/", "wip/")] {
+            assert_eq!(branch_prefix(template), prefix, "{template}");
+        }
     }
 }

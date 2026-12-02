@@ -1298,58 +1298,6 @@ fn save_task_writes_the_row_and_its_tags_together() {
     assert_eq!(db.tasks_for_project(project).expect("rows").len(), before);
 }
 
-/// Task 174 R2: the one tag check the CLI and the web share refuses a nameless task before it
-/// looks up a tag, then resolves the tags all or nothing.
-#[test]
-fn the_shared_tag_check_wants_a_name_then_known_tags() {
-    let db = db();
-    let project = insert_project(&db, "a");
-    let typo = vec!["typo".to_string()];
-    let mut task = Task::template(project, String::new(), TaskStatus::Queue);
-    task.name = "  ".into();
-    assert!(matches!(
-        db.checked_tag_ids(&task, &typo),
-        Err(IterError::EmptyName("task"))
-    ));
-    task.name = "x".into();
-    assert!(matches!(
-        db.checked_tag_ids(&task, &typo),
-        Err(IterError::NotFound { kind: "tag", ref name }) if name == "typo"
-    ));
-    let urgent = vec!["Urgent".to_string()];
-    assert_eq!(
-        db.checked_tag_ids(&task, &urgent).expect("ids"),
-        db.ids_by_name::<Tag>(&urgent).expect("ids")
-    );
-}
-
-/// Task 174 R4: when the tag step of a save fails, neither the insert nor the update of the task
-/// row is left behind.
-#[test]
-fn a_save_that_fails_at_its_tags_writes_nothing() {
-    let db = db();
-    let project = insert_project(&db, "a");
-    let id = insert_task(&db, project, "kept");
-    let urgent = db.ids_by_name::<Tag>(&["Urgent".to_string()]).expect("tag");
-    db.fail_task_tag_writes();
-
-    let mut task = db.get::<Task>(id).expect("get").expect("row");
-    task.name = "changed".into();
-    assert!(db.save_task(Some(id), &task, &urgent).is_err());
-    assert_eq!(db.get::<Task>(id).expect("get").expect("row").name, "kept");
-
-    task.id = None;
-    task.name = "new".into();
-    assert!(db.save_task(None, &task, &urgent).is_err());
-    let names: Vec<String> = db
-        .tasks_for_project(project)
-        .expect("rows")
-        .into_iter()
-        .map(|t| t.name)
-        .collect();
-    assert_eq!(names, ["kept"]);
-}
-
 #[test]
 fn a_project_counts_its_tasks_without_reading_them() {
     let db = db();
