@@ -204,6 +204,12 @@ fn agent_cmd(app: &App, task_id: i64, state: AgentState, payload: &str) {
             return Ok(false);
         };
         let dir = iter_core::agent::taskdir::of(&app.db, &project, &task)?;
+        // task 425: where the transcript stands now, so an Esc after this hook (which fires
+        // none) reads as claude waiting; a hook naming none moves the recorded one's mark on
+        match crate::claude_hooks::transcript_path(payload) {
+            Some(path) => dir.record_transcript(&path)?,
+            None => dir.restamp_transcript()?,
+        }
         match state {
             AgentState::Working => dir.set_awaiting(None)?,
             AgentState::Awaiting => {
@@ -592,6 +598,64 @@ mod tests {
         );
         agent_cmd(&app, task, AgentState::Awaiting, &payload);
         assert_eq!(dir.asked(), asked(AskedKind::Notice, message));
+    }
+
+    // ---- task 425: Esc interrupting claude fires no hook, so the hooks remember the transcript ----
+
+    /// R1: every hook, `working` and `awaiting` alike, records its payload's `transcript_path`
+    /// in the task folder (read back with `TaskDir::transcript`); a payload without one, or no
+    /// payload at all, leaves the record as it is. Fails today: nothing is recorded.
+    #[test]
+    fn a_hook_records_the_transcript_its_claude_writes() {
+        let (app, task, dir) = world("hook-record-transcript");
+        let folder = fixtures::scratch("hook-record-transcript-file");
+        std::fs::create_dir_all(&folder).unwrap();
+        let first = folder.join("first.jsonl");
+        let second = folder.join("second.jsonl");
+        std::fs::write(&first, format!("{}\n", user("Add a login."))).unwrap();
+        std::fs::write(&second, format!("{}\n", user("Add a logout."))).unwrap();
+        assert_eq!(dir.transcript(), None, "nothing recorded yet");
+
+        let prompt = serde_json::json!({
+            "session_id": "abc",
+            "transcript_path": first,
+            "hook_event_name": "UserPromptSubmit",
+            "prompt": "Add a login.",
+        })
+        .to_string();
+        agent_cmd(&app, task, AgentState::Working, &prompt);
+        assert_eq!(
+            dir.transcript(),
+            Some(first.clone()),
+            "a working hook records"
+        );
+
+        // no transcript_path, garbage, nothing: the record stays
+        for payload in [
+            r#"{"hook_event_name":"PostToolUse","tool_name":"Bash"}"#,
+            "not json {",
+            "",
+        ] {
+            agent_cmd(&app, task, AgentState::Working, payload);
+            assert_eq!(dir.transcript(), Some(first.clone()), "{payload:?}");
+        }
+
+        // an awaiting hook records too (a new claude in the same folder: a new transcript)
+        let stop = serde_json::json!({
+            "session_id": "def",
+            "transcript_path": second,
+            "hook_event_name": "Stop",
+            "last_assistant_message": "Which page?",
+        })
+        .to_string();
+        agent_cmd(&app, task, AgentState::Awaiting, &stop);
+        assert_eq!(
+            dir.transcript(),
+            Some(second.clone()),
+            "an awaiting hook records"
+        );
+        assert_eq!(dir.asked(), asked(AskedKind::Question, "Which page?"));
+        let _ = std::fs::remove_dir_all(&folder);
     }
 
     /// An unknown task with a payload: nothing written anywhere, no panic.

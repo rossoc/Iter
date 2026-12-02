@@ -145,7 +145,7 @@ pub(super) async fn save(Form(page): Form<SettingsPage>) -> Result<impl View> {
         Ok(config) => {
             config.save()?;
             replace(config);
-            Err(see_other(settings_saved_url()).into())
+            Err(see_other(SETTINGS).into())
         }
         Err(error) => {
             let error = FormError::new(&error, SettingsPage::field(&error));

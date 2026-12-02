@@ -1023,6 +1023,7 @@ module.exports = {
   moveFocus,
   h,
   world,
+  build,
   check,
   describe,
 };

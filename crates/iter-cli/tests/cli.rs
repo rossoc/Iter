@@ -749,7 +749,30 @@ fn internal_agent_without_a_task_marks_the_task_of_iter_task() {
 fn internal_agent_under_a_headless_claude_leaves_the_marker_alone() {
     let home = Home::new("agent-headless", None);
     let marker = task_folder(&home, 1).join("awaiting");
-    let stop = r#"{"hook_event_name":"Stop","last_assistant_message":"Done."}"#;
+    // task 425 R1: a payload naming its transcript, which a headless claude must not record
+    let transcript = home.root.join("claude").join("session.jsonl");
+    std::fs::create_dir_all(transcript.parent().expect("a folder")).expect("the folder");
+    std::fs::write(
+        &transcript,
+        "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"Go.\"}}\n",
+    )
+    .expect("the transcript");
+    let stop = serde_json::json!({
+        "hook_event_name": "Stop",
+        "last_assistant_message": "Done.",
+        "transcript_path": transcript,
+    })
+    .to_string();
+    let files = || -> Vec<String> {
+        std::fs::read_dir(task_folder(&home, 1))
+            .map(|entries| {
+                entries
+                    .flatten()
+                    .map(|e| e.file_name().to_string_lossy().to_string())
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
     let run = |word: &str, entrypoint: &str| {
         use std::io::Write;
         let mut child = home
@@ -777,16 +800,48 @@ fn internal_agent_under_a_headless_claude_leaves_the_marker_alone() {
     for headless in ["sdk-cli", "sdk-ts", "sdk-py"] {
         run("awaiting", headless);
         assert!(!marker.exists(), "{headless}: no marker made");
+        assert!(
+            files().is_empty(),
+            "{headless}: nothing recorded: {:?}",
+            files()
+        );
     }
     run("awaiting", "cli");
     assert!(marker.is_file(), "cli marks the task");
+    // the record's name is the implementation's: anything beside the marker
+    assert!(
+        files().iter().any(|name| name != "awaiting"),
+        "cli records the transcript: {:?}",
+        files()
+    );
+    let contents = || -> Vec<(String, Vec<u8>)> {
+        let mut all: Vec<(String, Vec<u8>)> = files()
+            .into_iter()
+            .map(|name| {
+                let bytes = std::fs::read(task_folder(&home, 1).join(&name)).unwrap_or_default();
+                (name, bytes)
+            })
+            .collect();
+        all.sort();
+        all
+    };
     let before = std::fs::read_to_string(&marker).expect("the marker");
+    let folder = contents();
+    std::fs::write(
+        &transcript,
+        "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"Go.\"}}\n{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":\"Again.\"}}\n",
+    )
+    .expect("the transcript grows");
     for headless in ["sdk-cli", "sdk-ts", "sdk-py"] {
         run("working", headless);
         assert_eq!(
             std::fs::read_to_string(&marker).ok().as_deref(),
             Some(before.as_str()),
             "{headless}: the marker is kept as it was"
+        );
+        assert!(
+            contents() == folder,
+            "{headless}: the record is kept as it was"
         );
     }
     run("working", "cli");
