@@ -325,3 +325,45 @@ fn a_conflicting_pick_is_left_for_the_user_and_the_task_stays() {
     );
     assert_eq!(w.main_head(), head, "nothing committed on main");
 }
+
+/// R9: a merge commit of the branch (here `main` merged into the worktree) is not pickable: it
+/// is absent from [`task::pickable_commits`], and `--pick` of it is refused before anything
+/// changes, as a commit the branch lacks is.
+#[test]
+fn a_merge_commit_is_not_pickable() {
+    let w = World::new("pick-merge");
+    let a = commit(&w.worktree, "a.txt", "a\n", "A");
+    commit(&w.base, "m.txt", "m\n", "M");
+    git(&w.worktree, &["merge", "-q", "--no-ff", "--no-edit", "main"]);
+    let merge = git(&w.worktree, &["rev-parse", "HEAD"]);
+    let head = w.main_head();
+
+    let session_config = w
+        .app
+        .db
+        .find_session_config_by_task(w.task.id())
+        .unwrap()
+        .unwrap();
+    let pickable: Vec<String> = task::pickable_commits(&w.project, &session_config)
+        .into_iter()
+        .map(|c| c.sha)
+        .collect();
+    assert_eq!(pickable, [a.clone()], "only A is offered, not the merge");
+
+    for (shas, why) in [
+        (vec![merge.clone()], "the merge commit"),
+        (vec![a, merge], "A with the merge commit"),
+    ] {
+        let refused = w
+            .done(&Finish {
+                land: Land::Pick(shas),
+                keep: false,
+            })
+            .expect_err("a merge commit is refused");
+        assert!(
+            matches!(refused, crate::error::IterError::NotAPick { .. }),
+            "{why}: refused as not a pick: {refused}"
+        );
+        w.assert_untouched(&head, why);
+    }
+}

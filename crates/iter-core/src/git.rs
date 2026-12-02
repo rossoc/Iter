@@ -74,7 +74,8 @@ pub struct Commit {
 
 /// The commits of `branch` not in `base`, oldest first, leaving out one whose change `base`
 /// already has (picked there before: `--cherry-pick`), so a pick that stopped and was finished
-/// by hand is not offered again. A failing probe (no such branch, not a repo) answers none.
+/// by hand is not offered again, and the merge commits (a plain cherry-pick can't apply one).
+/// A failing probe (no such branch, not a repo) answers none.
 pub fn commits_ahead(dir: &str, base: &str, branch: &str) -> Vec<Commit> {
     if refuse_option(base).is_err() || refuse_option(branch).is_err() {
         return Vec::new();
@@ -85,6 +86,7 @@ pub fn commits_ahead(dir: &str, base: &str, branch: &str) -> Vec<Commit> {
         "--reverse",
         "--right-only",
         "--cherry-pick",
+        "--no-merges",
         "--format=%H%x09%s",
         &range,
         "--",

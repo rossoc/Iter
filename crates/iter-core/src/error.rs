@@ -214,11 +214,11 @@ pub enum IterError {
     NotOnDefaultBranch { path: String, branch: String },
 
     /// A `--pick` naming something that is not a commit of the task's branch missing from the
-    /// default branch.
+    /// default branch, or that is a merge commit.
     #[error(
         "'{commit}' is not a commit of '{branch}' that '{default_branch}' lacks -- \
-         --pick takes the commits the branch has over '{default_branch}' \
-         (`git log {default_branch}..{branch}`)"
+         --pick takes the commits, not merges, the branch has over '{default_branch}' \
+         (`git log --no-merges {default_branch}..{branch}`)"
     )]
     NotAPick {
         commit: String,

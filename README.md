@@ -582,8 +582,9 @@ merge already done and picks up from there.
 the commits you name onto `default_branch`, in `base_path`, in the branch's
 own order (oldest first) whatever order you give them in. Each one has to be
 a commit of the task's branch that `default_branch` doesn't have yet
-(`git log --cherry-pick --right-only main...<branch>` lists them); anything
-else -- a commit already on `default_branch`, an unknown sha -- is refused
+(`git log --cherry-pick --right-only --no-merges main...<branch>` lists
+them); anything else -- a commit already on `default_branch`, a merge commit,
+an unknown sha -- is refused
 before anything is picked. A pick that stops on a conflict is left as git
 left it, like a merge: `git cherry-pick --continue` (or `--abort`) in
 `base_path`, then run `iter task done` again, picking only what hasn't

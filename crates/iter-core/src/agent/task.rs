@@ -614,8 +614,9 @@ fn merge_into_default(project: &Project, worktree: &str, branch: &str) -> Result
     Ok(())
 }
 
-/// The full shas of `commits`, each one a commit of `branch` that the default branch lacks, in
-/// the branch's order (oldest first); the first one that is not is refused, before any pick.
+/// The full shas of `commits`, each one a commit (not a merge) of `branch` that the default
+/// branch lacks, in the branch's order (oldest first); the first one that is not is refused,
+/// before any pick.
 fn picks_in_branch_order(
     project: &Project,
     branch: &str,
