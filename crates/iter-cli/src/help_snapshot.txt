@@ -530,7 +530,7 @@ Commands:
   prompt   Print the prompt that tells an agent what to do with a task, from one of the instructions: plan it, work through its plan, fix it...
   solve    Hand a task to an agent: it works on its own, headless, in the task's worktree, and leaves a log. Opens the editor first (agent, model, effort and the description it is given), unless --yes
   runs     The runs of a task, or the log of one
-  done     Mark a task done: closes any open session, tears down its session-config (tmux session + worktree), and deletes that row
+  done     Mark a task done: closes any open session, tears down its session-config (tmux session + worktree), and deletes that row (unless --keep)
   pull     Bring the project's GitHub issues down as tasks: an issue nothing tracks becomes a new task, and a tracked one hands its open/closed state to the task's status
   push     Send the project's tasks up to GitHub: a task tracking no issue gets one opened for it, and a tracked issue is closed or reopened to match its task's status
   weekday  Average hours per weekday spent on a task
@@ -881,7 +881,7 @@ Options:
   -h, --help
           Print help
 ===== iter task done
-Mark a task done: closes any open session, tears down its session-config (tmux session + worktree), and deletes that row
+Mark a task done: closes any open session, tears down its session-config (tmux session + worktree), and deletes that row (unless --keep)
 
 Usage: iter task done [OPTIONS] [TASK]
 
@@ -892,6 +892,12 @@ Arguments:
 Options:
       --save
           Land the work first: merge the project's `default_branch` into the task's worktree, then the task's branch into `default_branch`. A merge that stops is left half-done for you to finish, and the task stays as it was
+
+      --pick <COMMIT>...
+          Land only these commits of the task's branch instead: cherry-picked onto `default_branch` in the branch's order, whatever order they are given in. A commit not on the branch, already on `default_branch` or a merge commit is refused before anything changes; a pick that stops is left for you to finish, and the task stays as it was
+
+      --keep
+          Keep the workspace: the task is done, but its tmux session, worktree and branch stay, so it can be re-specified and worked on again where it was. Combines with --save or --pick
 
   -h, --help
           Print help

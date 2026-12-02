@@ -235,9 +235,10 @@ pub enum TaskCommand {
 
         /// Land only these commits of the task's branch instead: cherry-picked
         /// onto `default_branch` in the branch's order, whatever order they
-        /// are given in. A commit not on the branch, or already on
-        /// `default_branch`, is refused before anything changes; a pick that
-        /// stops is left for you to finish, and the task stays as it was
+        /// are given in. A commit not on the branch, already on
+        /// `default_branch` or a merge commit is refused before anything
+        /// changes; a pick that stops is left for you to finish, and the task
+        /// stays as it was
         #[clap(long, value_name = "COMMIT", num_args = 1..)]
         pick: Vec<String>,
 

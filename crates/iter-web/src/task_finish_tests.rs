@@ -160,12 +160,15 @@ fn the_edit_form_of_a_task_with_a_worktree_offers_the_choice() {
         );
     }
     assert!(body.contains("When done"), "the choice's title: {body}");
+    assert!(
+        body.contains(r#"name="pick""#),
+        "the commit checkboxes: {body}"
+    );
     let mut at = Vec::new();
     for (sha, subject) in w.commits.iter().zip(["A", "B", "C"]) {
-        let checkbox = format!(r#"name="pick" value="{sha}""#);
-        let found = body
-            .find(&checkbox)
-            .or_else(|| body.find(&format!(r#"value="{sha}" name="pick""#)));
+        // the full sha is on the page only as its checkbox's value; the renderer orders a
+        // tag's attributes as it likes, so `name="pick"` is checked apart, not next to it
+        let found = body.find(&format!(r#"value="{sha}""#));
         assert!(found.is_some(), "a checkbox for {subject}: {body}");
         assert!(body.contains(&sha[..7]), "{subject}'s short sha: {body}");
         at.push(found.unwrap());
