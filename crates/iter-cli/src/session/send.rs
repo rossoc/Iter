@@ -670,6 +670,36 @@ mod tests {
         assert!(!a.dir.is_awaiting());
     }
 
+    /// R8 (round 2): the Enter is taken, the box shows empty for one read while claude starts,
+    /// then claude works: the paste was sent, so it is not pasted again (that would run the
+    /// prompt twice). Fails today: one empty read is enough to paste again.
+    #[test]
+    fn a_box_empty_for_one_read_then_working_is_sent_once() {
+        let a = arrange_paste("paste-419-empty-once");
+        a.runner.reply_with("tmux capture-pane", |calls| {
+            let entered = calls.iter().position(|c| c.starts_with("tmux send-keys"));
+            let pasted = calls.iter().any(|c| c.starts_with("tmux paste-buffer"));
+            match entered {
+                None if pasted => PASTED,
+                None => EMPTY_BOX,
+                Some(e) if positions(&calls[e..], "tmux capture-pane").len() <= 1 => EMPTY_BOX,
+                Some(_) => WORKING,
+            }
+            .to_string()
+        });
+        let tmux = TmuxClient::new(&a.runner, false);
+        let outcome = paste(&a.app, &tmux, &a.session, "claude", "complete", true);
+
+        let calls = a.runner.calls();
+        assert_eq!(
+            positions(&calls, "tmux paste-buffer").len(),
+            1,
+            "a box empty only while claude starts is not a lost paste: {calls:?}"
+        );
+        assert_eq!(outcome.ok(), Some(Outcome::Sent));
+        assert!(!a.dir.is_awaiting());
+    }
+
     /// R6e: the empty-box check reads only the prompt line: a bare `>`/`❯`, boxed or not, is
     /// empty; typed text, a folded paste, claude working, or no prompt at all is not.
     #[test]
