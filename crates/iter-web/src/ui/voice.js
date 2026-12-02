@@ -32,7 +32,9 @@
 // - On the chat page (/ and /chat/<day>, task 358: no bottom chat; [data-voice-page]) the button
 //   acts as in the open chat on the page's composer (send, stop, start; never the pie),
 //   which sends without leaving; on the newest day (no data-voice-before) the open conversation
-//   shows as it goes on. A page is a whole day: nothing older is loaded into it.
+//   shows as it goes on. A page is a whole day: nothing older is loaded into it. Once it drew,
+//   it tells the page with `iter:voice-drawn` on document (task 371): chat.js keeps the tick
+//   index in step with the log's sessions.
 // - At rest the button sits in the bar's row, in its slot after Search ([data-voice-slot], R58):
 //   it scrolls and overscrolls with the bar. The open chat (and Q's pie) take it into #voice; the
 //   user's open and close move it with a FLIP (none under reduced motion), a restore after a
@@ -1130,6 +1132,8 @@
             log.appendChild(bubble(l));
           });
           if (atEnd) showNewest();
+          // the log holds what it drew: chat.js gives a new session its tick (task 371)
+          document.dispatchEvent(new CustomEvent("iter:voice-drawn"));
         },
       };
     }

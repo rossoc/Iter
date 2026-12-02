@@ -67,7 +67,7 @@ fn every_scenario_of_the_voice_harness_has_a_test() {
     assert_eq!(listed, tested);
 }
 
-const SCENARIOS: [&str; 67] = [
+const SCENARIOS: [&str; 68] = [
     "a_click_shows_the_dots_and_does_not_leave_the_page",
     "a_click_on_chat_opens_the_chat",
     "a_release_picks_the_nearest_dot",
@@ -133,6 +133,7 @@ const SCENARIOS: [&str; 67] = [
     "no_thinking_row_on_the_chat_page",
     "a_new_session_on_the_day_page_shows_only_its_time",
     "ingesting_shows_until_the_ingest_ends_after_listen_stopped",
+    "the_day_render_tells_the_chat_index",
     "the_button_says_what_a_click_does_by_mode",
     "in_mic_mode_the_state_is_a_status_not_a_field",
 ];
@@ -647,6 +648,14 @@ fn a_new_session_on_the_day_page_shows_only_its_time() {
 #[test]
 fn ingesting_shows_until_the_ingest_ends_after_listen_stopped() {
     scenario("ingesting_shows_until_the_ingest_ends_after_listen_stopped");
+}
+
+/// Task 371, R1 and R5: drawing the open conversation on the newest day's page sends
+/// `iter:voice-drawn` on document, after the log holds it, so chat.js can tick the new session;
+/// the bottom chat and an older day send nothing. Fails at a9eb818: voice.js sends no event.
+#[test]
+fn the_day_render_tells_the_chat_index() {
+    scenario("the_day_render_tells_the_chat_index");
 }
 
 // ---- task 403 -------------------------------------------------------------------------------------
