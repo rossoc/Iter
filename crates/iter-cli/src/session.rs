@@ -1845,12 +1845,13 @@ mod tests {
         assert!(!a.dir.is_awaiting(), "the retry worked: no notice");
     }
 
-    /// R4: the pane never changes after Enter, not even after the retry: the worker stops after
-    /// two Enters, returns an error naming the pane, and leaves the task's awaiting marker as a
-    /// notice saying the prompt is unsent, so the board and `session read` show it waiting.
-    /// Fails today: one Enter, Ok, no marker.
+    /// R4 (revision 1): the pane never changes after Enter, not even after the retry: the worker
+    /// stops after two Enters, returns an error naming the pane, and leaves the task's awaiting
+    /// marker as a question (not a notice: a notice is a dialog, which `say` refuses) naming the
+    /// pane and saying `iter session say` sends it, so the board and `session last` show it
+    /// waiting and the orchestrator can resend it. Fails today: one Enter, Ok, no marker.
     #[test]
-    fn a_twice_lost_enter_is_an_error_and_a_notice() {
+    fn a_twice_lost_enter_is_an_error_and_a_question() {
         let a = arrange_paste("paste-412-lost");
         a.runner
             .reply_in_turn("tmux capture-pane", &[EMPTY_BOX, PASTED]);
@@ -1868,8 +1869,11 @@ mod tests {
         let text = err.to_string();
         assert!(text.contains(&target), "names the pane: {text}");
         let asked = a.dir.asked().expect("the task waits for the user");
-        assert_eq!(asked.kind, iter_core::agent::taskdir::AskedKind::Notice);
+        assert_eq!(asked.kind, AskedKind::Question, "say can answer it: {asked:?}");
         assert!(asked.text.contains(&target), "{asked:?}");
-        assert!(asked.text.contains("Enter"), "says what to do: {asked:?}");
+        assert!(
+            asked.text.contains("iter session say"),
+            "says what sends it: {asked:?}"
+        );
     }
 }
