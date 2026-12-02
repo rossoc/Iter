@@ -2690,6 +2690,47 @@ const scenarios = {
     }
   },
 
+  // ---- task 422 ---------------------------------------------------------------------------------
+
+  // R1-R3: only listen's closing ingest runs (/voice/now: listening false, activity "ingesting");
+  // it runs detached, so the chat cannot stop it. The composer still says "Ingesting…" in place of
+  // the field (R1, task 358's R32), but the button offers no stop: #voice's data-mode is "ingest"
+  // (the sheet shows the mic for it, not the stop), the button says "Start listening" (R2), and a
+  // click POSTs /voice/listen/start once and no pause, resume or stop (R3). In the bottom chat and
+  // on the chat page. Fails today: data-mode is "mic", the button says "Stop listening" and the
+  // click posts nothing (act() returns early on ingestOnly).
+  async the_closing_ingest_alone_offers_start_not_stop() {
+    const label = () => button().getAttribute("aria-label");
+    const mode = () => voice().getAttribute("data-mode");
+    const ingesting = { ...quiet(), listening: false, activity: "ingesting", conversation: OPEN };
+    world.now = ingesting;
+    await openChat();
+    for (const onPage of [false, true]) {
+      world.now = ingesting;
+      if (onPage) {
+        world.pageKind = "voice";
+        await navigate();
+      }
+      const where = onPage ? "the chat page, " : "the bottom chat, ";
+      await advance(2000);
+      inMic(onPage, where + "only the closing ingest runs");
+      check(stateWord(onPage) === "Ingesting…", where + "the word is " + JSON.stringify(stateWord(onPage)) + ", not Ingesting…");
+      check(mode() === "ingest", where + "#voice's data-mode is " + JSON.stringify(mode()) + ", not ingest (mic mode shows the stop)");
+      check(label() === "Start listening", where + "the button says " + JSON.stringify(label()) + ", not Start listening");
+      check(button().getAttribute("title") === "Start listening", where + "the button's title is " + JSON.stringify(button().getAttribute("title")));
+      const before = (path) => posts(path).length;
+      const was = ["/voice/listen/start", "/voice/listen/pause", "/voice/listen/resume", "/voice/listen/stop"].map(before);
+      world.document.body.focus();
+      await clickOn(button());
+      pieClosed(where + "a click while only the ingest runs");
+      const now = ["/voice/listen/start", "/voice/listen/pause", "/voice/listen/resume", "/voice/listen/stop"].map(before);
+      check(now[0] - was[0] === 1, where + "the click posted " + (now[0] - was[0]) + " starts, not 1: " + JSON.stringify(world.fetches));
+      check(now[1] === was[1] && now[2] === was[2] && now[3] === was[3], where + "the click paused, resumed or stopped: " + JSON.stringify(world.fetches));
+      await advance(2000);
+      check(mode() === "mic" && label() === "Stop listening", where + "after the start the loop's own state does not take over: " + JSON.stringify([mode(), label()]));
+    }
+  },
+
   // R6: in mic mode the state reads as a status, not as an input, in the bottom chat and on the
   // chat page: the composer's form says `data-mic` (the sheet drops the field's look by it) and
   // only then; the text field is not shown (so it is out of the tab order); the state word is not
