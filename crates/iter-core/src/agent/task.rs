@@ -461,6 +461,12 @@ impl Finish {
         land: Land::Nothing,
         keep: false,
     };
+
+    /// Whether finishing changes anything on disk (lands a branch or tears the workspace down):
+    /// only such a finish is refused while a run works.
+    pub fn touches_workspace(&self) -> bool {
+        self.land != Land::Nothing || !self.keep
+    }
 }
 
 /// How a task's branch lands on the project's default branch before the task is done.
@@ -492,11 +498,8 @@ pub fn session_config_of(db: &Db, task: &Task) -> Result<Option<SessionConfig>> 
     db.find_session_config_by_task(task.id())
 }
 
-/// Marks `task` done as `finish` says: refused while a run works; lands its branch first (a
-/// refused or stopped landing leaves the task as it was), closes its open session, stores the
-/// status, bridges its notes into today's note, may start the wiki ingest, and tears the
-/// workspace down unless `finish.keep`. A failed bridge or ingest never stops the task from
-/// being done.
+/// Marks `task` done as `finish` says: [`done_writing`] with the row written as it is, status
+/// `done`. What `iter task done` and the MCP `task_done` call.
 pub fn done(
     app: &App,
     mux: &dyn Multiplexer,
@@ -504,23 +507,55 @@ pub fn done(
     task: &Task,
     finish: &Finish,
 ) -> Result<Done> {
+    let mut after = task.clone();
+    after.status = TaskStatus::Done;
+    done_writing(app, mux, project, task, finish, |db| {
+        db.update(after.id(), &after)?;
+        Ok(after)
+    })
+}
+
+/// Marks the stored `task` done as `finish` says, its row written by `write` (handed the
+/// database, inside the transaction; it answers the row as written, status `done`): the one
+/// finish path of the CLI, the MCP and the web form, which writes its other fields with it.
+/// Refused while a run works, unless `finish` lands nothing and keeps the workspace (nothing on
+/// disk changes then). In one transaction, the open clock session is closed, the row written,
+/// then the branch landed: a failed write lands nothing, and a refused or stopped landing rolls
+/// the row back (the task stays as it was, the half-done merge or pick waiting where git left
+/// it). After the commit its notes go into today's note, the wiki ingest may start, and the
+/// workspace is torn down unless `finish.keep`. A failed bridge or ingest never stops the task
+/// from being done. The transaction holds the database's write lock while git lands: a done is
+/// rare and short.
+pub fn done_writing(
+    app: &App,
+    mux: &dyn Multiplexer,
+    project: &Project,
+    task: &Task,
+    finish: &Finish,
+    write: impl FnOnce(&Db) -> Result<Task>,
+) -> Result<Done> {
     let db = &app.db;
-    let mut task = task.clone();
     let task_id = task.id();
     let label = task.label(project).to_string();
-    refuse_if_running(db, project, &task)?;
+    if finish.touches_workspace() {
+        refuse_if_running(db, project, task)?;
+    }
     let session_config = db.find_session_config_by_task(task_id)?;
 
-    // the landing goes first: it can stop halfway, and a stopped merge or pick must leave the task `wip` with its worktree, where the half-done work waits
-    let landed = land(project, session_config.as_ref(), &label, &finish.land)?;
+    let (after, home, landed) = db.atomically(|| {
+        close_open_session(db, task_id, None)?;
+        let after = write(db)?;
+        // a task with no workspace may move as it is made done: its notes go to its new project
+        let home = match after.project_id == project.id() {
+            true => None,
+            false => Some(db.require::<Project>(after.project_id, "project", "task")?),
+        };
+        let landed = land(project, session_config.as_ref(), &label, &finish.land)?;
+        Ok((after, home, landed))
+    })?;
 
-    close_open_session(db, task_id, None)?;
-
-    // persist the status before tearing down the session-config: `kill-session` from inside the task's own session takes this pane too
-    task.status = TaskStatus::Done;
-    db.update(task_id, &task)?;
-
-    let Finished { bridged, ingest } = on_done(app, project, &task);
+    // the status is stored before the teardown: `kill-session` from inside the task's own session takes this pane too
+    let Finished { bridged, ingest } = on_done(app, home.as_ref().unwrap_or(project), &after);
 
     if let Some(session_config) = session_config.filter(|_| !finish.keep) {
         teardown_and_kill(db, mux, project, &session_config);
