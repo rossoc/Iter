@@ -51,10 +51,7 @@ pub fn load(
     // only the Tasks tab lists (and filters) tasks; the badge is the total, the rows the ones
     // the search lets by
     let (tasks, task_count) = match section {
-        Section::Tasks => (
-            db.tasks_matching::<Organization>(id, &TaskQuery::of(q))?,
-            db.count_tasks_in::<Organization>(id)?,
-        ),
+        Section::Tasks => db.tasks_matching_counted::<Organization>(id, &TaskQuery::of(q))?,
         _ => (Vec::new(), db.count_tasks_in::<Organization>(id)?),
     };
     let states = states_of(db, tasks.iter().map(|(_, t)| t))?;

@@ -1,8 +1,9 @@
 //! The query box of a task list (`?q=`): a few GitHub-style terms in one
 //! text field, parsed here and matched against tasks. Pure, no markup.
 
+use crate::db::{Db, ListFilter};
 use crate::error::Result;
-use crate::models::{Task, TaskStatus};
+use crate::models::{ProjectGroup, Task, TaskStatus};
 use std::collections::HashMap;
 
 /// The tags of the tasks with the given ids (what `Db::tag_names_for_tasks` answers): handed in by
@@ -225,12 +226,73 @@ impl TaskQuery {
     ) -> Result<Vec<(String, Task)>> {
         self.filter(tags_of, rows, |(p, t)| (t, p))
     }
+
+    /// The terms SQL decides ([`Self::statuses`] and [`Self::tags`]), for the list queries.
+    pub fn sql_part(&self) -> ListFilter<'_> {
+        ListFilter {
+            statuses: self.statuses().collect(),
+            tags: self.tags().collect(),
+        }
+    }
+
+    /// Of the rows the [`Self::sql_part`] let by, those the other terms match, by project, name
+    /// and id: the few that are kept are sorted, not every row read.
+    fn keep_rest(&self, rows: Vec<(String, Task)>) -> Vec<(String, Task)> {
+        let mut kept: Vec<(String, Task)> = rows
+            .into_iter()
+            .filter(|(project, task)| self.matches_rest(task, project))
+            .collect();
+        kept.sort_by(|(a, x), (b, y)| (a, &x.name, x.id).cmp(&(b, &y.name, y.id)));
+        kept
+    }
+}
+
+/// The Tasks tabs' lists: the status and tag terms of a query are a SQL `WHERE`
+/// ([`Db::listed_tasks_in`]), name, `project:` and `#n` terms are matched here.
+impl Db {
+    /// The Tasks tab of group `id` (an organization): the tasks of its projects that `query` lets
+    /// by, each with its project's name, by project, name and id.
+    pub fn tasks_matching<G: ProjectGroup>(
+        &self,
+        id: i64,
+        query: &TaskQuery,
+    ) -> Result<Vec<(String, Task)>> {
+        Ok(self.tasks_matching_counted::<G>(id, query)?.0)
+    }
+
+    /// [`Self::tasks_matching`] with how many tasks group `id` holds (the tab's badge): the rows
+    /// read when SQL filtered none out, else one `COUNT`.
+    pub fn tasks_matching_counted<G: ProjectGroup>(
+        &self,
+        id: i64,
+        query: &TaskQuery,
+    ) -> Result<(Vec<(String, Task)>, usize)> {
+        let filter = query.sql_part();
+        let rows = self.listed_tasks_in::<G>(id, &filter)?;
+        let total = match filter.is_empty() {
+            true => rows.len(),
+            false => self.count_tasks_in::<G>(id)?,
+        };
+        Ok((query.keep_rest(rows), total))
+    }
+
+    /// The Tasks tab of a project: its tasks that `query` lets by, by name and id. No tag row of
+    /// a task is read, and a listed task comes without its long text (`description`,
+    /// `branch_prefix`).
+    pub fn project_tasks_matching(&self, project_id: i64, query: &TaskQuery) -> Result<Vec<Task>> {
+        let rows = self.listed_project_tasks(project_id, &query.sql_part())?;
+        Ok(query
+            .keep_rest(rows)
+            .into_iter()
+            .map(|(_, task)| task)
+            .collect())
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::db::{Db, Table};
+    use crate::db::Table;
     use crate::fixtures;
 
     fn task(name: &str, status: TaskStatus, issue: Option<i64>) -> Task {
@@ -394,7 +456,9 @@ mod tests {
             })
             .expect("tag");
         }
-        let rows: [(i64, &str, TaskStatus, Option<i64>, &[&str]); 7] = [
+        // project, name, status, issue, tags
+        type Row<'a> = (i64, &'a str, TaskStatus, Option<i64>, &'a [&'a str]);
+        let rows: [Row; 7] = [
             (web, "zeta login", TaskStatus::Queue, Some(12), &["X"]),
             (web, "alpha", TaskStatus::Done, None, &["Ärger"]),
             (web, "mid", TaskStatus::Wip, None, &[]),

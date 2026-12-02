@@ -1710,7 +1710,9 @@ fn board_world(db: &Db) -> i64 {
         insert_project(db, "off"),
     );
     db.set_projects::<Board>(work, &[p, q]).expect("roster");
-    let rows: [(i64, &str, TaskStatus, bool, Option<&str>, bool, bool); 10] = [
+    // project, name, status, placed, start, urgent, important
+    type Row<'a> = (i64, &'a str, TaskStatus, bool, Option<&'a str>, bool, bool);
+    let rows: [Row; 10] = [
         (p, "a", TaskStatus::Queue, false, None, true, false),
         (p, "b", TaskStatus::Wip, true, None, false, true),
         (

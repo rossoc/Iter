@@ -27,6 +27,7 @@ mod tasks;
 mod tests;
 
 pub use crate::models::Table;
+pub use tasks::ListFilter;
 
 /// Names bound per `ids_by_name` query (older SQLite allows 999 variables).
 const NAME_CHUNK: usize = 500;
