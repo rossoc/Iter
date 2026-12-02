@@ -185,26 +185,53 @@ pub fn in_scratch_config(module: &str, name: &str, yaml: Option<&str>) -> bool {
 pub fn git_repo(tag: &str) -> PathBuf {
     let dir = scratch(tag);
     std::fs::create_dir_all(&dir).expect("a scratch folder");
-    let git = |args: &[&str]| {
-        std::process::Command::new("git")
-            .args([
-                "-c",
-                "user.name=t",
-                "-c",
-                "user.email=t@t",
-                "-c",
-                "commit.gpgsign=false",
-            ])
-            .args(args)
-            .current_dir(&dir)
-            .output()
-            .is_ok_and(|o| o.status.success())
-    };
-    assert!(
-        git(&["init", "-q", "-b", "main"]) && git(&["commit", "-q", "--allow-empty", "-m", "a"]),
-        "git is needed to make a scratch repository"
-    );
+    git(&dir, &["init", "-q", "-b", "main"]);
+    git(&dir, &["commit", "-q", "--allow-empty", "-m", "a"]);
     dir
+}
+
+/// Runs git in `dir` as a committer: its trimmed standard output. Panics on a failure (git
+/// missing included).
+pub fn git(dir: &std::path::Path, args: &[&str]) -> String {
+    let out = std::process::Command::new("git")
+        .args([
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "-c",
+            "commit.gpgsign=false",
+        ])
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .expect("git runs");
+    assert!(out.status.success(), "git {args:?} in {dir:?}: {out:?}");
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+/// Writes `file` with `text` in `dir` and commits it as `subject`: the commit's sha.
+pub fn commit(dir: &std::path::Path, file: &str, text: &str, subject: &str) -> String {
+    std::fs::write(dir.join(file), text).expect("the file is written");
+    git(dir, &["add", file]);
+    git(dir, &["commit", "-q", "-m", subject]);
+    git(dir, &["rev-parse", "HEAD"])
+}
+
+/// What a task's finish works on: the repository `root/repo` on `main` holding `f.txt`, with a
+/// committer configured (what iter's own merges and cherry-picks commit as), and the worktree
+/// `root/wt` on a new branch `feat/x`, no commit of its own yet. `(repo, worktree)`.
+pub fn repo_with_worktree(root: &std::path::Path) -> (PathBuf, PathBuf) {
+    let (base, worktree) = (root.join("repo"), root.join("wt"));
+    std::fs::create_dir_all(&base).expect("the repo folder");
+    git(&base, &["init", "-q", "-b", "main"]);
+    git(&base, &["config", "user.name", "t"]);
+    git(&base, &["config", "user.email", "t@t"]);
+    git(&base, &["config", "commit.gpgsign", "false"]);
+    commit(&base, "f.txt", "base\n", "base");
+    let wt = worktree.to_str().expect("a UTF-8 path");
+    git(&base, &["worktree", "add", "-q", "-b", "feat/x", wt]);
+    (base, worktree)
 }
 
 pub fn git_in(dir: &std::path::Path, args: &[&str]) {

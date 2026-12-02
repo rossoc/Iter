@@ -10,37 +10,11 @@ use super::testutil::{Answer, get, isolated_in, post};
 use iter_core::{
     config::config,
     db::Db,
-    fixtures,
+    fixtures::{self, commit, git},
     models::{Project, SessionConfig, Task, TaskStatus},
 };
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use topcoat::router::StatusCode;
-
-/// Runs git in `dir` as a committer; its trimmed standard output. Panics on a failure.
-fn git(dir: &Path, args: &[&str]) -> String {
-    let out = std::process::Command::new("git")
-        .args([
-            "-c",
-            "user.name=t",
-            "-c",
-            "user.email=t@t",
-            "-c",
-            "commit.gpgsign=false",
-        ])
-        .args(args)
-        .current_dir(dir)
-        .output()
-        .expect("git runs");
-    assert!(out.status.success(), "git {args:?} in {dir:?}: {out:?}");
-    String::from_utf8_lossy(&out.stdout).trim().to_string()
-}
-
-fn commit(dir: &Path, file: &str, subject: &str) -> String {
-    std::fs::write(dir.join(file), format!("{subject}\n")).expect("the file is written");
-    git(dir, &["add", file]);
-    git(dir, &["commit", "-q", "-m", subject]);
-    git(dir, &["rev-parse", "HEAD"])
-}
 
 /// Project 1 on a scratch repository on `main`; task 1 `a task`, wip, with the worktree `wt` on
 /// `feat/x` holding the commits `A`, `B`, `C` (their shas, in that order); task 2 `bare`, wip,
@@ -62,17 +36,11 @@ impl Drop for World {
 fn world(tag: &str) -> World {
     let db = Db::open(config().db_path().expect("a scratch database path")).expect("opens");
     let root = fixtures::scratch(&format!("web-finish-{tag}"));
-    let (base, worktree, notes) = (root.join("repo"), root.join("wt"), root.join("notes"));
-    std::fs::create_dir_all(&base).expect("the repo folder");
+    let (base, worktree) = fixtures::repo_with_worktree(&root);
+    let (wt, notes) = (worktree.display().to_string(), root.join("notes"));
     std::fs::create_dir_all(&notes).expect("the notes folder");
-    git(&base, &["init", "-q", "-b", "main"]);
-    git(&base, &["config", "user.name", "t"]);
-    git(&base, &["config", "user.email", "t@t"]);
-    git(&base, &["config", "commit.gpgsign", "false"]);
-    commit(&base, "f.txt", "base");
-    let wt = worktree.to_str().unwrap();
-    git(&base, &["worktree", "add", "-q", "-b", "feat/x", wt]);
-    let commits = ["A", "B", "C"].map(|s| commit(&worktree, &format!("{s}.txt"), s));
+    let commits =
+        ["A", "B", "C"].map(|s| commit(&worktree, &format!("{s}.txt"), &format!("{s}\n"), s));
 
     let project_id = db
         .insert(&Project {
@@ -97,7 +65,7 @@ fn world(tag: &str) -> World {
         task_id: 1,
         tmux_session_name: None,
         github_branch: Some("feat/x".into()),
-        worktree_path: Some(wt.to_string()),
+        worktree_path: Some(wt),
     })
     .expect("the session config");
     World {

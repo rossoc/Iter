@@ -7,38 +7,11 @@
 use super::task::{self, Finish, Land};
 use crate::app::App;
 use crate::db::Table;
-use crate::fixtures;
+use crate::fixtures::{self, commit, git};
 use crate::models::{Project, SessionConfig, Task, TaskStatus};
 use crate::process::fake::FakeRunner;
 use crate::tmux::TmuxClient;
-use std::path::{Path, PathBuf};
-
-/// Runs git in `dir` as a committer; its trimmed standard output. Panics on a failure.
-fn git(dir: &Path, args: &[&str]) -> String {
-    let out = std::process::Command::new("git")
-        .args([
-            "-c",
-            "user.name=t",
-            "-c",
-            "user.email=t@t",
-            "-c",
-            "commit.gpgsign=false",
-        ])
-        .args(args)
-        .current_dir(dir)
-        .output()
-        .expect("git runs");
-    assert!(out.status.success(), "git {args:?} in {dir:?}: {out:?}");
-    String::from_utf8_lossy(&out.stdout).trim().to_string()
-}
-
-/// Writes `file` with `text` in `dir` and commits it as `subject`: the commit's sha.
-fn commit(dir: &Path, file: &str, text: &str, subject: &str) -> String {
-    std::fs::write(dir.join(file), text).expect("the file is written");
-    git(dir, &["add", file]);
-    git(dir, &["commit", "-q", "-m", subject]);
-    git(dir, &["rev-parse", "HEAD"])
-}
+use std::path::PathBuf;
 
 /// A project on a scratch repository on `main` (holding `f.txt`), with a wip task whose
 /// session config has the worktree `wt` on the branch `feat/x`.
@@ -54,28 +27,9 @@ struct World {
 impl World {
     fn new(tag: &str) -> World {
         let root = fixtures::scratch(&format!("finish-{tag}"));
-        let base = root.join("repo");
-        let worktree = root.join("wt");
+        let (base, worktree) = fixtures::repo_with_worktree(&root);
         let notes = root.join("notes");
-        std::fs::create_dir_all(&base).expect("the repo folder");
         std::fs::create_dir_all(&notes).expect("the notes folder");
-        git(&base, &["init", "-q", "-b", "main"]);
-        // what iter's own git calls (the cherry-pick, the merge) commit as
-        git(&base, &["config", "user.name", "t"]);
-        git(&base, &["config", "user.email", "t@t"]);
-        git(&base, &["config", "commit.gpgsign", "false"]);
-        commit(&base, "f.txt", "base\n", "base");
-        git(
-            &base,
-            &[
-                "worktree",
-                "add",
-                "-q",
-                "-b",
-                "feat/x",
-                worktree.to_str().unwrap(),
-            ],
-        );
 
         let app = App::with_db(fixtures::db());
         let project_id = app

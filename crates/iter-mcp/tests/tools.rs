@@ -29,6 +29,7 @@ mod common;
 
 use common::{Scratch, Server, is_error, text_of};
 use iter_core::agent::run::{Harness, RunRecord, Status};
+use iter_core::fixtures::{self, git};
 use iter_core::models::{Task, TaskStatus};
 use serde_json::{Value, json};
 
@@ -734,14 +735,6 @@ fn task_edit_issue_admits_none() {
     server.finish();
 }
 
-/// Runs git in `dir`: its trimmed standard output.
-fn git(dir: &std::path::Path, args: &[&str]) -> String {
-    iter_core::process::output("git", Some(&dir.display().to_string()), args)
-        .unwrap_or_else(|e| panic!("git {args:?} in {dir:?}: {e}"))
-        .trim()
-        .to_string()
-}
-
 /// [`with_task`] whose project is a scratch repository on `main` and whose task has the worktree
 /// `wt` on `feat/x` holding the commits `A` and `B`: the repository, the worktree and the shas.
 fn with_worktree(
@@ -755,31 +748,8 @@ fn with_worktree(
 ) {
     use iter_core::models::{Project, SessionConfig};
     let (world, server, task) = with_task(tag);
-    let (base, wt) = (world.root.join("repo"), world.root.join("wt"));
-    std::fs::create_dir_all(&base).unwrap();
-    for args in [
-        &["init", "-q", "-b", "main"][..],
-        &["config", "user.name", "t"],
-        &["config", "user.email", "t@t"],
-        &["config", "commit.gpgsign", "false"],
-        &["commit", "-q", "--allow-empty", "-m", "base"],
-        &[
-            "worktree",
-            "add",
-            "-q",
-            "-b",
-            "feat/x",
-            wt.to_str().unwrap(),
-        ],
-    ] {
-        git(&base, args);
-    }
-    let commits = ["A", "B"].map(|s| {
-        std::fs::write(wt.join(format!("{s}.txt")), s).unwrap();
-        git(&wt, &["add", "-A"]);
-        git(&wt, &["commit", "-q", "-m", s]);
-        git(&wt, &["rev-parse", "HEAD"])
-    });
+    let (base, wt) = fixtures::repo_with_worktree(&world.root);
+    let commits = ["A", "B"].map(|s| fixtures::commit(&wt, &format!("{s}.txt"), s, s));
     let db = world.db();
     db.update(
         world.project_id,
