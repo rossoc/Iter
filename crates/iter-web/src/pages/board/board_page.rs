@@ -51,7 +51,8 @@ pub async fn board_screen(
     title: &[&str],
     post: &str,
     style: &str,
-    note: &str,
+    /// A done move ("Moved X to Y", `pick::moved_note`), handed to the toasts: no banner.
+    said: &str,
     folded: bool,
     #[default] empty: bool,
     side: Child<'_>,
@@ -60,19 +61,14 @@ pub async fn board_screen(
     Ok(view! {
         frame(
             title: title,
+            said: said,
             current: BOARDS,
             board_header(board: board, section: section)
             if empty {
                 empty_state(svg: KANBAN, (BOARD_EMPTY))
             } else {
-                // `board.js` sends a drop to `data-post` and rewrites the notes region after load
-                // (a live region reads only changes); the page has the region and the script, or neither.
+                // `board.js` sends a drop to `data-post`; a done or failed move is a toast (`toast.rs`)
                 <div class="board-root" data-post=(post) if !style.is_empty() { style=(style) }>
-                    <div class="board-notes" role="status">
-                        if !note.is_empty() {
-                            <p class="notice">(note)</p>
-                        }
-                    </div>
                     info_columns(class: if folded { "side-folded" } else { "" },
                         <div>(child)</div>
                         (side)
