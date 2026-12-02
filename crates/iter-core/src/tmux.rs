@@ -531,6 +531,28 @@ mod tests {
         assert!(client(&runner, false).press_enter("=gone:claude").is_err());
     }
 
+    /// Task 412, R1: the paste worker reads what a pane shows with `capture-pane -p` (printed,
+    /// not into a buffer) in exactly that pane; a pane tmux cannot read is `None`. Fails today:
+    /// there is no `capture_pane`.
+    #[test]
+    fn a_pane_is_read_with_capture_pane() {
+        let runner = FakeRunner::default();
+        runner.reply("tmux capture-pane", "> [Pasted text #1 +40 lines]\n");
+        let target = window_target("web/1 login", "claude");
+        let shown = client(&runner, false).capture_pane(&target);
+        assert_eq!(
+            shown.as_deref().map(str::trim_end),
+            Some("> [Pasted text #1 +40 lines]")
+        );
+        assert_eq!(
+            runner.calls(),
+            ["tmux capture-pane -p -t =web/1 login:claude"]
+        );
+        let runner = FakeRunner::default();
+        runner.fail("tmux capture-pane");
+        assert_eq!(client(&runner, false).capture_pane("=gone:claude"), None);
+    }
+
     /// R4c, the edge: a prompt that starts with `-` (a list, front matter) is the buffer's data,
     /// not a flag of `set-buffer`.
     #[test]
