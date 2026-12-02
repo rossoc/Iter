@@ -1230,40 +1230,60 @@ fn an_interrupted_conversation_writes_each_speech_once_and_nothing_else() {
     }
 }
 
-/// A turn with no words after the reply was thrown away loses nothing: nothing is sent and the
-/// reply is spoken again from its start. (Task 402: only foreign words stop a reply, so here the
-/// ears' words a second in were foreign and the whole turn's transcript came out empty; once the
-/// reply was cut, the turn that follows is the user's, never dropped as echo.)
+/// Task 442, R4: after the user's words stopped the reply (a "Stop." over it, cut early: thrown
+/// away), a turn with no words leaves iter stopped: the reply is not spoken again and nothing is
+/// sent. The user's next turn carries the thrown-away note, the first words and the new ones.
+/// Fails today: the wordless turn speaks the reply again from its start.
 #[test]
-fn a_wordless_turn_after_a_thrown_away_reply_speaks_it_again_from_the_start() {
-    let dir = scratch("barge-cough-early");
-    let out = go(
-        &dir,
-        script(barge(6600, "Hang on.", 8500, ""), 30_000),
-        Run::default(),
+fn a_wordless_turn_after_words_stopped_the_reply_leaves_iter_stopped() {
+    let dir = scratch("barge-stop-early");
+    let mut events = barge(6600, "Stop.", 8500, "");
+    events.extend([
+        (12_000, speech(12_000)),
+        (14_000, turn(11_850, "The other project.")),
+    ]);
+    let out = go(&dir, script(events, 30_000), Run::default());
+    assert_eq!(out.mouth.stops.first().map(|s| s.0), Some(ms(7600)));
+    assert_eq!(
+        out.mouth.talks(),
+        [reply_sentences(1), reply_sentences(2)],
+        "R1 once, never resumed, then the reply to the next turn"
     );
-    assert_eq!(out.brain.messages(), [FIRST], "nothing more is sent");
-    assert_eq!(out.mouth.talks(), [reply_sentences(1), reply_sentences(1)]);
+    let messages = out.brain.messages();
+    assert_eq!(messages.len(), 2, "{messages:?}");
+    assert!(
+        in_order(messages[1], &[THROWN_AWAY, FIRST, "The other project."]),
+        "{:?}",
+        messages[1]
+    );
     assert_eq!(
         turn_lines(&out.closed[0]).len(),
-        1,
-        "the cough is not written"
+        2,
+        "the wordless turn is not written"
     );
 }
 
-/// After a reply heard in part, a wordless turn speaks it again from the first sentence not heard
-/// (cut by foreign words a second after the speech began, task 402).
+/// Task 442, R4, a reply heard in part (stopped over 5 s in): a wordless turn does not speak the
+/// unheard rest; the next turn carries the heard/unheard note. Fails today: the rest is spoken.
 #[test]
-fn a_wordless_turn_after_a_reply_heard_in_part_speaks_the_unheard_rest() {
-    let dir = scratch("barge-cough-late");
-    let out = go(
-        &dir,
-        script(barge(10_100, "Hang on.", 12_000, ""), 30_000),
-        Run::default(),
-    );
-    assert_eq!(out.brain.messages(), [FIRST]);
+fn a_wordless_turn_after_words_stopped_a_reply_heard_in_part_leaves_iter_stopped() {
+    let dir = scratch("barge-stop-late");
+    let mut events = barge(10_100, "Stop.", 12_000, "");
+    events.extend([
+        (15_000, speech(15_000)),
+        (17_000, turn(14_850, "The other project.")),
+    ]);
+    let out = go(&dir, script(events, 30_000), Run::default());
     let r1 = reply_sentences(1);
-    assert_eq!(out.mouth.talks(), [r1.clone(), r1[3..].to_vec()]);
+    assert_eq!(out.mouth.talks(), [r1.clone(), reply_sentences(2)]);
+    let messages = out.brain.messages();
+    assert_eq!(messages.len(), 2, "{messages:?}");
+    assert!(
+        messages[1].starts_with(&heard_in_part(&r1[..3], &r1[3..])),
+        "{:?}",
+        messages[1]
+    );
+    assert!(messages[1].ends_with("The other project."), "{:?}", messages[1]);
 }
 
 /// After the brain was stopped while thinking, a wordless turn sends the same message again.
