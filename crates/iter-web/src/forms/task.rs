@@ -1,17 +1,20 @@
 //! The task form, shared by Edit task and New task.
 
-use super::{names, optional, text};
+use super::{DESCRIPTION, NAME, Pairs, names, optional, text};
 use crate::{
     forms::edit::{EditForm, name_field},
     prelude::*,
 };
 use iter_core::{
-    db::Db,
+    agent::task::{self, Finish, Land},
+    db::{Db, Table},
     error::{IterError, Result},
     models::{
-        Duration, Project, Task, TaskStatus, duration_error, parse_start_time, require_name,
-        start_time_error,
+        Duration, Project, SessionConfig, Task, TaskStatus, duration_error, parse_start_time,
+        require_name, start_time_error,
     },
+    tmux::TmuxClient,
+    workspace::teardown_and_kill,
 };
 use serde::Deserialize;
 
@@ -28,7 +31,22 @@ pub struct TaskForm {
     /// Empty or absent leaves the task where it is; only the edit form shows it.
     #[serde(default)]
     pub move_to: String,
+    /// What a save that makes the task done does with its workspace: one of [`FINISHES`]; empty
+    /// or absent keeps it. Only the edit form of a task with a worktree shows it.
+    #[serde(default)]
+    pub finish: String,
+    /// The commits ticked for `finish=pick`: repeated `pick` fields, which a struct can't hold,
+    /// so the edit form reads the raw pairs ([`Self::parse`]).
+    #[serde(skip)]
+    pub pick: Vec<String>,
 }
+
+/// The values of [`TaskForm::FINISH`], each with what it does to the task's branch and worktree.
+pub const FINISHES: [&str; 4] = [KEEP, MERGE, PICK, DISCARD];
+const KEEP: &str = "keep";
+const MERGE: &str = "merge";
+const PICK: &str = "pick";
+const DISCARD: &str = "discard";
 
 impl TaskForm {
     pub const BRANCH_PREFIX: &'static str = "branch_prefix";
@@ -38,6 +56,8 @@ impl TaskForm {
     pub const DURATION: &'static str = "duration";
     pub const TAGS: &'static str = "tags";
     pub const MOVE_TO: &'static str = "move_to";
+    pub const FINISH: &'static str = "finish";
+    pub const PICK: &'static str = "pick";
 
     /// A refused submission is shown again as typed (also an issue number that doesn't parse).
     pub fn of(task: &Task, tags: &str) -> TaskForm {
@@ -51,7 +71,62 @@ impl TaskForm {
             duration: task.duration_text(),
             tags: tags.to_string(),
             move_to: task.project_id.to_string(),
+            finish: KEEP.to_string(),
+            pick: Vec::new(),
         }
+    }
+
+    /// The edit form's submission, whose `pick` fields repeat.
+    pub fn parse(pairs: &[(String, String)]) -> TaskForm {
+        let pairs = Pairs(pairs);
+        TaskForm {
+            name: pairs.first(NAME),
+            description: pairs.first(DESCRIPTION),
+            github_issue: pairs.first(Self::GITHUB_ISSUE),
+            status: pairs.first(Self::STATUS),
+            branch_prefix: pairs.first(Self::BRANCH_PREFIX),
+            start_time: pairs.first(Self::START_TIME),
+            duration: pairs.first(Self::DURATION),
+            tags: pairs.first(Self::TAGS),
+            move_to: pairs.first(Self::MOVE_TO),
+            finish: pairs.first(Self::FINISH),
+            pick: pairs.all(Self::PICK),
+        }
+    }
+
+    /// The [`Finish`] the form asks for; an unknown value is an error on the field.
+    fn finish(&self) -> Result<Finish> {
+        let (land, keep) = match self.finish.trim() {
+            "" | KEEP => (Land::Nothing, true),
+            MERGE => (Land::Merge, false),
+            PICK => (Land::Pick(self.pick.clone()), false),
+            DISCARD => (Land::Nothing, false),
+            other => {
+                return Err(IterError::InvalidField {
+                    field: Self::FINISH,
+                    message: format!(
+                        "'{other}' is not a way to finish a task. Use one of {}.",
+                        FINISHES.join(", ")
+                    ),
+                });
+            }
+        };
+        Ok(Finish { land, keep })
+    }
+
+    /// For a save that makes `stored` done: lands its branch as [`Self::finish`] says (refused
+    /// while a run works, unless it keeps), and hands back the session config to tear down once
+    /// the row is saved, `None` when it keeps or has none.
+    fn land(&self, db: &Db, project: &Project, stored: &Task) -> Result<Option<SessionConfig>> {
+        let finish = self.finish()?;
+        let session_config = db.find_session_config_by_task(stored.id())?;
+        if finish.keep && finish.land == Land::Nothing {
+            return Ok(None);
+        }
+        task::refuse_if_running(db, project, stored)?;
+        let label = stored.label(project).to_string();
+        task::land(project, session_config.as_ref(), &label, &finish.land)?;
+        Ok(session_config.filter(|_| !finish.keep))
     }
 
     /// Checked before anything is written ([`Db::checked_tag_ids`]), so an unknown name writes nothing.
@@ -72,6 +147,11 @@ impl EditForm for TaskForm {
             }
             | IterError::TaskHasSession(_) => Some(Self::MOVE_TO),
             IterError::InvalidField { field: name, .. } => Some(name),
+            IterError::NotAPick { .. } => Some(Self::PICK),
+            IterError::NothingToSave(_)
+            | IterError::NotOnDefaultBranch { .. }
+            | IterError::MergeStopped { .. }
+            | IterError::PickStopped { .. } => Some(Self::FINISH),
             _ => name_field(error),
         }
     }
@@ -124,13 +204,23 @@ impl EditForm for TaskForm {
     }
 
     /// Tags are resolved first, so an unknown tag is reported before a taken name (only the write checks the name).
-    /// A save that makes the task done bridges its notes as `iter task done` does (see [`became_done`]).
+    /// A save that makes the task done bridges its notes as `iter task done` does (see [`became_done`]),
+    /// and does with its workspace what [`Self::finish`] says, as `iter task done` does: the
+    /// landing before the row is written (refused or stopped, the task stays as it was), the
+    /// teardown after. Anything but keep is refused while a run of the task works.
     fn save(&self, db: &Db, id: i64, task: &Task) -> Result<()> {
         let tag_ids = self.tag_ids(db, task)?;
-        let was_done = db
-            .get::<Task>(id)?
+        let stored = db.get::<Task>(id)?;
+        let was_done = stored
+            .as_ref()
             .is_some_and(|stored| stored.status == TaskStatus::Done);
         let mut task = task.clone();
+        let from = db
+            .get::<Project>(task.project_id)?
+            .ok_or(IterError::NotFound {
+                kind: "project",
+                name: task.project_id.to_string(),
+            })?;
         if let Ok(target) = self.move_to.trim().parse::<i64>()
             && target != task.project_id
         {
@@ -138,17 +228,20 @@ impl EditForm for TaskForm {
                 kind: "project",
                 name: self.move_to.clone(),
             })?;
-            let from = db
-                .get::<Project>(task.project_id)?
-                .ok_or(IterError::NotFound {
-                    kind: "project",
-                    name: task.project_id.to_string(),
-                })?;
             db.move_task(id, &mut task, &from, &project)?;
         }
+        let becomes_done = !was_done && task.status == TaskStatus::Done;
+        // the workspace is the stored task's, in the project it was in: a task with one can't move
+        let teardown = match (becomes_done, &stored) {
+            (true, Some(stored)) => self.land(db, &from, stored)?,
+            _ => None,
+        };
         db.save_task(Some(id), &task, &tag_ids)?;
-        if !was_done && task.status == TaskStatus::Done {
+        if becomes_done {
             became_done(db, id, &task);
+        }
+        if let Some(session_config) = teardown {
+            teardown_and_kill(db, &TmuxClient::system(), &from, &session_config);
         }
         Ok(())
     }
@@ -206,6 +299,8 @@ mod tests {
             duration: String::new(),
             tags: String::new(),
             move_to: String::new(),
+            finish: String::new(),
+            pick: Vec::new(),
         }
     }
 
