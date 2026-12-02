@@ -736,7 +736,11 @@ fn internal_agent_without_a_task_marks_the_task_of_iter_task() {
 fn internal_agent_without_a_task_marks_the_task_whose_worktree_it_runs_in() {
     use iter_core::models::SessionConfig;
     let home = Home::new("agent-no-task-worktree", None);
-    let worktree = home.root.join("code").join(".iter-worktrees").join("1-fix-it");
+    let worktree = home
+        .root
+        .join("code")
+        .join(".iter-worktrees")
+        .join("1-fix-it");
     std::fs::create_dir_all(&worktree).expect("the worktree folder");
     home.db()
         .insert(&SessionConfig {

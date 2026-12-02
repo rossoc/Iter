@@ -888,7 +888,8 @@ mod tests {
             ("UserPromptSubmit", "working"),
             ("PreToolUse", "working"),
         ] {
-            let wanted = format!("internal agent {task_id} {word}");
+            // task 343: the hook names no task, it finds it like every command does
+            let wanted = format!(" internal agent {word}");
             let found = settings["hooks"][event]
                 .as_array()
                 .into_iter()
@@ -897,6 +898,55 @@ mod tests {
                 .filter_map(|h| h["command"].as_str())
                 .any(|c| c.ends_with(&wanted));
             assert!(found, "{event} runs `{wanted}`: {text}");
+        }
+        assert!(
+            !text.contains(&format!("internal agent {task_id} ")),
+            "no hook names the task: {text}"
+        );
+    }
+
+    /// R2 of task 343: two sessions on one project folder (no worktree) share its settings file:
+    /// the second `session new` leaves it byte for byte, so a claude restarted in the first
+    /// session still reports to the first task, and no command names either task. Fails today:
+    /// the second session rewrites the hooks with its own task id.
+    #[test]
+    fn a_second_session_on_the_same_folder_leaves_the_hooks_as_they_are() {
+        if fixtures::in_scratch_config(
+            module_path!(),
+            "a_second_session_on_the_same_folder_leaves_the_hooks_as_they_are",
+            None,
+        ) {
+            return;
+        }
+        let home = std::path::PathBuf::from(std::env::var_os("HOME").expect("a scratch home"));
+        let base = home.join("web");
+        std::fs::create_dir_all(&base).unwrap();
+        let file = base.join(".claude").join("settings.local.json");
+        let app = App::open().expect("the scratch config and database open");
+        let project = Project {
+            tmux: true,
+            github: false,
+            base_path: base.display().to_string(),
+            ..fixtures::project("web")
+        };
+        let project_id = app.db.insert(&project).unwrap();
+        let first = fixtures::add_task(&app.db, project_id, "login");
+        let second = fixtures::add_task(&app.db, project_id, "logout");
+        let runner = FakeRunner::default();
+        runner.fail("tmux has-session");
+        let tmux = TmuxClient::new(&runner, false);
+
+        session_new(&app, &tmux, "web/login", None, false, false, false).unwrap();
+        let once = std::fs::read_to_string(&file).expect("the settings file");
+        session_new(&app, &tmux, "web/logout", None, false, false, false).unwrap();
+        let twice = std::fs::read_to_string(&file).expect("the settings file");
+
+        assert_eq!(twice, once, "the second session leaves the file as it was");
+        for id in [first, second] {
+            assert!(
+                !twice.contains(&format!("internal agent {id} ")),
+                "no hook names task {id}: {twice}"
+            );
         }
     }
 
