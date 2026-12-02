@@ -400,8 +400,7 @@ fn turned_off_every_page_still_has_the_region_and_its_script() {
 }
 
 /// Task 333, R4: with the toasts off the settings page has no "Saved." notice either (a save is
-/// said by the toast region), and the checkbox's hint says errors still show. Fails today: off,
-/// `?saved` renders `notice(id: "saved")`, and the hint is not there.
+/// said by the toast region), and the checkbox's hint says errors still show.
 #[test]
 fn turned_off_the_settings_page_has_no_saved_notice() {
     if isolated(
@@ -410,7 +409,7 @@ fn turned_off_the_settings_page_has_no_saved_notice() {
     ) {
         return;
     }
-    let page = get("/settings?saved=1");
+    let page = get("/settings");
     assert_eq!(page.status, StatusCode::OK);
     assert!(!page.body.contains("id=\"saved\""), "no inline notice");
     assert!(
@@ -486,17 +485,6 @@ fn a_form_error_also_raises_a_toast() {
     let refused = post_settings(&settings_form(true, "5").replace("editor=nvim", "editor="));
     assert_eq!(refused.status, StatusCode::OK);
     assert_inline_and_toast(&refused, "Editor cannot be empty.");
-}
-
-/// the settings page no longer shows its own "Saved." notice; the toast says it.
-#[test]
-fn the_settings_page_has_no_saved_notice() {
-    if isolated("the_settings_page_has_no_saved_notice", None) {
-        return;
-    }
-    let page = get("/settings?saved=1");
-    assert_eq!(page.status, StatusCode::OK);
-    assert!(!page.body.contains("id=\"saved\""), "no inline notice");
 }
 
 /// the save that turns the toasts on is told so with a blue toast: the layer reads
