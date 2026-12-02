@@ -251,6 +251,9 @@ struct FakeMouth {
     stops: Vec<(NaiveDateTime, usize)>,
     /// What is being spoken: since when, how many sentences, and the count frozen by a stop.
     current: Option<(NaiveDateTime, usize, Option<usize>)>,
+    /// Task 442: up while the voice comes out of the speakers (spoken and not stopped, not all
+    /// done at the last poll), so a fake microphone can hear it.
+    playing: Rc<Cell<bool>>,
 }
 
 impl FakeMouth {
@@ -281,10 +284,14 @@ impl Mouth for FakeMouth {
         let now = self.now.get();
         self.spoken.push((now, sentences.to_vec()));
         self.current = Some((now, sentences.len(), None));
+        self.playing.set(!sentences.is_empty());
     }
 
     fn poll(&mut self) -> usize {
-        self.done()
+        let done = self.done();
+        self.playing
+            .set(matches!(self.current, Some((_, len, None)) if done < len));
+        done
     }
 
     fn stop(&mut self) -> usize {
@@ -292,6 +299,7 @@ impl Mouth for FakeMouth {
         if let Some((_, _, frozen)) = &mut self.current {
             *frozen = Some(done);
         }
+        self.playing.set(false);
         self.stops.push((self.now.get(), done));
         done
     }
@@ -367,6 +375,10 @@ struct Run<'a> {
     at_close: Box<dyn FnMut(&Path) + 'a>,
     /// The flag the loop shares with the ears (task 402).
     talking: Arc<AtomicBool>,
+    /// Task 442: the fake mouth's voice is coming out of the speakers (see [`FakeMouth`]).
+    playing: Rc<Cell<bool>>,
+    /// Task 442, R7: a mouth to use instead of the fake one (the real `say`).
+    mouth: Option<&'a mut dyn Mouth>,
 }
 
 impl Default for Run<'_> {
@@ -378,6 +390,8 @@ impl Default for Run<'_> {
             observe: Box::new(|_| {}),
             at_close: Box::new(|_| {}),
             talking: Arc::default(),
+            playing: Rc::default(),
+            mouth: None,
         }
     }
 }
@@ -409,6 +423,8 @@ fn go(dir: &Path, heard: impl IntoIterator<Item = Heard>, opts: Run) -> Outcome 
         mut observe,
         mut at_close,
         talking,
+        playing,
+        mouth: real_mouth,
     } = opts;
     let now = clock();
     let mut closed = Vec::new();
@@ -416,6 +432,7 @@ fn go(dir: &Path, heard: impl IntoIterator<Item = Heard>, opts: Run) -> Outcome 
     let mut printed: Vec<u8> = Vec::new();
     let mut mouth = FakeMouth {
         now: now.clone(),
+        playing,
         ..FakeMouth::default()
     };
     let mut silence = Silent::default();
@@ -452,7 +469,11 @@ fn go(dir: &Path, heard: impl IntoIterator<Item = Heard>, opts: Run) -> Outcome 
             } else {
                 None
             },
-            mouth: if silent { &mut silence } else { &mut mouth },
+            mouth: match real_mouth {
+                Some(real) => real,
+                None if silent => &mut silence,
+                None => &mut mouth,
+            },
             watch: &mut watch,
             out: &mut printed,
             on_close: &mut on_close,
@@ -2309,7 +2330,7 @@ const RECORDED_REPLY: &str = "You have two tasks waiting. The first one fixes th
 /// `talking` flag shared between the loop and the ears.
 fn run_recorded(dir: &Path, heard: Vec<f32>) -> Outcome {
     use crate::audio::SAMPLE_RATE;
-    use crate::ears::{Chunk, Ears, THRESHOLD, Whisper};
+    use crate::ears::Whisper;
     let rate = SAMPLE_RATE as usize;
     assert!(
         heard.len() <= 7 * rate,
@@ -2325,14 +2346,40 @@ fn run_recorded(dir: &Path, heard: Vec<f32>) -> Outcome {
     let mut audio = vec![0.0f32; rate * 5 / 2];
     audio.extend(heard.iter().map(|s| s * 0.5));
     audio.extend(vec![0.0f32; rate * 8]);
-    let fed = Rc::new(Cell::new(0usize));
     let mut chunks = audio
         .chunks(rate / 10)
         .map(<[f32]>::to_vec)
         .collect::<Vec<_>>()
         .into_iter();
+    run_on_ears(
+        dir,
+        RECORDED_REPLY,
+        move |_| chunks.next(),
+        Box::new(move |turn: &[f32]| whisper.transcribe(turn)),
+        None,
+        Run::default(),
+    )
+}
+
+/// Runs the loop with a typed FIRST at 0 s, a fake brain whose first reply is `reply` (spoken by
+/// the fake mouth from about 2 s, a sentence every 2 s), and the real ears over the audio `next`
+/// gives (called with the samples fed so far, it gives the next ones; `None` ends the input),
+/// transcribed by `transcribe` and drafted by `draft` when given; the ears' clock is the audio
+/// fed, and `run`'s `talking` flag is shared between the loop and the ears.
+fn run_on_ears(
+    dir: &Path,
+    reply: &str,
+    mut next: impl FnMut(usize) -> Option<Vec<f32>> + 'static,
+    transcribe: crate::ears::Transcribe,
+    draft: Option<crate::ears::Transcribe>,
+    run: Run<'static>,
+) -> Outcome {
+    use crate::audio::SAMPLE_RATE;
+    use crate::ears::{Chunk, Ears, THRESHOLD};
+    let rate = SAMPLE_RATE as usize;
+    let fed = Rc::new(Cell::new(0usize));
     let counter = fed.clone();
-    let source = move || match chunks.next() {
+    let source = move || match next(counter.get()) {
         Some(chunk) => {
             counter.set(counter.get() + chunk.len());
             Chunk::Samples(chunk)
@@ -2340,17 +2387,14 @@ fn run_recorded(dir: &Path, heard: Vec<f32>) -> Outcome {
         None => Chunk::End,
     };
     let clock = move || t0() + Span::milliseconds((fed.get() * 1000 / rate) as i64);
-    let run = Run::default().brain(Some(FakeBrain {
-        replies: vec![RECORDED_REPLY.into()],
+    let run = run.brain(Some(FakeBrain {
+        replies: vec![reply.into()],
         ..FakeBrain::default()
     }));
-    let ears = Ears::new(
-        source,
-        THRESHOLD,
-        move |turn: &[f32]| whisper.transcribe(turn),
-        clock,
-        run.talking.clone(),
-    );
+    let mut ears = Ears::new(source, THRESHOLD, transcribe, clock, run.talking.clone());
+    if let Some(mut draft) = draft {
+        ears = ears.with_drafts(move |open: &[f32]| draft(open));
+    }
     let heard = std::iter::once(Heard::Typed {
         at: t0(),
         text: FIRST.into(),
@@ -2408,6 +2452,93 @@ fn recorded_other_words_interrupt() {
         messages[1].to_lowercase().contains("calendar"),
         "{:?}",
         messages[1]
+    );
+}
+
+// ---- Task 442: what the mic hears of iter's own voice never becomes text ----
+//
+// The ears cut the audio heard while iter talks (and its tail) out of every turn and draft; while
+// iter talks their `Words` only decide a barge-in. These tests run the loop over the real ears
+// (fake transcribers) and a fake microphone that hears the fake mouth's voice while it plays.
+
+/// The reply of the user's screenshot (task 442), four sentences: about 8 s of the fake mouth.
+const BROWSER_REPLY: &str = "Correct, I have no access to your browser. I cannot open web pages \
+     for you. I can look at your tasks and projects. Ask me about one of those.";
+
+/// The speakers as a fake microphone hears them, 0.1 s at a time for `seconds`: a loud tone (0.3)
+/// while `playing` (the fake mouth's voice), else the room (a 0.001 hush).
+fn the_speakers(playing: Rc<Cell<bool>>, seconds: usize) -> impl FnMut(usize) -> Option<Vec<f32>> {
+    let rate = crate::audio::SAMPLE_RATE as usize;
+    move |fed| {
+        (fed < seconds * rate).then(|| {
+            let loud = playing.get();
+            (0..rate / 10)
+                .map(|i| match loud {
+                    true => {
+                        0.3 * (2.0 * std::f32::consts::PI * 440.0 * i as f32 / rate as f32).sin()
+                    }
+                    false if i % 2 == 0 => 0.001,
+                    false => -0.001,
+                })
+                .collect()
+        })
+    }
+}
+
+/// whisper mishearing iter's voice as it did on the user's speakers: any loud audio is
+/// "Correct I have no axe sess to your browsing" (three words iter never said), silence nothing.
+fn misheard() -> crate::ears::Transcribe {
+    Box::new(|audio: &[f32]| {
+        Ok(match crate::gate::rms(audio) > 0.05 {
+            true => "Correct I have no axe sess to your browsing".to_string(),
+            false => String::new(),
+        })
+    })
+}
+
+/// R2: the reply heard back through the speakers and misheard (two foreign words and more) is
+/// never the user's: nothing more is written to the transcript, printed as `you:`, drafted or
+/// sent to the agent. (Its words may still stop iter as a barge-in: that cuts the voice, never
+/// adds a turn.) Fails today: the turn is transcribed from the echo, its foreign words make it
+/// the user's, and it is written and sent.
+#[test]
+fn a_misheard_echo_of_the_reply_writes_and_sends_nothing() {
+    let dir = scratch("echo-misheard");
+    let drafts = Rc::new(RefCell::new(Vec::<String>::new()));
+    let seen = drafts.clone();
+    let run = Run::default().observe(move |h| {
+        if let Heard::Draft { text, .. } = h
+            && !text.is_empty()
+        {
+            seen.borrow_mut().push(text.clone());
+        }
+    });
+    let speakers = the_speakers(run.playing.clone(), 20);
+    let out = run_on_ears(
+        &dir,
+        BROWSER_REPLY,
+        speakers,
+        misheard(),
+        Some(misheard()),
+        run,
+    );
+    assert_eq!(out.mouth.talks()[0], sentences(BROWSER_REPLY));
+    assert_eq!(out.brain.messages(), [FIRST], "{}", out.printed);
+    assert_eq!(
+        turn_lines(&out.closed[0]),
+        ["- 14:05:00 List my tasks."],
+        "iter's echo was written as the user's"
+    );
+    assert_eq!(
+        out.printed.matches("you:").count(),
+        1,
+        "iter's echo was printed as the user's: {}",
+        out.printed
+    );
+    assert!(
+        drafts.borrow().is_empty(),
+        "iter's echo was drafted: {:?}",
+        drafts.borrow()
     );
 }
 
