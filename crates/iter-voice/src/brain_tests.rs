@@ -782,13 +782,14 @@ fn a_turn_after_a_cancel_resumes_the_same_session_with_the_same_flags() {
     assert_eq!(brain.session().as_deref(), Some("abc-123"));
 }
 
-/// Waits (up to 5 s) until the stand-in wrote `path`: the first run of a script just written may
-/// take a while to start on macOS.
+/// Waits until the stand-in wrote `path`. The bound is generous (30 s): macOS checks a script
+/// just written on its first run, which takes seconds while the machine compiles, and a bound only
+/// has to catch a stand-in that never starts.
 fn started(path: &Path) {
     let start = Instant::now();
     while !path.exists() {
         assert!(
-            start.elapsed() < Duration::from_secs(5),
+            start.elapsed() < Duration::from_secs(30),
             "the stand-in never started"
         );
         std::thread::sleep(Duration::from_millis(10));
