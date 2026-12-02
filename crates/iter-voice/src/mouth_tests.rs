@@ -189,7 +189,11 @@ fn poll_counts_the_line_breaks_say_writes_and_all_at_its_exit() {
     );
     // the third sentence ends at ~0.9 s with no line break; say exits at ~1.7 s
     std::thread::sleep(Duration::from_millis(1100).saturating_sub(started.elapsed()));
-    assert_eq!(mouth.poll(), 2, "say still runs: the last sentence is not known heard");
+    assert_eq!(
+        mouth.poll(),
+        2,
+        "say still runs: the last sentence is not known heard"
+    );
     assert_eq!(poll_until(&mut mouth, 3, Duration::from_secs(5)), 3);
     assert_eq!(mouth.poll(), 3, "never more than the sentences");
 }
