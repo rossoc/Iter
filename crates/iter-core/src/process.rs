@@ -171,6 +171,10 @@ pub mod fake {
         /// typed into it); before `in_turn` and `replies`.
         #[allow(clippy::type_complexity)]
         pub computed: RefCell<Vec<(String, Box<dyn Fn(&[String]) -> String>)>>,
+        /// `(prefix, effect)`: run after a call starting with `prefix` is recorded, with the
+        /// calls so far (something outside the runner reacting to it, a hook firing).
+        #[allow(clippy::type_complexity)]
+        pub effects: RefCell<Vec<(String, Box<dyn Fn(&[String])>)>>,
     }
 
     impl FakeRunner {
@@ -194,6 +198,13 @@ pub mod fake {
                 .borrow_mut()
                 .push((prefix.into(), Box::new(answer)));
         }
+        /// Runs `effect` with the calls so far after each call starting with `prefix` (whatever
+        /// its kind: output, status or success), for what a call sets going outside the fake.
+        pub fn on_call(&self, prefix: &str, effect: impl Fn(&[String]) + 'static) {
+            self.effects
+                .borrow_mut()
+                .push((prefix.into(), Box::new(effect)));
+        }
         pub fn fail(&self, prefix: &str) {
             self.failing.borrow_mut().push(prefix.into());
         }
@@ -211,6 +222,13 @@ pub mod fake {
                 None => line.clone(),
             };
             self.calls.borrow_mut().push(shown);
+            let effects = self.effects.borrow();
+            if effects.iter().any(|(p, _)| line.starts_with(p.as_str())) {
+                let calls = self.calls();
+                for (_, effect) in effects.iter().filter(|(p, _)| line.starts_with(p.as_str())) {
+                    effect(&calls);
+                }
+            }
             (line, ok)
         }
     }
