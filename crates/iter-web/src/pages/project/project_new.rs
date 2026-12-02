@@ -120,6 +120,7 @@ mod tests {
             description: String::new(),
             base_path: "/tmp/p".into(),
             notes_path: String::new(),
+            agent_commands: String::new(),
             organization: "3".into(),
             settings: settings_form(&template.settings()),
         };
@@ -147,6 +148,7 @@ mod tests {
             description: String::new(),
             base_path: "/tmp/p".into(),
             notes_path: String::new(),
+            agent_commands: String::new(),
             organization: String::new(),
             settings: settings_form(&template.settings()),
         };

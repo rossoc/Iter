@@ -580,6 +580,53 @@ fn pre_existing_tables_gain_the_columns_added_since() {
     assert_eq!(loaded.platform_activity, "");
 }
 
+/// R1 of task 245: a `projects` table from before `agent_commands` gains the column; the
+/// commands a project's agents may run come back in their order, and an old row has none.
+#[test]
+fn a_pre_existing_projects_table_gains_the_agent_commands() {
+    let db = db();
+    db.conn
+        .execute_batch(
+            "DROP TABLE projects;
+             CREATE TABLE projects (
+                id              INTEGER PRIMARY KEY AUTOINCREMENT,
+                organization_id INTEGER REFERENCES organizations(id) ON DELETE SET NULL,
+                board_id        INTEGER REFERENCES boards(id) ON DELETE SET NULL,
+                name            TEXT NOT NULL UNIQUE,
+                description     TEXT NOT NULL DEFAULT '',
+                base_path       TEXT NOT NULL,
+                github          INTEGER NOT NULL DEFAULT 0,
+                tmux            INTEGER NOT NULL DEFAULT 1,
+                auto_branch     INTEGER NOT NULL DEFAULT 1,
+                branch_template TEXT NOT NULL DEFAULT 'feat/{task}',
+                default_branch  TEXT NOT NULL DEFAULT 'main',
+                github_project  TEXT NOT NULL DEFAULT '',
+                notes_path      TEXT NOT NULL DEFAULT ''
+             );
+             INSERT INTO projects (name, base_path) VALUES ('old', '/tmp/old');",
+        )
+        .expect("the old schema is created");
+    remigrate(&db).expect("migrating adds the column");
+
+    let old: Project = db
+        .find_by_name("old")
+        .expect("reads")
+        .expect("the old row");
+    assert!(old.agent_commands.is_empty(), "{:?}", old.agent_commands);
+
+    let id = db
+        .insert(&Project {
+            agent_commands: vec!["cargo test".into(), "npm run build".into()],
+            ..project("alpha")
+        })
+        .expect("inserts");
+    let loaded = db
+        .get::<Project>(id)
+        .expect("get succeeds")
+        .expect("the row just inserted exists");
+    assert_eq!(loaded.agent_commands, ["cargo test", "npm run build"]);
+}
+
 #[test]
 fn project_update_rewrites_every_column() {
     let db = db();

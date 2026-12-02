@@ -93,6 +93,7 @@ mod tests {
             description: String::new(),
             base_path: path.into(),
             notes_path: String::new(),
+            agent_commands: String::new(),
             organization: org.into(),
             settings: SettingsForm {
                 github: true,
@@ -128,5 +129,25 @@ mod tests {
         assert!(ticked.github && !ticked.tmux && ticked.auto_branch);
         let none = decode(base);
         assert!(!none.github && !none.tmux && !none.auto_branch);
+    }
+
+    /// R1 of task 245: the agent commands box holds one command per line; blank lines and the
+    /// spaces around a command are dropped; a form without the box gives none.
+    #[test]
+    fn the_agent_commands_box_is_one_command_per_line() {
+        let apply = |body: &str| {
+            let topcoat::router::content::Form(form) =
+                topcoat::router::content::Form::<ProjectForm>::from_bytes(body.as_bytes())
+                    .expect("decodes");
+            form.apply(Project::template(&Settings::default())).0
+        };
+        let base = "name=p&description=&base_path=%2Ftmp%2Fp&organization=\
+                    &branch_template=f&default_branch=main&github_project=";
+        let p = apply(&format!(
+            "{base}&{}=cargo+test%0D%0A%0D%0A++npm+run+build++%0D%0A",
+            ProjectForm::AGENT_COMMANDS
+        ));
+        assert_eq!(p.agent_commands, ["cargo test", "npm run build"]);
+        assert!(apply(base).agent_commands.is_empty());
     }
 }
