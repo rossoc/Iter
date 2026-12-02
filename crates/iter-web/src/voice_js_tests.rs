@@ -67,7 +67,7 @@ fn every_scenario_of_the_voice_harness_has_a_test() {
     assert_eq!(listed, tested);
 }
 
-const SCENARIOS: [&str; 73] = [
+const SCENARIOS: [&str; 76] = [
     "a_click_shows_the_dots_and_does_not_leave_the_page",
     "a_click_on_chat_opens_the_chat",
     "a_release_picks_the_nearest_dot",
@@ -141,6 +141,9 @@ const SCENARIOS: [&str; 73] = [
     "a_conversation_reloads_the_page_only_once",
     "a_conversation_of_the_pages_day_is_drawn_and_never_reloads",
     "a_reload_keeps_the_draft_and_the_focus_of_the_chat_page",
+    "the_chat_page_sends_by_fetch_after_a_live_swap",
+    "the_chat_page_draws_into_the_fresh_log_after_a_live_swap",
+    "the_chat_page_composer_follows_the_mic_and_the_draft_after_a_live_swap",
 ];
 
 /// R1 (347 R2, kept): a click on the resting button shows the three dots (chat, talk, open) round
@@ -724,4 +727,32 @@ fn a_conversation_of_the_pages_day_is_drawn_and_never_reloads() {
 #[test]
 fn a_reload_keeps_the_draft_and_the_focus_of_the_chat_page() {
     scenario("a_reload_keeps_the_draft_and_the_focus_of_the_chat_page");
+}
+
+// ---- task 424 -------------------------------------------------------------------------------------
+
+/// Task 424, R1: on the chat page, after a live swap of `<main>` (fresh section, log, form and
+/// field), a typed turn is sent from the fresh composer by fetch (POST /voice/send) without leaving
+/// the page and the field is emptied: by Enter, a submit and the AI button; each send once, also
+/// after a second swap whose `iter:live` comes twice. Fails today: voice.js listens on the detached
+/// form of the load, so Enter sends nothing and the fresh form's submit is a navigation.
+#[test]
+fn the_chat_page_sends_by_fetch_after_a_live_swap() {
+    scenario("the_chat_page_sends_by_fetch_after_a_live_swap");
+}
+
+/// Task 424, R2: after a swap the open conversation's next line is drawn into the fresh log (once,
+/// one heading), `iter:voice-drawn` comes, and the old detached log gets nothing. Fails today:
+/// voice.js draws into the log of the load.
+#[test]
+fn the_chat_page_draws_into_the_fresh_log_after_a_live_swap() {
+    scenario("the_chat_page_draws_into_the_fresh_log_after_a_live_swap");
+}
+
+/// Task 424, R3: after a swap typing in the fresh field marks `#voice[data-draft]`, and mic mode
+/// marks the fresh form `data-mic` with its state word (at once when the swap comes in mic mode);
+/// a pause puts it back in text mode. Fails today: the detached composer is marked.
+#[test]
+fn the_chat_page_composer_follows_the_mic_and_the_draft_after_a_live_swap() {
+    scenario("the_chat_page_composer_follows_the_mic_and_the_draft_after_a_live_swap");
 }

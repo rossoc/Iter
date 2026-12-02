@@ -328,6 +328,29 @@ function paletteDom(e) {
 // page's is 2026-11-29 (its conversations' day), the older day's 2026-11-28; `world.day` sets
 // another; `world.day = null` is the empty `/` (no conversations at all): no day, an empty log.
 function voicePageDom(doc, e, button, pie) {
+  const html = e(
+    "html",
+    null,
+    e("head", null, e("title", null, "Chat")),
+    e(
+      "body",
+      null,
+      e("header.bar", null, e("a#home", { href: "/" }, "Home"), e("input#search", { type: "search" }), ...barEnd(e)),
+      e("main#main", { "data-live": "", tabindex: "-1" }, voicePageSection(e)),
+      ...paletteDom(e),
+      e("div#voice.voice", { "data-activity": "idle", "data-page": "voice" }, button, pie),
+      e("div#toasts.toasts", { "aria-live": "polite" })
+    )
+  );
+  html.scrollHeight = 3000;
+  html.clientHeight = 800;
+  doc.appendChild(html);
+  return doc;
+}
+
+// What <main> holds on the chat page, as the server renders it: the section with its log and its
+// composer. Task 424: a live swap puts a fresh copy of it in place (swapChatPage).
+function voicePageSection(e) {
   const said = (l) => e("li.voice-bubble." + (l.who === "iter" ? "iter" : "user"), null, l.text);
   const older = conversation("2026-11-29/1130", "d");
   const day = world.day !== undefined ? world.day : world.pageKind === "olderDay" ? "2026-11-28" : "2026-11-29";
@@ -347,40 +370,19 @@ function voicePageDom(doc, e, button, pie) {
   const section = { "data-voice-page": "" };
   if (world.pageKind === "olderDay") section["data-voice-before"] = "";
   if (day !== null) section["data-voice-day"] = day;
-  const html = e(
-    "html",
-    null,
-    e("head", null, e("title", null, "Chat")),
+  return e(
+    "section.voice-page",
+    section,
+    log,
     e(
-      "body",
-      null,
-      e("header.bar", null, e("a#home", { href: "/" }, "Home"), e("input#search", { type: "search" }), ...barEnd(e)),
-      e(
-        "main#main",
-        { "data-live": "", tabindex: "-1" },
-        e(
-          "section.voice-page",
-          section,
-          log,
-          e(
-            "form.voice-page-send.voice-dock",
-            { "data-voice-page-send": "", method: "post", action: "/voice/send" },
-            // round 4 (R36): no Send button, the AI button sends
-            e("textarea#text", { name: "text" }),
-            // task 358, round 3 (R27)
-            ...micParts(e)
-          )
-        )
-      ),
-      ...paletteDom(e),
-      e("div#voice.voice", { "data-activity": "idle", "data-page": "voice" }, button, pie),
-      e("div#toasts.toasts", { "aria-live": "polite" })
+      "form.voice-page-send.voice-dock",
+      { "data-voice-page-send": "", method: "post", action: "/voice/send" },
+      // round 4 (R36): no Send button, the AI button sends
+      e("textarea#text", { name: "text" }),
+      // task 358, round 3 (R27)
+      ...micParts(e)
     )
   );
-  html.scrollHeight = 3000;
-  html.clientHeight = 800;
-  doc.appendChild(html);
-  return doc;
 }
 
 // Task 358, round 3 (R27): what each composer holds after its field, as voice.rs and chat.rs
@@ -702,6 +704,28 @@ function attributeChanged(node, name, oldValue) {
     return r;
   };
 })();
+
+// Task 424: the siblings a browser's nodes have (as chat_js's harness gives them): the chat page's
+// render replaces the bubbles after the open conversation's heading by walking `nextSibling`, so
+// without them a redraw (after a live swap) would only add a second copy.
+for (const [name, step, elementsOnly] of [
+  ["nextSibling", 1, false],
+  ["previousSibling", -1, false],
+  ["nextElementSibling", 1, true],
+  ["previousElementSibling", -1, true],
+]) {
+  Object.defineProperty(live.NodeStub.prototype, name, {
+    get() {
+      const p = this.parentNode;
+      if (!p) return null;
+      for (let i = p.childNodes.indexOf(this) + step; i >= 0 && i < p.childNodes.length; i += step) {
+        if (!elementsOnly || p.childNodes[i].nodeType === 1) return p.childNodes[i];
+      }
+      return null;
+    },
+    configurable: true,
+  });
+}
 
 // Round 6 (R53): the early restore. Every page loads it synchronously at the top of <body>, before
 // #voice exists, and it marks <html> from sessionStorage `iter.voice` before the first paint. The
@@ -2827,7 +2851,128 @@ const scenarios = {
     await advance(3000);
     check(world.reloads.length === 0, "the page of the conversation's own day reloaded: " + JSON.stringify(world.reloads));
   },
+
+  // ---- task 424: the chat page after a live swap ------------------------------------------------
+  //
+  // On the chat page the log and the composer are inside <main data-live>: any db change makes
+  // live.js put the server's fresh <main> in place (a new section, log, form and field) and fire
+  // iter:live (swapChatPage). voice.js must work on the fresh ones, as it did on those of the load.
+
+  // R1: after a swap a typed turn is sent from the fresh composer by fetch (POST /voice/send), the
+  // page not left, the field emptied: by Enter, by a submit (requestSubmit, a form with no script's
+  // Send) and by the AI button with the draft; each once, also after a second swap whose iter:live
+  // comes twice (nothing armed twice). Fails today: the listeners are on the detached form, so
+  // Enter sends nothing and the fresh form's submit is a navigation.
+  async the_chat_page_sends_by_fetch_after_a_live_swap() {
+    world.pageKind = "voice";
+    world.now = { ...quiet(), conversation: OPEN };
+    await navigate();
+    await advance(2000);
+    const left = world.navigated.length;
+    const sent = () => posts("/voice/send").map((f) => bodyText(f.body));
+    const first = $("form[data-voice-page-send]");
+    await swapChatPage(1);
+    check($("form[data-voice-page-send]") !== first, "the harness: the swap left the same form");
+    await typeOnPage("First.");
+    const enter = await press("Enter");
+    await advance(200);
+    check(enter.defaultPrevented, "after a swap Enter in the fresh composer is not taken by the script (it would add a new line)");
+    check(sent().length === 1 && /First\./.test(sent()[0]), "after a swap Enter: the POSTs to /voice/send are " + JSON.stringify(sent()) + ", not one with First.");
+    check(pageText().value === "", "after a swap Enter: the fresh field is not emptied: " + JSON.stringify(pageText().value));
+    world.document.body.focus();
+    await swapChatPage(2);
+    await typeOnPage("Second.");
+    const submit = new EventStub("submit", { bubbles: true, cancelable: true });
+    $("form[data-voice-page-send]").dispatchEvent(submit);
+    await advance(200);
+    check(submit.defaultPrevented, "after two swaps the fresh composer's submit is not prevented: the browser posts the form and leaves the page");
+    check(sent().length === 2 && /Second\./.test(sent()[1]), "after two swaps a submit: the POSTs to /voice/send are " + JSON.stringify(sent()) + ", not one more with Second.");
+    check(pageText().value === "", "after two swaps a submit: the fresh field is not emptied: " + JSON.stringify(pageText().value));
+    await typeOnPage("Third.");
+    await clickOn(button());
+    await advance(200);
+    pieClosed("the AI button with a draft after two swaps");
+    check(sent().length === 3 && /Third\./.test(sent()[2]), "after two swaps the AI button: the POSTs to /voice/send are " + JSON.stringify(sent()) + ", not one more with Third.");
+    check(pageText().value === "", "after two swaps the AI button: the fresh field is not emptied: " + JSON.stringify(pageText().value));
+    check(world.navigated.length === left, "a send after a swap left the page: " + JSON.stringify(world.navigated.slice(left)));
+  },
+
+  // R2: after a swap the open conversation's next line (a /voice/now change) is drawn into the
+  // fresh log, in the document, once (one heading, no bubble twice), iter:voice-drawn comes, and
+  // nothing goes into the old, detached log. Fails today: voice.js draws into the log of the load.
+  async the_chat_page_draws_into_the_fresh_log_after_a_live_swap() {
+    world.pageKind = "voice";
+    world.now = { ...quiet(), conversation: OPEN };
+    await navigate();
+    await advance(2000);
+    const oldLog = (await swapChatPage(1)).querySelector("[data-voice-log]");
+    const heard = drawnEvents();
+    const line = "Drawn after the swap.";
+    world.now = { ...quiet(), conversation: { ...OPEN, lines: OPEN.lines.concat([{ at: "14:08:00", who: "iter", text: line }]) } };
+    await advance(3000);
+    const log = $("[data-voice-log]");
+    check(log !== oldLog, "the harness: the swap left the same log");
+    const text = textOf(log);
+    check(text.includes(line), "after a swap the open conversation's new line is not in the page's log: " + text);
+    check(!textOf(oldLog).includes(line), "after a swap the new line was drawn into the old, detached log");
+    check(log.querySelectorAll('[data-voice-conversation="' + OPEN.id + '"]').length === 1, "after a swap the open conversation is headed more than once: " + text);
+    check(text.split("You have three tasks.").length === 2, "after a swap a line of the open conversation shows twice: " + text);
+    check(heard.length >= 1, "after a swap drawing into the log sent no iter:voice-drawn");
+    check(world.reloads.length === 0, "after a swap the page reloaded for its own day's conversation: " + JSON.stringify(world.reloads));
+  },
+
+  // R3: after a swap the composer state is the fresh form's: typing in the fresh field marks
+  // #voice data-draft (the button says send) and clearing it drops it; mic mode marks the fresh
+  // form data-mic with its state word, at once when the swap comes in mic mode; a pause puts the
+  // fresh form back in text mode. Fails today: drafted and drawMode mark the detached composer.
+  async the_chat_page_composer_follows_the_mic_and_the_draft_after_a_live_swap() {
+    world.pageKind = "voice";
+    world.now = { ...quiet(), conversation: OPEN };
+    await navigate();
+    await advance(2000);
+    await swapChatPage(1);
+    await typeOnPage("A draft.");
+    check(voice().hasAttribute("data-draft"), "after a swap typing in the fresh field does not mark #voice data-draft");
+    check(button().getAttribute("aria-label") === "Send the message", "after a swap with a draft the button says " + JSON.stringify(button().getAttribute("aria-label")));
+    await typeOnPage("");
+    check(!voice().hasAttribute("data-draft"), "after a swap clearing the fresh field leaves #voice data-draft");
+    world.document.body.focus();
+    world.now = { ...quiet(), listening: true, activity: "listening", conversation: OPEN };
+    await advance(2000);
+    inMic(true, "after a swap, listen runs");
+    check($("form[data-voice-page-send]").hasAttribute("data-mic"), "after a swap, listen runs: the fresh form does not say data-mic");
+    check(stateWord(true) === "Listening…", "after a swap, listen runs: the fresh word is " + JSON.stringify(stateWord(true)));
+    await swapChatPage(1);
+    inMic(true, "a swap in mic mode");
+    check($("form[data-voice-page-send]").hasAttribute("data-mic"), "a swap in mic mode: the fresh form does not say data-mic");
+    world.now = { ...world.now, activity: "paused" };
+    await advance(2000);
+    inText(true, "paused after a swap");
+    check(!$("form[data-voice-page-send]").hasAttribute("data-mic"), "paused after a swap: the fresh form still says data-mic");
+  },
 };
+
+// Task 424: a live swap of the chat page, as live.js does it: <main>'s children replaced by the
+// server's fresh ones (a new section, log, composer and field), then iter:live on document,
+// `events` times (a second one with nothing swapped arms nothing twice). Returns the old section.
+async function swapChatPage(events) {
+  const old = $("[data-voice-page]");
+  $("#main").replaceChildren(voicePageSection((...a) => h(world.document, ...a)));
+  for (let i = 0; i < events; i++) world.document.dispatchEvent(new CustomEventStub("iter:live", { bubbles: true }));
+  await advance(50);
+  return old;
+}
+
+// Task 424: the chat page's text field as it is now, and typing `value` into it (an input event).
+function pageText() {
+  return $("form[data-voice-page-send] textarea");
+}
+async function typeOnPage(value) {
+  pageText().focus();
+  pageText().value = value;
+  pageText().dispatchEvent(new EventStub("input", { bubbles: true }));
+  await advance(100);
+}
 
 // Task 372: the open conversation of the day after the newest page's (2026-11-29).
 const NEXT_DAY = { id: "2026-11-30/0900", started: "2026-11-30 09:00", lines: [{ at: "09:00:00", who: "user", text: "A new day." }] };
