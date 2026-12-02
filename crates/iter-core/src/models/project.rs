@@ -68,6 +68,14 @@ pub struct Project {
     /// inside its organization's `notes_path`.
     #[serde(default)]
     pub notes_path: String,
+
+    /// The commands this project's headless agents may run (its tests, its build), each a
+    /// prefix allowed with any arguments: `cargo test` lets the agent run `cargo test -p core`.
+    /// Added to `agent.allowed_tools` as `Bash(<command> *)` ([`crate::agent::permissions`]).
+    /// Project-only: not a [`Settings`] an organization hands down. Stored one per line.
+    #[serde(default)]
+    #[table(with = "lines")]
+    pub agent_commands: Vec<String>,
 }
 
 impl Project {

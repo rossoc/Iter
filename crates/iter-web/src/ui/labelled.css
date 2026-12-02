@@ -4,3 +4,5 @@
 .labelled+.labelled{margin-top:36px}
 .side .labelled+.labelled{margin-top:0}
 .labelled .label+table{margin-top:8px}
+.labelled .values{margin:0;padding:0;list-style:none}
+.labelled .values .value+.value{margin-top:4px}

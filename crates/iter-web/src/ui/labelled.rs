@@ -33,3 +33,17 @@ pub async fn mono_value(id: &str, label: &str, value: &str) -> Result<impl View>
         )
     })
 }
+
+/// A labelled list of values in mono (commands, tool names), one per line.
+#[component]
+pub async fn mono_list(id: &str, label: &str, values: &[String]) -> Result<impl View> {
+    Ok(view! {
+        labelled_section(id: id, label: label,
+            <ul class="values">
+                for value in values.iter() {
+                    <li class="value mono"><bdi>(value.as_str())</bdi></li>
+                }
+            </ul>
+        )
+    })
+}

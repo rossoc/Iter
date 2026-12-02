@@ -18,6 +18,9 @@ pub struct ProjectForm {
     pub base_path: String,
     #[serde(default)]
     pub notes_path: String,
+    /// One command per line; see [`Project::agent_commands`].
+    #[serde(default)]
+    pub agent_commands: String,
     pub organization: String,
     #[serde(flatten)]
     pub settings: SettingsForm,
@@ -27,6 +30,7 @@ impl ProjectForm {
     pub const BASE_PATH: &'static str = "base_path";
     pub const ORGANIZATION: &'static str = "organization";
     pub const NOTES_PATH: &'static str = "notes_path";
+    pub const AGENT_COMMANDS: &'static str = "agent_commands";
 }
 
 impl EditForm for ProjectForm {
@@ -47,6 +51,13 @@ impl EditForm for ProjectForm {
         project.description = text(&self.description);
         project.base_path = self.base_path.trim().to_string();
         project.notes_path = self.notes_path.trim().to_string();
+        project.agent_commands = self
+            .agent_commands
+            .lines()
+            .map(str::trim)
+            .filter(|command| !command.is_empty())
+            .map(str::to_string)
+            .collect();
         project.organization_id = self.organization.trim().parse().ok();
         project.set_settings(self.settings.settings());
         let valid = iter_core::scaffold::absolutise_base_path(&mut project)

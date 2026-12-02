@@ -51,6 +51,7 @@ pub async fn screen(
     );
     let current = id_text(project.organization_id);
     let settings = project.settings();
+    let commands = project.agent_commands.join("\n");
     let tasks_n = fresh_db()?.count_tasks_for_project(stored.id())?;
     let notes = NotesTab::load(iter_core::notes::project_dir(stored, org), false);
     let sections = project_tabs(&base, Section::Settings, tasks_n, Some(&notes));
@@ -71,6 +72,13 @@ pub async fn screen(
                 label: "Notes path",
                 value: &project.notes_path,
                 hint: "Where the project's daily notes are kept. Left empty, they go in a folder of the project's name inside the organization's notes path.",
+                error: error
+            )
+            textarea(
+                name: ProjectForm::AGENT_COMMANDS,
+                label: "Agent commands",
+                value: &commands,
+                hint: "Commands the project's agents may run without asking, one per line, such as cargo test or npm run build. Each is allowed with any arguments.",
                 error: error
             )
             select(
