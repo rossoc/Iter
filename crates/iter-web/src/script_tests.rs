@@ -93,7 +93,8 @@ fn marks_what_it_armed(text: &str) -> bool {
 
 /// The scripts that bind elements outside every live region, and why that holds; each reason is
 /// checked in `the_scripts_left_out_bind_only_outside_the_live_regions`.
-const OUTSIDE: [(&str, &str); 5] = [
+/// `ui/voice.js` is not among them (task 424): on the chat page its log and composer are in `<main>`.
+const OUTSIDE: [(&str, &str); 4] = [
     (
         "ui/live.js",
         "it is the swap itself; its listeners are on its own event stream",
@@ -107,15 +108,13 @@ const OUTSIDE: [(&str, &str); 5] = [
         "the palette and its open button are outside <main>",
     ),
     ("ui/toast.js", "the toast region is outside <main>"),
-    (
-        "ui/voice.js",
-        "the voice button, its pie and its chat are outside <main> (tasks 347 and 351, R11)",
-    ),
 ];
 
 /// R2d: every script that adds listeners to elements it looked up arms them again on `iter:live`,
 /// and marks what it armed. Fails today on `pages/org/org.js` (the Report range form, the Share
-/// form) and `pages/org/platform.js` (the activity list), which arm once at load.
+/// form) and `pages/org/platform.js` (the activity list), which arm once at load. Task 424 (R4):
+/// `ui/voice.js` is held to it too, since the chat page's composer and log are inside `<main>`;
+/// fails until it arms them again on `iter:live` and marks what it armed.
 #[test]
 fn every_page_script_that_binds_elements_rearms_on_live() {
     let all = scripts();
@@ -163,10 +162,9 @@ fn every_page_script_that_binds_elements_rearms_on_live() {
 }
 
 /// R2d: the scripts left out of the rule above bind only to elements a swap never replaces: the
-/// palette, its button, the toast region and the voice button and its chat (tasks 347, 351) are outside
-/// `<main>` on every page, and `live.js` holds the swap while a pop-up is open. It fails when one
-/// of them moves into a live region, or a new script is left out without a reason. Fails today:
-/// the chat (`#voice-chat`, task 351) replaces 347's panel and is not there yet.
+/// palette, its button and the toast region are outside `<main>` on every page, and `live.js`
+/// holds the swap while a pop-up is open. It fails when one of them moves into a live region, or
+/// a new script is left out without a reason. (`ui/voice.js` left the list with task 424.)
 #[test]
 fn the_scripts_left_out_bind_only_outside_the_live_regions() {
     if isolated_in(
@@ -193,19 +191,13 @@ fn the_scripts_left_out_bind_only_outside_the_live_regions() {
         "live.js holds the swap while a pop-up is open"
     );
 
-    // not the chat (`/`, task 358): it is the chat page, without the bottom chat (`#voice-chat`)
+    // not the chat (`/`, task 358): it is the chat page, whose composer is in <main>
     for path in ["/projects", "/settings", "/agents"] {
         let page = get(path);
         assert_eq!(page.status, StatusCode::OK, "{path}: {}", page.body);
         let open = page.body.find("<main").expect("a <main>");
         let close = page.body.find("</main>").expect("a </main>");
-        for marker in [
-            r#"id="palette""#,
-            "data-palette-open",
-            r#"id="toasts""#,
-            r#"id="voice""#,
-            r#"id="voice-chat""#,
-        ] {
+        for marker in [r#"id="palette""#, "data-palette-open", r#"id="toasts""#] {
             let at = page
                 .body
                 .find(marker)
