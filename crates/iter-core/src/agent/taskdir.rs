@@ -192,16 +192,13 @@ impl TaskDir {
         Mark::read(&self.transcript_record_path()).map(|m| m.path)
     }
 
-    /// What claude waits for, read off the marker after settling an interrupt into it: when the
-    /// user interrupted claude (Esc, which fires no hook) after its last hook, the marker becomes
-    /// a question (its own when it holds one, else with nothing recorded: a dialog's notice went
-    /// with the Esc), told to the bus, and the record moves to where the transcript ends now, so
-    /// the next read reads no transcript. A write that fails still answers the question.
+    /// What claude waits for. An interrupt (Esc, which fires no hook) after the last hook is
+    /// settled first: the marker becomes a question (its own, else empty: a dialog's notice
+    /// went with the Esc), told to the bus, then the mark moves to the transcript's end. A
+    /// failed write still answers.
     pub fn waiting(&self) -> Option<Asked> {
         let asked = self.asked();
-        let interrupted =
-            Mark::read(&self.transcript_record_path()).is_some_and(|m| m.interrupted());
-        if !interrupted {
+        if !Mark::read(&self.transcript_record_path()).is_some_and(|m| m.interrupted()) {
             return asked;
         }
         let question = match asked {

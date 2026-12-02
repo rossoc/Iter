@@ -12,7 +12,6 @@
 //! The API these tests assume, in `iter_core::agent::taskdir::TaskDir`:
 //! - `record_transcript(&self, path: &Path) -> std::io::Result<()>`: what a hook does with its
 //!   payload's `transcript_path`: remembers the path and where the transcript ends now;
-//! - `transcript(&self) -> Option<PathBuf>`: the path recorded;
 //! - `waiting(&self) -> Option<Asked>`: what claude waits for: the marker, or (interrupted after
 //!   the last record) a question, empty unless the marker holds one.
 //!
@@ -54,16 +53,17 @@ fn reply(text: &str) -> Value {
     json!({"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":text}]}})
 }
 
-/// What Esc on a streaming reply writes at once (the file's mtime was the Esc's second).
-fn interrupt() -> Value {
-    json!({"type":"user","message":{"role":"user","content":[{"type":"text","text":"[Request interrupted by user]"}]},
-           "rowSource":"harness","interruptedMessageId":"msg_011","timestamp":"2026-12-02T05:35:59.189Z"})
+/// What Esc writes at once: on a streaming reply `[Request interrupted by user]`, on a permission
+/// dialog (after the rejected calls' results) `... for tool use`.
+fn interrupt_with(text: &str) -> Value {
+    json!({"type":"user","message":{"role":"user","content":[{"type":"text","text":text}]},
+           "rowSource":"harness","timestamp":"2026-12-02T05:35:59.189Z"})
 }
 
-/// What Esc on a permission dialog writes after the rejected calls' results.
-fn interrupt_for_tool_use() -> Value {
-    json!({"type":"user","message":{"role":"user","content":[{"type":"text","text":"[Request interrupted by user for tool use]"}]},
-           "rowSource":"harness","timestamp":"2026-12-02T05:36:35.044Z"})
+fn interrupt() -> Value {
+    let mut entry = interrupt_with("[Request interrupted by user]");
+    entry["interruptedMessageId"] = json!("msg_011");
+    entry
 }
 
 fn tool_use(id: &str, command: &str) -> Value {
@@ -93,6 +93,12 @@ fn bookkeeping() -> Vec<Value> {
     .collect()
 }
 
+/// `entries` then the bookkeeping, appended: what an Esc leaves at the transcript's end.
+fn esc(path: &Path, entries: &[Value]) {
+    append(path, entries);
+    append(path, &bookkeeping());
+}
+
 /// The next prompt's API request copy: a `user`-role blob that repeats the interrupt text. It
 /// is not the user's entry and must not read as a new interrupt.
 fn request_blob(text: &str) -> Value {
@@ -100,17 +106,13 @@ fn request_blob(text: &str) -> Value {
         {"type":"text","text":"[Request interrupted by user]"},{"type":"text","text":text}]}})
 }
 
-/// A transcript file at `path` (made with its folder) holding `entries`.
-fn transcript(path: &Path, entries: &[Value]) {
-    std::fs::create_dir_all(path.parent().expect("a folder")).expect("the folder");
-    std::fs::write(path, "").expect("the transcript");
-    append(path, entries);
-}
-
-/// `entries` appended to the transcript at `path`, one JSON line each, as claude writes them.
+/// `entries` appended to the transcript at `path` (made with its folder), one JSON line each,
+/// as claude writes them.
 fn append(path: &Path, entries: &[Value]) {
     use std::io::Write;
+    std::fs::create_dir_all(path.parent().expect("a folder")).expect("the folder");
     let mut file = std::fs::OpenOptions::new()
+        .create(true)
         .append(true)
         .open(path)
         .expect("the transcript opens");
@@ -120,10 +122,7 @@ fn append(path: &Path, entries: &[Value]) {
 }
 
 fn question(text: &str) -> Option<Asked> {
-    Some(Asked {
-        kind: AskedKind::Question,
-        text: text.into(),
-    })
+    Some(Asked::new(AskedKind::Question, text))
 }
 
 /// The record's mark: the transcript's length when a hook (or a settle) last ran.
@@ -144,20 +143,22 @@ fn working_hook(dir: &TaskDir, path: &Path) {
 }
 
 fn notice(text: &str) -> Asked {
-    Asked {
-        kind: AskedKind::Notice,
-        text: text.into(),
-    }
+    Asked::new(AskedKind::Notice, text)
+}
+
+/// A scratch task folder, and where its claude's transcript goes (nothing written yet).
+fn folder(tag: &str) -> (TaskDir, PathBuf) {
+    let root = fixtures::scratch(tag);
+    let dir = TaskDir::new(root.join("notes").join("tasks").join("7"));
+    dir.ensure().expect("the folder");
+    (dir, root.join("claude").join("session.jsonl"))
 }
 
 /// A task folder and a transcript beside it, the transcript recorded after `before` (what a
 /// UserPromptSubmit hook does), then the reply streaming.
 fn streaming(tag: &str) -> (TaskDir, PathBuf) {
-    let root = fixtures::scratch(tag);
-    let dir = TaskDir::new(root.join("notes").join("tasks").join("7"));
-    dir.ensure().expect("the folder");
-    let path = root.join("claude").join("session.jsonl");
-    transcript(&path, &[prompt("Write an essay about rivers.")]);
+    let (dir, path) = folder(tag);
+    append(&path, &[prompt("Write an essay about rivers.")]);
     dir.record_transcript(&path).expect("recorded");
     append(
         &path,
@@ -185,9 +186,7 @@ fn an_interrupt_after_the_last_hook_is_a_question() {
     assert_eq!(mark(&dir).map(|m| m.path), Some(path.clone()));
     assert_eq!(dir.waiting(), None, "claude streams its reply");
     assert!(!dir.is_awaiting(), "no interrupt: nothing written");
-    let mut after = vec![interrupt()];
-    after.extend(bookkeeping());
-    append(&path, &after);
+    esc(&path, &[interrupt()]);
     assert_eq!(dir.waiting(), question(""), "Esc: claude waits");
     assert_eq!(
         dir.asked(),
@@ -237,11 +236,8 @@ fn an_interrupt_keeps_a_question_and_ends_a_notice() {
 /// only the transcript says the dialog went: a question with nothing recorded, not a dialog.
 #[test]
 fn esc_on_a_dialog_ends_its_notice() {
-    let root = fixtures::scratch("t425-dialog");
-    let dir = TaskDir::new(root.join("notes").join("tasks").join("7"));
-    dir.ensure().expect("the folder");
-    let path = root.join("claude").join("session.jsonl");
-    transcript(
+    let (dir, path) = folder("t425-dialog");
+    append(
         &path,
         &[prompt("Run touch made.txt"), attachment(), thinking()],
     );
@@ -252,9 +248,8 @@ fn esc_on_a_dialog_ends_its_notice() {
     dir.set_awaiting(Some(&open)).expect("Notification");
     dir.record_transcript(&path).expect("Notification");
     assert_eq!(dir.waiting(), Some(open), "the dialog is open");
-    let mut esc = vec![rejected("toolu_1"), attachment(), interrupt_for_tool_use()];
-    esc.extend(bookkeeping());
-    append(&path, &esc);
+    let for_tool_use = interrupt_with("[Request interrupted by user for tool use]");
+    esc(&path, &[rejected("toolu_1"), attachment(), for_tool_use]);
     assert_eq!(dir.waiting(), question(""), "the dialog went with the Esc");
 }
 
@@ -264,9 +259,7 @@ fn esc_on_a_dialog_ends_its_notice() {
 #[test]
 fn a_hook_after_the_interrupt_ends_it() {
     let (dir, path) = streaming("t425-after");
-    let mut after = vec![interrupt()];
-    after.extend(bookkeeping());
-    append(&path, &after);
+    esc(&path, &[interrupt()]);
     assert_eq!(dir.waiting(), question(""));
     working_hook(&dir, &path);
     assert_eq!(
@@ -289,16 +282,13 @@ fn a_hook_after_the_interrupt_ends_it() {
 /// Nothing recorded, or a recorded transcript that is gone: the marker alone, as before.
 #[test]
 fn without_a_readable_transcript_the_marker_alone_counts() {
-    let root = fixtures::scratch("t425-none");
-    let dir = TaskDir::new(root.join("tasks").join("7"));
-    dir.ensure().expect("the folder");
+    let (dir, path) = folder("t425-none");
     assert_eq!(mark(&dir), None);
     assert_eq!(dir.waiting(), None);
     dir.set_awaiting(question("Which?").as_ref())
         .expect("the marker");
     assert_eq!(dir.waiting(), question("Which?"));
-    let path = root.join("gone.jsonl");
-    transcript(&path, &[prompt("x")]);
+    append(&path, &[prompt("x")]);
     working_hook(&dir, &path);
     append(&path, &[interrupt()]);
     std::fs::remove_file(&path).expect("removed");
@@ -318,16 +308,13 @@ fn without_a_readable_transcript_the_marker_alone_counts() {
 fn the_window_finds_an_interrupt_behind_a_big_entry_and_no_interrupt_in_a_big_reply() {
     let big = "r".repeat(100 * 1024);
     let (dir, path) = streaming("t430-big-entry");
-    let mut after = vec![reply(&big), interrupt()];
-    after.extend(bookkeeping());
-    append(&path, &after);
+    esc(&path, &[reply(&big), interrupt()]);
     assert_eq!(dir.waiting(), question(""), "found behind a big entry");
 
     let (dir, path) = streaming("t430-big-reply");
     append(&path, &[interrupt()]);
     working_hook(&dir, &path);
-    append(&path, &[prompt("Again."), thinking(), reply(&big)]);
-    append(&path, &bookkeeping());
+    esc(&path, &[prompt("Again."), thinking(), reply(&big)]);
     assert_eq!(dir.waiting(), None, "a big last reply is no interrupt");
     assert!(!dir.is_awaiting());
 }
@@ -382,10 +369,9 @@ impl World {
             .root
             .join("claude")
             .join(format!("{}.jsonl", task.id()));
-        transcript(&path, &[prompt("Write an essay."), attachment()]);
+        append(&path, &[prompt("Write an essay."), attachment()]);
         dir.record_transcript(&path).expect("recorded");
-        append(&path, &[thinking(), reply("Rivers"), interrupt()]);
-        append(&path, &bookkeeping());
+        esc(&path, &[thinking(), reply("Rivers"), interrupt()]);
     }
 }
 
@@ -503,7 +489,7 @@ fn the_live_version_follows_the_interrupt_only() {
     let dir = taskdir::of(&app.db, &project, &task).expect("the folder");
     dir.ensure().expect("the folder");
     let path = home.join(".claude").join("projects").join("s.jsonl");
-    transcript(&path, &[prompt("Write an essay.")]);
+    append(&path, &[prompt("Write an essay.")]);
     dir.record_transcript(&path).expect("UserPromptSubmit");
 
     let version = iter_core::live::Version::open(&app).expect("the version");
@@ -514,9 +500,7 @@ fn the_live_version_follows_the_interrupt_only() {
     append(&path, &[reply("Rivers, again")]);
     assert_eq!(before, pages(), "claude working leaves the pages alone");
 
-    let mut esc = vec![interrupt()];
-    esc.extend(bookkeeping());
-    append(&path, &esc);
+    esc(&path, &[interrupt()]);
     let interrupted = pages();
     assert_ne!(before, interrupted, "the interrupt moves the pages");
     assert_eq!(interrupted, pages(), "and holds");
