@@ -65,6 +65,63 @@ pub fn merge(dir: &str, branch: &str) -> Result<bool> {
     Git(Some(dir)).run_status(&["merge", branch])
 }
 
+/// A commit of a branch: its full sha and its subject line.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Commit {
+    pub sha: String,
+    pub subject: String,
+}
+
+/// The commits of `branch` not in `base`, oldest first (`git log --reverse base..branch`). A
+/// failing probe (no such branch, not a repo) answers none.
+pub fn commits_ahead(dir: &str, base: &str, branch: &str) -> Vec<Commit> {
+    if refuse_option(base).is_err() || refuse_option(branch).is_err() {
+        return Vec::new();
+    }
+    let range = format!("{base}..{branch}");
+    let Some(log) = Git(Some(dir)).output_trimmed(&[
+        "log",
+        "--reverse",
+        "--format=%H%x09%s",
+        &range,
+        "--",
+    ]) else {
+        return Vec::new();
+    };
+    log.lines()
+        .filter_map(|line| {
+            let (sha, subject) = line.split_once('\t').unwrap_or((line, ""));
+            (!sha.is_empty()).then(|| Commit {
+                sha: sha.to_string(),
+                subject: subject.to_string(),
+            })
+        })
+        .collect()
+}
+
+/// The full sha of the commit `rev` names in `dir`, or `None` when it names none.
+pub fn resolve_commit(dir: &str, rev: &str) -> Option<String> {
+    refuse_option(rev).ok()?;
+    Git(Some(dir)).output_trimmed(&[
+        "rev-parse",
+        "--verify",
+        "--quiet",
+        &format!("{rev}^{{commit}}"),
+    ])
+}
+
+/// Cherry-picks `shas`, in the order given, onto what `dir` has checked out, git printing its own
+/// output; reports whether every pick was clean. As with [`merge`], a `false` leaves the stopped
+/// cherry-pick as git left it (`CHERRY_PICK_HEAD`, conflicted files) for the caller to point at.
+pub fn cherry_pick(dir: &str, shas: &[String]) -> Result<bool> {
+    for sha in shas {
+        refuse_option(sha)?;
+    }
+    let mut args = vec!["cherry-pick"];
+    args.extend(shas.iter().map(String::as_str));
+    Git(Some(dir)).run_status(&args)
+}
+
 /// Keeps `file` (relative to `dir`) out of git without touching anything tracked: unless git
 /// already ignores it, a line for it goes into the repository's `info/exclude`, which every
 /// worktree of the repository shares. Outside a repository nothing is done.
