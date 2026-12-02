@@ -68,6 +68,9 @@ impl Home {
             .env_remove("ITER_PROJECT")
             .env_remove("TMUX")
             .env_remove("TMUX_PANE")
+            // task 342: under a headless claude (`sdk-...`) `internal agent` does nothing; these
+            // tests may themselves run under one
+            .env_remove("CLAUDE_CODE_ENTRYPOINT")
             // a tmux the binary asks (`list-sessions` for the tasks' states) finds no server
             // here: its socket would be in this scratch home, never the user's
             .env("TMUX_TMPDIR", &self.root)
@@ -729,6 +732,59 @@ fn internal_agent_without_a_task_marks_the_task_of_iter_task() {
         .expect("the iter binary runs");
     ok(&out, "ITER_TASK=app/Fix it iter internal agent working");
     assert!(!marker.exists(), "the marker is gone");
+}
+
+/// Task 342 R3: a headless claude (`claude -p`, `CLAUDE_CODE_ENTRYPOINT=sdk-cli`, also `sdk-ts`,
+/// `sdk-py`) in the same folder reads the same settings and fires the same hooks: `internal
+/// agent` leaves the marker alone (none made by `awaiting`, an existing one kept by `working`),
+/// exit 0, quiet. An interactive claude (`cli`) marks as before. Fails today: the env is not
+/// read, so the headless Stop marks the task and its PreToolUse clears the marker.
+#[test]
+fn internal_agent_under_a_headless_claude_leaves_the_marker_alone() {
+    let home = Home::new("agent-headless", None);
+    let marker = task_folder(&home, 1).join("awaiting");
+    let stop = r#"{"hook_event_name":"Stop","last_assistant_message":"Done."}"#;
+    let run = |word: &str, entrypoint: &str| {
+        use std::io::Write;
+        let mut child = home
+            .command(&["internal", "agent", word])
+            .env("ITER_TASK", "app/Fix it")
+            .env("CLAUDE_CODE_ENTRYPOINT", entrypoint)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("the iter binary runs");
+        child
+            .stdin
+            .take()
+            .expect("a pipe")
+            .write_all(stop.as_bytes())
+            .expect("the input is written");
+        let out = child.wait_with_output().expect("the iter binary ends");
+        let stdout = ok(
+            &out,
+            &format!("CLAUDE_CODE_ENTRYPOINT={entrypoint} iter internal agent {word}"),
+        );
+        assert!(stdout.trim().is_empty(), "quiet: {stdout}");
+    };
+    for headless in ["sdk-cli", "sdk-ts", "sdk-py"] {
+        run("awaiting", headless);
+        assert!(!marker.exists(), "{headless}: no marker made");
+    }
+    run("awaiting", "cli");
+    assert!(marker.is_file(), "cli marks the task");
+    let before = std::fs::read_to_string(&marker).expect("the marker");
+    for headless in ["sdk-cli", "sdk-ts", "sdk-py"] {
+        run("working", headless);
+        assert_eq!(
+            std::fs::read_to_string(&marker).ok().as_deref(),
+            Some(before.as_str()),
+            "{headless}: the marker is kept as it was"
+        );
+    }
+    run("working", "cli");
+    assert!(!marker.exists(), "cli clears the marker");
 }
 
 /// R1 of task 343: with no `ITER_TASK`, a hook run in a task's worktree marks that task.
