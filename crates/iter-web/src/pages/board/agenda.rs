@@ -125,7 +125,7 @@ async fn screen(
         },
     };
     Ok(view! {
-        board_screen(board: board, section: BoardSection::Agenda, title: &title, post: &schedule, style: &style, note: &note, folded: folded,
+        board_screen(board: board, section: BoardSection::Agenda, title: &title, post: &schedule, style: &style, said: &note, folded: folded,
             side: Child::new(view! { side(split: split, ctx: &ctx, to: &fold) }),
             sticky_head(
                 if let Some(p) = picked {

@@ -12,6 +12,8 @@
 mod a11y_tests;
 mod assets;
 #[cfg(test)]
+mod board_toast_tests;
+#[cfg(test)]
 mod chat_js_tests;
 #[cfg(test)]
 mod chat_tests;
@@ -40,6 +42,10 @@ mod serve_tests;
 mod task_note_tests;
 #[cfg(test)]
 mod task_state_tests;
+#[cfg(test)]
+mod toast_js_tests;
+#[cfg(test)]
+mod toast_style_tests;
 #[cfg(test)]
 mod toast_tests;
 mod ui;

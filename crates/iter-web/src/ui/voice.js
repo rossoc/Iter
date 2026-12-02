@@ -9,12 +9,14 @@
 //   bubbles, then one composer (posting to /voice/send). No status line (R61): the button's icon
 //   tells what iter listen does, and an error (listen's, or a failed typed turn) is a toast, once
 //   per distinct error. Talk starts the loop; Talk again stops it, and closing the chat (× or Esc)
-//   stops a loop that runs, however it was started (R66). In the open chat the button
-//   does what its icon says (R28, R29): send the draft (#voice[data-draft]); with an empty
-//   composer it toggles the mode (task 358, R25): mic mode (the loop runs, not paused) → pause,
-//   paused → resume, listen off → start it; it never opens the pie there (Q does). In mic mode
-//   the composer shows the agent's state in one word (Listening, Thinking, Reading, Ingesting) in
-//   place of the field; in text mode (off or paused) the field (R26, R27). No "thinking" row: the word says it (R29). The
+//   stops a loop that runs, however it was started (R66). In the open chat the button sits inside
+//   the composer's field and does what its icon says (R28, R29; task 403: one icon and one label
+//   per mode, #voice[data-mode]): send the draft (#voice[data-draft]); with an empty composer it
+//   toggles the mode (task 358, R25): mic mode (the loop runs, not paused) → stop (the loop
+//   pauses), text mode (paused, or listen off) → start listening; it never opens the pie there (Q
+//   does). In mic mode the composer (marked data-mic) shows the agent's state as a status, not a
+//   field: "Listening…", "Thinking…", "Speaking…", "Ingesting…"; in text mode (off or paused) the
+//   field (R26, R27). No "thinking" row: the word says it (R29). The
 //   first keystroke in the composer while the loop listens pauses it; sending the draft, or
 //   clearing it, resumes it (R31). A wheel up or a touch drag down expands it to
 //   half the page (data-expanded) with the open conversation's older lines, and older
@@ -28,14 +30,15 @@
 //   a navigation does not toast it again). Under a pop-up (#voice inert) the chat
 //   is not shown and its state is kept for the next page.
 // - On the chat page (/ and /chat/<day>, task 358: no bottom chat; [data-voice-page]) the button
-//   acts as in the open chat on the page's composer (send, pause, resume, start; never the pie),
+//   acts as in the open chat on the page's composer (send, stop, start; never the pie),
 //   which sends without leaving; on the newest day (no data-voice-before) the open conversation
 //   shows as it goes on. A page is a whole day: nothing older is loaded into it.
 // - At rest the button sits in the bar's row, in its slot after Search ([data-voice-slot], R58):
 //   it scrolls and overscrolls with the bar. The open chat (and Q's pie) take it into #voice; the
 //   user's open and close move it with a FLIP (none under reduced motion), a restore after a
 //   navigation leaves it in the chat from the first paint (voice_early.js marked <html>
-//   voice-open, R53). The slot carries #voice's data-activity and data-draft for its icons.
+//   voice-open, R53). The slot carries #voice's data-activity and data-draft; at rest the icon is
+//   the AI's whatever they say (task 403).
 // - The search palette (search.js's .palette-open on <html>) folds the pie and keeps Q from
 //   opening it; voice.css hides the chat under it, its state kept (R52).
 // The button lives outside <main>, so a live swap (iter:live) never touches it.
@@ -607,14 +610,18 @@
     }
 
     // What the button does in the open chat and on the chat page: what its icon says. With a draft
-    // it sends; with an empty composer it toggles the mode: paused → resume, mic mode → pause,
-    // listen off → start it (R25).
+    // it sends; with an empty composer it toggles the mode (R25): text mode → listening (paused →
+    // resume, listen off → start it), mic mode → stop (the loop pauses). While only the closing
+    // ingest runs (R32) there is no loop to stop: the click does nothing (task 403: the icon is
+    // stop there, as in all of mic mode).
     function act() {
       if (drafting && compose) {
         submit(compose);
       } else if (activity() === "paused") {
         hold(false);
-      } else if (micMode() && !ingestOnly()) {
+      } else if (ingestOnly()) {
+        return;
+      } else if (micMode()) {
         hold(true);
       } else {
         toggleListen(true);
@@ -637,26 +644,22 @@
       drawButton();
     }
 
-    // What the button says it does (its label), in the open chat and on the chat page.
+    // What the button says it does (its label), in the open chat and on the chat page: by the mode
+    // alone, as its icon (task 403, R4): a draft → send; text mode (listen off or paused) → start
+    // listening; mic mode → stop listening.
     function drawButton() {
       drawBadge();
+      drawMode();
       if (!open && !onPage) return;
-      var a = activity();
-      var words = drafting
-        ? "Send the message"
-        : a === "paused"
-          ? "Resume listening"
-          : micMode() && !ingestOnly()
-            ? "Pause listening"
-            : "Start listening";
+      var words = drafting ? "Send the message" : micMode() ? "Stop listening" : "Start listening";
       button.setAttribute("aria-label", words);
       button.setAttribute("title", words);
-      drawMode();
     }
 
     // ---- mic mode: the state word ------------------------------------------------------------------
 
-    var WORDS = { listening: "Listening", thinking: "Thinking", talking: "Reading", ingesting: "Ingesting" };
+    // The agent's state while it lasts, one wording wherever it shows (task 403, R7).
+    var WORDS = { listening: "Listening…", thinking: "Thinking…", talking: "Speaking…", ingesting: "Ingesting…" };
 
     function part(name) {
       return compose ? compose.querySelector("[data-voice-" + name + "]") : null;
@@ -668,15 +671,24 @@
       return field.parentNode && field.parentNode !== compose ? field.parentNode : field;
     }
 
-    // Shows the composer in the mode the mic is in (only in the open chat and on the chat page).
+    // Shows the composer in the mode the mic is in (only in the open chat and on the chat page):
+    // #voice's data-mode ("text" or "mic") picks the button's icon (voice.css); in mic mode the form
+    // says data-mic (the sheet drops the field's look) and the state word takes the field's place,
+    // a status that takes no focus (task 403, R6).
     function drawMode() {
       var mic = (open || onPage) && micMode();
       var box = fieldBox();
       var word = part("state");
+      var m = mic ? "mic" : "text";
+      if (root.getAttribute("data-mode") !== m) root.setAttribute("data-mode", m);
+      if (compose) {
+        if (mic) compose.setAttribute("data-mic", "");
+        else compose.removeAttribute("data-mic");
+      }
       if (box) box.hidden = mic;
       if (word) {
         word.hidden = !mic;
-        var w = mic ? WORDS[activity()] || "Listening" : "";
+        var w = mic ? WORDS[activity()] || WORDS.listening : "";
         if (word.textContent !== w) word.textContent = w;
       }
     }

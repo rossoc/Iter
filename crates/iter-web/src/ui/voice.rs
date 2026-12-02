@@ -3,11 +3,14 @@
 //! click (or Q held at the mouse) fan out three dots: Chat, Talk and Open chat. Chat and Talk
 //! open the chat, a layer fixed at the bottom of the page that lets the pointer through but on
 //! its messages, its one composer and its two tools (close, then maximize to the chat, top left);
-//! the button then moves to its bottom right and does what its icon says (send, pause, resume).
-//! Open chat goes to `/`, the full chat page (task 358: a day at a time), which carries the button
-//! (`data-page="voice"`) but not the bottom chat (it is the chat). The badge counts the agents waiting for an answer
-//! while the chat is closed; `#voice`'s `data-activity` follows what `iter listen` does, and the
-//! button holds one icon per state.
+//! the button then moves inside the composer's field, at its bottom right (task 403), and does
+//! what its icon says (start listening, send, stop). It looks like any button of iter there too,
+//! and never moves. Open chat goes to `/`, the full chat page (task 358: a day at a time), which
+//! carries the button (`data-page="voice"`) in its own field but not the bottom chat (it is the
+//! chat). The badge counts the agents waiting for an answer while the chat is closed; `#voice`'s
+//! `data-activity` follows what `iter listen` does and its `data-mode` the chat's mode ("text" or
+//! "mic", `voice.js`); the button holds one icon per mode. In mic mode the composer shows the
+//! agent's state as a status ("Listening…"), not as a field.
 
 use super::{all::*, kit::*};
 use iter_core::voice::transcript::{Conversation, Said, Who};
@@ -20,16 +23,15 @@ pub const FEATURES: [(&str, &str, &str); 3] = [
     ("open", "Open chat", ICON_DOT_OPEN),
 ];
 
-/// The button's icons, one per state (`data-voice-icon`); `voice.css` shows the one `#voice`'s
-/// `data-activity`, `data-draft` and a hover name (R28).
-pub const BUTTON_ICONS: [(&str, &str); 7] = [
-    ("idle", ICON_IDLE),
-    ("thinking", ICON_THINKING),
-    ("talking", ICON_TALKING),
-    ("pause", ICON_PAUSE),
-    ("play", ICON_PLAY),
-    ("listening", ICON_LISTENING),
+/// The button's icons, one per mode (`data-voice-icon`, task 403, R4): `voice.css` shows the AI's
+/// at rest, and in the open chat and on the chat page what a click does by `#voice`'s `data-mode`
+/// and `data-draft`: the mic (text mode, empty composer), send (a draft) or stop (mic mode). None
+/// moves, and hover changes none.
+pub const BUTTON_ICONS: [(&str, &str); 4] = [
+    ("ai", ICON_AI),
+    ("mic", ICON_MIC),
     ("send", ICON_SEND),
+    ("stop", ICON_STOP),
 ];
 
 /// The button, its pie and (unless `chat` is false: the chat page) the bottom chat;
@@ -39,7 +41,7 @@ pub const BUTTON_ICONS: [(&str, &str); 7] = [
 #[component]
 pub async fn voice(covered: bool, chat: bool) -> Result<impl View> {
     Ok(view! {
-        <div id="voice" class="voice" data-activity="idle" if !chat { data-page="voice" } if covered { inert="" }>
+        <div id="voice" class="voice" data-activity="idle" data-mode="text" if !chat { data-page="voice" } if covered { inert="" }>
             <a id="voice-button" class="voice-button" href="/" aria-label="AI" title="AI (hold Q)" draggable="false"
                 aria-haspopup="menu" aria-expanded="false" aria-controls="voice-pie">
                 for (state, svg) in BUTTON_ICONS.iter() {
@@ -80,7 +82,9 @@ pub async fn voice(covered: bool, chat: bool) -> Result<impl View> {
 }
 
 /// What a composer shows in mic mode in place of its field (task 358, R27): the agent's state in
-/// one word, hidden until `voice.js` puts the chat in mic mode, and announced as it changes.
+/// one word with an ellipsis ("Listening…", task 403), hidden until `voice.js` puts the chat in
+/// mic mode, and announced as it changes. A status, not an input: a plain `<span>` that takes no
+/// focus.
 #[component]
 pub async fn mic_parts() -> Result<impl View> {
     Ok(view! {

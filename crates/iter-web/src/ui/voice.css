@@ -9,19 +9,18 @@
    The chat is a layer fixed at the bottom, centred, that lets the pointer through: only its
    messages, composer and controls take it. Each of them is frosted like the bar (frame.css): a
    fill over the page almost opaque (94%), blurred, so it fits the page and the footer alike; nothing else
-   is painted. While it is open the button sits at its bottom right, in #voice (voice.js moves it
-   there with a FLIP; on a page change the early restore's .voice-open on <html> places it there
-   from the first paint, voice_early.js). Scrolled back it takes half the page, its history fading
-   out at the top. */
-/* at rest the button is as tall as Search beside it (32px, search.css), centred in the bar; in
-   the open chat and on /voice as tall as the input's one line (40px, R59); 48px at the Q pie's
-   centre. Off the bar it stacks over the page and the toasts (40). Under a pop-up it stays with
-   the bar, below it. #voice's own box lets the pointer through: at rest it lies over the bar's
-   slot, and the button there must get the click, the tap and the hover (R60); the button, the
-   pie's dots and the chat's parts take it back. */
+   is painted. While it is open the button sits inside the composer's field, at its bottom right
+   (task 403), in #voice (voice.js moves it there with a FLIP; on a page change the early restore's
+   .voice-open on <html> places it there from the first paint, voice_early.js). Scrolled back it
+   takes half the page, its history fading out at the top. */
+/* the button is 32px: at rest as tall as Search beside it (search.css), centred in the bar; in
+   the open chat and on the chat page inside the field's 40px line, 4px in from its edges (task
+   403, R1); 48px at the Q pie's centre. Off the bar it stacks over the page and the toasts (40).
+   Under a pop-up it stays with the bar, below it. #voice's own box lets the pointer through: at
+   rest it lies over the bar's slot, and the button there must get the click, the tap and the
+   hover (R60); the button, the pie's dots and the chat's parts take it back. */
 .voice{position:fixed;top:10px;right:20px;z-index:10;width:var(--voice-size);height:var(--voice-size);--voice-size:32px;
   --chat-w:min(46rem,calc(100% - 24px));--chat-pad:20px;pointer-events:none}
-.voice[data-open],.voice[data-page="voice"],.voice-open .voice:not([inert],[data-page]){--voice-size:40px}
 .voice[data-place="cursor"],.voice-open .voice[data-place="cursor"]{--voice-size:48px}
 .voice:is([data-open],[data-place="cursor"],[data-page="voice"]),.voice-open .voice:not([inert],[data-page]){z-index:45}
 .voice[inert]{z-index:10}
@@ -38,19 +37,21 @@
    too): the slot goes, and Search takes its place at the bar's right edge (R17, task 358) */
 .voice-slot[data-open],.voice-open .voice-slot,:root:has([data-voice-page]) .voice-slot{display:none}
 .voice-slot .voice-button{position:relative}
-/* the open chat takes the button to its bottom right, on the composer's row in the band, its
-   centre level with the one-line composer's (the band's 14px under a 40px field: 34px up, R54),
-   its right edge the user's messages' (the list's 22px inside the chat). Fixed lengths only: it
-   never moves with the chat's content (R53); the same under the early .voice-open */
-.voice[data-open],.voice-open .voice:not([inert],[data-page]){top:calc(100% - var(--voice-size) - 14px);bottom:14px;right:calc((100% - var(--chat-w)) / 2 + 22px)}
+/* the open chat takes the button into the composer's field, at its bottom right (task 403, R1):
+   the field's box ends where the user's messages do (the list's 22px inside the chat) and sits
+   14px above the window's bottom; the button is 4px in from both (the box's 1px border and 3px),
+   so its centre is the one-line field's (14 + 20 = 18 + 16). Fixed lengths only: it never moves
+   with the chat's content (R53), and keeps the field's bottom right as the text grows upward; the
+   same under the early .voice-open */
+.voice[data-open],.voice-open .voice:not([inert],[data-page]){top:calc(100% - var(--voice-size) - 18px);bottom:18px;right:calc((100% - var(--chat-w)) / 2 + 26px)}
 .voice[data-open] .voice-button,.voice-open .voice:not([inert],[data-page]) .voice-button{position:relative}
 /* Q's pie has the button itself in its middle, at the mouse (voice.js sets --voice-x/--voice-y);
    it jumps there and back (data-jump), it does not slide */
 .voice[data-place="cursor"]{top:calc(var(--voice-y) - 24px);left:calc(var(--voice-x) - 24px);right:auto}
-/* /voice is the chat: the button stays at the bottom right, on the page's composer's row (the
-   band's 16px under a 40px field: 36px up), its right edge the page's column's (main's,
-   frame.css), where the user's messages end */
-.voice[data-page="voice"]{top:auto;bottom:16px;right:calc((100% - min(var(--main-w),100%)) / 2 + var(--main-pad))}
+/* the chat page: the button stays at the bottom right, inside the page's composer's field (the
+   band's 16px under the 40px field, the button 4px in: 20px up), the field ending at the page's
+   column's edge (main's, frame.css; chat.css's day column), where the user's messages end */
+.voice[data-page="voice"]{top:auto;bottom:20px;right:calc((100% - min(var(--main-w),100%)) / 2 + var(--main-pad) + 4px)}
 /* under a pop-up (frame.rs makes #voice inert) the chat is not shown at all; voice.js keeps its
    saved state for the next page */
 .voice[inert] .voice-chat{display:none}
@@ -58,19 +59,19 @@
 .voice-button{position:relative;z-index:2;pointer-events:auto;display:flex;align-items:center;justify-content:center;box-sizing:border-box;
   width:var(--voice-size);height:var(--voice-size);touch-action:none;user-select:none;-webkit-user-select:none;-webkit-user-drag:none;
   transition:background var(--fast) var(--ease-out),border-color var(--fast) var(--ease-out),color var(--fast) var(--ease-out)}
-/* at rest a control of the bar, like Filter and Search: .button's border and fill, Search's
-   corner, a muted icon turning accent on hover and focus */
+/* a button of iter's wherever it is (task 403, R2): in the bar like Filter and Search, and the
+   same in the chat's field, at Q's pie and on the chat page: .button's border, fill and corner,
+   a muted icon. Hovered (R5) the border and the icon turn accent over .button:hover's tint
+   (never an accent fill), focused or with the pie open the accent too; the keyboard's focus
+   draws task 320's line on its own border. */
 .voice-button{border:1px solid var(--control-line);border-radius:var(--r-md);background:var(--bg-2);color:var(--muted);
   font-size:calc(var(--voice-size) / 2)}
-.voice:not([data-open],[data-place="cursor"],[data-page="voice"]) .voice-button:is(:hover,:focus-visible,[aria-expanded="true"]),
-.voice-slot:not([data-open]) .voice-button:is(:hover,:focus-visible,[aria-expanded="true"]){color:var(--accent);border-color:var(--accent)}
-/* off the bar a round accent button */
-.voice:is([data-open],[data-place="cursor"],[data-page="voice"]) .voice-button,.voice-open .voice:not([inert],[data-page]) .voice-button{border-color:var(--accent);border-radius:50%;
-  background:var(--accent);color:var(--on-accent);font-size:calc(var(--voice-size) * 2 / 3)}
+.voice-button:is(:hover,:focus-visible,[aria-expanded="true"]){color:var(--accent);border-color:var(--accent)}
+.voice-button:hover{background:var(--bg-3)}
+.voice-button:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
 /* the hit area: a finger's --touch on a coarse pointer (below) */
 .voice-button::before{content:"";position:absolute;inset:-4px;border-radius:50%}
 .voice-button .i{stroke-width:2.25;-webkit-user-drag:none}
-.voice-button:focus-visible{outline-offset:3px}
 
 /* the agents waiting for an answer (hidden at 0 and while the chat is open): a small accent dot
    on the button's top right corner, over its border; the count is in the button's label */
@@ -79,62 +80,23 @@
 .voice-badge[hidden]{display:none}
 .voice[data-place="cursor"] .voice-badge{top:3px;right:3px}
 
-/* what iter listen does is named by the icon alone (below): no ring, shadow or halo round the
-   button in any state or place (R37, R47) */
+/* what iter listen does is said by the icon and, in mic mode, the state word: no ring, shadow or
+   halo round the button in any state or place (R37, R47) */
 
-/* one icon per state, stacked in the button; the first that applies shows (R28): a draft → send;
-   paused → play; talking or listening in the open chat, hovered or focused → pause (what a click
-   does there); else the activity's own (ingesting, task 358, wears thinking's) */
+/* one icon per mode, stacked in the button, still (task 403, R3, R4): it names what a click does
+   and stays the same while the mode lasts, hovered, focused or not. At rest (the bar's slot; or
+   #voice before voice.js, and at Q's pie) the AI's. In the open chat and on the chat page, by
+   #voice's data-mode (voice.js): text mode → the mic with an empty composer, send with a draft;
+   mic mode (listening, thinking, speaking, ingesting) → stop. */
 .voice-icon{display:none;align-items:center;justify-content:center}
-.voice:not([data-draft])[data-activity="idle"] [data-voice-icon="idle"],
-.voice:not([data-draft])[data-activity="thinking"] [data-voice-icon="thinking"],
-.voice:not([data-draft])[data-activity="ingesting"] [data-voice-icon="thinking"],
-.voice:not([data-draft])[data-activity="talking"] [data-voice-icon="talking"],
-.voice:not([data-draft])[data-activity="listening"] [data-voice-icon="listening"],
-.voice:not([data-draft])[data-activity="paused"] [data-voice-icon="play"],
-.voice[data-draft] [data-voice-icon="send"]{display:flex}
-/* the same in the bar's slot, which voice.js gives #voice's data-activity and data-draft */
-.voice-slot:not([data-open]):not([data-draft])[data-activity="idle"] [data-voice-icon="idle"],
-.voice-slot:not([data-open]):not([data-draft])[data-activity="thinking"] [data-voice-icon="thinking"],
-.voice-slot:not([data-open]):not([data-draft])[data-activity="ingesting"] [data-voice-icon="thinking"],
-.voice-slot:not([data-open]):not([data-draft])[data-activity="talking"] [data-voice-icon="talking"],
-.voice-slot:not([data-open]):not([data-draft])[data-activity="listening"] [data-voice-icon="listening"],
-.voice-slot:not([data-open]):not([data-draft])[data-activity="paused"] [data-voice-icon="play"],
-.voice-slot:not([data-open])[data-draft] [data-voice-icon="send"]{display:flex}
-.voice[data-open]:not([data-draft]):is([data-activity="talking"],[data-activity="listening"]) .voice-button:focus-visible [data-voice-icon="pause"]{display:flex}
-.voice[data-open]:not([data-draft]):is([data-activity="talking"],[data-activity="listening"]) .voice-button:focus-visible :is([data-voice-icon="talking"],[data-voice-icon="listening"]){display:none}
-/* in the open chat and on the chat page with an empty composer, idle is text mode: a click
-   starts the mic, so hover and the keyboard's focus show play (R25, task 358) */
-.voice:is([data-open],[data-page="voice"]):not([data-draft])[data-activity="idle"] .voice-button:focus-visible [data-voice-icon="play"]{display:flex}
-.voice:is([data-open],[data-page="voice"]):not([data-draft])[data-activity="idle"] .voice-button:focus-visible [data-voice-icon="idle"]{display:none}
-/* at rest in the bar, hover and the keyboard's focus hint at what a click does: play (R64) */
-.voice-slot .voice-button:focus-visible [data-voice-icon="play"]{display:flex}
-.voice-slot .voice-button:focus-visible .voice-icon:not([data-voice-icon="play"]){display:none}
-@media (hover:hover){
-  .voice[data-open]:not([data-draft]):is([data-activity="talking"],[data-activity="listening"]) .voice-button:hover [data-voice-icon="pause"]{display:flex}
-  .voice[data-open]:not([data-draft]):is([data-activity="talking"],[data-activity="listening"]) .voice-button:hover :is([data-voice-icon="talking"],[data-voice-icon="listening"]){display:none}
-  .voice:is([data-open],[data-page="voice"]):not([data-draft])[data-activity="idle"] .voice-button:hover [data-voice-icon="play"]{display:flex}
-  .voice:is([data-open],[data-page="voice"]):not([data-draft])[data-activity="idle"] .voice-button:hover [data-voice-icon="idle"]{display:none}
-  .voice-slot .voice-button:hover [data-voice-icon="play"]{display:flex}
-  .voice-slot .voice-button:hover .voice-icon:not([data-voice-icon="play"]){display:none}
-}
-/* listening and talking are mostly air: their box is an eighth bigger, with Lucide's own stroke
-   of 2, so their line weighs as the others' (sketch `icons`, round 4) */
-.voice-icon:is([data-voice-icon="talking"],[data-voice-icon="listening"]){font-size:1.125em}
-.voice-button :is([data-voice-icon="talking"],[data-voice-icon="listening"]) .i{stroke-width:2}
-/* the moving lines scale round their own centre, their caps kept round; a non-scaling stroke is
-   in screen px, so it is given in em of the icon box (2 of 24 units); the mic's stubs grow up
-   from their base, never onto the capsule */
-:is(.voice,.voice-slot) .wave{transform-box:fill-box;transform-origin:center;vector-effect:non-scaling-stroke;stroke-width:calc(1em / 12)}
-:is(.voice,.voice-slot) .wave.stub{transform-origin:center bottom}
-/* each line swings round its drawn length (--lo, --hi); the wave's delays are after the motion
-   below */
-:is(.voice,.voice-slot) :is(.w1,.w6){--lo:.6;--hi:1.8}
-:is(.voice,.voice-slot) :is(.w2,.w5){--lo:.45;--hi:1.1}
-:is(.voice,.voice-slot) [data-voice-icon="talking"] .w3{--lo:.5;--hi:1.05}
-:is(.voice,.voice-slot) [data-voice-icon="talking"] .w4{--lo:.5;--hi:1.5}
-:is(.voice,.voice-slot) [data-voice-icon="listening"] .w3{--lo:.35;--hi:1.3}
-:is(.voice,.voice-slot) [data-voice-icon="listening"] .w4{--lo:1;--hi:7}
+.voice-slot [data-voice-icon="ai"],
+.voice:not([data-open],[data-page]) [data-voice-icon="ai"],
+.voice:is([data-open],[data-page])[data-mode="text"]:not([data-draft]) [data-voice-icon="mic"],
+.voice:is([data-open],[data-page])[data-mode="text"][data-draft] [data-voice-icon="send"],
+.voice:is([data-open],[data-page])[data-mode="mic"] [data-voice-icon="stop"]{display:flex}
+/* the early restore's open chat, before voice.js says data-open: the field's empty, the mic */
+.voice-open .voice:not([inert],[data-page],[data-open]) [data-voice-icon="ai"]{display:none}
+.voice-open .voice:not([inert],[data-page],[data-open]) [data-voice-icon="mic"]{display:flex}
 
 /* the pie: dots are 36px, round the button's centre (16,16 at rest; 24,24 at the cursor) */
 .voice-pie{position:absolute;left:0;top:0;z-index:3;width:100%;height:100%;pointer-events:none}
@@ -205,7 +167,7 @@
   backdrop-filter:saturate(1.4) blur(32px);-webkit-backdrop-filter:saturate(1.4) blur(32px)}
 
 /* the band (R56): the bottom of the message area, over the list's end, which runs under it. It
-   holds the composer and the button's place (the button is #voice's, fixed on its row): no line,
+   holds the composer and the button's place (the button is #voice's, fixed in its field): no line,
    no fill, only a blur, so the page shows through it and the messages passing behind wash out
    (R18, task 358), unsaturated so a dark page stays neutral behind it (R33); its top fades in over 2px and its sides over 16px, all of it above the input
    (R63: 10px of room over it). The list's last item keeps the band's height (10, the 40px line
@@ -218,21 +180,31 @@
   mask-image:linear-gradient(transparent,#000 2px),linear-gradient(90deg,transparent,#000 16px,#000 calc(100% - 16px),transparent);
   -webkit-mask-composite:source-in;mask-composite:intersect;pointer-events:none}
 .voice-core .voice-list > :last-child{margin-bottom:64px}
-/* the one composer, left of the button (which sends it). It starts where the agent's messages do
-   (the list's 22px) and ends 8px before the button (its 22px, its 40px and the gap); one line is
-   exactly its 40px (8 + 22 + 8 and the border), the button's height, so the button's centre is
-   the line's (R49, R59) */
-.voice-compose{position:relative;isolation:isolate;display:flex;align-items:flex-end;gap:8px;margin:0 70px 14px 22px;pointer-events:auto}
-.voice-compose[hidden]{display:none}
-.voice-compose textarea{flex:1;min-height:40px;max-height:8rem;padding:8px 14px;line-height:22px;border-radius:var(--r-md);resize:none;field-sizing:content}
-#voice-text{background:color-mix(in srgb,var(--bg-2) 88%,transparent);
-  backdrop-filter:saturate(1.4) blur(32px);-webkit-backdrop-filter:saturate(1.4) blur(32px)}
-/* mic mode (task 358, R27; voice.js): the field gives its place to the agent's state in one
-   word, in a box like the field's (its corner, border and frost), next to the button */
-.voice-state{flex:1;display:flex;align-items:center;box-sizing:border-box;min-width:0;min-height:40px;padding:8px 14px;
+/* mic mode (task 403, R6; voice.js marks the form data-mic and hides the textarea): the state
+   reads as a status, not as an input: the field's box draws no border (it keeps its width, so
+   nothing moves), no fill, no frost, and has the default cursor. Before the box's own rule, which
+   it beats by specificity. */
+.voice-compose[data-mic]{border-color:transparent;background:none;backdrop-filter:none;-webkit-backdrop-filter:none;cursor:default}
+/* the one composer: the field's box (task 403, R1), one border, one frosted fill and one corner
+   round the text and, at its right end, the AI button (#voice's, fixed over the box's bottom
+   right, 4px in). The box starts where the agent's messages do and ends where the user's do (the
+   list's 22px each side); its right padding keeps the text clear of the button (the 4px inset and
+   the button's 32px), so a long line wraps before it. One line is 40px (the border, 8 + 22 + 8);
+   the box grows upward with the text, the button staying at its bottom right. The keyboard's
+   focus draws task 320's line on the box's border, not the textarea's. */
+.voice-compose{position:relative;isolation:isolate;display:flex;align-items:flex-end;margin:0 22px 14px;padding:0 36px 0 0;
   border:1px solid var(--control-line);border-radius:var(--r-md);background:color-mix(in srgb,var(--bg-2) 88%,transparent);
-  backdrop-filter:saturate(1.4) blur(32px);-webkit-backdrop-filter:saturate(1.4) blur(32px);
-  color:var(--muted);font-size:.9375rem;line-height:22px;font-weight:550}
+  backdrop-filter:saturate(1.4) blur(32px);-webkit-backdrop-filter:saturate(1.4) blur(32px);pointer-events:auto}
+.voice-compose[hidden]{display:none}
+.voice-compose:focus-within{outline:2px solid var(--accent);outline-offset:-2px}
+.voice-compose textarea{flex:1;min-width:0;min-height:38px;max-height:8rem;padding:8px 8px 8px 14px;line-height:22px;
+  border:0;border-radius:var(--r-md);background:transparent;resize:none;field-sizing:content}
+.voice-compose textarea:focus{outline:0}
+/* mic mode (task 358, R27; task 403, R6): the field gives its place to the agent's state in one
+   word ("Listening…"), plain muted text in the box, with no input look: no border, no fill, the
+   default cursor, nothing to focus; the AI button stays the row's one control */
+.voice-state{flex:1;display:flex;align-items:center;box-sizing:border-box;min-width:0;min-height:38px;padding:8px 14px;
+  color:var(--muted);font-size:.9375rem;line-height:22px;font-weight:550;cursor:default}
 .voice-state[hidden]{display:none}
 @media (pointer:coarse){
   .voice-tool{width:var(--touch);height:var(--touch)}
@@ -248,22 +220,28 @@
 main:has(.voice-page){padding-bottom:0}
 .voice-log{flex:1 0 auto;margin:16px 0 0;overflow:visible}
 .voice-log > li{scroll-margin-bottom:112px}
-/* one column: the messages and the composer span main's, the user's ending at the button's
-   right edge, the agent's starting at the composer's left */
+/* one column: the messages and the composer span main's, the user's ending at the field's
+   right edge, the agent's starting at its left */
 .voice-page .voice-log{padding-left:0;padding-right:0;padding-bottom:0}
 .voice-page .voice-bubble{max-width:min(85%,40rem)}
 /* the page's composer is its band (R56): it sticks to the window's bottom, the log scrolling
    under it, washed out; it reaches 16px out of the column each side, where its sides fade, so the
-   field keeps its edges. Right of the field the AI button (40px, at the column's edge) and an 8px
-   gap: 16 + 40 + 8 */
-.voice-page-send{position:sticky;bottom:0;display:flex;align-items:flex-end;gap:8px;padding:0 64px 16px 0}
+   field keeps its edges: the field spans the column, the AI button inside it (task 403, R1) */
+.voice-page-send{position:sticky;bottom:0;display:flex;align-items:flex-end;gap:8px;padding:0 16px 16px 0}
 .voice-page .voice-dock{position:sticky;left:auto;right:auto;margin:0 -16px;padding-top:10px;padding-left:16px;pointer-events:auto}
 .voice-page-send > :first-child{flex:1;margin:0}
-/* the field's box has no row gap above the textarea: its head is only the visually hidden label,
-   so the last message sits on the field as on a message (R31, task 358) */
-.voice-page-send .field{gap:0}
-/* one line is the button's 40px (8 + 22 + 8 and the border, R59) */
-.voice-page-send textarea{min-height:40px;max-height:12rem;line-height:22px;resize:none;field-sizing:content}
+/* the field's box (the textarea's div.field) is the field (task 403, R1): one border, fill and
+   corner round the text and the AI button at its bottom right (#voice's, 4px in), its right
+   padding keeping the text clear of the button (4 + 32). It has no row gap above the textarea:
+   its head is only the visually hidden label, so the last message sits on the field as on a
+   message (R31, task 358). The keyboard's focus draws task 320's line on the box's border. */
+.voice-page-send .field{gap:0;padding-right:36px;border:1px solid var(--control-line);border-radius:var(--r-md);background:var(--bg-2)}
+.voice-page-send .field:focus-within{outline:2px solid var(--accent);outline-offset:-2px}
+/* one line is 40px with the box's border (8 + 22 + 8), the button's 32px centred on it */
+.voice-page-send textarea{min-height:38px;max-height:12rem;line-height:22px;border:0;background:transparent;resize:none;field-sizing:content}
+.voice-page-send textarea:focus{outline:0}
+/* mic mode: the state word takes the hidden field's place, as tall, its text clear of the button */
+.voice-page-send .voice-state{min-height:40px;padding-right:44px}
 
 /* the bar is two rows (82px, base.css): the pie round the resting button drops below them */
 @media (max-width:700px){
@@ -280,38 +258,16 @@ main:has(.voice-page){padding-bottom:0}
   /* the move between the bar and the open chat is voice.js's FLIP (R58); the jump to Q's pie
      and a restore's place are instant. Its size grows only where it stays put (a move to another
      parent starts no transition); never on a page change with the chat open (.voice-open). */
-  .voice-button{transition:width var(--slow) var(--ease-out),height var(--slow) var(--ease-out),font-size var(--slow) var(--ease-out)}
+  .voice-button{transition:width var(--slow) var(--ease-out),height var(--slow) var(--ease-out),font-size var(--slow) var(--ease-out),
+    background var(--fast) var(--ease-out),border-color var(--fast) var(--ease-out),color var(--fast) var(--ease-out)}
   .voice-open .voice-button{transition:none}
   .voice:is([data-place="cursor"],[data-jump]),.voice:is([data-place="cursor"],[data-jump]) .voice-button{transition:none}
   .voice-dot{animation:voice-fan var(--fast) var(--ease-out)}
   .voice-maximize .i{transition:scale var(--fast) var(--ease-out)}
   .voice-maximize:is(:hover,:focus-visible) .i{scale:1.12}
-  /* the incoming icon fades and grows in */
-  .voice-icon{animation:voice-swap var(--fast) var(--ease-out)}
-  /* listening and talking: the lines move as one wave, right to left (delays above) */
-  :is(.voice,.voice-slot) :is([data-voice-icon="talking"],[data-voice-icon="listening"]) .wave{animation:voice-wave 1.2s cubic-bezier(.37,0,.63,1) infinite}
-  /* thinking: the spokes fade one after the other, clockwise */
-  :is(.voice,.voice-slot) [data-voice-icon="thinking"] path{animation:voice-spoke .8s linear infinite}
-  :is(.voice,.voice-slot) [data-voice-icon="thinking"] path:nth-child(1){animation-delay:-.8s}
-  :is(.voice,.voice-slot) [data-voice-icon="thinking"] path:nth-child(2){animation-delay:-.7s}
-  :is(.voice,.voice-slot) [data-voice-icon="thinking"] path:nth-child(3){animation-delay:-.6s}
-  :is(.voice,.voice-slot) [data-voice-icon="thinking"] path:nth-child(4){animation-delay:-.5s}
-  :is(.voice,.voice-slot) [data-voice-icon="thinking"] path:nth-child(5){animation-delay:-.4s}
-  :is(.voice,.voice-slot) [data-voice-icon="thinking"] path:nth-child(6){animation-delay:-.3s}
-  :is(.voice,.voice-slot) [data-voice-icon="thinking"] path:nth-child(7){animation-delay:-.2s}
-  :is(.voice,.voice-slot) [data-voice-icon="thinking"] path:nth-child(8){animation-delay:-.1s}
+  /* the button's icons never move (task 403, R3): no swap, wave or spinner */
 }
-/* one wave runs right to left: the same period for all lines, each a step (.15s, an eighth of
-   it) behind the one on its right; after the motion's shorthand, and as specific, so it wins */
-:is(.voice,.voice-slot) .wave.w2{animation-delay:-.15s}
-:is(.voice,.voice-slot) .wave.w3{animation-delay:-.3s}
-:is(.voice,.voice-slot) .wave.w4{animation-delay:-.45s}
-:is(.voice,.voice-slot) .wave.w5{animation-delay:-.6s}
-:is(.voice,.voice-slot) .wave.w6{animation-delay:-.75s}
 @keyframes voice-fan{from{opacity:0;transform:scale(.6)}}
-@keyframes voice-swap{from{opacity:0;scale:.8}}
-@keyframes voice-spoke{0%{opacity:1}100%{opacity:.2}}
-@keyframes voice-wave{0%,100%{transform:scaleY(var(--lo))}50%{transform:scaleY(var(--hi))}}
 
 @media (forced-colors:active){
   .voice-button,.voice-dot,.voice-tool{border:1px solid ButtonText}

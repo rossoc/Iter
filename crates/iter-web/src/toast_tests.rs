@@ -102,7 +102,7 @@ impl Answer {
             .map(|(_, v)| v.as_str())
     }
 
-    fn cookies(&self) -> Vec<&str> {
+    pub(super) fn cookies(&self) -> Vec<&str> {
         self.headers
             .iter()
             .filter(|(k, _)| k == "set-cookie")
@@ -324,25 +324,95 @@ fn a_refused_form_without_a_same_origin_referer_is_not_redirected() {
     }
 }
 
-/// with `enabled: false` a saved form sets no cookie, and a refused form raises no toast.
+const OFF: &str = "notifications:\n  enabled: false\n  seconds: 5\n";
+
+/// Task 333, R4 (replaces "turned off there is no cookie and no toast"): with `enabled: false`
+/// a saved form still sets the success cookie (toast.js decides: said to a screen reader, not
+/// shown), and a refused form still echoes its error in the toast region (errors always show).
+/// Fails today: the layer returns early when off, and the frame has no region.
 #[test]
-fn turned_off_there_is_no_cookie_and_no_toast() {
-    if isolated(
-        "turned_off_there_is_no_cookie_and_no_toast",
-        Some("notifications:\n  enabled: false\n  seconds: 5\n"),
-    ) {
+fn turned_off_a_save_still_sets_the_success_cookie() {
+    if isolated("turned_off_a_save_still_sets_the_success_cookie", Some(OFF)) {
         return;
     }
-    let saved = post_settings(&settings_form(false, "5"));
-    assert_eq!(saved.status, StatusCode::SEE_OTHER, "{}", saved.body);
-    assert!(saved.cookies().is_empty(), "{:?}", saved.headers);
+    assert_success_flash(&post_settings(&settings_form(false, "5")));
 
     let refused = post_settings(&settings_form(false, "5").replace("editor=nvim", "editor="));
     assert_eq!(refused.status, StatusCode::OK);
-    assert!(refused.body.contains("Editor cannot be empty."));
+    assert_inline_and_toast(&refused, "Editor cannot be empty.");
+}
+
+/// Task 333, R4: with `enabled: false` a refused navigational POST is not sent back with an
+/// error flash: it keeps its 400 (the form's error box is the feedback). Passes today (a guard).
+#[test]
+fn turned_off_a_refused_form_is_not_redirected() {
+    if isolated("turned_off_a_refused_form_is_not_redirected", Some(OFF)) {
+        return;
+    }
+    let refused = post(
+        REFUSED,
+        "name=x",
+        "navigate",
+        Some("http://127.0.0.1:3000/task/1/edit"),
+    );
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{}", refused.body);
+    assert!(refused.header("location").is_none());
+    assert!(refused.cookies().is_empty(), "{:?}", refused.headers);
+}
+
+/// Task 333, R4: with `enabled: false` every framed page still has the live toast region, marked
+/// `data-enabled="false"`, and loads `/toast.js` (errors always show; a success is still said).
+/// Fails today: the frame leaves both out when off.
+#[test]
+fn turned_off_every_page_still_has_the_region_and_its_script() {
+    if isolated(
+        "turned_off_every_page_still_has_the_region_and_its_script",
+        Some(OFF),
+    ) {
+        return;
+    }
+    for path in ["/settings", "/agents", "/boards"] {
+        let page = get(path);
+        assert_eq!(page.status, StatusCode::OK, "{path}: {}", page.body);
+        let frame = page.outside_main();
+        let at = frame
+            .find("id=\"toasts\"")
+            .unwrap_or_else(|| panic!("{path}: the toast region is there when off"));
+        let open = frame[..at].rfind('<').expect("inside a tag");
+        let close = at + frame[at..].find('>').expect("a closed tag");
+        let tag = &frame[open..=close];
+        assert!(
+            tag.contains("aria-live"),
+            "{path}: the region is live: {tag}"
+        );
+        assert!(
+            tag.contains("data-enabled=\"false\""),
+            "{path}: the region says the toasts are off: {tag}"
+        );
+        assert!(
+            page.body.contains("<script src=\"/toast.js\""),
+            "{path}: loads toast.js when off"
+        );
+    }
+}
+
+/// Task 333, R4: with the toasts off the settings page has no "Saved." notice either (a save is
+/// said by the toast region), and the checkbox's hint says errors still show. Fails today: off,
+/// `?saved` renders `notice(id: "saved")`, and the hint is not there.
+#[test]
+fn turned_off_the_settings_page_has_no_saved_notice() {
+    if isolated(
+        "turned_off_the_settings_page_has_no_saved_notice",
+        Some(OFF),
+    ) {
+        return;
+    }
+    let page = get("/settings?saved=1");
+    assert_eq!(page.status, StatusCode::OK);
+    assert!(!page.body.contains("id=\"saved\""), "no inline notice");
     assert!(
-        !refused.outside_main().contains("Editor cannot be empty."),
-        "no toast when turned off"
+        page.body.to_lowercase().contains("errors still show"),
+        "the notifications hint says errors still show when off"
     );
 }
 
@@ -372,6 +442,12 @@ fn every_page_has_the_toast_region_and_its_script() {
         assert!(
             frame[open..close].contains("aria-live"),
             "{path}: the region is live: {}",
+            &frame[open..=close]
+        );
+        // task 333: the region says the toasts are on (toast.js shows a success)
+        assert!(
+            frame[open..close].contains("data-enabled=\"true\""),
+            "{path}: the region says the toasts are on: {}",
             &frame[open..=close]
         );
         assert!(
@@ -433,19 +509,18 @@ fn the_save_that_turns_toasts_on_shows_one() {
     assert_success_flash(&post_settings(&settings_form(true, "5")));
 }
 
-/// The reverse: the save that turns the toasts off sets no cookie, though they were on
-/// when the request came in.
+/// Task 333, R4 (replaces "the save that turns toasts off sets no cookie"): the save that turns
+/// the toasts off still sets the success cookie; the next page's toast.js, now off, says it to a
+/// screen reader without showing it. Fails today: no cookie when off.
 #[test]
-fn the_save_that_turns_toasts_off_sets_no_cookie() {
+fn the_save_that_turns_toasts_off_still_sets_the_cookie() {
     if isolated(
-        "the_save_that_turns_toasts_off_sets_no_cookie",
+        "the_save_that_turns_toasts_off_still_sets_the_cookie",
         Some("notifications:\n  enabled: true\n  seconds: 5\n"),
     ) {
         return;
     }
-    let saved = post_settings(&settings_form(false, "5"));
-    assert_eq!(saved.status, StatusCode::SEE_OTHER, "{}", saved.body);
-    assert!(saved.cookies().is_empty(), "{:?}", saved.headers);
+    assert_success_flash(&post_settings(&settings_form(false, "5")));
 }
 
 /// a refused daily-note edit raises the red toast like every other form: the message is

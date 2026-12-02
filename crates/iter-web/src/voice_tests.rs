@@ -1349,35 +1349,34 @@ fn icon_const(name: &str) -> String {
     })
 }
 
-/// The AI button's states and their role constants (R28, sketch `icons`), as
-/// `data-voice-icon` names them.
-const BUTTON_ICONS: [(&str, &str); 7] = [
-    ("idle", "ICON_IDLE"),
-    ("thinking", "ICON_THINKING"),
-    ("talking", "ICON_TALKING"),
-    ("pause", "ICON_PAUSE"),
-    ("play", "ICON_PLAY"),
-    ("listening", "ICON_LISTENING"),
+/// The AI button's icons and their role constants, as `data-voice-icon` names them. Task 403 (R4;
+/// replaces 351's seven, one per state: idle, thinking, talking, pause, play, listening, send):
+/// one per mode, what a click does: `ai` at rest in the bar, `mic` in text mode with an empty
+/// composer, `send` with a draft, `stop` in mic mode.
+const BUTTON_ICONS: [(&str, &str); 4] = [
+    ("ai", "ICON_AI"),
+    ("mic", "ICON_MIC"),
     ("send", "ICON_SEND"),
+    ("stop", "ICON_STOP"),
 ];
 
-/// R27, R28, R32 (round 3): `ui/icons.rs` has a constant per role: the button's seven states, the
+/// R27, R28, R32 (round 3): `ui/icons.rs` has a constant per role: the button's icons, the
 /// maximize and close controls, the nav's Agents and the pie's three dots, each an SVG. The
-/// button's seven are different icons. The moving parts carry their classes in the SVG (Lucide
-/// orders paths alphabetically, so `nth-child` cannot find them): `wave w1`..`w6` on the talking
-/// icon and, since round 4 (R39), on the listening one too (`stub` on its two short lines; it
-/// had `lv l1`..`l4`). The Agents icon is no longer `BOT` (a single person). Fails since round 4:
-/// the listening icon still has `lv l1`..`l4` and still stubs.
+/// button's icons are different icons. The Agents icon is no longer `BOT` (a single person).
+///
+/// Task 403 (R3, R4) adapted it: the button's icons are four (`ICON_AI`, `ICON_MIC`, `ICON_SEND`,
+/// `ICON_STOP`), and none moves, so none carries 351's moving lines (`class="wave ..."`, `stub`,
+/// R39's right-to-left wave, asked here before). The AI's icon is Lucide's `message-circle`
+/// (`MESSAGE_CIRCLE`, the idle icon it was); send is an arrow pointing up (Lucide `arrow-up`, its
+/// shaft `M12 19V5`), no longer the paper plane (`SEND`). Fails today: there is no `ICON_AI`,
+/// `ICON_MIC` or `ICON_STOP`, and `ICON_SEND` is the paper plane.
 #[test]
 fn every_icon_role_has_its_constant() {
     let roles = [
-        "ICON_IDLE",
-        "ICON_THINKING",
-        "ICON_TALKING",
-        "ICON_PAUSE",
-        "ICON_PLAY",
-        "ICON_LISTENING",
+        "ICON_AI",
+        "ICON_MIC",
         "ICON_SEND",
+        "ICON_STOP",
         "ICON_MAXIMIZE",
         "ICON_CLOSE",
         "ICON_AGENTS",
@@ -1402,31 +1401,27 @@ fn every_icon_role_has_its_constant() {
             );
         }
     }
-    let talking = icon_const("ICON_TALKING");
-    for n in 1..=6 {
+    for (state, role) in BUTTON_ICONS {
+        let svg = icon_const(role);
         assert!(
-            talking.contains(&format!("class=\"wave w{n}\"")),
-            "ICON_TALKING has no `wave w{n}` path (its bars move one by one): {talking}"
+            !svg.contains("class=\"wave") && !svg.contains("stub"),
+            "{role} ({state}) still has 351's moving lines: {svg}"
         );
     }
-    // round 4 (R39, sketch `icons`): the listening icon's lines are `wave w1`..`w6` too, its two
-    // short stubs above the mic (`w3`, `w4`) marked `stub`; 347-round-3's `lv l1`..`l4` (only the
-    // four outer lines) are retired
-    let listening = icon_const("ICON_LISTENING");
-    for n in 1..=6 {
-        let class = if matches!(n, 3 | 4) {
-            format!("class=\"wave w{n} stub\"")
-        } else {
-            format!("class=\"wave w{n}\"")
-        };
-        assert!(
-            listening.contains(&class),
-            "ICON_LISTENING has no `{class}` line (all its bars move as one wave, R39): {listening}"
-        );
-    }
+    assert_eq!(
+        icon_const("ICON_AI"),
+        icon_const("MESSAGE_CIRCLE"),
+        "the AI's icon is not Lucide's message-circle"
+    );
+    let send = icon_const("ICON_SEND");
+    assert_ne!(
+        send,
+        icon_const("SEND"),
+        "ICON_SEND is still the paper plane"
+    );
     assert!(
-        !listening.contains("class=\"lv"),
-        "ICON_LISTENING still has the retired `lv` level lines: {listening}"
+        send.contains(r#"d="M12 19V5""#),
+        "ICON_SEND is not Lucide's arrow-up (no shaft `M12 19V5`): {send}"
     );
     assert_ne!(
         icon_const("ICON_AGENTS"),
@@ -1442,40 +1437,32 @@ fn svg_number(tag: &str, name: &str) -> Option<f64> {
     tag[at..at + tag[at..].find('"')?].parse().ok()
 }
 
-/// R38 (round 4, sketch `icons` "Pause"): the pause icon is smaller, in balance with the others:
-/// two filled bars (`<rect ... fill="currentColor">`), each at most 3 units wide and 12 tall in
-/// the 24-unit box, centred in it (the pair symmetric round x=12, each bar's middle at y=12).
-/// Fails today: the bars are 5 x 18 (85% of the box).
+/// Task 403 (R4; replaces round 4's `the_pause_icon_is_two_small_bars`, R38: the button no longer
+/// shows pause, mic mode shows stop): the stop icon is a square, one `<rect>` as wide as tall,
+/// centred in the 24-unit box (its middle at 12,12), and nothing else drawn (no `<path>`). Fails
+/// today: there is no `ICON_STOP`.
 #[test]
-fn the_pause_icon_is_two_small_bars() {
-    let pause = icon_const("ICON_PAUSE");
-    let rects: Vec<&str> = pause
+fn the_stop_icon_is_a_square() {
+    let stop = icon_const("ICON_STOP");
+    let rects: Vec<&str> = stop
         .match_indices("<rect")
-        .map(|(i, _)| &pause[i..=i + pause[i..].find('>').expect("a closed tag")])
+        .map(|(i, _)| &stop[i..=i + stop[i..].find('>').expect("a closed tag")])
         .collect();
-    assert_eq!(rects.len(), 2, "ICON_PAUSE is not two bars: {pause}");
-    let mut spans = Vec::new();
-    for r in &rects {
-        assert!(
-            r.contains(r#"fill="currentColor""#),
-            "a pause bar is not filled: {r}"
-        );
-        let get = |n: &str| svg_number(r, n).unwrap_or_else(|| panic!("no {n} in {r}"));
-        let (x, y, w, h) = (get("x"), get("y"), get("width"), get("height"));
-        assert!(
-            w <= 3.0 && h <= 12.0,
-            "a pause bar is {w} x {h} units, bigger than 3 x 12: {r}"
-        );
-        assert!(
-            (y + h / 2.0 - 12.0).abs() < 0.01,
-            "a pause bar is not centred on y=12: {r}"
-        );
-        spans.push((x, x + w));
-    }
-    spans.sort_by(|a, b| a.0.total_cmp(&b.0));
+    assert_eq!(rects.len(), 1, "ICON_STOP is not one square: {stop}");
     assert!(
-        (spans[0].0 + spans[1].1 - 24.0).abs() < 0.01,
-        "the pause bars are not symmetric round x=12: {spans:?}"
+        !stop.contains("<path"),
+        "ICON_STOP draws more than a square: {stop}"
+    );
+    let r = rects[0];
+    let get = |n: &str| svg_number(r, n).unwrap_or_else(|| panic!("no {n} in {r}"));
+    let (x, y, w, h) = (get("x"), get("y"), get("width"), get("height"));
+    assert!(
+        (w - h).abs() < 0.01,
+        "the stop icon is {w} x {h}, not a square: {r}"
+    );
+    assert!(
+        (x + w / 2.0 - 12.0).abs() < 0.01 && (y + h / 2.0 - 12.0).abs() < 0.01,
+        "the stop square is not centred in the box: {r}"
     );
 }
 
@@ -1517,16 +1504,19 @@ fn the_voice_page_has_no_send_button() {
     }
 }
 
-/// R28 (round 3): the AI button holds one icon per state, each in a `data-voice-icon="<state>"`
-/// wrapper holding its role constant verbatim (the sheet shows the one the state names); 347's
-/// `SPARKLES` is gone; every icon in the button keeps `draggable="false"` (a native drag of it would
-/// take the press that picks a dot). The pie's dots show their role icons. Fails today: one
-/// sparkles icon.
+/// R28 (round 3): the AI button holds its icons, each in a `data-voice-icon="<name>"` wrapper
+/// holding its role constant verbatim (the sheet shows the one that applies); 347's `SPARKLES` is
+/// gone; every icon in the button keeps `draggable="false"` (a native drag of it would take the
+/// press that picks a dot). The pie's dots show their role icons. Fails today: one sparkles icon.
+///
+/// Task 403 (R4; was `the_ai_button_holds_an_icon_for_each_state`, seven): the button holds
+/// exactly four icons, one per mode, `ai`, `mic`, `send` and `stop`, and no other
+/// `data-voice-icon`. Fails today: it holds 351's seven.
 #[test]
-fn the_ai_button_holds_an_icon_for_each_state() {
+fn the_ai_button_holds_one_icon_per_mode() {
     if isolated_in(
         module_path!(),
-        "the_ai_button_holds_an_icon_for_each_state",
+        "the_ai_button_holds_one_icon_per_mode",
         None,
     ) {
         return;
@@ -1534,6 +1524,19 @@ fn the_ai_button_holds_an_icon_for_each_state() {
     let page = get("/settings");
     assert_eq!(page.status, StatusCode::OK, "{}", page.body);
     let button = element_with(&page.body, r#"id="voice-button""#);
+    let mut names: Vec<&str> = button
+        .match_indices(r#"data-voice-icon=""#)
+        .map(|(i, m)| {
+            let rest = &button[i + m.len()..];
+            &rest[..rest.find('"').expect("a closed attribute")]
+        })
+        .collect();
+    names.sort_unstable();
+    assert_eq!(
+        names,
+        ["ai", "mic", "send", "stop"],
+        "the button's icons are not one per mode: {button}"
+    );
     for (state, role) in BUTTON_ICONS {
         let marker = format!(r#"data-voice-icon="{state}""#);
         assert!(
@@ -1971,10 +1974,12 @@ fn now_says_ingesting_until_the_detached_ingest_ends() {
 
 /// R27 (task 358, round 3): each composer holds the mic mode's state word, hidden until voice.js
 /// shows it in mic mode (in place of the text field): `[data-voice-state]`,
-/// `Listening`/`Thinking`/`Reading`/`Ingesting`. In the bottom chat's composer
-/// (`[data-voice-compose]`, on any page but the chat) and in the chat page's band
+/// `Listening…`/`Thinking…`/`Speaking…`/`Ingesting…` since task 403 (R7). In the bottom chat's
+/// composer (`[data-voice-compose]`, on any page but the chat) and in the chat page's band
 /// (`[data-voice-page-send]`, on `/`). R34 (round 5): no level meter (`[data-voice-level]`)
-/// beside it; R28's meter was withdrawn.
+/// beside it; R28's meter was withdrawn. Task 403 (R6): the state word is a status, not an input:
+/// a `<span>`, with no `tabindex`, `contenteditable` or `role="textbox"`. Passes today on that
+/// part; it guards it.
 #[test]
 fn each_composer_holds_the_state_word_and_no_meter() {
     if isolated_in(
@@ -2003,6 +2008,13 @@ fn each_composer_holds_the_state_word_and_no_meter() {
         assert!(
             tag.contains(" hidden"),
             "{path}: data-voice-state shows before voice.js puts the chat in mic mode: {tag}"
+        );
+        assert!(
+            tag.starts_with("<span")
+                && !tag.contains("tabindex")
+                && !tag.contains("contenteditable")
+                && !tag.contains("textbox"),
+            "{path}: the state word reads as an input, not a status: {tag}"
         );
     }
 }

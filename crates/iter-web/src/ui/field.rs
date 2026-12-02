@@ -151,13 +151,23 @@ pub async fn textarea(
 }
 
 #[component]
-pub async fn checkbox(name: &str, label: &str, on: bool) -> Result<impl View> {
+pub async fn checkbox(
+    name: &str,
+    label: &str,
+    on: bool,
+    #[default] hint: &str,
+) -> Result<impl View> {
     let id = field_id(name);
+    let described = described_by(&id, hint, false);
     Ok(view! {
         <label class="check" for=(id.as_str())>
-            <input type="checkbox" id=(id.as_str()) name=(name) if on { checked="" }>
+            <input type="checkbox" id=(id.as_str()) name=(name) if on { checked="" }
+                if !described.is_empty() { aria-describedby=(described.as_str()) }>
             <span class="check-text">(label)</span>
         </label>
+        if !hint.is_empty() {
+            <p class="hint" id=(hint_id(&id))>(hint)</p>
+        }
     })
 }
 

@@ -67,7 +67,7 @@ fn every_scenario_of_the_voice_harness_has_a_test() {
     assert_eq!(listed, tested);
 }
 
-const SCENARIOS: [&str; 65] = [
+const SCENARIOS: [&str; 67] = [
     "a_click_shows_the_dots_and_does_not_leave_the_page",
     "a_click_on_chat_opens_the_chat",
     "a_release_picks_the_nearest_dot",
@@ -133,6 +133,8 @@ const SCENARIOS: [&str; 65] = [
     "no_thinking_row_on_the_chat_page",
     "a_new_session_on_the_day_page_shows_only_its_time",
     "ingesting_shows_until_the_ingest_ends_after_listen_stopped",
+    "the_button_says_what_a_click_does_by_mode",
+    "in_mic_mode_the_state_is_a_status_not_a_field",
 ];
 
 /// R1 (347 R2, kept): a click on the resting button shows the three dots (chat, talk, open) round
@@ -616,7 +618,9 @@ fn a_paused_mic_shows_the_composer() {
 }
 
 /// Task 358, R27: mic mode says the agent's state in one word: Listening, Thinking, Reading,
-/// Ingesting. Fails today: no word shows.
+/// Ingesting. Fails today: no word shows. Task 403 (R7): with an ellipsis, talking is "Speaking":
+/// "Listening…", "Thinking…", "Speaking…", "Ingesting…", the same in the bottom chat and on the
+/// chat page. Fails at task 403's start: "Reading", no ellipsis.
 #[test]
 fn mic_mode_says_the_agents_state_in_one_word() {
     scenario("mic_mode_says_the_agents_state_in_one_word");
@@ -643,4 +647,25 @@ fn a_new_session_on_the_day_page_shows_only_its_time() {
 #[test]
 fn ingesting_shows_until_the_ingest_ends_after_listen_stopped() {
     scenario("ingesting_shows_until_the_ingest_ends_after_listen_stopped");
+}
+
+// ---- task 403 -------------------------------------------------------------------------------------
+
+/// Task 403, R4: `#voice[data-mode]` says the mode ("text" or "mic") and the button's label what a
+/// click does by the mode alone: "Start listening" in text mode (listen off or paused), "Send the
+/// message" with a draft, "Stop listening" in mic mode (listening, thinking, talking, ingesting);
+/// in the bottom chat and on the chat page. Fails today: no data-mode, "Resume listening" and
+/// "Pause listening".
+#[test]
+fn the_button_says_what_a_click_does_by_mode() {
+    scenario("the_button_says_what_a_click_does_by_mode");
+}
+
+/// Task 403, R6: in mic mode the composer's form says `data-mic`, the text field is hidden, the
+/// state word is not an input (not focusable, not editable, no textbox role) and nothing in the
+/// composer takes focus; text mode drops `data-mic`. In the bottom chat and on the chat page.
+/// Fails today: the form is never marked.
+#[test]
+fn in_mic_mode_the_state_is_a_status_not_a_field() {
+    scenario("in_mic_mode_the_state_is_a_status_not_a_field");
 }
