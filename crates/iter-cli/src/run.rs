@@ -29,10 +29,15 @@ pub(super) fn command() -> clap::Command {
 }
 
 /// The arguments of this process. Shell-driven completion (`COMPLETE=<shell> iter ...`, on every
-/// Tab once registered) is answered, and the process ends, before any argument is read.
+/// Tab once registered) is answered, and the process ends, before any argument is read. A usage
+/// error (an unknown flag, a missing value, flags that conflict) exits 1, not clap's 2: 2 means
+/// only "nothing changed". `--help` and `--version` exit 0.
 pub fn parse() -> Args {
     CompleteEnv::with_factory(command).complete();
-    Args::parse()
+    Args::try_parse().unwrap_or_else(|e| {
+        let _ = e.print();
+        std::process::exit(if e.use_stderr() { 1 } else { 0 })
+    })
 }
 
 /// Carries out the command `args` names, `serve` apart (see `main`).
