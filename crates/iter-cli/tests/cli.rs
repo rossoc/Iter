@@ -1159,3 +1159,54 @@ fn task_prompt_run_prints_the_stored_prompt() {
         );
     }
 }
+
+/// R3 of task 373: the listen writes a closing ingest's pid in `<transcripts>/ingest.pid` when it
+/// spawns it, so an `iter wiki ingest --transcript` that leaves before its run (here: the notes
+/// are not in git) must take that line away, or the chat says Ingesting for as long as that pid
+/// is reused. A shell writes its own pid in the marker and `exec`s the binary (same pid), as the
+/// parent's hand-off would. Fails today: the hold is taken only after the git and busy checks, so
+/// an early exit never adopts, nor drops, the line.
+#[test]
+fn a_transcript_ingest_that_leaves_early_leaves_no_line_in_the_marker() {
+    let home = Home::new("ingest-early", None);
+    let transcripts = home.config.join("transcripts");
+    std::fs::create_dir_all(&transcripts).unwrap();
+    let marker = transcripts.join("ingest.pid");
+    let talk = home.root.join("talk.md");
+    std::fs::write(&talk, "# A talk\n\n**me:** hi\n").unwrap();
+    let iter = home.command(&[]);
+    let mut shell = Command::new("sh");
+    shell
+        .args([
+            "-c",
+            r#"echo $$ >> "$1"; shift; exec "$@""#,
+            "sh",
+            &marker.display().to_string(),
+            env!("CARGO_BIN_EXE_iter"),
+            "wiki",
+            "ingest",
+            "--project=app",
+            &format!("--transcript={}", talk.display()),
+        ])
+        .current_dir(&home.root)
+        .stdin(Stdio::null());
+    for (key, value) in iter.get_envs() {
+        match value {
+            Some(value) => shell.env(key, value),
+            None => shell.env_remove(key),
+        };
+    }
+    let out = shell.output().expect("the shell runs");
+    assert!(
+        !out.status.success(),
+        "notes without git are refused:\n{}{}",
+        text(&out.stdout),
+        text(&out.stderr)
+    );
+    let left = std::fs::read_to_string(&marker).unwrap_or_default();
+    assert!(
+        left.trim().is_empty(),
+        "the ingest left its line: {left:?} ({})",
+        text(&out.stderr)
+    );
+}
