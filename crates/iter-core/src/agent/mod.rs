@@ -5,6 +5,8 @@ pub mod exec;
 pub mod ingest_job;
 pub mod instruction;
 pub mod orchestrator;
+#[cfg(test)]
+mod permissions_tests;
 pub mod plan;
 pub mod prompt;
 pub mod run;
