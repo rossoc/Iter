@@ -320,7 +320,11 @@ mod fake_runner_tests {
             let enters = calls.iter().filter(|c| c.contains("send-keys")).count();
             format!("enters: {enters}")
         });
-        let read = || runner.output("tmux", None, &["capture-pane", "-p"]).unwrap();
+        let read = || {
+            runner
+                .output("tmux", None, &["capture-pane", "-p"])
+                .unwrap()
+        };
         assert_eq!(read(), "enters: 0");
         runner.run("tmux", None, &["send-keys", "Enter"]).unwrap();
         assert_eq!(read(), "enters: 1");

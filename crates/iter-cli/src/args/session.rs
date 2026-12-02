@@ -63,17 +63,18 @@ pub enum SessionCommand {
         task: TaskRef,
     },
 
-    /// Answer the question the claude in the task's session is waiting on:
-    /// the text is pasted into its window and sent. Refused when it is not
-    /// waiting on a question (a dialog is answered in the session) or claude
-    /// no longer runs there
+    /// Send to the claude in the task's session whenever it idles at its
+    /// input: a message is pasted into its window and sent; with no message,
+    /// a prompt pasted there but left unsent is sent. Checks claude started
+    /// and presses Enter once more if not. Refused when a dialog is open (the
+    /// user answers it in the session) or claude no longer runs there
     Say {
         #[clap(flatten)]
         task: TaskRef,
 
-        /// The answer, sent as one message
+        /// The message, sent as one; leave it out to send a pasted, unsent prompt
         #[clap(short = 'm', long = "message", allow_hyphen_values = true)]
-        message: String,
+        message: Option<String>,
     },
 
     /// Bring the task's tmux session in front of you: switches to it inside

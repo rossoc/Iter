@@ -782,9 +782,13 @@ iter session open myproj/mytask            # show the session (switch inside tmu
 
 What claude asked is recorded by the hooks `iter session new` installs (its
 last message when it stops; the pending command, or a menu's questions and
-options, when a dialog opens). `session say` sends only to a task waiting on a
-question, only into the window running `claude`, and never when that window is
-back at its shell; it sends once, so a second `say` is refused. The hooks call
+options, when a dialog opens). `session say` sends whenever claude idles at its
+input (waiting on a question, or done with its turn), only into the window
+running `claude`, never while a dialog is open and never when that window is
+back at its shell. It presses Enter once the text shows, checks claude started
+and presses it once more if not. With no `-m` it sends a prompt pasted into the
+input box but left unsent (`iter session new --send` leaves a question saying
+so when its Enter is lost twice). The hooks call
 the installed `iter`, so after updating iter, open sessions record questions
 only once it is reinstalled (`cargo install --path crates/iter-cli`).
 

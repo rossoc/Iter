@@ -52,7 +52,7 @@ impl Run for SessionCommand {
             Self::Say { task, message } => {
                 println!(
                     "{}",
-                    session_say(app, &TmuxClient::system(), task.name(), message)?
+                    session_say(app, &TmuxClient::system(), task.name(), message.as_deref())?
                 );
                 Ok(())
             }
@@ -438,7 +438,8 @@ fn not_sent(
     target: &str,
 ) -> Result<IterError> {
     let say = format!("iter session say {}", iter_core::process::shell_word(label));
-    let note = format!("{UNSENT} '{target}' is still unsent: `{say}` sends it, or press Enter there");
+    let note =
+        format!("{UNSENT} '{target}' is still unsent: `{say}` sends it, or press Enter there");
     iter_core::agent::taskdir::of(&app.db, project, task)?
         .set_awaiting(Some(&Asked::new(AskedKind::Question, &note)))?;
     Ok(IterError::CommandFailed(format!(
@@ -566,33 +567,46 @@ fn claude_window() -> Option<String> {
         .map(|w| w.name.clone())
 }
 
-/// `iter session say`: pastes `text` into the claude window of the task's session and presses
-/// Enter, once; then removes the marker, so the same answer is never sent twice. Refused,
-/// with nothing typed, unless the session exists, the task waits on a question (a dialog
-/// would take typed letters as a choice), a window runs claude, and claude still runs in it
-/// (else the text would run in its shell).
+/// Whether the pane's input box holds a paste not yet sent: Claude Code folds one to
+/// `[Pasted text #1 +N lines]` there. Only the last lines are looked at (the box and the status
+/// under it), so an older paste further up the screen does not count.
+fn shows_an_unsent_paste(pane: &str) -> bool {
+    let lines: Vec<&str> = pane.lines().collect();
+    lines[lines.len().saturating_sub(PANE_TAIL)..]
+        .iter()
+        .any(|line| line.contains("[Pasted text"))
+}
+
+/// How many last lines of the claude pane [`shows_an_unsent_paste`] reads.
+const PANE_TAIL: usize = 8;
+
+/// `iter session say`: sends to the claude of the task's session whenever it idles at its
+/// input. With a message, pastes it into the claude window and presses Enter once it shows;
+/// with none, presses Enter on a prompt pasted there but unsent (iter's own lost-Enter marker,
+/// or the box showing `[Pasted text`). Enter is checked and pressed once more when lost (a
+/// twice-lost one leaves the marker and fails); sent, the marker goes, so the same answer is
+/// never sent twice. Refused, with nothing typed, when the session is gone, a dialog is open
+/// (typed letters would pick a choice), no window runs claude or claude no longer runs in it
+/// (the text would run in its shell), a message would be added to an unsent paste, or there is
+/// nothing to send.
 fn session_say(
     app: &App,
     tmux: &dyn Multiplexer,
     task_ref: Option<&str>,
-    text: &str,
+    message: Option<&str>,
 ) -> Result<String> {
     let (project, task) = task_or_current(&app.db, task_ref)?;
     let label = task.label(&project).to_string();
     let session = live_session(app, tmux, &task, &label)?;
-    match waiting_on(app, tmux, &project, &task)? {
-        None => {
-            return Err(refused(format!("{label} is not waiting: nothing was sent")));
-        }
-        Some(Asked {
-            kind: AskedKind::Notice,
-            ..
-        }) => {
-            return Err(refused(format!(
-                "{label} has a dialog open (a permission or a menu), which typed text could answer by mistake: the user answers it in the session (`iter session open`)"
-            )));
-        }
-        Some(_) => {}
+    let asked = waiting_on(app, tmux, &project, &task)?;
+    if let Some(Asked {
+        kind: AskedKind::Notice,
+        ..
+    }) = asked
+    {
+        return Err(refused(format!(
+            "{label} has a dialog open (a permission or a menu), which typed text could answer by mistake: the user answers it in the session (`iter session open`)"
+        )));
     }
     let window = claude_window().ok_or_else(|| {
         refused("no window of session.windows runs claude: nothing was sent".to_string())
@@ -603,12 +617,44 @@ fn session_say(
             "claude no longer runs in '{target}': the text would run in its shell, so nothing was sent"
         )));
     }
-    let buffer = format!("iter-say-{}", task.id());
-    tmux.set_buffer(&buffer, text)?;
-    tmux.paste_buffer(&buffer, &target)?;
-    tmux.press_enter(&target)?;
+    let before = tmux.capture_pane(&target);
+    let unsent = asked.as_ref().is_some_and(is_unsent_note)
+        || before.as_deref().is_some_and(shows_an_unsent_paste);
+    let say = format!(
+        "iter session say {}",
+        iter_core::process::shell_word(&label)
+    );
+    let (taken, done) = match (unsent, message) {
+        (true, Some(_)) => {
+            return Err(refused(format!(
+                "{label}'s input box holds a pasted prompt not sent yet, which the message would be added to: `{say}` with no message sends it; nothing was sent"
+            )));
+        }
+        (false, None) => {
+            return Err(refused(format!(
+                "{label} has nothing to send: its input box holds no unsent paste and no message (-m) was given"
+            )));
+        }
+        (true, None) => (
+            enter_taken(tmux, &target, before)?,
+            format!("sent the pasted prompt to {label}"),
+        ),
+        (false, Some(text)) => {
+            let buffer = format!("iter-say-{}", task.id());
+            tmux.set_buffer(&buffer, text)?;
+            tmux.paste_buffer(&buffer, &target)?;
+            let shown = before.and_then(|before| paste_shown(tmux, &target, &before));
+            (
+                enter_taken(tmux, &target, shown)?,
+                format!("sent to {label}"),
+            )
+        }
+    };
+    if !taken {
+        return Err(not_sent(app, &project, &task, &label, &target)?);
+    }
     iter_core::agent::taskdir::of(&app.db, &project, &task)?.set_awaiting(None)?;
-    Ok(format!("sent to {label}"))
+    Ok(done)
 }
 
 /// The shell command that attaches to exactly `session`, on the tmux server this process
