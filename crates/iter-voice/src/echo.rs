@@ -10,6 +10,10 @@ use std::time::Duration;
 /// `say` ending a little after the mouth counted its sentence done.
 pub const ECHO_TAIL: Duration = Duration::from_secs(1);
 
+/// The tail after the user stopped iter (task 442): `say` is killed at once, so only the room's
+/// reverb is left, and the user's next words must not be cut out with it.
+pub const BARGE_TAIL: Duration = Duration::from_millis(300);
+
 /// `text` lowercased and cut into words, any punctuation a break (`app/fix-it` is "app fix it",
 /// as whisper writes what `say` read).
 fn words(text: &str) -> Vec<String> {
