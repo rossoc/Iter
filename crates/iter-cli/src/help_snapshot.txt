@@ -670,7 +670,7 @@ Options:
 ===== iter task prompt
 Print the prompt that tells an agent what to do with a task, from one of the instructions: plan it, work through its plan, fix it...
 
-Usage: iter task prompt [OPTIONS] --instruction <INSTRUCTION> [TASK]
+Usage: iter task prompt [OPTIONS] [TASK]
 
 Arguments:
   [TASK]
@@ -685,6 +685,9 @@ Options:
 
       --no-onboarding
           Leave out what the project's wiki knows about the task
+
+      --run <N>
+          Print the prompt run N was given, as stored (what `solve --subagent` tells the subagent to fetch)
 
   -h, --help
           Print help
@@ -722,7 +725,7 @@ Options:
           Stay until the agent has finished instead of leaving it running
 
       --subagent
-          For a subagent of the session you are in: start nothing, record the run and print its prompt. Close it with `iter task runs --close <n>` when the subagent is done. `--model` and `--effort` record what the subagent is started with (default: inherit)
+          For a subagent of the session you are in: start nothing, record the run and print the line to give the subagent, which fetches the run's prompt (`iter task prompt --run <n>`). Close it with `iter task runs --close <n>` when the subagent is done. `--model` and `--effort` record what the subagent is started with (default: inherit)
 
   -h, --help
           Print help

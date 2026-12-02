@@ -96,8 +96,9 @@ pub fn solve(app: &App, req: &SolveArgs) -> Result<()> {
     Ok(())
 }
 
-/// `solve --subagent`: records the run, prints the prompt to give the subagent; how to close it
-/// goes to standard error, so the prompt can be taken as it is.
+/// `solve --subagent`: records the run, prints the one line to give the subagent (the command
+/// that fetches the run's stored prompt); how to close it goes to standard error, so the line can
+/// be taken as it is.
 pub fn subagent(app: &App, a: &SolveArgs) -> Result<()> {
     let (project, task, _) = locate(app, a.task.name())?;
     let name = task.label(&project).to_string();
@@ -107,12 +108,15 @@ pub fn subagent(app: &App, a: &SolveArgs) -> Result<()> {
         model: inherit(&a.model),
         effort: inherit(&a.effort),
     };
-    let (n, prompt) = open_subagent(app, &name, &a.instruction, &spec, &Console)?;
+    let (n, _) = open_subagent(app, &name, &a.instruction, &spec, &Console)?;
     eprintln!(
-        "run {n} ({}, {}, effort {}): give the prompt below to a new subagent; when it is done: iter task runs --close {n} --status done -m \"<its report>\"",
+        "run {n} ({}, {}, effort {}): give the line below to a new subagent; when it is done: iter task runs --close {n} --status done -m \"<its report>\"",
         a.instruction, spec.model, spec.effort
     );
-    println!("{}", prompt.trim_end());
+    println!(
+        "Run `iter task prompt '#{}' --run {n}` and follow the prompt it prints.",
+        task.id()
+    );
     Ok(())
 }
 

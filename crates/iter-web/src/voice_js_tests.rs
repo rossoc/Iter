@@ -67,7 +67,7 @@ fn every_scenario_of_the_voice_harness_has_a_test() {
     assert_eq!(listed, tested);
 }
 
-const SCENARIOS: [&str; 73] = [
+const SCENARIOS: [&str; 80] = [
     "a_click_shows_the_dots_and_does_not_leave_the_page",
     "a_click_on_chat_opens_the_chat",
     "a_release_picks_the_nearest_dot",
@@ -141,6 +141,13 @@ const SCENARIOS: [&str; 73] = [
     "a_conversation_reloads_the_page_only_once",
     "a_conversation_of_the_pages_day_is_drawn_and_never_reloads",
     "a_reload_keeps_the_draft_and_the_focus_of_the_chat_page",
+    "the_chat_page_sends_by_fetch_after_a_live_swap",
+    "the_chat_page_draws_into_the_fresh_log_after_a_live_swap",
+    "the_chat_page_composer_follows_the_mic_and_the_draft_after_a_live_swap",
+    "a_reload_of_the_chat_page_does_not_toast_the_same_error_again",
+    "the_chat_page_keeps_the_rest_of_the_saved_state",
+    "the_chat_page_clears_the_error_toasted_when_it_is_gone",
+    "an_error_toasted_on_one_page_is_not_toasted_on_the_other",
 ];
 
 /// R1 (347 R2, kept): a click on the resting button shows the three dots (chat, talk, open) round
@@ -724,4 +731,64 @@ fn a_conversation_of_the_pages_day_is_drawn_and_never_reloads() {
 #[test]
 fn a_reload_keeps_the_draft_and_the_focus_of_the_chat_page() {
     scenario("a_reload_keeps_the_draft_and_the_focus_of_the_chat_page");
+}
+
+// ---- task 424 -------------------------------------------------------------------------------------
+
+/// Task 424, R1: on the chat page, after a live swap of `<main>` (fresh section, log, form and
+/// field), a typed turn is sent from the fresh composer by fetch (POST /voice/send) without leaving
+/// the page and the field is emptied: by Enter, a submit and the AI button; each send once, also
+/// after a second swap whose `iter:live` comes twice. Fails today: voice.js listens on the detached
+/// form of the load, so Enter sends nothing and the fresh form's submit is a navigation.
+#[test]
+fn the_chat_page_sends_by_fetch_after_a_live_swap() {
+    scenario("the_chat_page_sends_by_fetch_after_a_live_swap");
+}
+
+/// Task 424, R2: after a swap the open conversation's next line is drawn into the fresh log (once,
+/// one heading), `iter:voice-drawn` comes, and the old detached log gets nothing. Fails today:
+/// voice.js draws into the log of the load.
+#[test]
+fn the_chat_page_draws_into_the_fresh_log_after_a_live_swap() {
+    scenario("the_chat_page_draws_into_the_fresh_log_after_a_live_swap");
+}
+
+/// Task 424, R3: after a swap typing in the fresh field marks `#voice[data-draft]`, and mic mode
+/// marks the fresh form `data-mic` with its state word (at once when the swap comes in mic mode);
+/// a pause puts it back in text mode. Fails today: the detached composer is marked.
+#[test]
+fn the_chat_page_composer_follows_the_mic_and_the_draft_after_a_live_swap() {
+    scenario("the_chat_page_composer_follows_the_mic_and_the_draft_after_a_live_swap");
+}
+
+// ---- task 360 -------------------------------------------------------------------------------------
+
+/// Task 360, R1: an error toasted on the chat page is kept as `toasted` in sessionStorage
+/// `iter.voice` (never as an open bottom chat), and a reload of the chat page with the same error
+/// raises no toast. Fails today: save() skips the chat page, so the reload toasts again.
+#[test]
+fn a_reload_of_the_chat_page_does_not_toast_the_same_error_again() {
+    scenario("a_reload_of_the_chat_page_does_not_toast_the_same_error_again");
+}
+
+/// Task 360, R2: the chat page adds `toasted` to the saved state and leaves the rest (an open
+/// bottom chat, its mode and draft) as it is, so the next task page shows it without the same
+/// toast; with no saved state and no error it writes nothing. Fails today on `toasted`.
+#[test]
+fn the_chat_page_keeps_the_rest_of_the_saved_state() {
+    scenario("the_chat_page_keeps_the_rest_of_the_saved_state");
+}
+
+/// Task 360, R3: with no error from /voice/now the chat page clears `toasted` (an empty entry is
+/// removed), so the same error coming back is toasted again. Fails today: nothing is kept at all.
+#[test]
+fn the_chat_page_clears_the_error_toasted_when_it_is_gone() {
+    scenario("the_chat_page_clears_the_error_toasted_when_it_is_gone");
+}
+
+/// Task 360, R4: an error toasted on the chat page is not toasted again on a task page, and the
+/// other way round. Fails today on the first half.
+#[test]
+fn an_error_toasted_on_one_page_is_not_toasted_on_the_other() {
+    scenario("an_error_toasted_on_one_page_is_not_toasted_on_the_other");
 }

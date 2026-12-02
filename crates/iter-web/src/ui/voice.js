@@ -28,7 +28,8 @@
 // - The chat's state is kept in sessionStorage `iter.voice` as it changes, so the next page shows
 //   it as it was, before the first paint. Close forgets it (only the last error toasted stays, so
 //   a navigation does not toast it again). Under a pop-up (#voice inert) the chat
-//   is not shown and its state is kept for the next page.
+//   is not shown and its state is kept for the next page. The chat page keeps only the last error
+//   toasted, the rest of the saved state left as it is (task 360), so a reload does not toast it again.
 // - On the chat page (/ and /chat/<day>, task 358: no bottom chat; [data-voice-page]) the button
 //   acts as in the open chat on the page's composer (send, stop, start; never the pie),
 //   which sends without leaving; on the newest day (no data-voice-before) the open conversation
@@ -47,7 +48,10 @@
 //   the AI's whatever they say (task 403).
 // - The search palette (search.js's .palette-open on <html>) folds the pie and keeps Q from
 //   opening it; voice.css hides the chat under it, its state kept (R52).
-// The button lives outside <main>, so a live swap (iter:live) never touches it.
+// The button and the bottom chat live outside <main>, so a live swap (iter:live) never touches
+// them. The chat page's section, log and composer are inside it (task 424): on iter:live the
+// fresh composer is armed (marked data-armed, so none is bound twice), the page reads its log
+// again and draws the open conversation and the composer's mode and draft into them.
 (function () {
   "use strict";
   if (window.iterVoice) return;
@@ -235,8 +239,12 @@
     }
 
     function save() {
-      if (!chat || covered()) return;
+      if (covered()) return;
       try {
+        if (!chat) {
+          savePage();
+          return;
+        }
         if (!open) {
           if (toasted) window.sessionStorage.setItem(KEY, JSON.stringify({ open: false, toasted: toasted }));
           else window.sessionStorage.removeItem(KEY);
@@ -258,6 +266,21 @@
       } catch (e) {
         // no storage (a private window): the chat just does not come back
       }
+    }
+
+    // The chat page has no bottom chat: it keeps only the last error toasted (task 360), merged into
+    // the state another page saved, which stays as it is. Nothing left (or only a closed chat)
+    // removes the key.
+    function savePage() {
+      var k = saved();
+      if (!k || typeof k !== "object" || Array.isArray(k)) k = {};
+      if (toasted) k.toasted = toasted;
+      else delete k.toasted;
+      var left = Object.keys(k).some(function (name) {
+        return name !== "open" || k.open;
+      });
+      if (left) window.sessionStorage.setItem(KEY, JSON.stringify(k));
+      else window.sessionStorage.removeItem(KEY);
     }
 
     function saved() {
@@ -1040,8 +1063,14 @@
       });
     }
 
-    if (compose) {
-      var resumeAfter = false; // the loop typing paused resumes once the text reached it
+    var resumeAfter = false; // the loop typing paused resumes once the text reached it
+
+    // Binds the composer (the bottom chat's, or the chat page's form): sent by a submit and Enter,
+    // its text followed as a draft. A form is armed once (data-armed): on the chat page a live swap
+    // brings a fresh form, armed again on iter:live (armPage), while the armed one is left alone.
+    function armComposer() {
+      if (!compose || compose.dataset.armed) return;
+      compose.dataset.armed = "1";
       compose.addEventListener(
         "submit",
         sender(
@@ -1071,6 +1100,7 @@
         });
       }
     }
+    armComposer();
 
     window.addEventListener("pagehide", save);
     window.addEventListener("resize", placeTools);
@@ -1078,15 +1108,40 @@
     // ---- the chat page ---------------------------------------------------------------------------
 
     var page = voicePage();
+    if (onPage) document.addEventListener("iter:live", armPage);
+
+    // A live swap of <main> (live.js, task 424) put a fresh section, log and composer in place of
+    // those of the load: the composer is armed (once: data-armed), the page reads its log again,
+    // and both are drawn as the state stands (the mic's mode, the draft, the open conversation).
+    // live.js holds the swap while the composer is edited or focused; a draft the script put in it
+    // (the bottom chat's, carried over) goes on to the fresh field.
+    function armPage() {
+      var form = document.querySelector("form[data-voice-page-send]");
+      if (!form) return;
+      var was = field;
+      compose = form;
+      field = form.querySelector("textarea");
+      if (field && was && was !== field && was.value && !field.value) field.value = was.value;
+      armComposer();
+      if (page) page.arm();
+      drafted();
+      if (page && now) page.render(now);
+    }
 
     function voicePage() {
-      var main = document.querySelector("[data-voice-page]");
-      if (!main) return null;
-      var log = main.querySelector("[data-voice-log]");
-      var form = main.querySelector("form[data-voice-page-send]");
-      var newest = !main.hasAttribute("data-voice-before");
-      var day = main.getAttribute("data-voice-day"); // the day shown; none on the empty /
+      var main, log, newest, day;
       var drawn = null; // what the open conversation showed last
+      // The page's section and log, read at load and again after a live swap (task 424).
+      function find() {
+        main = document.querySelector("[data-voice-page]");
+        log = main && main.querySelector("[data-voice-log]");
+        newest = !!main && !main.hasAttribute("data-voice-before");
+        day = main && main.getAttribute("data-voice-day"); // the day shown; none on the empty /
+        drawn = null;
+      }
+      find();
+      if (!main) return null;
+      var form = main.querySelector("form[data-voice-page-send]");
       var reloaded = reloadMark(); // the last reload for a later day's conversation (task 372)
       // the form is the composer (sent by the button and Enter, above); after a reload for a later
       // day's conversation it is as it was (its draft and focus); else the bottom chat's unsent
@@ -1146,6 +1201,8 @@
       }
       if (newest) showNewest();
       return {
+        // after a live swap: the fresh section and log, the open conversation drawn into it again
+        arm: find,
         // the open conversation as it goes on: its bubbles replace the page's copy of it, or join
         // the page when it is new (only on the newest page)
         render: function (n) {

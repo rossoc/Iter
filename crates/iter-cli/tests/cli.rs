@@ -1085,3 +1085,77 @@ fn iter_mcp_speaks_json_rpc_on_stdout_and_only_that() {
         "{listed}"
     );
 }
+
+// ---- task 345: `--subagent` prints a fetch line ----
+
+/// R1 of task 345: `iter task solve <task> -i <instr> --subagent` prints one line on standard
+/// output, the command that fetches the run's prompt, naming the task by its id; standard error
+/// keeps the run number and how to close it. Fails today: standard output is the whole prompt.
+#[test]
+fn solve_subagent_prints_one_line_that_fetches_the_prompt() {
+    let home = Home::new("subagent-line", None);
+    instruction(
+        &home.notes,
+        "t-fetch",
+        "Work on {{task.name}}.\n\nA second paragraph, so the prompt is several lines.\n",
+    );
+    let out = home.run(&["task", "solve", "app/Fix it", "-i", "t-fetch", "--subagent"]);
+    let stdout = ok(&out, "iter task solve --subagent");
+    assert_eq!(
+        stdout.trim_end(),
+        "Run `iter task prompt '#1' --run 1` and follow the prompt it prints.",
+        "one line, the fetch command"
+    );
+    let stderr = text(&out.stderr);
+    assert!(stderr.contains("run 1"), "{stderr}");
+    assert!(stderr.contains("line below"), "{stderr}");
+    assert!(
+        stderr.contains("iter task runs --close 1 --status done"),
+        "{stderr}"
+    );
+    // the prompt itself is stored, as before
+    let stored = task_folder(&home, 1).join("runs/1.prompt.md");
+    let prompt = std::fs::read_to_string(&stored).expect("the run's prompt is stored");
+    assert!(prompt.contains("Work on Fix it."), "{prompt}");
+}
+
+/// R2 of task 345: `iter task prompt <task> --run <n>` prints run n's stored prompt, as `solve
+/// --subagent` used to print it; an unknown run is an error naming it; `--run` takes no `-i`.
+/// Fails today: there is no `--run` flag (clap exits 2).
+#[test]
+fn task_prompt_run_prints_the_stored_prompt() {
+    let home = Home::new("prompt-run", None);
+    instruction(
+        &home.notes,
+        "t-fetch",
+        "Work on {{task.name}}.\n\nA second paragraph.\n",
+    );
+    ok(
+        &home.run(&["task", "solve", "app/Fix it", "-i", "t-fetch", "--subagent"]),
+        "iter task solve --subagent",
+    );
+    let stored = std::fs::read_to_string(task_folder(&home, 1).join("runs/1.prompt.md"))
+        .expect("the run's prompt is stored");
+    // the line `--subagent` printed, as the subagent runs it
+    let stdout = ok(
+        &home.run(&["task", "prompt", "#1", "--run", "1"]),
+        "iter task prompt '#1' --run 1",
+    );
+    assert_eq!(stdout.trim_end(), stored.trim_end());
+    let unknown = home.run(&["task", "prompt", "#1", "--run", "99"]);
+    assert!(!unknown.status.success(), "run 99 does not exist");
+    let stderr = text(&unknown.stderr);
+    assert!(stderr.contains("99"), "the error names the run: {stderr}");
+    for words in [
+        &["task", "prompt", "#1"][..],
+        &["task", "prompt", "#1", "--run", "1", "-i", "t-fetch"],
+        &["task", "prompt", "#1", "--run", "1", "--no-onboarding"],
+    ] {
+        let out = home.run(words);
+        assert!(
+            !out.status.success(),
+            "`iter {}` should be refused",
+            words.join(" ")
+        );
+    }
+}

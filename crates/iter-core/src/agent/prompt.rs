@@ -265,6 +265,11 @@ mod tests {
         );
         assert!(text.contains("runs `test`, `develop`, `check`"), "{text}");
         assert!(text.contains("iter task runs --close"));
+        // task 345, R5: `--subagent` prints one line to give the subagent, not the whole prompt
+        let runs = &text[text.find("## Runs").expect("a Runs section")..];
+        let step1 = &runs[runs.find("1. ").unwrap()..runs.find("\n2. ").unwrap()];
+        assert!(step1.contains("prints the line"), "{step1}");
+        assert!(!step1.contains("prints its prompt"), "{step1}");
         for sketch in ["plan", "rounds", "result"] {
             assert!(
                 text.contains(&format!("iter note sketch new {sketch}")),
