@@ -351,7 +351,11 @@ fn a_merge_commit_is_not_pickable() {
         .into_iter()
         .map(|c| c.sha)
         .collect();
-    assert_eq!(pickable, [a.clone()], "only A is offered, not the merge");
+    assert_eq!(
+        pickable,
+        std::slice::from_ref(&a),
+        "only A is offered, not the merge"
+    );
 
     for (shas, why) in [
         (vec![merge.clone()], "the merge commit"),
