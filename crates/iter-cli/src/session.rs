@@ -1744,4 +1744,132 @@ mod tests {
         };
         assert_eq!(task.name(), None);
     }
+
+    // ---- task 412: `--send` presses Enter once the paste shows, checks, retries once ----
+
+    /// What the pane shows before the paste, and once the paste has landed (Claude Code shows a
+    /// long paste folded, not its text), and once claude works on the prompt.
+    const EMPTY_BOX: &str = "> ";
+    const PASTED: &str = "> [Pasted text #1 +40 lines]";
+    const WORKING: &str = "* Working... (esc to interrupt)";
+
+    /// [`arrange`] with the instructions installed, so `paste` can build the `complete` prompt;
+    /// the `claude` pane runs `claude` at once.
+    fn arrange_paste(tag: &str) -> Arranged {
+        let notes = fixtures::scratch(tag);
+        fixtures::install_instructions(&notes);
+        arrange(App::with_db(fixtures::db()), &notes, None, "claude", true)
+    }
+
+    /// Where each call starting with `prefix` is in `calls`.
+    fn positions(calls: &[String], prefix: &str) -> Vec<usize> {
+        calls
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| c.starts_with(prefix))
+            .map(|(i, _)| i)
+            .collect()
+    }
+
+    /// R2: the pane is read before the paste, the paste shows only on the second read after it
+    /// (still being taken) and holds on the third; Enter is pressed only after the pane held the
+    /// paste twice, exactly once, since claude then works. Fails today: the pane is never read
+    /// and Enter follows paste-buffer at once.
+    #[test]
+    fn the_paste_worker_presses_enter_once_the_paste_shows() {
+        let a = arrange_paste("paste-412-visible");
+        a.runner.reply_in_turn(
+            "tmux capture-pane",
+            &[EMPTY_BOX, EMPTY_BOX, PASTED, PASTED, WORKING],
+        );
+        let tmux = TmuxClient::new(&a.runner, false);
+        paste(&a.app, &tmux, &a.session, "claude", "complete", true).unwrap();
+
+        let calls = a.runner.calls();
+        let target = iter_core::tmux::window_target(&a.session, "claude");
+        let captures = positions(&calls, "tmux capture-pane");
+        let pasted = positions(&calls, "tmux paste-buffer");
+        let enters = positions(&calls, "tmux send-keys");
+        assert_eq!(pasted.len(), 1, "{calls:?}");
+        assert_eq!(enters.len(), 1, "one Enter: claude took it: {calls:?}");
+        assert!(
+            captures.first().is_some_and(|&c| c < pasted[0]),
+            "the pane is read before the paste: {calls:?}"
+        );
+        assert!(
+            captures.len() >= 4 && captures[3] < enters[0],
+            "Enter only after the pane held the paste twice: {calls:?}"
+        );
+        assert!(
+            captures.iter().any(|&c| c > enters[0]),
+            "the pane is read after Enter, to see claude took it: {calls:?}"
+        );
+        for &c in &captures {
+            assert!(calls[c].contains(&format!("-t {target}")), "{}", calls[c]);
+        }
+        assert!(!a.dir.is_awaiting(), "a sent prompt is not a notice");
+    }
+
+    /// R3: the first Enter is lost (the pane still shows the paste after it); the worker presses
+    /// Enter once more, claude then works, and all is well. The pane here is what was typed into
+    /// it: the paste after paste-buffer, claude working only after the second Enter. Fails
+    /// today: one Enter, never checked.
+    #[test]
+    fn a_lost_enter_is_pressed_once_more() {
+        let a = arrange_paste("paste-412-retry");
+        a.runner.reply_with("tmux capture-pane", |calls| {
+            let pasted = calls.iter().any(|c| c.starts_with("tmux paste-buffer"));
+            let enters = calls
+                .iter()
+                .filter(|c| c.starts_with("tmux send-keys"))
+                .count();
+            match (pasted, enters) {
+                (false, _) => EMPTY_BOX,
+                (true, 0 | 1) => PASTED,
+                (true, _) => WORKING,
+            }
+            .to_string()
+        });
+        let tmux = TmuxClient::new(&a.runner, false);
+        paste(&a.app, &tmux, &a.session, "claude", "complete", true).unwrap();
+
+        let calls = a.runner.calls();
+        let enters = positions(&calls, "tmux send-keys");
+        assert_eq!(enters.len(), 2, "the lost Enter is pressed again: {calls:?}");
+        assert!(
+            positions(&calls, "tmux capture-pane")
+                .iter()
+                .any(|&c| enters[0] < c && c < enters[1]),
+            "the retry follows a read showing the first Enter was lost: {calls:?}"
+        );
+        assert!(!a.dir.is_awaiting(), "the retry worked: no notice");
+    }
+
+    /// R4: the pane never changes after Enter, not even after the retry: the worker stops after
+    /// two Enters, returns an error naming the pane, and leaves the task's awaiting marker as a
+    /// notice saying the prompt is unsent, so the board and `session read` show it waiting.
+    /// Fails today: one Enter, Ok, no marker.
+    #[test]
+    fn a_twice_lost_enter_is_an_error_and_a_notice() {
+        let a = arrange_paste("paste-412-lost");
+        a.runner
+            .reply_in_turn("tmux capture-pane", &[EMPTY_BOX, PASTED]);
+        let tmux = TmuxClient::new(&a.runner, false);
+        let err = paste(&a.app, &tmux, &a.session, "claude", "complete", true)
+            .expect_err("an unsent prompt is not success");
+
+        let calls = a.runner.calls();
+        assert_eq!(
+            positions(&calls, "tmux send-keys").len(),
+            2,
+            "one Enter and one retry, no more: {calls:?}"
+        );
+        let target = iter_core::tmux::window_target(&a.session, "claude");
+        let text = err.to_string();
+        assert!(text.contains(&target), "names the pane: {text}");
+        let asked = a.dir.asked().expect("the task waits for the user");
+        assert_eq!(asked.kind, iter_core::agent::taskdir::AskedKind::Notice);
+        assert!(asked.text.contains(&target), "{asked:?}");
+        assert!(asked.text.contains("Enter"), "says what to do: {asked:?}");
+    }
 }
