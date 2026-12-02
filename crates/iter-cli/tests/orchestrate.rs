@@ -635,8 +635,8 @@ fn wait_reports_a_result_sketch() {
 /// A `tmux` that logs its calls and answers `claude` to every question, and a session row for the
 /// task named `s1`; `internal paste` is what `session new` starts for the `claude` window.
 /// `capture-pane` shows a pane like claude's: an empty input box, the paste once `paste-buffer`
-/// ran, claude working once `send-keys` ran, so a worker that checks the pane sees its paste land
-/// and its Enter taken.
+/// ran, claude working (its busy indicator, "esc to interrupt") once `send-keys` ran, so a worker
+/// that checks the pane sees its paste land and its Enter taken.
 fn pasted(send: bool, tag: &str) -> Vec<String> {
     let home = Home::new(tag);
     let pane = home.root.join("pane");
@@ -645,7 +645,7 @@ fn pasted(send: bool, tag: &str) -> Vec<String> {
         &format!(
             "#!/bin/sh\necho \"$*\" >> '{log}'\ncase \"$1\" in\n\
              paste-buffer) echo '> [Pasted text #1 +40 lines]' > '{pane}' ;;\n\
-             send-keys) echo '* Working...' > '{pane}' ;;\n\
+             send-keys) echo '* Working... (esc to interrupt)' > '{pane}' ;;\n\
              capture-pane) cat '{pane}' 2>/dev/null || echo '> '; exit 0 ;;\n\
              esac\necho claude\n",
             log = home.root.join("tmux.log").display(),
