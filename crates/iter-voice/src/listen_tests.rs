@@ -1283,7 +1283,11 @@ fn a_wordless_turn_after_words_stopped_a_reply_heard_in_part_leaves_iter_stopped
         "{:?}",
         messages[1]
     );
-    assert!(messages[1].ends_with("The other project."), "{:?}", messages[1]);
+    assert!(
+        messages[1].ends_with("The other project."),
+        "{:?}",
+        messages[1]
+    );
 }
 
 /// After the brain was stopped while thinking, a wordless turn sends the same message again.
@@ -2247,10 +2251,7 @@ fn the_tail_after_a_stopped_announcement_is_short() {
         !out.flag(2100),
         "still talking half a second after the user stopped iter"
     );
-    assert_eq!(
-        turn_lines(&out.closed[0]),
-        ["- 14:05:00 Hold on, not now."]
-    );
+    assert_eq!(turn_lines(&out.closed[0]), ["- 14:05:00 Hold on, not now."]);
 }
 
 /// Task 442, R6: the same for a reply stopped by the user's words (at 7.6 s): half a second
@@ -2580,6 +2581,147 @@ fn a_misheard_echo_of_the_reply_writes_and_sends_nothing() {
         "iter's echo was drafted: {:?}",
         drafts.borrow()
     );
+}
+
+// ---- Task 442, R7: live, on this Mac's microphone and speakers, without headphones ----
+//
+// Run by hand with `cargo test -p iter-voice --lib -- --ignored live --test-threads 1`, in a quiet
+// room, headphones off, the volume up: the real `say` speaks the reply through the speakers and
+// the real microphone (cpal) hears it, with whisper and the models of `~/.config/iter/models`.
+
+/// The real `say`, recording when (seconds since `start`) it was asked to speak and was stopped.
+struct LiveMouth {
+    say: crate::mouth::Say,
+    start: std::time::Instant,
+    speaks: Vec<f64>,
+    stops: Vec<f64>,
+}
+
+impl Mouth for LiveMouth {
+    fn speak(&mut self, sentences: &[String]) {
+        self.speaks.push(self.start.elapsed().as_secs_f64());
+        self.say.speak(sentences);
+    }
+
+    fn poll(&mut self) -> usize {
+        self.say.poll()
+    }
+
+    fn stop(&mut self) -> usize {
+        self.stops.push(self.start.elapsed().as_secs_f64());
+        self.say.stop()
+    }
+}
+
+/// Runs the loop for `seconds` on the real microphone with the real `say`: FIRST typed at once,
+/// the fake brain's reply [`BROWSER_REPLY`] spoken from about 2 s. When `other` is given
+/// (`(after, voice, words)`), another `say -v <voice>` says `words` through the speakers `after`
+/// seconds in, as a second person would.
+fn live_run(
+    dir: &Path,
+    seconds: u64,
+    other: Option<(f64, &'static str, &'static str)>,
+) -> (Outcome, LiveMouth) {
+    use crate::ears::{Whisper, from_microphone};
+    let models = models_dir();
+    let load = |model: &str| {
+        Whisper::load(&models.join(model), &models.join(crate::models::VAD.file))
+            .expect("the models in ~/.config/iter/models")
+    };
+    let (whisper, draft) = (
+        load(crate::models::WHISPER.file),
+        load(crate::models::DRAFT.file),
+    );
+    let stop = Arc::new(AtomicBool::new(false));
+    let run = Run::default().brain(Some(FakeBrain {
+        replies: vec![BROWSER_REPLY.into()],
+        ..FakeBrain::default()
+    }));
+    let (_stream, ears) =
+        from_microphone(whisper, draft, stop.clone(), run.talking.clone()).expect("the microphone");
+    let mut mouth = LiveMouth {
+        say: crate::mouth::Say::new(PathBuf::from("say")),
+        start: std::time::Instant::now(),
+        speaks: Vec::new(),
+        stops: Vec::new(),
+    };
+    let ender = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(seconds));
+        stop.store(true, Ordering::SeqCst);
+    });
+    let speaker = other.map(|(after, voice, words)| {
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_secs_f64(after));
+            let status = std::process::Command::new("say")
+                .args(["-v", voice, words])
+                .status()
+                .expect("say runs");
+            assert!(status.success(), "say -v {voice} failed");
+        })
+    });
+    let heard = std::iter::once(Heard::Typed {
+        at: chrono::Local::now().naive_local(),
+        text: FIRST.into(),
+    })
+    .chain(ears);
+    let out = go(
+        dir,
+        heard,
+        Run {
+            mouth: Some(&mut mouth),
+            ..run
+        },
+    );
+    ender.join().expect("the timer");
+    if let Some(speaker) = speaker {
+        speaker.join().expect("the other voice");
+    }
+    eprintln!(
+        "spoken at {:?} s, stopped at {:?} s\n{}",
+        mouth.speaks, mouth.stops, out.printed
+    );
+    (out, mouth)
+}
+
+/// R7 (a): a whole reply spoken by `say` through the speakers and heard by the microphone gives
+/// no text: nothing written but FIRST, nothing printed as `you:`, nothing sent. (A false
+/// barge-in, if any, is printed for the check to measure.)
+#[test]
+#[ignore]
+fn live_a_reply_through_the_speakers_becomes_no_text() {
+    let dir = scratch("live-echo");
+    let (out, _) = live_run(&dir, 20, None);
+    assert_eq!(out.brain.messages(), [FIRST], "{}", out.printed);
+    assert_eq!(
+        turn_lines(&out.closed[0]).len(),
+        1,
+        "{}",
+        read(&out.closed[0])
+    );
+    assert_eq!(out.printed.matches("you:").count(), 1, "{}", out.printed);
+}
+
+/// R7 (b), #418: a second voice saying "stop" through the speakers about 2 s into the reply
+/// stops it within about 2 s; iter stays stopped (the reply is not said again) and nothing is
+/// sent.
+#[test]
+#[ignore]
+fn live_a_second_voice_saying_stop_stops_the_reply() {
+    let dir = scratch("live-stop");
+    let (out, mouth) = live_run(&dir, 20, Some((4.0, "Daniel", "Stop.")));
+    let stop = mouth.stops.first().copied();
+    assert!(
+        stop.is_some_and(|at| (4.0..=7.0).contains(&at)),
+        "the stop did not stop the reply in time: {:?}",
+        mouth.stops
+    );
+    assert_eq!(
+        mouth.speaks.len(),
+        1,
+        "the reply was said again: {:?}",
+        mouth.speaks
+    );
+    assert_eq!(out.brain.messages(), [FIRST], "{}", out.printed);
 }
 
 // ---- task 357, R3: the draft of what the user says, for the web ----------------------------------
