@@ -2219,13 +2219,14 @@ fn an_announcement_is_stopped_only_by_foreign_words() {
 // Task 417 (refactor of the echo guard): characterization tests that pass on 402's code and pin
 // the paths the refactor touches, so that behaviour does not move by accident.
 
-/// An announcement stopped by foreign words (at 1.5 s) still has its [`ECHO_TAIL`] from the stop:
-/// the flag stays up for a second, and speech that begins in it (2.2 s) with the announcement's
-/// words is dropped as echo; the foreign turn that stopped it is the user's.
+/// Task 442, R6 (changing 417's pin of a full [`ECHO_TAIL`] after a stop): an announcement stopped
+/// by the user's words (at 1.5 s) has only a short tail: the flag is up at the stop, down half a
+/// second later, so the ears keep the user's next words; the foreign turn that stopped it is the
+/// user's. Fails today: the flag stays up a whole second after the stop.
 ///
 /// [`ECHO_TAIL`]: crate::echo::ECHO_TAIL
 #[test]
-fn the_tail_runs_from_a_stopped_announcement() {
+fn the_tail_after_a_stopped_announcement_is_short() {
     let dir = scratch("echo-announce-tail");
     let out = go(
         &dir,
@@ -2235,23 +2236,39 @@ fn the_tail_runs_from_a_stopped_announcement() {
                 (1000, said_words(1000, "App fix it is waiting")),
                 (1500, said_words(1500, "Hold on, not now.")),
                 (1800, turn(400, "Hold on, not now.")),
-                (2200, speech(2200)),
-                (3500, turn(2100, "App fix it is waiting.")),
             ],
             6000,
         ),
         Run::default().brain(None).watch(&[&["app/fix-it"]]),
     );
     assert_eq!(out.mouth.stops.first().map(|s| s.0), Some(ms(1500)));
+    assert!(out.flag(1500), "not talking right at the stop");
     assert!(
-        out.flag(2400),
-        "not talking in the tail of the stopped announcement"
+        !out.flag(2100),
+        "still talking half a second after the user stopped iter"
     );
-    assert!(!out.flag(2600), "still talking a second after the stop");
     assert_eq!(
         turn_lines(&out.closed[0]),
-        ["- 14:05:00 Hold on, not now."],
-        "the echo in the tail was written as the user's"
+        ["- 14:05:00 Hold on, not now."]
+    );
+}
+
+/// Task 442, R6: the same for a reply stopped by the user's words (at 7.6 s): half a second
+/// later iter is not talking any more, while a reply that ends by itself keeps its whole second
+/// of tail (see `the_talking_flag_covers_the_reply_and_its_tail`). Fails today: a 1 s tail.
+#[test]
+fn the_tail_after_a_stopped_reply_is_short() {
+    let dir = scratch("echo-reply-tail");
+    let out = go(
+        &dir,
+        script(barge(6600, "Stop.", 8500, ""), 20_000),
+        Run::default(),
+    );
+    assert_eq!(out.mouth.stops.first().map(|s| s.0), Some(ms(7600)));
+    assert!(out.flag(7600), "not talking right at the stop");
+    assert!(
+        !out.flag(8200),
+        "still talking half a second after the user stopped iter"
     );
 }
 
