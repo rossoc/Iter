@@ -654,7 +654,10 @@ fn while_the_user_speaks_drafts_come_every_second_and_each_pause_refreshes_them(
         })
         .collect();
     let first: Vec<_> = drafts.iter().filter(|(_, w)| *w < 3.75).collect();
-    assert!(first.len() >= 2, "drafts while the first stretch is open: {items:?}");
+    assert!(
+        first.len() >= 2,
+        "drafts while the first stretch is open: {items:?}"
+    );
     assert!(first.iter().all(|(t, _)| *t == "rough"), "{first:?}");
     assert!(
         (1.3..=1.75).contains(&first[0].1),
@@ -663,7 +666,10 @@ fn while_the_user_speaks_drafts_come_every_second_and_each_pause_refreshes_them(
     );
     for pair in first.windows(2) {
         let gap = pair[1].1 - pair[0].1;
-        assert!((0.85..=1.2).contains(&gap), "drafts {gap} s apart: {first:?}");
+        assert!(
+            (0.85..=1.2).contains(&gap),
+            "drafts {gap} s apart: {first:?}"
+        );
     }
     assert!(
         drafts
@@ -675,7 +681,10 @@ fn while_the_user_speaks_drafts_come_every_second_and_each_pause_refreshes_them(
         .iter()
         .filter(|(_, w)| (4.3..6.45).contains(w))
         .collect();
-    assert!(!second.is_empty(), "drafts while the second stretch is open: {drafts:?}");
+    assert!(
+        !second.is_empty(),
+        "drafts while the second stretch is open: {drafts:?}"
+    );
     assert!(
         second.iter().all(|(t, _)| *t == "good rough"),
         "the held text, then the open stretch's draft: {second:?}"
