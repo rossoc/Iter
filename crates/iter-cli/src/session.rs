@@ -309,7 +309,10 @@ fn program_runs(current: Option<&str>) -> bool {
 /// the window, so the program shows it as typed text, unsent. Only with `send` is Enter pressed
 /// after it, so the prompt starts (an orchestrator starts its sessions so): once the pane shows
 /// the paste, then checked and pressed once more when lost; lost twice, the task is left waiting
-/// on a question saying so (`iter session say` sends it) and the worker fails.
+/// on a question saying so (`iter session say` sends it) and the worker fails. A paste that was
+/// lost (claude idle at an empty input box after Enter) is pasted again once. Each run appends
+/// a line saying what came of it to `paste.log` in the task's folder (the worker's stderr goes
+/// nowhere).
 pub fn paste(
     app: &App,
     tmux: &dyn Multiplexer,
@@ -317,7 +320,7 @@ pub fn paste(
     window: &str,
     instruction: &str,
     send: bool,
-) -> Result<()> {
+) -> Result<Outcome> {
     let db = &app.db;
     let config = db
         .find_session_config_by_tmux_name(session)?
@@ -331,11 +334,67 @@ pub fn paste(
                 kind: "task",
                 name: config.task_id.to_string(),
             })?;
-    let label = task.label(&project).to_string();
-    let text =
-        iter_core::agent::task_prompt::prompt_text(app, Some(&label), instruction, None, true)?;
-
     let target = iter_core::tmux::window_target(session, window);
+    let outcome = (|| {
+        let label = task.label(&project).to_string();
+        let text =
+            iter_core::agent::task_prompt::prompt_text(app, Some(&label), instruction, None, true)?;
+        wait_for_program(tmux, &target, window, instruction)?;
+        paste_and_send(app, tmux, &project, &task, &target, &text, send)
+    })();
+    log_paste(app, &project, &task, &target, &outcome);
+    outcome
+}
+
+/// What a paste worker did, for its caller and `paste.log`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Outcome {
+    /// Pasted, not sent (no `--send`).
+    Pasted,
+    /// Pasted and sent (Enter pressed once more when the first was lost).
+    Sent,
+    /// The first paste was lost (an empty input box after Enter), the second was sent.
+    SentAgain,
+}
+
+impl std::fmt::Display for Outcome {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Pasted => "pasted",
+            Self::Sent => "sent",
+            Self::SentAgain => "pasted again: the first paste was lost, then sent",
+        })
+    }
+}
+
+/// Appends a line to `paste.log` in the task's folder: when, into which pane, and the outcome
+/// or the error. A log that cannot be written does not fail the worker.
+fn log_paste(app: &App, project: &Project, task: &Task, target: &str, outcome: &Result<Outcome>) {
+    use std::io::Write;
+    let what = match outcome {
+        Ok(outcome) => outcome.to_string(),
+        Err(e) => format!("error: {e}"),
+    };
+    let line = format!("{} {target}: {what}\n", app.now.format("%Y-%m-%d %H:%M:%S"));
+    let Ok(dir) = iter_core::agent::taskdir::of(&app.db, project, task) else {
+        return;
+    };
+    let _ = std::fs::create_dir_all(dir.root());
+    let _ = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(dir.root().join("paste.log"))
+        .and_then(|mut file| file.write_all(line.as_bytes()));
+}
+
+/// Waits until `target` (window `window`) runs its program; a window with no command is ready
+/// at once.
+fn wait_for_program(
+    tmux: &dyn Multiplexer,
+    target: &str,
+    window: &str,
+    instruction: &str,
+) -> Result<()> {
     let has_command = iter_core::config::config()
         .session
         .windows
@@ -344,7 +403,7 @@ pub fn paste(
         .is_none_or(|w| w.command.is_some());
     if has_command {
         let deadline = std::time::Instant::now() + PASTE_WAIT;
-        while !program_runs(tmux.pane_command(&target).as_deref()) {
+        while !program_runs(tmux.pane_command(target).as_deref()) {
             if std::time::Instant::now() >= deadline {
                 return Err(IterError::CommandFailed(format!(
                     "the program of '{target}' did not start: the '{instruction}' prompt was not pasted"
@@ -354,18 +413,53 @@ pub fn paste(
         }
         std::thread::sleep(PASTE_SETTLE);
     }
-    // read before the paste, so the paste can be seen landing (nothing to read without send)
-    let before = send.then(|| tmux.capture_pane(&target)).flatten();
-    let buffer = format!("iter-paste-{}", task.id());
-    tmux.set_buffer(&buffer, &text)?;
-    tmux.paste_buffer(&buffer, &target)?;
-    if send {
-        let shown = before.and_then(|before| paste_shown(tmux, &target, &before));
-        if !enter_taken(tmux, &target, shown)? {
-            return Err(not_sent(app, &project, &task, &label, &target)?);
-        }
-    }
     Ok(())
+}
+
+/// Pastes `text` into `target`; with `send`, sends it as [`send`] does, and pastes it once more
+/// when the first paste was lost (claude idle at an empty input box after Enter: sessions 345
+/// and 424 sat so). Sent at neither try, the task is left the question [`not_sent`] leaves.
+fn paste_and_send(
+    app: &App,
+    tmux: &dyn Multiplexer,
+    project: &Project,
+    task: &Task,
+    target: &str,
+    text: &str,
+    send: bool,
+) -> Result<Outcome> {
+    let buffer = format!("iter-paste-{}", task.id());
+    if !send {
+        tmux.set_buffer(&buffer, text)?;
+        tmux.paste_buffer(&buffer, target)?;
+        return Ok(Outcome::Pasted);
+    }
+    // read before the paste, so the paste can be seen landing
+    let before = tmux.capture_pane(target);
+    let mut entered = send_text(tmux, target, &buffer, text, before)?;
+    let mut outcome = Outcome::Sent;
+    if entered.pane.as_deref().is_some_and(input_box_is_empty) {
+        entered = send_text(tmux, target, &buffer, text, entered.pane)?;
+        outcome = Outcome::SentAgain;
+    }
+    if !entered.taken {
+        let label = task.label(project).to_string();
+        return Err(not_sent(app, project, task, &label, target)?);
+    }
+    Ok(outcome)
+}
+
+/// Whether the pane's input box is empty and claude idle: a line of its last ones is only the
+/// prompt mark (`>` or `❯`, maybe inside the box's `│ … │`) and none says claude works (`esc to
+/// interrupt`). Strict: anything else, a pane with no such line included, is not empty.
+fn input_box_is_empty(pane: &str) -> bool {
+    let lines: Vec<&str> = pane.lines().collect();
+    let tail = &lines[lines.len().saturating_sub(PANE_TAIL)..];
+    let bare = |line: &&str| {
+        let line = line.trim().trim_matches('│').trim();
+        line == ">" || line == "❯"
+    };
+    !tail.iter().any(|line| line.contains("esc to interrupt")) && tail.iter().any(bare)
 }
 
 /// How often the pane is read while a paste lands and after Enter.
@@ -397,26 +491,54 @@ fn paste_shown(tmux: &dyn Multiplexer, target: &str, before: &str) -> Option<Str
     last
 }
 
+/// What came of an Enter: whether claude took it, and the pane last read after it (none when
+/// it could not be read).
+struct Entered {
+    taken: bool,
+    pane: Option<String>,
+}
+
+/// Puts `text` in `buffer`, pastes it bracketed into `target`, which showed `before` (none: not
+/// read), and presses Enter once the paste shows, checked as [`enter_taken`] checks it.
+fn send_text(
+    tmux: &dyn Multiplexer,
+    target: &str,
+    buffer: &str,
+    text: &str,
+    before: Option<String>,
+) -> Result<Entered> {
+    tmux.set_buffer(buffer, text)?;
+    tmux.paste_buffer(buffer, target)?;
+    let shown = before.and_then(|before| paste_shown(tmux, target, &before));
+    enter_taken(tmux, target, shown)
+}
+
 /// Presses Enter in `target`, which shows `shown`, and checks claude took it: the pane
-/// changes. Unchanged, Enter is pressed once more; still unchanged, false. A pane that cannot
-/// be read (`shown` none) cannot be checked: one Enter, true.
-fn enter_taken(tmux: &dyn Multiplexer, target: &str, shown: Option<String>) -> Result<bool> {
+/// changes. Unchanged, Enter is pressed once more; still unchanged, not taken. A pane that
+/// cannot be read (`shown` none) cannot be checked: one Enter, taken.
+fn enter_taken(tmux: &dyn Multiplexer, target: &str, shown: Option<String>) -> Result<Entered> {
     let Some(shown) = shown else {
         tmux.press_enter(target)?;
-        return Ok(true);
+        return Ok(Entered {
+            taken: true,
+            pane: None,
+        });
     };
     for _ in 0..2 {
         tmux.press_enter(target)?;
-        let changed = (0..TAKEN_POLLS).any(|_| {
+        for _ in 0..TAKEN_POLLS {
             std::thread::sleep(SEND_POLL);
             // a pane that can no longer be read cannot say the Enter was lost
-            tmux.capture_pane(target).is_none_or(|now| now != shown)
-        });
-        if changed {
-            return Ok(true);
+            match tmux.capture_pane(target) {
+                Some(now) if now == shown => {}
+                pane => return Ok(Entered { taken: true, pane }),
+            }
         }
     }
-    Ok(false)
+    Ok(Entered {
+        taken: false,
+        pane: Some(shown),
+    })
 }
 
 /// How the awaiting marker iter leaves on a twice-lost Enter starts: `session say` reads it as
@@ -625,7 +747,7 @@ fn session_say(
         "iter session say {}",
         iter_core::process::shell_word(&label)
     );
-    let (taken, done) = match (unsent, message) {
+    let (entered, done) = match (unsent, message) {
         (true, Some(_)) => {
             return Err(refused(format!(
                 "{label}'s input box holds a pasted prompt not sent yet, which the message would be added to: `{say}` with no message sends it; nothing was sent"
@@ -642,16 +764,13 @@ fn session_say(
         ),
         (false, Some(text)) => {
             let buffer = format!("iter-say-{}", task.id());
-            tmux.set_buffer(&buffer, text)?;
-            tmux.paste_buffer(&buffer, &target)?;
-            let shown = before.and_then(|before| paste_shown(tmux, &target, &before));
             (
-                enter_taken(tmux, &target, shown)?,
+                send_text(tmux, &target, &buffer, text, before)?,
                 format!("sent to {label}"),
             )
         }
     };
-    if !taken {
+    if !entered.taken {
         return Err(not_sent(app, &project, &task, &label, &target)?);
     }
     iter_core::agent::taskdir::of(&app.db, &project, &task)?.set_awaiting(None)?;

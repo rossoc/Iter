@@ -134,14 +134,18 @@ impl Run for InternalCommand {
                 window,
                 instruction,
                 send,
-            } => crate::session::paste(
-                app,
-                &TmuxClient::system(),
-                session,
-                window,
-                instruction,
-                *send,
-            ),
+            } => {
+                let outcome = crate::session::paste(
+                    app,
+                    &TmuxClient::system(),
+                    session,
+                    window,
+                    instruction,
+                    *send,
+                )?;
+                eprintln!("{outcome}");
+                Ok(())
+            }
             Self::Agent { task, state } => {
                 // a headless claude in the same folder fires the same hooks (task 342)
                 let entrypoint = std::env::var(crate::claude_hooks::ENTRYPOINT).ok();
