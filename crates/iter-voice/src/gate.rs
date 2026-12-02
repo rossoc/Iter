@@ -41,6 +41,9 @@ pub struct Gate {
     speech_end: usize,
     /// The open (or just closed) turn's loud audio reached [`MIN_SPEECH`] and nobody was told yet.
     began: bool,
+    /// Where the open (or last closed) turn starts, its pre-roll included, in samples since the
+    /// start.
+    start: usize,
 }
 
 impl Gate {
@@ -55,6 +58,7 @@ impl Gate {
             seen: 0,
             speech_end: 0,
             began: false,
+            start: 0,
         }
     }
 
@@ -66,6 +70,21 @@ impl Gate {
     /// Where the speech last ended (the end of the last loud window), in samples since the start.
     pub fn speech_end(&self) -> usize {
         self.speech_end
+    }
+
+    /// Where the open turn (or, none open, the last one closed) starts, its pre-roll included, in
+    /// samples since the start.
+    pub fn turn_start(&self) -> usize {
+        self.start
+    }
+
+    /// Whether `samples` (a part of a turn) hold as much loud audio as a turn must ([`MIN_SPEECH`]).
+    pub fn is_speech(&self, samples: &[f32]) -> bool {
+        let loud = samples
+            .chunks(WINDOW)
+            .filter(|window| rms(window) > self.threshold)
+            .count();
+        loud * WINDOW >= MIN_SPEECH
     }
 
     /// Whether a turn is open (speech began and has not been followed by [`END_AFTER`] of quiet).
@@ -112,6 +131,7 @@ impl Gate {
             None if loud => {
                 let mut turn = std::mem::take(&mut self.before);
                 turn.extend_from_slice(window);
+                self.start = self.seen - turn.len();
                 self.turn = Some(turn);
                 self.loud = WINDOW;
                 self.quiet = 0;
