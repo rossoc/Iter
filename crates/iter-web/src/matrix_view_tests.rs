@@ -32,7 +32,7 @@ fn ok(path: &str) -> String {
 }
 
 /// A board whose one task is placed in the Important, urgent quadrant: (board, task).
-fn board_with_a_placed_task() -> (i64, i64) {
+pub(super) fn board_with_a_placed_task() -> (i64, i64) {
     let db = Db::open(config().db_path().expect("a scratch database path")).expect("opens");
     let board = db.insert(&fixtures::board("Week")).expect("board inserts");
     let project = db
