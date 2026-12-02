@@ -47,6 +47,14 @@ pub fn ingest(
     detach: bool,
     opts: &HarnessOpts,
 ) -> Result<()> {
+    // A conversation's closing ingest says so to the chat while it runs (task 358, R32): its line
+    // in the transcripts' `ingest.pid`, the one its listen handed at spawn adopted (task 373).
+    // Taken first, so every early return below (no project, no git, busy, nothing to do) takes
+    // the line away; a detached or dry run is not the ingest and holds none.
+    let _ingesting = transcript.filter(|_| !detach && !dry_run).and_then(|_| {
+        let dir = iter_core::config::config().transcripts_dir().ok()?;
+        iter_core::voice::listen_state::hold_ingest(&dir).ok()
+    });
     let (project, task) = project_of(app, project, task)?;
     if let Some(file) = transcript.filter(|f| !f.is_file()) {
         return Err(IterError::NotFound {
@@ -107,12 +115,6 @@ pub fn ingest(
         .filter(|_| sketches.is_some())
         .map(|t| t.id().to_string());
     let prompt = ingest::ingest_prompt(&text.job(&target), &waiting, name.as_deref(), transcript);
-    // A conversation's closing ingest says so to the chat while it runs (task 358, R32): its line
-    // in the transcripts' `ingest.pid`, taken away when this returns.
-    let _ingesting = transcript.and_then(|_| {
-        let dir = iter_core::config::config().transcripts_dir().ok()?;
-        iter_core::voice::listen_state::hold_ingest(&dir).ok()
-    });
     println!(
         "ingesting {} notes of {}...",
         waiting.len(),
