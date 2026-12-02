@@ -165,6 +165,8 @@ pub mod fake {
         pub replies: RefCell<Vec<(String, String)>>,
         /// Prefixes of calls that exit nonzero.
         pub failing: RefCell<Vec<String>>,
+        /// `(prefix, answers)`: answered in turn, the last repeating; before `replies`.
+        pub in_turn: RefCell<Vec<(String, std::collections::VecDeque<String>)>>,
     }
 
     impl FakeRunner {
@@ -172,6 +174,14 @@ pub mod fake {
             self.replies
                 .borrow_mut()
                 .push((prefix.into(), stdout.into()));
+        }
+        /// Answers calls starting with `prefix` with `answers` one after another, the last
+        /// again and again (a pane read before and after something changes it).
+        pub fn reply_in_turn(&self, prefix: &str, answers: &[&str]) {
+            self.in_turn.borrow_mut().push((
+                prefix.into(),
+                answers.iter().map(|a| a.to_string()).collect(),
+            ));
         }
         pub fn fail(&self, prefix: &str) {
             self.failing.borrow_mut().push(prefix.into());
@@ -202,6 +212,18 @@ pub mod fake {
             let (line, ok) = self.record(tool, dir, args);
             if !ok {
                 return Err(IterError::CommandFailed(failure_message(tool, args)));
+            }
+            if let Some((_, answers)) = self
+                .in_turn
+                .borrow_mut()
+                .iter_mut()
+                .find(|(p, _)| line.starts_with(p.as_str()))
+            {
+                let answer = match answers.len() {
+                    0 | 1 => answers.front().cloned(),
+                    _ => answers.pop_front(),
+                };
+                return Ok(answer.unwrap_or_default());
             }
             let replies = self.replies.borrow();
             Ok(replies
@@ -237,6 +259,38 @@ pub fn shell_word(word: &str) -> String {
         }
         out
     })
+}
+
+#[cfg(test)]
+mod fake_runner_tests {
+    use super::fake::FakeRunner;
+    use super::*;
+
+    /// Task 412: a pane read again and again answers differently each time (before the paste,
+    /// while it lands, after Enter), so the fake answers one prefix in turn, its last answer
+    /// repeating; an in-turn prefix answers before a fixed `reply`.
+    #[test]
+    fn the_fake_answers_one_prefix_in_turn_and_repeats_the_last() {
+        let runner = FakeRunner::default();
+        runner.reply("tmux capture-pane", "fixed");
+        runner.reply_in_turn("tmux capture-pane", &["a", "b", "c"]);
+        runner.reply("tmux display", "claude");
+        let read = || {
+            runner
+                .output("tmux", None, &["capture-pane", "-p", "-t", "=s:claude"])
+                .unwrap()
+        };
+        let answers: Vec<String> = (0..5).map(|_| read()).collect();
+        assert_eq!(answers, ["a", "b", "c", "c", "c"]);
+        assert_eq!(
+            runner
+                .output("tmux", None, &["display-message", "-p"])
+                .unwrap(),
+            "claude",
+            "other prefixes keep their fixed reply"
+        );
+        assert_eq!(runner.calls().len(), 6, "every call is still recorded");
+    }
 }
 
 #[cfg(test)]
