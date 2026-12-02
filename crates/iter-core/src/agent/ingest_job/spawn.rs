@@ -15,20 +15,25 @@ pub fn run_agent(
     let log_path = dot.join(format!("{what}-{}.log", now().replace(':', "")));
     let log = crate::files::create_private(&log_path)?;
     let _lock = lock(target)?;
-    let harness = opts.agent.unwrap_or_default();
-    let (program, args) = harness.command(&Invocation {
-        model: opts.model.as_deref().unwrap_or(""),
-        allowed: &target.permissions.allowed,
-        disallowed: &target.permissions.disallowed,
-        extra: &opts.extra,
-        ..Invocation::default()
-    });
+    let (program, args) = agent_command(target, opts);
     let env = [(
         crate::locate::ENV_PROJECT,
         crate::models::Table::id(&target.project).to_string(),
     )];
     let ok = exec::run_logged(program, &args, &target.notes_dir, &env, prompt, log)?.success();
     Ok((log_path, ok))
+}
+
+/// The harness command [`run_agent`] runs for `target`: its model and extra arguments from
+/// `opts`, and what the wiki's agent may and may not run from `target.permissions`.
+fn agent_command(target: &Target, opts: &HarnessChoice) -> (&'static str, Vec<String>) {
+    opts.agent.unwrap_or_default().command(&Invocation {
+        model: opts.model.as_deref().unwrap_or(""),
+        allowed: &target.permissions.allowed,
+        disallowed: &target.permissions.disallowed,
+        extra: &opts.extra,
+        ..Invocation::default()
+    })
 }
 
 /// Starts `iter wiki ingest` for `project` (and `task`) as a process that outlives this one.
@@ -124,6 +129,46 @@ mod tests {
         assert_eq!(
             args_with(&project, Some(&task), &opts),
             ingest_args(&project, Some(&task), &opts)
+        );
+    }
+
+    /// R4 of task 245: the wiki's agent may run the project's commands, and is denied what the
+    /// `ingest` instruction denies.
+    #[test]
+    fn the_ingest_may_run_the_project_commands_and_not_what_its_instruction_denies() {
+        crate::config::load_defaults();
+        let (db, mut project, notes) = crate::fixtures::wiki_repo("ingest-permissions");
+        project.agent_commands = vec!["cargo test".into()];
+        db.update(project.id(), &project).unwrap();
+        std::fs::create_dir_all(notes.join("instructions")).unwrap();
+        std::fs::write(
+            notes.join("instructions").join("ingest.md"),
+            "---\ndescription: Ingests\npermission:\n  webfetch: deny\n---\n\nIngest it.\n",
+        )
+        .unwrap();
+        let target = Target::new(&db, project).unwrap();
+
+        let (program, args) = agent_command(&target, &HarnessChoice::default());
+        assert_eq!(program, "claude");
+        let at = args
+            .iter()
+            .position(|a| a == "--allowedTools")
+            .expect("allowed");
+        let config = &crate::config::config().agent.allowed_tools;
+        assert_eq!(
+            args[at + 1..at + 1 + config.len()],
+            config[..],
+            "the config's list first: {args:?}"
+        );
+        assert_eq!(
+            args[at + 1 + config.len()],
+            "Bash(cargo test *)",
+            "{args:?}"
+        );
+        assert!(
+            args.windows(2)
+                .any(|w| w == ["--disallowedTools", "WebFetch"]),
+            "{args:?}"
         );
     }
 
