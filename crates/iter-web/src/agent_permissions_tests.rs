@@ -70,7 +70,9 @@ fn add_run(db: &Db, project: i64, instruction: &str, subagent: bool) -> i64 {
 
 /// Instruction `name` in the config folder, denying `webfetch`.
 fn put_instruction(name: &str) {
-    let dir = config_dir().expect("the scratch config folder").join("instructions");
+    let dir = config_dir()
+        .expect("the scratch config folder")
+        .join("instructions");
     std::fs::create_dir_all(&dir).expect("instructions folder");
     std::fs::write(
         dir.join(format!("{name}.md")),
@@ -110,7 +112,10 @@ fn an_agent_page_shows_what_the_run_may_and_may_not_run() {
     put_instruction("review");
     let task = add_run(&db, project, "review", false);
     let page = ok(&format!("/agent/{task}/1"));
-    assert!(page.contains("Allowed") && page.contains("Denied"), "{page}");
+    assert!(
+        page.contains("Allowed") && page.contains("Denied"),
+        "{page}"
+    );
     for entry in [
         "Bash(git commit *)",
         "Bash(cargo test *)",
@@ -122,7 +127,10 @@ fn an_agent_page_shows_what_the_run_may_and_may_not_run() {
     let allowed = page.find("Allowed").expect("Allowed");
     let denied = page.find("Denied").expect("Denied");
     let webfetch = mono(&page, "WebFetch").expect("WebFetch");
-    assert!(allowed < denied && denied < webfetch, "WebFetch is denied: {page}");
+    assert!(
+        allowed < denied && denied < webfetch,
+        "WebFetch is denied: {page}"
+    );
 }
 
 /// R5: iter started no process for a subagent: the session's own permissions apply.

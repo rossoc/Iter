@@ -352,7 +352,11 @@ fn a_failing_step_leaves_the_data_the_version_and_foreign_keys_alone() {
     steps.push(step(failing_step, false));
     let err = db.migrate_with(&steps).expect_err("the step fails");
     assert!(err.to_string().contains("boom"), "{err}");
-    assert_eq!(db.user_version().unwrap(), Db::MIGRATIONS.len(), "the version did not move");
+    assert_eq!(
+        db.user_version().unwrap(),
+        Db::MIGRATIONS.len(),
+        "the version did not move"
+    );
     assert!(foreign_keys_on(&db), "foreign keys are on after a failure");
     let names: Vec<String> = db
         .conn

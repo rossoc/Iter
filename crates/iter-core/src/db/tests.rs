@@ -483,6 +483,7 @@ fn an_unknown_extra_column_does_not_break_writes() {
                 default_branch  TEXT NOT NULL DEFAULT 'main',
                 github_project  TEXT NOT NULL DEFAULT '',
                 notes_path      TEXT NOT NULL DEFAULT '',
+                agent_commands  TEXT NOT NULL DEFAULT '',
                 auto_issue      INTEGER NOT NULL DEFAULT 0
              );",
         )
@@ -608,10 +609,7 @@ fn a_pre_existing_projects_table_gains_the_agent_commands() {
         .expect("the old schema is created");
     remigrate(&db).expect("migrating adds the column");
 
-    let old: Project = db
-        .find_by_name("old")
-        .expect("reads")
-        .expect("the old row");
+    let old: Project = db.find_by_name("old").expect("reads").expect("the old row");
     assert!(old.agent_commands.is_empty(), "{:?}", old.agent_commands);
 
     let id = db

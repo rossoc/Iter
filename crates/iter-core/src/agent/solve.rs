@@ -754,16 +754,24 @@ mod tests {
         let (program, args) =
             harness_command(&app.db, &project, &task, &dir, &run, &["--verbose".into()]).unwrap();
         assert_eq!(program, "claude");
-        let at = args.iter().position(|a| a == "--allowedTools").expect("allowed");
+        let at = args
+            .iter()
+            .position(|a| a == "--allowedTools")
+            .expect("allowed");
         let config = &crate::config::config().agent.allowed_tools;
         assert_eq!(
             args[at + 1..at + 1 + config.len()],
             config[..],
             "the config's list first: {args:?}"
         );
-        assert_eq!(args[at + 1 + config.len()], "Bash(cargo test *)", "{args:?}");
+        assert_eq!(
+            args[at + 1 + config.len()],
+            "Bash(cargo test *)",
+            "{args:?}"
+        );
         assert!(
-            args.windows(2).any(|w| w == ["--disallowedTools", "WebFetch"]),
+            args.windows(2)
+                .any(|w| w == ["--disallowedTools", "WebFetch"]),
             "{args:?}"
         );
         assert_eq!(args.last().map(String::as_str), Some("--verbose"));

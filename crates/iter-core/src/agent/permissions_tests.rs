@@ -27,10 +27,7 @@ fn project(commands: &[&str]) -> Project {
 
 /// The front matter of an instruction whose `permission` is `yaml` (indented under the key).
 fn front(permission: &str) -> Front {
-    let indented: String = permission
-        .lines()
-        .map(|l| format!("  {l}\n"))
-        .collect();
+    let indented: String = permission.lines().map(|l| format!("  {l}\n")).collect();
     parse_front(&format!("permission:\n{indented}")).expect("front matter reads")
 }
 
@@ -93,7 +90,11 @@ fn duplicates_are_dropped_and_the_order_kept() {
 /// R3: `bash: allow` lets the agent run any command.
 #[test]
 fn bash_allow_allows_every_command() {
-    let got = effective(&defaults(), &project(&["cargo test"]), &front("bash: allow"));
+    let got = effective(
+        &defaults(),
+        &project(&["cargo test"]),
+        &front("bash: allow"),
+    );
     assert!(got.allowed.contains(&"Bash".to_string()), "{got:?}");
     assert!(got.disallowed.is_empty(), "{got:?}");
 }
@@ -141,7 +142,10 @@ fn edit_deny_denies_the_editing_tools_and_edit_allow_adds_nothing() {
         }
     );
     let allowed = effective(&defaults(), &project(&[]), &front("edit: allow"));
-    assert_eq!(allowed, effective(&defaults(), &project(&[]), &Front::default()));
+    assert_eq!(
+        allowed,
+        effective(&defaults(), &project(&[]), &Front::default())
+    );
 }
 
 #[test]
