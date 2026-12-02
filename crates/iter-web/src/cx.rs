@@ -2,6 +2,7 @@
 
 use chrono::NaiveDateTime;
 use iter_core::{app::App, db::Db};
+use std::{ops::Deref, path::PathBuf, sync::Mutex};
 use topcoat::{Result, context::Cx, router::path_param};
 
 // The `{id}` of every route with one: a number, else a 400.
@@ -15,9 +16,53 @@ pub fn app() -> Result<App> {
     Ok(App::open()?)
 }
 
-/// A new connection: one per request.
-pub fn fresh_db() -> Result<Db> {
-    Ok(app()?.db)
+/// The connections no request holds, with the file each is over: opened and migrated once, so
+/// their `prepare_cached` statements serve request after request (task 171).
+static IDLE: Mutex<Vec<(PathBuf, Db)>> = Mutex::new(Vec::new());
+
+/// More idle connections than this (requests that ran at once) are closed when given back.
+const MOST_IDLE: usize = 8;
+
+/// A request's connection to the database the config names: an idle one over that file, or a
+/// new one (opened and migrated) when there is none. Given back when dropped.
+pub fn fresh_db() -> Result<KeptDb> {
+    let path = iter_core::config::load()?.db_path()?;
+    let idle = IDLE.lock().ok().and_then(|mut idle| {
+        let at = idle.iter().rposition(|(file, _)| *file == path)?;
+        Some(idle.swap_remove(at).1)
+    });
+    // a file removed since (a scratch database made again) is opened anew
+    let db = match idle {
+        Some(db) if path.exists() => db,
+        _ => App::open_db(path.clone())?,
+    };
+    Ok(KeptDb { db: Some(db), path })
+}
+
+/// A connection held by one request; it derefs to [`Db`] and goes back to the idle ones when
+/// dropped.
+pub struct KeptDb {
+    db: Option<Db>,
+    path: PathBuf,
+}
+
+impl Deref for KeptDb {
+    type Target = Db;
+
+    fn deref(&self) -> &Db {
+        self.db.as_ref().expect("held until dropped")
+    }
+}
+
+impl Drop for KeptDb {
+    fn drop(&mut self) {
+        let Some(db) = self.db.take() else { return };
+        if let Ok(mut idle) = IDLE.lock()
+            && idle.len() < MOST_IDLE
+        {
+            idle.push((std::mem::take(&mut self.path), db));
+        }
+    }
 }
 
 /// The local wall time, without a zone.

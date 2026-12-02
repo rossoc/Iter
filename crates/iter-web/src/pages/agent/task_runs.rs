@@ -119,11 +119,11 @@ fn parse_run(form: &RunForm, layers: &Layers) -> std::result::Result<(Instructio
 
 /// The task's app, name, row and project; a task without a place for its folder has no runs to act on.
 fn world(id: i64) -> Result<(App, String, Task, Project)> {
-    let db = fresh_db()?;
-    let (task, project) = crate::load::task_with_project(&db, id)?;
-    taskdir::of(&db, &project, &task)?;
+    // the app owns its connection: one of its own, not a kept one
+    let app = crate::cx::app()?;
+    let (task, project) = crate::load::task_with_project(&app.db, id)?;
+    taskdir::of(&app.db, &project, &task)?;
     let name = task.label(&project).to_string();
-    let app = App::over(db, chrono::Local::now().naive_local());
     Ok((app, name, task, project))
 }
 

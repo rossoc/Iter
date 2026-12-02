@@ -13,7 +13,7 @@ use iter_core::{
 
 #[page("/projects")]
 pub(super) async fn projects_page() -> Result<impl View> {
-    let Grouped { groups, loose } = grouped::<Organization>(&fresh_db()?)?;
+    let Grouped { groups, loose } = grouped::<Organization>(&*fresh_db()?)?;
     Ok(view! { overview(orgs: &groups, loose: &loose) })
 }
 
