@@ -135,50 +135,90 @@ pub struct IngestHold {
 
 impl Drop for IngestHold {
     fn drop(&mut self) {
-        let path = ingest_file(&self.dir);
-        let Ok(text) = std::fs::read_to_string(&path) else {
-            return;
-        };
-        let me = std::process::id().to_string();
-        let mut gone = false;
-        let kept: Vec<&str> = text
-            .lines()
-            .filter(|l| {
-                let l = l.trim();
-                if l.is_empty() {
-                    return false;
-                }
-                if !gone && l == me {
-                    gone = true;
-                    return false;
-                }
-                true
-            })
-            .collect();
-        if kept.is_empty() {
-            let _ = std::fs::remove_file(&path);
-            return;
+        let mut held = holds();
+        if let Some(n) = held.get_mut(&self.dir) {
+            *n = n.saturating_sub(1);
+            if *n == 0 {
+                held.remove(&self.dir);
+            }
         }
-        let tmp = self.dir.join(format!(".ingest.pid.{me}"));
-        let body: String = kept.iter().map(|l| format!("{l}\n")).collect();
-        if std::fs::write(&tmp, body).is_ok() {
-            let _ = std::fs::rename(&tmp, &path);
+        let me = std::process::id();
+        let mut pids = live_lines(&self.dir);
+        if let Some(i) = pids.iter().position(|&p| p == me) {
+            pids.remove(i);
         }
+        let _ = write_lines(&self.dir, &pids);
     }
 }
 
-/// Adds this process's id as a line of the ingest marker, for as long as the hold lives.
-pub fn hold_ingest(transcripts: &Path) -> Result<IngestHold> {
-    use std::io::Write;
+/// How many [`IngestHold`]s this process has on each transcripts folder: a line of its own pid
+/// beyond those is one its parent handed it at spawn (task 373), which a new hold adopts. The
+/// lock also keeps this process's writes of the marker one at a time.
+fn holds() -> std::sync::MutexGuard<'static, std::collections::HashMap<PathBuf, usize>> {
+    static HOLDS: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<PathBuf, usize>>> =
+        std::sync::OnceLock::new();
+    HOLDS
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// The pids of the marker whose process is alive (dead pids and lines without a number dropped:
+/// task 373, R4).
+fn live_lines(transcripts: &Path) -> Vec<u32> {
+    std::fs::read_to_string(ingest_file(transcripts))
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|l| l.trim().parse::<u32>().ok())
+        .filter(|&pid| alive(pid))
+        .collect()
+}
+
+/// Writes the marker whole (to a file of this process's, then renamed, so a reader never sees
+/// half of it); with no pid, the file goes.
+fn write_lines(transcripts: &Path, pids: &[u32]) -> Result<()> {
+    let path = ingest_file(transcripts);
+    if pids.is_empty() {
+        match std::fs::remove_file(&path) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
+            _ => return Ok(()),
+        }
+    }
     std::fs::create_dir_all(transcripts)?;
-    let mut file = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(ingest_file(transcripts))?;
-    writeln!(file, "{}", std::process::id())?;
-    Ok(IngestHold {
-        dir: transcripts.to_path_buf(),
-    })
+    let tmp = transcripts.join(format!(".ingest.pid.{}", std::process::id()));
+    let body: String = pids.iter().map(|p| format!("{p}\n")).collect();
+    std::fs::write(&tmp, body)?;
+    std::fs::rename(&tmp, &path)?;
+    Ok(())
+}
+
+/// Writes `pid`, a closing ingest just spawned, as a line of the ingest marker (task 373, R1): the
+/// chat says Ingesting from the spawn on, not only once the child has started up and taken its
+/// hold, which adopts this line. A pid already there is not written twice (the child may have
+/// been quicker).
+pub fn hand_ingest(transcripts: &Path, pid: u32) -> Result<()> {
+    let _held = holds();
+    let mut pids = live_lines(transcripts);
+    if !pids.contains(&pid) {
+        pids.push(pid);
+    }
+    write_lines(transcripts, &pids)
+}
+
+/// Adds this process's id as a line of the ingest marker, for as long as the hold lives; a line
+/// its parent handed it at spawn ([`hand_ingest`]) is adopted instead of written again.
+pub fn hold_ingest(transcripts: &Path) -> Result<IngestHold> {
+    let mut held = holds();
+    let me = std::process::id();
+    let dir = transcripts.to_path_buf();
+    let mut pids = live_lines(transcripts);
+    let mine = pids.iter().filter(|&&p| p == me).count();
+    if mine <= held.get(&dir).copied().unwrap_or(0) {
+        pids.push(me);
+    }
+    write_lines(transcripts, &pids)?;
+    *held.entry(dir.clone()).or_default() += 1;
+    Ok(IngestHold { dir })
 }
 
 /// Whether process `pid` is alive (`kill(pid, 0)`: it exists, ours to signal or not).
