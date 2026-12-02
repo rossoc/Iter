@@ -285,6 +285,24 @@ mod tests {
 
     use super::*;
 
+    /// Task 174 R3: a new task of a project takes the project's id and the branch prefix of its
+    /// branch template, and the status asked for.
+    #[test]
+    fn a_task_for_a_project_takes_its_id_and_branch_prefix() {
+        let project = crate::models::Project {
+            id: Some(5),
+            branch_template: "hotfix/{task}".into(),
+            ..Default::default()
+        };
+        let task = Task::for_project(&project, TaskStatus::Wip);
+        assert_eq!(
+            (task.id, task.project_id, task.branch_prefix.as_str()),
+            (None, 5, "hotfix/")
+        );
+        assert_eq!(task.status, TaskStatus::Wip);
+        assert_eq!(task.name, "");
+    }
+
     /// `branch_prefix` reaches the YAML editor as an ordinary field, unlike `project_id`/`description`.
     #[test]
     fn a_new_task_carries_its_branch_prefix_into_the_editor() {

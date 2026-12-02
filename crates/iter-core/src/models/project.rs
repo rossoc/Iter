@@ -101,3 +101,28 @@ impl Project {
         self.set_settings(organization.settings());
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::Config;
+
+    /// Task 174 R3: a new project's template inherits its organization's defaults and membership;
+    /// without one it is the config file's project defaults.
+    #[test]
+    fn a_project_template_starts_from_its_organization_else_the_config() {
+        let mut config = Config::default();
+        config.project.branch_template = "cfg/{task}".into();
+        let bare = Project::template_in(&config, None);
+        assert_eq!(bare.settings(), Project::template(&config.project).settings());
+        assert_eq!(bare.organization_id, None);
+
+        let mut org = Organization::template(&Settings::default());
+        org.id = Some(8);
+        org.branch_template = "org/{task}".into();
+        org.github = true;
+        let member = Project::template_in(&config, Some(&org));
+        assert_eq!(member.organization_id, Some(8));
+        assert_eq!(member.settings(), org.settings());
+    }
+}
