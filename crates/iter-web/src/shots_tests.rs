@@ -12,7 +12,8 @@
 //! scratch folder (`testutil::isolated_with`), seeds a small store there, renders each page
 //! through the real router in process (no `iter serve`, no tmux server), writes the HTML with the
 //! stylesheet next to it in the scratch home, and screenshots it with headless Chrome at
-//! 1280x900 in the light theme. `ITER_SHOTS_CHROME` names another Chrome binary.
+//! 1280x900 in the light theme (`ITER_SHOTS_THEME=dark` for the dark one). `ITER_SHOTS_CHROME`
+//! names another Chrome binary.
 
 use super::testutil::{db, get, isolated_with};
 use iter_core::models::{
@@ -27,6 +28,8 @@ use topcoat::router::StatusCode;
 
 const SHOTS: &str = "ITER_SHOTS";
 const CHROME: &str = "ITER_SHOTS_CHROME";
+/// `dark` takes the shots in the dark theme (task 448); anything else, or unset, light.
+const THEME: &str = "ITER_SHOTS_THEME";
 const DEFAULT_CHROME: &str = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 
 /// The day the agenda shows and the report's period: fixed, so two runs draw the same pages.
@@ -281,9 +284,10 @@ fn light(css: &str) -> String {
 
 /// Task 448: the stylesheet with the dark theme's media queries made to always match
 /// (`@media all`), so the shots are dark whatever the machine's setting. Chosen by
-/// `ITER_SHOTS_THEME=dark`. Not built yet: it returns the stylesheet unchanged.
+/// `ITER_SHOTS_THEME=dark`.
 fn dark(css: &str) -> String {
-    css.to_string()
+    css.replace("@media (prefers-color-scheme:dark)", "@media all")
+        .replace("@media (prefers-color-scheme: dark)", "@media all")
 }
 
 /// The page as a file next to `style.css`; the server's other assets (scripts, favicon) are
@@ -347,7 +351,12 @@ fn every_page_of_design_04_is_screenshotted() {
     std::fs::create_dir_all(&pages_dir).expect("the pages folder");
     let css = get("/style.css");
     assert_eq!(css.status, StatusCode::OK, "the stylesheet");
-    std::fs::write(pages_dir.join("style.css"), light(&css.body)).expect("style.css");
+    let theme = if std::env::var(THEME).is_ok_and(|t| t == "dark") {
+        dark
+    } else {
+        light
+    };
+    std::fs::write(pages_dir.join("style.css"), theme(&css.body)).expect("style.css");
 
     let store = seed(&home);
     let chrome = std::env::var(CHROME).unwrap_or_else(|_| DEFAULT_CHROME.into());
