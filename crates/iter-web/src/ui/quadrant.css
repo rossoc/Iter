@@ -1,16 +1,19 @@
-/* the heading is numeral, label, count; the label may wrap, the numeral and the count do not. The inner list is dashed only when empty or a card is over it. */
-.quad{--num-w:24px;--head-gap:10px;--pad-x:4px;position:relative;min-width:0;display:flex;flex-direction:column;gap:2px;
+/* the heading is numeral, label, count; the label may wrap, the numeral and the count do not. The inner list is dashed only when empty or a card is over it.
+   The heading's type is the shared .label recipe (the breadcrumb's): .quad-head sets layout only, since it loads after
+   base.css at the same specificity and would override it. The numeral and the count keep --t-small and drop the
+   label's tracking, which would push a digit off the centre of its circle or pill. */
+.quad{--num-w:20px;--head-gap:8px;--pad-x:4px;position:relative;min-width:0;display:flex;flex-direction:column;gap:2px;
   padding:16px 12px 12px;border:1px solid var(--line);border-radius:var(--r-lg)}
 /* the edge covers the whole quadrant out to its border with the same radius and is clipped to the
    top --edge-w, so its outer curve is the border's own (a strip that thin with the radius would
    have its corners scaled to flat ellipses sticking out of the border) */
 .quad::before{content:"";position:absolute;inset:-1px;border-radius:inherit;clip-path:inset(0 0 calc(100% - var(--edge-w)) 0);
   pointer-events:none;background:linear-gradient(90deg,var(--q1) 50%,var(--q2) 50%)}
-.quad-head{display:flex;align-items:center;gap:var(--head-gap);margin:0 0 8px;padding:0 var(--pad-x);font-size:var(--t-title);font-weight:600;letter-spacing:-.015em}
+.quad-head{display:flex;align-items:center;gap:var(--head-gap);margin:0 0 8px;padding:0 var(--pad-x)}
 .quad-num{display:inline-flex;align-items:center;justify-content:center;width:var(--num-w);height:var(--num-w);flex:none;
-  border:1px solid var(--control-line);border-radius:var(--r-pill);color:var(--muted);font-weight:500}
+  border:1px solid var(--control-line);border-radius:var(--r-pill);color:var(--muted);font-weight:500;letter-spacing:0}
 .quad-name{min-width:0}
-.quad-head .count{flex:none}
+.quad-head .count{flex:none;letter-spacing:0}
 .quad .drop-list{flex:1;min-height:88px;padding:4px;border-radius:var(--r-md)}
 .can-drag .quad .drop-list:has(.tcard):not(.over){border-color:transparent}
 @media (forced-colors:active){.quad{border-top-width:4px}.quad::before{display:none}

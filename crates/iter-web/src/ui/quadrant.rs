@@ -23,7 +23,7 @@ pub async fn quadrant(
     let id = dom_id(target);
     Ok(view! {
         <section class=(format!("quad {}", edge.modifier())) aria-labelledby=(id.as_str())>
-            <h2 id=(id.as_str()) class="quad-head">
+            <h2 id=(id.as_str()) class="quad-head label">
                 <span class="quad-num mono">(number)</span>
                 <span class="quad-name">(label)</span>
                 count_badge(n: count, noun: "tasks")
