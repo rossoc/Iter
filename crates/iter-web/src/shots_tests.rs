@@ -279,6 +279,13 @@ fn light(css: &str) -> String {
         .replace("prefers-color-scheme: dark", "prefers-color-scheme:none")
 }
 
+/// Task 448: the stylesheet with the dark theme's media queries made to always match
+/// (`@media all`), so the shots are dark whatever the machine's setting. Chosen by
+/// `ITER_SHOTS_THEME=dark`. Not built yet: it returns the stylesheet unchanged.
+fn dark(css: &str) -> String {
+    css.to_string()
+}
+
 /// The page as a file next to `style.css`; the server's other assets (scripts, favicon) are
 /// left out, so a shot shows the page as it is before any script runs.
 fn local(html: &str) -> String {
@@ -371,4 +378,28 @@ fn the_shots_are_light_and_read_the_local_stylesheet() {
         "<link rel=\"stylesheet\" href=\"style.css\">"
     );
     assert!(target(std::ffi::OsStr::new("/abs")).ends_with("/abs"));
+}
+
+/// Task 448 R5: with `ITER_SHOTS_THEME=dark` the shots are dark: the dark media queries (with or
+/// without a space after the colon) always match, the rules inside them are kept as they are,
+/// and nothing else changes. Fails today: `dark` returns the stylesheet unchanged.
+#[test]
+fn the_dark_shots_always_match_the_dark_media_query() {
+    for query in [
+        "@media (prefers-color-scheme:dark){:root{--bg:#000}}",
+        "@media (prefers-color-scheme: dark){:root{--bg:#000}}",
+    ] {
+        assert_eq!(dark(query), "@media all{:root{--bg:#000}}", "{query}");
+    }
+    assert_eq!(dark("a{color:red}"), "a{color:red}");
+    // the real stylesheet keeps no dark query that could fail to match
+    let css = super::focus_border_tests::source("base.css");
+    assert!(
+        css.contains("prefers-color-scheme:dark"),
+        "base.css has a dark theme"
+    );
+    assert!(
+        !dark(&css).contains("prefers-color-scheme"),
+        "a dark query is left in the dark shots' stylesheet"
+    );
 }
