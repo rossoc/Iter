@@ -13,9 +13,10 @@
 - The bubbles, here and in the bottom chat, are `voice.css`'s: the user's `--accent-tint` with `--fg` text, iter's `--bg-2` in a `--line` border, both 88% under a 32px backdrop blur (frosted).
 
 ## `/projects` Projects
-- Header: eyebrow "By organization", `h1` "Projects", a lede; one card per organization (name, first line of its description, its projects), then a "No organization" card of the projects with none. With nothing at all, "No projects yet." and a hint to run `iter init`. It was the home page before task 358; first in the nav. Plan and checks: `doc/web_homepage.md`.
+- Header: `h1` "Projects" (no line above it, design/04 P3), a lede; one card per organization (name, first line of its description, its projects), then a "No organization" card of the projects with none. With nothing at all, "No projects yet." and a hint to run `iter init`. It was the home page before task 358; first in the nav. Plan and checks: `doc/web_homepage.md`.
 
 ## `/org/{id}` Organization (`?tab=tasks`)
+- Header: crumb `Projects`, name. Tabs Tasks, Projects, Notes, Report, Info, Settings; the bare URL is Tasks with the default search (design/04 P2), Info is `?tab=info`.
 - Info tab: description, settings (github, tmux, auto branch, branch template, default branch, github project), project list.
 - Tasks tab: tasks of all its projects (task, project, status, issue; "No tasks yet." when empty); the tab shows their count. Filter bar and inline "new task" row: see "Task lists" below (the row has a project select here).
 - Report tab (`?tab=report&from=&to=`): the `iter org info` report — period presets and a date form, total, contents per project, then each project's tasks and sessions.
@@ -27,13 +28,13 @@
 - Plan and checks: `doc/web_org_edit.md`.
 
 ## `/project/{id}` Project (`?tab=tasks`)
-- Header: breadcrumb `Organization / Project` (an eyebrow "Project" when it has no organization), name, Edit button.
+- Header: breadcrumb `Projects / Organization` (`Projects` alone when it has no organization), name. Tabs Tasks, Notes, Wiki, Info, Settings; the bare URL is Tasks, Info is `?tab=info`.
 - Info tab: description, base path, Settings panel (github, tmux, auto branch, branch template, default branch, github project).
 - Tasks tab (count on the tab): tasks (task, status, issue), filter bar, and a "+ New task…" first row that opens the New task pop-up (see "Task lists" below).
 - Plan and checks: `doc/web_project.md`.
 
 ## New task pop-up (`?tab=tasks&new=task`, POST `/task/new`)
-- A pop-up over an organization's or project's Tasks tab (`ui/modal`, no script; the page behind is blurred and `inert`). Project (organization lists only), name (required), description, status, tags, a Schedule group (Start, Duration) and a GitHub group (GitHub issue, branch prefix), each with a hint; error box, focused, with the field it names marked invalid; Create task / Cancel. Success returns to the list with its search kept; a refusal shows the list with the pop-up, the error and what was typed. ✕, Cancel and a click on the backdrop close it. `GET /project/{id}/task/new` redirects here.
+- A pop-up over an organization's or project's Tasks tab (`ui/modal`, no script; the page behind is blurred and `inert`). Project (only on an organization with two or more), name (required), description; the rest (status, tags, schedule, GitHub) takes the template and is changed on the Settings tab (design/04 P6); error box, focused, with the field it names marked invalid; Create task, and the pop-up closes by its ✕, Esc or the backdrop (no Cancel, P1). Success returns to the list with its search kept; a refusal shows the list with the pop-up, the error and what was typed. ✕, Cancel and a click on the backdrop close it. `GET /project/{id}/task/new` redirects here.
 
 ## `/project/{id}/edit` Project edit (POST saves)
 - Breadcrumb (organization / project / Edit), title "Edit {name}".
@@ -41,7 +42,7 @@
 - Plan and checks: `doc/web_project_edit.md`.
 
 ## `/task/{id}` Task
-- Header: breadcrumb `Organization / Project / Task` (organization only when there is one), name, Edit button.
+- Header: breadcrumb `Projects / Organization / Project` (organization only when there is one), name.
 - Left: description, then Sessions table (start, end or "ongoing", duration, note; "No sessions yet." when empty). Right: Details panel (status, GitHub issue, branch prefix, start, duration, tags as colored chips with readable text).
 - Plan and checks: `doc/web_task.md`.
 
@@ -51,21 +52,21 @@
 - Plan and checks: `doc/web_task_edit.md`.
 
 ## `/boards` Boards
-- Header: eyebrow "Board" (the name of the section, as in the top bar), `h1` "Boards", a lede. One card per board (name linked to the board, first line of its description, its projects with their paths, "No projects yet." when none), in Home's card grid; with no boards, a hint to run `iter board new`.
-- The top bar's Board link is highlighted on every board page. Shared for pages 9-12: `board_url` helpers (`url.rs`), the board header with the tabs Agenda / Eisenhower matrix / Info and the Edit button (`parts/board_header.rs`, used by the agenda), `load::board_of`.
+- Header: `h1` "Boards" (no line above it), a lede. One card per board (name linked to the board, first line of its description, its projects with their paths, "No projects yet." when none), in Home's card grid; with no boards, a hint to run `iter board new`.
+- The top bar's Boards link is highlighted on every board page. Shared for pages 9-12: `board_url` helpers (`url.rs`), the board header (crumb `Boards`) with the tabs Agenda / Matrix / Info / Settings (`parts/board_header.rs`, used by the agenda), `load::board_of`.
 - Plan and checks: `doc/web_boards.md`.
 
 ## `/board/{id}` Board: agenda (`?date=`)
-- Header: breadcrumb `Boards / Agenda`, board name, Edit button, tabs Agenda / Eisenhower matrix / Info.
+- Header: breadcrumb `Boards`, board name, tabs Agenda / Matrix / Info / Settings.
 - Day on the left (heading with the date, previous / Today / next links, 24 hour slots, a now line on today; the day title opens a date picker); lists "Overdue" (open tasks that started before today, with their date; first, when there are any), then "Important, not scheduled" and "Not important, not scheduled" on the right, the column hideable with a toggle remembered in `localStorage`. Tasks starting after today are not shown.
 - Cards (shared with the matrix): title, colored priority edge (the flags are hidden text, no chips), no tags, duration or time; 15rem wide, several per hour row; status pill for work in progress; Schedule / Move link, hover-only on big screens. No underline on card text; `.tcard:focus{outline:none}` so the border shows after Cancel.
 - Drag a card to an hour or back to a list (`board.js` posts to `/board/{id}/schedule`); without a mouse, Schedule / Move opens a pick mode (`?pick=`) drawing a big dashed "Schedule here" slot per hour, plus Unschedule.
 - Plan and checks: `doc/web_board_agenda.md`.
 
 ## `/board/{id}/matrix` Board: Eisenhower matrix
-- Header: breadcrumb `Boards / Eisenhower matrix`, board name, Edit button, tabs Agenda / Eisenhower matrix / Info.
-- Four numbered quadrants on the left (1 Important, urgent; 2 Important, not urgent; 3 Not important, urgent; 4 Not important, not urgent), each headed by its number, that label and its task count and a top edge in the priority colors; "Backlog" list on the right (below, with a skip link, when narrow). Cards as on the agenda (chips only in Backlog).
-- Drag a card to a quadrant or back to Backlog (`board.js` posts to `/board/{id}/matrix`, flags follow the quadrant); without a mouse, Place / Move opens a pick mode (`?pick=`) with "Place here" / "Move here" per quadrant (a placed task is moved, as on the agenda) and Unplace; a form post is answered with a redirect back to the card (`?moved=<task>`), and that page hands the toasts "Moved X to Important, not urgent" (drag too): a blue toast, no banner in the board. The agenda says the same ("Moved X to Tue 29 Sep, 10:00"). A failed drop is a red toast.
+- Header: breadcrumb `Boards`, board name, tabs Agenda / Matrix / Info / Settings.
+- Four numbered quadrants on the left (1 Important, urgent; 2 Important, not urgent; 3 Not important, urgent; 4 Not important, not urgent), each headed by its number, that label and its task count and a top edge in the priority colors; "Unplaced" list on the right (below, with the skip link "Skip to unplaced tasks", when narrow). Cards as on the agenda (chips only in Unplaced).
+- Drag a card to a quadrant or back to Unplaced (`board.js` posts to `/board/{id}/matrix`, flags follow the quadrant); without a mouse, Place / Move opens a pick mode (`?pick=`) with "Place here" / "Move here" per quadrant (a placed task is moved, as on the agenda) and Unplace; a form post is answered with a redirect back to the card (`?moved=<task>`), and that page hands the toasts "Moved X to Important, not urgent" (drag too): a blue toast, no banner in the board. The agenda says the same ("Moved X to Tue 29 Sep, 10:00"). A failed drop is a red toast.
 - Plan and checks: `doc/web_board_matrix.md`.
 
 ## `/board/{id}/info` Board: info
@@ -78,7 +79,7 @@
 - Plan and checks: `doc/web_board_edit.md`.
 
 ## Messages
-- Empty lists say "No X yet." (projects, tasks, sessions, boards); the matrix quadrants say "Nothing placed here."; the agenda lists say "No important tasks waiting." / "No other tasks waiting."; the org report says "No sessions in this period." (a real filter).
+- Empty lists say "No X yet." (projects, tasks, sessions, boards, agents), a search "No X match.", a period or place "No X in this Y." (design/04 P9): a matrix quadrant "No tasks in this quadrant.", the Unplaced list "No unplaced tasks.", the agenda lists "No important tasks." / "No urgent tasks." / "No other tasks.", the org report "No sessions in this period.".
 - A refused form reads as capitalised sentences with a period ("Start time '2026-9' is not valid. Use year-month-day hours:minutes, such as 2026-09-29 14:30."). The web layer maps the messages (`FormError::new`, `sentence`); the CLI keeps its own wording, except the start time and duration, whose hints and errors come from `iter_core::models` (`start_time_hint`, `start_time_error`, ...) for the form, the agenda drop and the editor buffer alike. A form error names its field by `IterError::InvalidField`, never by its words. Hints end "Leave empty for none." unless the meaning differs (branch prefix).
 
 ## Notifications (toasts)
@@ -97,7 +98,7 @@ GET `/` (the chat), `/chat/{YYYY-MM-DD}`, `/projects`, `/voice` (303 to `/`, wit
 
 ## Update: the footer
 
-Every page ends with a large footer (`ui/site_footer.rs`, loaded by `pages/site/footer.rs` and rendered by the layout after the page, so it needs no change in `frame`): the wordmark, then columns for the organizations with their projects, the boards, the projects in no organization (only when there are some), a Settings column linking to `/settings` and About (GitHub link, version). Its root is `<footer class="site-foot">` (it sits outside frame's `.page`), with `content-visibility:auto`. It costs three queries (`grouped::<Organization>` and the boards); if they fail the footer is left out. The static 400/404 document (`layers/errors.rs`) has none, and non-page routes (`/style.css`, `/board.js`) are not wrapped by the layout.
+Every page ends with a large footer (`ui/site_footer.rs`, loaded by `pages/site/footer.rs` and rendered by the layout after the page, so it needs no change in `frame`): the wordmark, then columns for the organizations with their projects, the boards, the projects in no organization (only when there are some), a Settings column linking to `/settings` and About (GitHub link, version). Its root is `<footer class="site-foot">` (it sits outside frame's `.page`), with `content-visibility:auto`. It costs three queries (`grouped::<Organization>` and the boards); if they fail the footer is left out. The 400/404 pages (`pages/site/error_page.rs`) render the frame and this footer too (design/04 P15), and non-page routes (`/style.css`, `/board.js`) are not wrapped by the layout.
 
 ### Task lists (filter bar and quick add)
 
