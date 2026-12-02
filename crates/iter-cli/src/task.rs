@@ -2,7 +2,7 @@
 //! [`super::sync`].
 
 use crate::args::{ReportOpts, TaskCommand};
-use crate::editor::{buffer_from_arg, edit_in_editor, edited, read_arg, unchanged};
+use crate::editor::{buffer_from_arg, edit_in_editor, edited, print_buffer, read_arg, unchanged};
 use crate::ingest::say_auto;
 use crate::output::{Format, emit, errors_as_json, print_yaml, report_header};
 use crate::sync::{task_pull, task_push};
@@ -84,7 +84,11 @@ impl Run for TaskCommand {
                 from_file,
                 dry_run,
                 format,
+                print,
             } => {
+                if *print {
+                    return task_print(app, task.name());
+                }
                 let out = Out::new(*format, *dry_run);
                 let description = match (description, description_file) {
                     (Some(d), _) => Some(d.clone()),
@@ -265,10 +269,11 @@ fn task_new(app: &App, project_name: Option<&str>, issue: Option<i64>, out: Out)
             save_new_task(db, &project, edit)
         });
     }
-    let Some(edit) = edit_in_editor(&template)? else {
-        return unchanged("task", "created");
-    };
     let blank = Task::for_project(&project, config().task.status);
+    let Some(edit) = edit_in_editor(&template)? else {
+        let nothing = Saved::of(&project, (&blank, &[]), &blank, &[], out.dry_run);
+        return say_saved(&nothing, "created", "create", out);
+    };
     let saved = match out.dry_run {
         true => {
             let target = chosen_project(db, &project, &edit.project)?;
@@ -354,49 +359,73 @@ fn chosen_project(db: &Db, current: &Project, typed: &str) -> Result<Project> {
     }
 }
 
-/// `iter task edit` without field flags: the editor's buffer (or `--from-file`'s) is saved.
+/// The buffer `iter task edit` opens on `existing`: the task, its tags and its project.
+fn edit_template(db: &Db, project: &Project, existing: &Task) -> Result<TaskEdit> {
+    let tags = db.tags_for_task(existing.id())?;
+    Ok(TaskEdit {
+        task: existing.clone(),
+        tags: tags.into_iter().map(|t| t.name).collect(),
+        project: project.name.clone(),
+    })
+}
+
+/// `iter task edit --print`: the buffer the editor would open, for `--from-file` to take back.
+fn task_print(app: &App, task_ref: Option<&str>) -> Result<()> {
+    let (project, existing) = task_or_current(&app.db, task_ref)?;
+    print_buffer(&edit_template(&app.db, &project, &existing)?)
+}
+
+/// `iter task edit` without field flags: the editor's buffer (or `--from-file`'s) is saved. A save
+/// that makes the task done brings its notes into today's note, as the flag path does; nothing
+/// saved is the flag path's no-change answer, in the format asked for.
 fn task_edit(app: &App, task_ref: Option<&str>, out: Out) -> Result<()> {
     let db = &app.db;
     let (project, existing) = task_or_current(db, task_ref)?;
     let id = existing.id();
-    let tags: Vec<String> = db.tags_for_task(id)?.into_iter().map(|t| t.name).collect();
-    let template = TaskEdit {
-        task: existing.clone(),
-        tags: tags.clone(),
-        project: project.name.clone(),
-    };
-    if out.plain() {
-        return edited(&template, "task", "updated", |edit| {
-            save_edited_task(db, id, &project, edit)
-        });
-    }
+    let template = edit_template(db, &project, &existing)?;
+    let tags = &template.tags;
     let Some(edit) = edit_in_editor(&template)? else {
-        return unchanged("task", "updated");
+        let nothing = Saved::of(&project, (&existing, tags), &existing, tags, out.dry_run);
+        return say_saved(&nothing, "updated", "update", out);
     };
     let target = chosen_project(db, &project, &edit.project)?;
     let mut after = edit.task.clone();
     (after.id, after.project_id) = (Some(id), target.id());
-    let saved = Saved::of(&target, (&existing, &tags), &after, &edit.tags, out.dry_run);
-    match out.dry_run {
-        true => {
-            db.checked_tag_ids(&edit.task, &edit.tags)?;
-        }
-        false => {
-            save_edited_task(db, id, &project, edit)?;
-        }
+    let mut saved = Saved::of(&target, (&existing, tags), &after, &edit.tags, out.dry_run);
+    if out.dry_run {
+        db.checked_tag_ids(&edit.task, &edit.tags)?;
+        return say_saved(&saved, "updated", "update", out);
+    }
+    let (stored, target) = save_edited_task(db, id, &project, edit)?;
+    saved.finished = task::finished(app, &target, &existing, &stored);
+    if let (Some(finished), Format::Text) = (&saved.finished, out.format) {
+        say_finished(&target, "the task", &finished.bridged, &finished.ingest);
+    }
+    if out.plain() {
+        // the editor's own line: a buffer saved changed counts as an update even when no field
+        // `changed` lists differs (`matrix_placed`, say)
+        println!("updated task '{}'", stored.label(&target));
+        return Ok(());
     }
     say_saved(&saved, "updated", "update", out)
 }
 
-/// Writes the task saved from `iter task edit`'s buffer, row and tags in one transaction, and says
-/// what was saved. A move to another project is part of that transaction, as on the web:
-/// `move_task` only points the task at the new project, and `save_task` writes it.
-fn save_edited_task(db: &Db, id: i64, opened: &Project, mut edit: TaskEdit) -> Result<String> {
+/// Writes the task saved from `iter task edit`'s buffer, row and tags in one transaction, and
+/// returns it as stored with the project it is in. A move to another project is part of that
+/// transaction, as on the web: `move_task` only points the task at the new project, and
+/// `save_task` writes it.
+fn save_edited_task(
+    db: &Db,
+    id: i64,
+    opened: &Project,
+    mut edit: TaskEdit,
+) -> Result<(Task, Project)> {
     let tag_ids = db.checked_tag_ids(&edit.task, &edit.tags)?;
     let target = chosen_project(db, opened, &edit.project)?;
     db.move_task(id, &mut edit.task, opened, &target)?;
     db.save_task(Some(id), &edit.task, &tag_ids)?;
-    Ok(format!("updated task '{}'", edit.task.label(&target)))
+    edit.task.id = Some(id);
+    Ok((edit.task, target))
 }
 
 fn task_delete(app: &App, mux: &dyn Multiplexer, task_ref: Option<&str>) -> Result<()> {

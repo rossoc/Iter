@@ -22,6 +22,13 @@ fn render_template<T: Serialize + MarkdownBody>(item: &T) -> Result<String> {
     Ok(out)
 }
 
+/// `--print`: the buffer the editor would open on `template`, on standard output byte for byte,
+/// for an agent to change and hand back with `--from-file`.
+pub fn print_buffer<T: Serialize + MarkdownBody>(template: &T) -> Result<()> {
+    print!("{}", render_template(template)?);
+    Ok(())
+}
+
 /// Splits an editor buffer into YAML front matter and markdown body; the opening is optional and
 /// an unclosed front matter is all front.
 fn split_front_matter(content: &str) -> (&str, &str) {

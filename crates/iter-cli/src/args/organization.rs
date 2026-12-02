@@ -38,6 +38,12 @@ pub enum OrganizationCommand {
         /// of opening the editor
         #[clap(long, value_name = "PATH")]
         from_file: Option<String>,
+
+        /// Print the buffer the editor would open (front matter and
+        /// description) and change nothing: edit it and hand it back with
+        /// --from-file
+        #[clap(long, conflicts_with = "from_file")]
+        print: bool,
     },
 
     /// Delete an organization; its projects are kept, no longer in one

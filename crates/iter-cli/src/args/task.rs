@@ -140,6 +140,16 @@ pub enum TaskCommand {
         #[clap(long)]
         dry_run: bool,
 
+        /// Print the buffer the editor would open (front matter and
+        /// description) and change nothing: edit it and hand it back with
+        /// --from-file
+        #[clap(long, conflicts_with_all = [
+            "name", "description", "description_file", "status", "start_time",
+            "duration", "branch_prefix", "issue", "tags", "untags", "from_file",
+            "dry_run", "format",
+        ])]
+        print: bool,
+
         /// Output format of what was saved
         #[clap(long, short = 'f', value_enum, default_value_t = DataFormat::Text)]
         format: DataFormat,
@@ -254,7 +264,8 @@ Without an editor (for agents and scripts):
   iter task edit '#12' --status wip
   iter task edit app/Fix\\ it --duration 1:30 --start-time none --tag urgent --untag later
   iter task edit '#12' --description-file - < notes.md
-  iter task edit '#12' --from-file - < buffer.md   # the whole buffer the editor would show
+  iter task edit '#12' --print > buffer.md         # the whole buffer the editor would show...
+  iter task edit '#12' --from-file - < buffer.md   # ...changed, and handed back
 Exit codes: 0 updated, 1 error (a bad value names its flag), 2 no change.";
 
 /// How a subagent's run ended (`iter task runs --close`).

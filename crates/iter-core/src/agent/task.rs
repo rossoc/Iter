@@ -347,10 +347,15 @@ pub fn edit(
         let tag_ids = ensure_tags(db, &tags)?;
         db.write_task(Some(task.id()), &after, &tag_ids)
     })?;
-    if task.status != TaskStatus::Done && after.status == TaskStatus::Done {
-        saved.finished = Some(on_done(app, project, &after));
-    }
+    saved.finished = finished(app, project, task, &after);
     Ok(saved)
+}
+
+/// [`on_done`] when a save took `before` to done (`after`, as stored), else nothing: the one check
+/// every edit path makes after its write (the field flags, the editor, `--from-file`).
+pub fn finished(app: &App, project: &Project, before: &Task, after: &Task) -> Option<Finished> {
+    (before.status != TaskStatus::Done && after.status == TaskStatus::Done)
+        .then(|| on_done(app, project, after))
 }
 
 /// Adds the tags `tags` (made when new) and removes those named in `untags`; the rest stay.

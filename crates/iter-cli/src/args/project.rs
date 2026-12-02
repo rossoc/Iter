@@ -63,6 +63,12 @@ pub enum ProjectCommand {
         /// of opening the editor
         #[clap(long, value_name = "PATH")]
         from_file: Option<String>,
+
+        /// Print the buffer the editor would open (front matter and
+        /// description) and change nothing: edit it and hand it back with
+        /// --from-file
+        #[clap(long, conflicts_with_all = ["organization", "board", "no_board", "from_file"])]
+        print: bool,
     },
 
     /// Delete a project (and its tasks, session-configs and sessions)

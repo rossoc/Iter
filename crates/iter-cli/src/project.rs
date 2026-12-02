@@ -2,7 +2,7 @@
 
 use crate::Run;
 use crate::args::{ProjectCommand, ReportOpts};
-use crate::editor::{buffer_from_arg, edited};
+use crate::editor::{buffer_from_arg, edited, print_buffer};
 use crate::entity::update;
 use crate::output::{list_names, report_header};
 use iter_core::agent::orchestrator::{
@@ -153,7 +153,11 @@ impl Run for ProjectCommand {
                 board,
                 no_board,
                 from_file,
+                print,
             } => {
+                if *print {
+                    return print_buffer(&project_or_current(&app.db, name.name())?);
+                }
                 buffer_from_arg(from_file.as_deref())?;
                 project_edit(
                     app,

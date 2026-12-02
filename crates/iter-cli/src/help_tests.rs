@@ -297,7 +297,11 @@ fn the_snapshot_has_print_on_every_edit_of_task_184() {
         "/src/help_snapshot.txt"
     ))
     .expect("crates/iter-cli/src/help_snapshot.txt");
-    for command in ["iter task edit", "iter project edit", "iter organization edit"] {
+    for command in [
+        "iter task edit",
+        "iter project edit",
+        "iter organization edit",
+    ] {
         let help = section(&snapshot, command);
         assert!(
             help.contains("--print"),

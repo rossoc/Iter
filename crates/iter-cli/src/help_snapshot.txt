@@ -251,6 +251,9 @@ Options:
       --from-file <PATH>
           Take the whole buffer (front matter and description, as the editor shows it) from this file, `-` for standard input, instead of opening the editor
 
+      --print
+          Print the buffer the editor would open (front matter and description) and change nothing: edit it and hand it back with --from-file
+
   -h, --help
           Print help
 ===== iter organization delete
@@ -420,6 +423,9 @@ Options:
 
       --from-file <PATH>
           Take the whole buffer (front matter and description, as the editor shows it) from this file, `-` for standard input, instead of opening the editor
+
+      --print
+          Print the buffer the editor would open (front matter and description) and change nothing: edit it and hand it back with --from-file
 
   -h, --help
           Print help
@@ -643,6 +649,9 @@ Options:
       --dry-run
           Check and print what would be saved, save nothing (exit 2 when nothing would change)
 
+      --print
+          Print the buffer the editor would open (front matter and description) and change nothing: edit it and hand it back with --from-file
+
   -f, --format <FORMAT>
           Output format of what was saved
 
@@ -660,7 +669,8 @@ Without an editor (for agents and scripts):
   iter task edit '#12' --status wip
   iter task edit app/Fix\ it --duration 1:30 --start-time none --tag urgent --untag later
   iter task edit '#12' --description-file - < notes.md
-  iter task edit '#12' --from-file - < buffer.md   # the whole buffer the editor would show
+  iter task edit '#12' --print > buffer.md         # the whole buffer the editor would show...
+  iter task edit '#12' --from-file - < buffer.md   # ...changed, and handed back
 Exit codes: 0 updated, 1 error (a bad value names its flag), 2 no change.
 ===== iter task delete
 Delete a task (and its session-config and sessions)
