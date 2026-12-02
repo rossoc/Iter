@@ -564,6 +564,10 @@ mod tests {
             asked.text.contains("iter session say"),
             "says what sends it: {asked:?}"
         );
+        assert!(
+            is_unsent_note(&asked),
+            "a paste still in the box keeps the unsent marker (R10): {asked:?}"
+        );
     }
 
     // ---- task 419: after `--send`, a lost paste (claude idle, empty box) is pasted again once ----
@@ -638,12 +642,33 @@ mod tests {
         let target = iter_core::tmux::window_target(&a.session, "claude");
         let text = err.to_string();
         assert!(text.contains(&target), "names the pane: {text}");
+        assert!(text.contains("lost"), "says the prompt was lost: {text}");
         let asked = a.dir.asked().expect("the task waits for the user");
         assert_eq!(asked.kind, AskedKind::Question, "{asked:?}");
         assert!(asked.text.contains("iter session say"), "{asked:?}");
+        // R10 (round 2): the marker is honest: the prompt was lost, the box is empty, `-m`
+        // sends a message; it is not the unsent-paste marker, on which `say` presses Enter
+        assert!(asked.text.contains("lost"), "{asked:?}");
+        assert!(asked.text.contains("-m"), "says -m sends a message: {asked:?}");
+        assert!(
+            !asked.text.trim_start().starts_with(UNSENT),
+            "nothing unsent is in the box: {asked:?}"
+        );
         let log = paste_log(&a);
         assert_eq!(log.len(), 1, "{log:?}");
-        assert!(log[0].contains("not sent"), "the error: {log:?}");
+        assert!(log[0].contains("lost"), "the error: {log:?}");
+
+        // R10: `say` with no message has nothing to send into an empty box, and types nothing
+        let typed_before = typed(&a.runner.calls()).len();
+        let e = super::super::session_say(&a.app, &tmux, Some(&a.label), None)
+            .expect_err("no Enter on an empty box");
+        assert!(e.to_string().contains("nothing to send"), "{e}");
+        assert_eq!(
+            typed(&a.runner.calls()).len(),
+            typed_before,
+            "nothing typed: {:?}",
+            a.runner.calls()
+        );
     }
 
     /// R6c: the paste shows, but the Enter leaves an empty box with claude not working (the
@@ -722,5 +747,22 @@ mod tests {
         ] {
             assert!(!input_box_is_empty(pane), "not empty: {pane:?}");
         }
+    }
+
+    /// R9 (round 2): Claude Code shows a placeholder (`Try "..."`) in an empty box; it counts
+    /// as empty. Text that only starts with `Try` and no quote is typed text. Fails today: only
+    /// a bare prompt mark is empty.
+    #[test]
+    fn claude_codes_placeholder_counts_as_an_empty_box() {
+        for pane in [
+            "> Try \"refactor <filepath>\"",
+            "│ > Try \"fix lint errors\" │",
+        ] {
+            assert!(input_box_is_empty(pane), "empty: {pane:?}");
+        }
+        assert!(
+            !input_box_is_empty("> Try harder"),
+            "typed text is not the placeholder"
+        );
     }
 }
