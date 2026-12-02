@@ -16,7 +16,7 @@ use chrono::{NaiveDate, NaiveDateTime};
 use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 fn t0() -> NaiveDateTime {
@@ -381,10 +381,11 @@ enum Item {
     Typed,
 }
 
-/// What the ears gave over `audio` (0.1 s chunks) with the `talking` flag as given: each item
-/// with the audio fed (in seconds) when it was handed out, and the length (in samples) of each
-/// audio the transcriber was given.
-fn hear_talking(audio: Vec<f32>, talking: bool) -> (Vec<(Item, f64)>, Vec<usize>) {
+/// What the ears gave over `audio` (0.1 s chunks) with the `talking` flag raised once
+/// `talking_from` seconds of audio were fed (0 from the start, infinity never): each item with
+/// the audio fed (in seconds) when it was handed out, and the length (in samples) of each audio
+/// the transcriber was given.
+fn hear_talking(audio: Vec<f32>, talking_from: f64) -> (Vec<(Item, f64)>, Vec<usize>) {
     let fed = Rc::new(Cell::new(0usize));
     let mut chunks = audio
         .chunks(SAMPLE_RATE as usize / 10)
@@ -392,8 +393,13 @@ fn hear_talking(audio: Vec<f32>, talking: bool) -> (Vec<(Item, f64)>, Vec<usize>
         .collect::<Vec<_>>()
         .into_iter();
     let counter = fed.clone();
+    let talking = Arc::new(AtomicBool::new(talking_from <= 0.0));
+    let flag = talking.clone();
     let source = move || match chunks.next() {
         Some(chunk) => {
+            if counter.get() as f64 / f64::from(SAMPLE_RATE) >= talking_from {
+                flag.store(true, Ordering::SeqCst);
+            }
             counter.set(counter.get() + chunk.len());
             Chunk::Samples(chunk)
         }
@@ -409,13 +415,7 @@ fn hear_talking(audio: Vec<f32>, talking: bool) -> (Vec<(Item, f64)>, Vec<usize>
         let loud = crate::gate::rms(samples) > 0.1;
         Ok(if loud { "Make a task" } else { "for the web." }.to_string())
     });
-    let ears = Ears::new(
-        source,
-        THRESHOLD,
-        transcribe,
-        clock,
-        Arc::new(AtomicBool::new(talking)),
-    );
+    let ears = Ears::new(source, THRESHOLD, transcribe, clock, talking);
     let items = ears
         .map(|heard| {
             let when = fed.get() as f64 / f64::from(SAMPLE_RATE);
@@ -439,7 +439,7 @@ fn hear_talking(audio: Vec<f32>, talking: bool) -> (Vec<(Item, f64)>, Vec<usize>
 /// of audio at most. Fails today: `Ears::new` takes no flag and there is no `Heard::Words`.
 #[test]
 fn while_iter_talks_the_open_turn_gives_its_words_every_second() {
-    let (items, lengths) = hear_talking([hush(0.5), tone(3.0, 0.3), hush(3.0)].concat(), true);
+    let (items, lengths) = hear_talking([hush(0.5), tone(3.0, 0.3), hush(3.0)].concat(), 0.0);
     let words: Vec<_> = items
         .iter()
         .filter_map(|(item, when)| match item {
@@ -491,7 +491,10 @@ fn while_iter_talks_the_open_turn_gives_its_words_every_second() {
 /// before; told, silence alone is never transcribed.
 #[test]
 fn without_the_flag_no_words_and_one_transcription_per_turn() {
-    let (items, lengths) = hear_talking([hush(0.5), tone(3.0, 0.3), hush(3.0)].concat(), false);
+    let (items, lengths) = hear_talking(
+        [hush(0.5), tone(3.0, 0.3), hush(3.0)].concat(),
+        f64::INFINITY,
+    );
     assert!(
         !items.iter().any(|(item, _)| matches!(item, Item::Words(_))),
         "{items:?}"
@@ -509,10 +512,41 @@ fn without_the_flag_no_words_and_one_transcription_per_turn() {
         1
     );
 
-    let (items, lengths) = hear_talking(hush(5.0), true);
+    let (items, lengths) = hear_talking(hush(5.0), 0.0);
     assert!(lengths.is_empty(), "silence transcribed: {lengths:?}");
     assert!(
         items.iter().all(|(item, _)| *item == Item::Quiet),
         "{items:?}"
     );
+}
+
+/// Task 417 (refactor), characterization: the words' due time counts from when the turn opened,
+/// talking or not, so a flag raised over a turn open for more than [`WORDS_EVERY`] gives its
+/// words at the next chunk (not a second later), then about every second.
+///
+/// [`WORDS_EVERY`]: crate::ears::WORDS_EVERY
+#[test]
+fn a_flag_raised_over_a_long_open_turn_gives_its_words_at_once() {
+    let (items, _) = hear_talking([hush(0.5), tone(4.0, 0.3), hush(3.0)].concat(), 2.95);
+    let words: Vec<f64> = items
+        .iter()
+        .filter(|(item, _)| matches!(item, Item::Words(_)))
+        .map(|(_, when)| *when)
+        .collect();
+    assert!(
+        !words.is_empty(),
+        "no words once the flag was up: {items:?}"
+    );
+    assert!(
+        words[0] >= 2.95 && words[0] <= 3.15,
+        "the first words came {} s in, expected at the next chunk after 2.95 s",
+        words[0]
+    );
+    for pair in words.windows(2) {
+        let gap = pair[1] - pair[0];
+        assert!(
+            (0.85..=1.2).contains(&gap),
+            "words {gap} s apart, expected about 1 s: {words:?}"
+        );
+    }
 }

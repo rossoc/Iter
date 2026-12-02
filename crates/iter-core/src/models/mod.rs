@@ -30,8 +30,11 @@ pub use settings::Configured;
 pub use settings::Settings;
 pub use tag::is_hex_color;
 pub use tag::{IMPORTANT_TAG, Priority, Tag, URGENT_TAG};
-pub use task::parse_start_time;
 pub use task::{Duration, START_TIME_FMT, Task, TaskEdit, TaskStatus, end_text};
+pub use task::{
+    duration_error, duration_example, duration_hint, parse_start_time, start_time_error,
+    start_time_example, start_time_hint,
+};
 pub use task_ref::{TaskLabel, TaskRef};
 pub use task_state::TaskState;
 pub use traits::{Editable, MarkdownBody};

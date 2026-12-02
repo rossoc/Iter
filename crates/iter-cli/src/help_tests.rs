@@ -3,24 +3,34 @@
 //! what a person reads. The snapshot is `crates/iter-cli/src/help_snapshot.txt`; after a change to the help on
 //! purpose, `ITER_UPDATE_HELP=1 cargo test help_tests` rewrites it.
 //!
-//! `serve` exists only with the `web` feature and `listen` only with the `voice` feature, so
-//! both are left out of the snapshot: it is the same with and without them.
+//! `serve` exists only with the `web` feature, `listen` only with `voice` and `mcp` only with
+//! `mcp`, so all three ([`FEATURE_GATED`]) are left out of the snapshot: it is the same with and
+//! without them.
 
 use clap::Command;
+
+/// The commands a cargo feature gates (`serve`: web, `listen`: voice, `mcp`: mcp), left out of
+/// the snapshot so it is the same with and without default features.
+const FEATURE_GATED: [&str; 3] = ["serve", "listen", "mcp"];
+
+/// Whether `name` is a command a cargo feature gates.
+fn gated(name: &str) -> bool {
+    FEATURE_GATED.contains(&name)
+}
 
 fn render(command: &mut Command, path: &str, out: &mut String) {
     let help = command.render_long_help().to_string();
     out.push_str(&format!("===== {path}\n"));
     for line in help
         .lines()
-        .filter(|l| !l.trim_start().starts_with("serve ") && !l.trim_start().starts_with("listen "))
+        .filter(|l| !l.split_whitespace().next().is_some_and(gated))
     {
         out.push_str(line.trim_end());
         out.push('\n');
     }
     for sub in command.get_subcommands_mut() {
         let name = sub.get_name().to_string();
-        if name != "serve" && name != "listen" && name != "help" {
+        if !gated(&name) && name != "help" {
             render(sub, &format!("{path} {name}"), out);
         }
     }
@@ -48,6 +58,30 @@ fn the_help_of_every_subcommand_is_unchanged() {
             first + 1,
             before.lines().nth(first),
             now.lines().nth(first)
+        );
+    }
+}
+
+/// R2 of task 413: no feature-gated command is in the snapshot, neither its section nor its row
+/// in `iter --help`, so the snapshot holds with `--no-default-features` too. Fails today: `iter
+/// mcp` is there.
+#[test]
+fn the_snapshot_has_no_feature_gated_command() {
+    let snapshot = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/src/help_snapshot.txt"
+    ))
+    .expect("crates/iter-cli/src/help_snapshot.txt");
+    let top = section(&snapshot, "iter");
+    for name in FEATURE_GATED {
+        assert!(
+            !snapshot.contains(&format!("===== iter {name}\n")),
+            "`iter {name}` is a feature's, its section is left out of the snapshot"
+        );
+        assert!(
+            !top.lines()
+                .any(|l| l.split_whitespace().next() == Some(name)),
+            "`{name}` is a feature's, its row is left out of `iter --help`"
         );
     }
 }

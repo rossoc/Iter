@@ -32,12 +32,12 @@ mod models_tests;
 #[cfg(test)]
 mod mouth_tests;
 
-use iter_core::agent::ingest_job::ingest_transcript_in_background;
 use iter_core::agent::state::task_states;
 use iter_core::app::App;
 use iter_core::db::{Db, Table};
 use iter_core::models::{Project, Task, TaskState, TaskStatus};
 use iter_core::tmux::TmuxClient;
+use iter_core::voice::closing_ingest::ingest_transcript_in_background;
 use iter_core::voice::{brain, listen_state};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;

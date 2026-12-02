@@ -8,7 +8,7 @@ use crate::{
     prelude::*,
 };
 use iter_core::{
-    models::{Duration, Task, parse_start_time},
+    models::{Duration, Task, parse_start_time, start_time_error},
     reporting::parse_day,
 };
 use topcoat::router::content::Json;
@@ -20,8 +20,7 @@ fn schedule(task: &mut Task, target: &str) -> std::result::Result<(), String> {
         task.start_time = None;
         return Ok(());
     }
-    let start =
-        parse_start_time(target).ok_or_else(|| format!("Start time '{target}' is not valid."))?;
+    let start = parse_start_time(target).ok_or_else(|| start_time_error(target))?;
     task.start_time = Some(start);
     task.duration.get_or_insert(Duration(60));
     Ok(())
@@ -84,5 +83,13 @@ mod tests {
         schedule(&mut t, "").expect("empty target unschedules");
         assert_eq!(t.start_time, None);
         assert!(schedule(&mut t, "later").is_err());
+    }
+
+    /// Task 174 R6: a drop on a slot that does not parse says the shared start-time error, with
+    /// its example.
+    #[test]
+    fn a_bad_slot_is_refused_in_the_shared_wording() {
+        let refused = schedule(&mut task(), " later ").expect_err("refused");
+        assert_eq!(refused, iter_core::models::start_time_error("later"));
     }
 }

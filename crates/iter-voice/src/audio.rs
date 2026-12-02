@@ -4,6 +4,11 @@
 /// whisper's sample rate.
 pub const SAMPLE_RATE: u32 = 16_000;
 
+/// `duration` in samples at [`SAMPLE_RATE`].
+pub fn samples_in(duration: std::time::Duration) -> usize {
+    duration.as_millis() as usize * SAMPLE_RATE as usize / 1000
+}
+
 /// `interleaved` frames of `channels` at `rate`, averaged to one channel and resampled linearly
 /// to [`SAMPLE_RATE`]. Speech needs nothing finer than a linear interpolation.
 pub fn to_mono_16k(interleaved: &[f32], channels: u16, rate: u32) -> Vec<f32> {

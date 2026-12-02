@@ -5,12 +5,13 @@
 use super::Run;
 use super::args::{Args, Command, HookEvent, InternalCommand, TaskCommand, WikiCommand};
 use clap::Parser;
-use iter_core::agent::ingest_job::{HarnessChoice, ingest_args, ingest_transcript_args};
+use iter_core::agent::ingest_job::{HarnessChoice, ingest_args};
 use iter_core::agent::solve::worker_args;
 use iter_core::app::App;
 use iter_core::fixtures::{last_subject, wiki_repo as repo};
 use iter_core::models::Task;
 use iter_core::tmux::{HOOKS, hook_args};
+use iter_core::voice::closing_ingest::ingest_transcript_args;
 
 fn parse(argv: &[&str]) -> std::result::Result<Args, clap::Error> {
     Args::try_parse_from([&["iter", "wiki", "pending"], argv].concat())
