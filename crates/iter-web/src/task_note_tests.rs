@@ -271,8 +271,11 @@ fn marking_a_task_done_in_the_edit_form_bridges_its_notes() {
         let task: Task = db.get(id).expect("reads").expect("the task");
         let dir = taskdir::of(&db, &project, &task).expect("the task folder");
         dir.ensure().expect("the folder is made");
-        std::fs::write(dir.notes_dir().join("thought.md"), format!("Words of {name}.\n"))
-            .expect("the note");
+        std::fs::write(
+            dir.notes_dir().join("thought.md"),
+            format!("Words of {name}.\n"),
+        )
+        .expect("the note");
         tasks.push((id, name));
     }
     let today = notes.join(format!(

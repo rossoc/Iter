@@ -130,8 +130,12 @@ impl EditForm for TaskForm {
     }
 
     /// Tags are resolved first, so an unknown tag is reported before a taken name (only the write checks the name).
+    /// A save that makes the task done bridges its notes as `iter task done` does (see [`became_done`]).
     fn save(&self, db: &Db, id: i64, task: &Task) -> Result<()> {
         let tag_ids = self.tag_ids(db)?;
+        let was_done = db
+            .get::<Task>(id)?
+            .is_some_and(|stored| stored.status == TaskStatus::Done);
         let mut task = task.clone();
         if let Ok(target) = self.move_to.trim().parse::<i64>()
             && target != task.project_id
@@ -149,11 +153,44 @@ impl EditForm for TaskForm {
             db.move_task(id, &mut task, &from, &project)?;
         }
         db.save_task(Some(id), &task, &tag_ids)?;
+        if !was_done && task.status == TaskStatus::Done {
+            became_done(db, id, &task);
+        }
         Ok(())
     }
 
     fn insert(&self, db: &Db, task: &Task) -> Result<i64> {
         db.save_task(None, task, &self.tag_ids(db)?)
+    }
+}
+
+/// A task the form just made done gets what every done task gets (its notes into today's note
+/// of the project, maybe the wiki ingest). The row is already saved, so a problem here is only
+/// reported in the server's log, never a refusal of the form.
+fn became_done(db: &Db, id: i64, task: &Task) {
+    let outcome = (|| -> topcoat::Result<_> {
+        let project = db
+            .get::<Project>(task.project_id)?
+            .ok_or(IterError::NotFound {
+                kind: "project",
+                name: task.project_id.to_string(),
+            })?;
+        Ok(iter_core::agent::task::on_done(
+            &crate::cx::app()?,
+            &project,
+            task,
+        ))
+    })();
+    match outcome {
+        Ok(finished) => {
+            if let Err(e) = finished.bridged {
+                eprintln!("iter: the notes of task #{id} were not added to today's note: {e}");
+            }
+            if let iter_core::agent::ingest_job::Auto::Failed(e) = finished.ingest {
+                eprintln!("iter: the wiki ingest for task #{id} did not start: {e}");
+            }
+        }
+        Err(e) => eprintln!("iter: task #{id} is done but its notes were not bridged: {e}"),
     }
 }
 
