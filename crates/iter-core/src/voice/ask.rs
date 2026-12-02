@@ -60,17 +60,21 @@ impl Ask<'_> {
     /// One run of `claude` in the transcripts folder, the prompt on standard input.
     fn run(&self, session: Session, prompt: &str) -> Result<(String, String)> {
         std::fs::create_dir_all(self.transcripts)?;
-        let mut child = Command::new(self.program)
+        let mut command = Command::new(self.program);
+        command
             .args(args(self.model, session))
             .current_dir(self.transcripts)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|source| IterError::Spawn {
-                tool: "claude",
-                source,
-            })?;
+            .stderr(Stdio::piped());
+        // a process group of its own, as the listen brain's: the terminal's Ctrl-C to `iter serve`
+        // must not reach claude, so the reply still comes and lands in the transcript (task 353)
+        #[cfg(unix)]
+        std::os::unix::process::CommandExt::process_group(&mut command, 0);
+        let mut child = command.spawn().map_err(|source| IterError::Spawn {
+            tool: "claude",
+            source,
+        })?;
         if let Some(mut stdin) = child.stdin.take() {
             // a claude that exits early closes the pipe: its exit status says why
             let _ = stdin.write_all(prompt.as_bytes());

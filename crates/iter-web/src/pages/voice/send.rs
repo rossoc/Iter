@@ -24,8 +24,16 @@ static TURN: Mutex<()> = Mutex::new(());
 static LAST_ERROR: Mutex<Option<String>> = Mutex::new(None);
 
 /// Whether a typed turn waits for its reply.
-pub(super) fn in_flight() -> bool {
+pub(crate) fn in_flight() -> bool {
     IN_FLIGHT.load(Ordering::SeqCst) > 0
+}
+
+/// Resolves once no typed turn waits for its reply (its reply then in the transcript): `iter
+/// serve` waits on it after Ctrl-C (task 353). Polls, so it never blocks a runtime thread.
+pub(crate) async fn answered() {
+    while in_flight() {
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
 }
 
 pub(super) fn last_error() -> Option<String> {
