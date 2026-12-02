@@ -75,6 +75,10 @@ pub trait Multiplexer {
     /// Presses Enter in the pane `target`, once: submits what was pasted there.
     fn press_enter(&self, target: &str) -> Result<()>;
 
+    /// What the pane `target` shows now (`capture-pane -p`), trimmed; none when it cannot be
+    /// asked or shows nothing.
+    fn capture_pane(&self, target: &str) -> Option<String>;
+
     /// Session plus hooks: the part of `session new` that can fail, so its unwind guards this call.
     fn start_tracked_session(&self, name: &str, cwd: &str) -> Result<()> {
         self.create_session(name, cwd)?;
@@ -297,6 +301,10 @@ impl Multiplexer for TmuxClient<'_> {
 
     fn press_enter(&self, target: &str) -> Result<()> {
         self.run(&["send-keys", "-t", target, "Enter"])
+    }
+
+    fn capture_pane(&self, target: &str) -> Option<String> {
+        self.output_trimmed(&["capture-pane", "-p", "-t", target])
     }
 }
 
