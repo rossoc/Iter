@@ -901,3 +901,44 @@ fn a_session_divider_shows_only_its_time() {
         );
     }
 }
+
+// ---- task 372 (R1): the day page says its day ------------------------------------------------------
+
+/// Task 372, R1: the chat page's `[data-voice-page]` says the day it shows in
+/// `data-voice-day="YYYY-MM-DD"`, so voice.js can tell a conversation of a later day (started
+/// today while `/` still shows yesterday) from one of the page's own: on `/` (the newest day, also
+/// when that is yesterday) and on every `/chat/<day>`; the empty `/` (no conversations at all)
+/// shows no day and has none. Fails today: the attribute does not exist.
+#[test]
+fn the_day_page_says_its_day() {
+    if isolated_in(module_path!(), "the_day_page_says_its_day", None) {
+        return;
+    }
+    let day_of = |path: &str| -> Option<String> {
+        let body = page(path).body;
+        let tag = tag_with(main_of(&body), "data-voice-page").to_string();
+        tag.split(r#"data-voice-day=""#)
+            .nth(1)
+            .map(|rest| rest[..rest.find('"').expect("a closed value")].to_string())
+    };
+    assert_eq!(day_of("/"), None, "the empty / shows no day");
+    // the bug's morning: yesterday is the newest day with transcripts, so / shows it
+    let yesterday = today() - Span::days(1);
+    transcript(
+        &transcripts(),
+        at(yesterday, 7, 0),
+        "0700",
+        None,
+        &[(0, "user", "Early words")],
+    );
+    assert_eq!(day_of("/"), Some(ymd(yesterday)), "/ shows yesterday");
+    let [today, yesterday, older] = three_days();
+    for (path, day) in [
+        ("/".to_string(), today),
+        (format!("/chat/{}", ymd(today)), today),
+        (format!("/chat/{}", ymd(yesterday)), yesterday),
+        (format!("/chat/{}", ymd(older)), older),
+    ] {
+        assert_eq!(day_of(&path), Some(ymd(day)), "{path} says the day it shows");
+    }
+}
