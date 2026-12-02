@@ -431,3 +431,73 @@ fn every_message_takes_a_leading_dash() {
     let parsed = Args::try_parse_from(["iter", "project", "ask", "-m", "-x"]);
     assert!(parsed.is_ok(), "project ask -m -x: {:?}", parsed.err());
 }
+
+/// `iter internal agent [<task>] <state>`: the task and state it parsed to.
+fn agent(argv: &[&str]) -> (Option<i64>, super::args::AgentState) {
+    let args = Args::try_parse_from(argv).unwrap_or_else(|e| panic!("{argv:?}: {e}"));
+    let Command::Internal {
+        action: InternalCommand::Agent { task, state },
+    } = args.command
+    else {
+        panic!("{argv:?} is not `internal agent`");
+    };
+    (task, state)
+}
+
+/// R1 of task 343: the Claude Code hooks `session new` installs name no task (two sessions on
+/// one folder share the file, so a task id in it would be the last session's), and each parses
+/// as `internal agent <state>` with no task, `awaiting` for Stop and Notification, `working` for
+/// UserPromptSubmit and PreToolUse. Fails today: the hooks carry the task id and the task is a
+/// required positional (and the hooks are installed from the cli, not `iter_core`).
+#[test]
+fn every_installed_claude_hook_parses_as_internal_agent_with_no_task() {
+    use super::args::AgentState;
+    let cwd = iter_core::fixtures::scratch("argv343-hooks");
+    std::fs::create_dir_all(&cwd).expect("a scratch folder");
+    assert_eq!(iter_core::agent::claude_hooks::install(&cwd), None);
+    let text = std::fs::read_to_string(cwd.join(".claude").join("settings.local.json"))
+        .expect("the settings file");
+    let settings: serde_json::Value = serde_json::from_str(&text).expect("JSON");
+    for (event, state) in [
+        ("Stop", AgentState::Awaiting),
+        ("Notification", AgentState::Awaiting),
+        ("UserPromptSubmit", AgentState::Working),
+        ("PreToolUse", AgentState::Working),
+    ] {
+        let commands: Vec<&str> = settings["hooks"][event]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .flat_map(|g| g["hooks"].as_array().into_iter().flatten())
+            .filter_map(|h| h["command"].as_str())
+            .collect();
+        assert_eq!(commands.len(), 1, "{event}: {text}");
+        // what comes after the binary (its path may be quoted): `internal agent ...`
+        let (_, tail) = commands[0]
+            .split_once(" internal agent ")
+            .unwrap_or_else(|| panic!("{event} runs no `internal agent`: {}", commands[0]));
+        let mut argv = vec!["iter", "internal", "agent"];
+        argv.extend(tail.split_whitespace());
+        assert_eq!(agent(&argv), (None, state), "{event}: {}", commands[0]);
+    }
+}
+
+/// R1 of task 343: a claude started before the update still runs the old hook, with the task's
+/// id: it keeps parsing, as that task; the new one has none. Fails today: the task is a
+/// required `i64`, so `agent working` does not parse (and `task` is not an `Option`).
+#[test]
+fn the_old_claude_hook_with_a_task_id_still_parses() {
+    use super::args::AgentState;
+    assert_eq!(
+        agent(&["iter", "internal", "agent", "7", "awaiting"]),
+        (Some(7), AgentState::Awaiting)
+    );
+    assert_eq!(
+        agent(&["iter", "internal", "agent", "7", "working"]),
+        (Some(7), AgentState::Working)
+    );
+    assert_eq!(
+        agent(&["iter", "internal", "agent", "working"]),
+        (None, AgentState::Working)
+    );
+}

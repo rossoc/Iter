@@ -705,6 +705,89 @@ fn internal_agent_with_garbage_on_standard_input_still_marks_the_task() {
     assert!(marker.is_file(), "the marker {}", marker.display());
 }
 
+// ---- task 343: the claude hooks name no task ----
+
+/// R1 of task 343: `iter internal agent awaiting|working` with no task finds it like every
+/// command does; here through `ITER_TASK`, which `session new` sets for the session's windows.
+/// Fails today: the task is a required positional (clap exits 2, no marker).
+#[test]
+fn internal_agent_without_a_task_marks_the_task_of_iter_task() {
+    let home = Home::new("agent-no-task-env", None);
+    let marker = task_folder(&home, 1).join("awaiting");
+    let out = home
+        .command(&["internal", "agent", "awaiting"])
+        .env("ITER_TASK", "app/Fix it")
+        .output()
+        .expect("the iter binary runs");
+    ok(&out, "ITER_TASK=app/Fix it iter internal agent awaiting");
+    assert!(marker.is_file(), "the marker {}", marker.display());
+    let out = home
+        .command(&["internal", "agent", "working"])
+        .env("ITER_TASK", "app/Fix it")
+        .output()
+        .expect("the iter binary runs");
+    ok(&out, "ITER_TASK=app/Fix it iter internal agent working");
+    assert!(!marker.exists(), "the marker is gone");
+}
+
+/// R1 of task 343: with no `ITER_TASK`, a hook run in a task's worktree marks that task.
+/// Fails today: the task is a required positional.
+#[test]
+fn internal_agent_without_a_task_marks_the_task_whose_worktree_it_runs_in() {
+    use iter_core::models::SessionConfig;
+    let home = Home::new("agent-no-task-worktree", None);
+    let worktree = home.root.join("code").join(".iter-worktrees").join("1-fix-it");
+    std::fs::create_dir_all(&worktree).expect("the worktree folder");
+    home.db()
+        .insert(&SessionConfig {
+            id: None,
+            task_id: 1,
+            tmux_session_name: None,
+            github_branch: None,
+            worktree_path: Some(worktree.display().to_string()),
+        })
+        .expect("the session-config inserts");
+    let marker = task_folder(&home, 1).join("awaiting");
+    let out = home
+        .command(&["internal", "agent", "awaiting"])
+        .current_dir(&worktree)
+        .output()
+        .expect("the iter binary runs");
+    ok(&out, "iter internal agent awaiting, in the worktree");
+    assert!(marker.is_file(), "the marker {}", marker.display());
+}
+
+/// R1 of task 343: a hook must never break claude: with no task to find (no `ITER_TASK`, not in
+/// a worktree, no tmux) it says so on stderr, exits 0 and marks nothing. Fails today: clap
+/// exits 2 on the missing task.
+#[test]
+fn internal_agent_without_a_task_and_nothing_to_find_exits_zero() {
+    let home = Home::new("agent-no-task-none", None);
+    for word in ["awaiting", "working"] {
+        let out = home.run(&["internal", "agent", word]);
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "{word}:\n--- stdout\n{}\n--- stderr\n{}",
+            text(&out.stdout),
+            text(&out.stderr)
+        );
+        assert!(
+            text(&out.stdout).trim().is_empty(),
+            "quiet: {}",
+            text(&out.stdout)
+        );
+        assert!(
+            !text(&out.stderr).trim().is_empty(),
+            "{word}: a line on stderr says no task was found"
+        );
+    }
+    assert!(
+        !task_folder(&home, 1).join("awaiting").exists(),
+        "no task was marked"
+    );
+}
+
 /// Decision 3: `iter session last <task>` exists and, for a task with a marker but no tmux
 /// session (so not waiting: the state needs the session), says `<label> is not waiting.`, exit
 /// 0. Fails today: there is no `session last` (clap exits 2).
