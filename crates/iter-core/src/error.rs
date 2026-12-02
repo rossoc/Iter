@@ -202,16 +202,40 @@ pub enum IterError {
 
     #[error(
         "'{0}' has no branch and worktree to save -- \
-         --save merges the ones `iter session new` creates"
+         --save and --pick land the ones `iter session new` creates"
     )]
     NothingToSave(String),
 
     #[error(
         "{path} doesn't have '{branch}' checked out -- \
-         --save merges into the branch that's checked out there, so check \
+         --save and --pick land on the branch that's checked out there, so check \
          out '{branch}' first"
     )]
     NotOnDefaultBranch { path: String, branch: String },
+
+    /// A `--pick` naming something that is not a commit of the task's branch missing from the
+    /// default branch.
+    #[error(
+        "'{commit}' is not a commit of '{branch}' that '{default_branch}' lacks -- \
+         --pick takes the commits the branch has over '{default_branch}' \
+         (`git log {default_branch}..{branch}`)"
+    )]
+    NotAPick {
+        commit: String,
+        branch: String,
+        default_branch: String,
+    },
+
+    #[error(
+        "picking commits of '{branch}' onto '{into}' stopped -- git's output above \
+         says what's in the way; finish it in {path} (`git cherry-pick --continue`, \
+         or `--abort`), then re-run"
+    )]
+    PickStopped {
+        branch: String,
+        into: String,
+        path: String,
+    },
 
     #[error(
         "merging '{branch}' into '{into}' stopped -- git's output above \

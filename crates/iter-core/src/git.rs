@@ -72,16 +72,19 @@ pub struct Commit {
     pub subject: String,
 }
 
-/// The commits of `branch` not in `base`, oldest first (`git log --reverse base..branch`). A
-/// failing probe (no such branch, not a repo) answers none.
+/// The commits of `branch` not in `base`, oldest first, leaving out one whose change `base`
+/// already has (picked there before: `--cherry-pick`), so a pick that stopped and was finished
+/// by hand is not offered again. A failing probe (no such branch, not a repo) answers none.
 pub fn commits_ahead(dir: &str, base: &str, branch: &str) -> Vec<Commit> {
     if refuse_option(base).is_err() || refuse_option(branch).is_err() {
         return Vec::new();
     }
-    let range = format!("{base}..{branch}");
+    let range = format!("{base}...{branch}");
     let Some(log) = Git(Some(dir)).output_trimmed(&[
         "log",
         "--reverse",
+        "--right-only",
+        "--cherry-pick",
         "--format=%H%x09%s",
         &range,
         "--",
