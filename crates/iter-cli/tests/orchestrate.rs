@@ -635,25 +635,29 @@ fn wait_reports_a_result_sketch() {
 /// A `tmux` that logs its calls and answers `claude` to every question, and a session row for the
 /// task named `s1`; `internal paste` is what `session new` starts for the `claude` window.
 /// `capture-pane` shows a pane like claude's: an empty input box, the paste once `paste-buffer`
-/// ran, claude working once `send-keys` ran, so a worker that checks the pane sees its paste land
-/// and its Enter taken.
+/// ran, claude working once `send-keys` ran, so a worker that checks the pane sees its paste land;
+/// `send-keys` also rewrites the task's transcript record as claude's UserPromptSubmit hook does,
+/// which is how the worker knows its Enter was taken (task 429).
 fn pasted(send: bool, tag: &str) -> Vec<String> {
     let home = Home::new(tag);
     let pane = home.root.join("pane");
+    let id = home.task_id("Fix it");
+    let taskdir = home.notes.join("tasks").join(id.to_string());
     home.script(
         "tmux",
         &format!(
             "#!/bin/sh\necho \"$*\" >> '{log}'\ncase \"$1\" in\n\
              paste-buffer) echo '> [Pasted text #1 +40 lines]' > '{pane}' ;;\n\
-             send-keys) echo '* Working...' > '{pane}' ;;\n\
+             send-keys) echo '* Working...' > '{pane}'; mkdir -p '{taskdir}'; \
+             echo session.jsonl > '{taskdir}/transcript' ;;\n\
              capture-pane) cat '{pane}' 2>/dev/null || echo '> '; exit 0 ;;\n\
              esac\necho claude\n",
             log = home.root.join("tmux.log").display(),
             pane = pane.display(),
+            taskdir = taskdir.display(),
         ),
     );
     install_shipped_complete(&home);
-    let id = home.task_id("Fix it");
     home.db()
         .insert(&SessionConfig {
             id: None,

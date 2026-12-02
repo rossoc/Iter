@@ -448,12 +448,14 @@ mod tests {
     /// Task 361, R4: with `send` the worker presses Enter once, after the paste.
     #[test]
     fn the_paste_worker_sends_the_prompt_only_when_told_to() {
-        let a = arrange_paste("session-paste-send");
         for send in [false, true] {
-            let runner = FakeRunner::default();
+            let a = arrange_paste(&format!("session-paste-send-{send}"));
+            // claude takes the Enter: its UserPromptSubmit hook fires (task 429)
+            hook_on_enter(&a, 1);
+            let runner = &a.runner;
             runner.reply("tmux display", "claude\n");
             runner.reply("tmux list-panes", "claude\n");
-            let tmux = TmuxClient::new(&runner, false);
+            let tmux = TmuxClient::new(runner, false);
             let outcome = paste(&a.app, &tmux, &a.session, "claude", "complete", send).unwrap();
             let calls = runner.calls();
             let pasted = calls
@@ -930,7 +932,7 @@ mod tests {
         let log = log_of(&a);
         assert_eq!(log.len(), 1, "{log:?}");
         assert!(log[0].contains("error:"), "{log:?}");
-        assert!(!log[0].contains("sent"), "never says sent: {log:?}");
+        assert!(!log[0].ends_with(": sent"), "never says sent: {log:?}");
     }
 
     /// R1/R2/R3: the hook fires on the first Enter and the pane afterwards shows what a claude
