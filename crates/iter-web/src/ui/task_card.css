@@ -19,8 +19,10 @@
    fading takes --muted on --bg-2 under 4.5:1); only its underline is faint until the card is
    reached by pointer or keyboard */
 .tcard:hover .tcard-act,.tcard:focus-within .tcard-act{text-decoration-color:currentColor}
-/* the card takes focus (tabindex -1) when a link lands on it (#card-7): not a control, its links carry their own ring */
-.tcard:focus{outline:none}
+/* the card takes focus (tabindex -1) after a pick-mode move or when a link lands on it (#card-7):
+   the global :focus-visible ring shows where the keyboard landed (a mouse click inside the card
+   does not ring it), drawn with the card's own --r-md radius instead of base.css's --r-sm */
+.tcard:focus-visible{border-radius:var(--r-md)}
 .can-drag .tcard{cursor:grab}
 .tcard.dragging{opacity:.45}
 /* being moved: a --bg-3 fill and a dashed accent border plus the words "Being moved", not

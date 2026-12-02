@@ -149,3 +149,57 @@ fn a_running_agents_output_has_no_refresh_link() {
         "pages/agent/agents.rs still renders a Refresh link"
     );
 }
+
+/// The rules of `css` with `selector` as one of their comma-separated selectors.
+fn rules_for(css: &str, selector: &str) -> Vec<String> {
+    rules(css)
+        .into_iter()
+        .filter(|(s, _)| s.split(',').any(|one| one.trim() == selector))
+        .map(|(_, d)| d)
+        .collect()
+}
+
+/// R1 (#169 F11): a task card that takes focus (after a pick-mode move, or a `#card-N` link on
+/// its `tabindex=-1`) shows where the keyboard landed: no rule takes the ring away, and a
+/// `.tcard:focus-visible` rule exists (mouse clicks inside the card do not ring it). Fails
+/// today: `.tcard:focus{outline:none}` hides the ring.
+#[test]
+fn a_focused_card_shows_its_ring() {
+    let css = source("ui/task_card.css");
+    for selector in [".tcard:focus", ".tcard:focus-visible"] {
+        for declarations in rules_for(&css, selector) {
+            for property in ["outline", "outline-style", "outline-width"] {
+                if let Some(v) = value(&declarations, property) {
+                    assert!(
+                        !matches!(v, "none" | "0" | "0px" | "hidden"),
+                        "`{selector}` hides the focus ring: {property}:{v}"
+                    );
+                }
+            }
+        }
+    }
+    assert!(
+        !rules_for(&css, ".tcard:focus-visible").is_empty(),
+        "ui/task_card.css has no `.tcard:focus-visible` rule"
+    );
+    // the reader of one selector among several is right
+    assert_eq!(
+        rules_for(".a:focus,.b{outline:none}.a:focus-within{x:y}", ".a:focus"),
+        ["outline:none"]
+    );
+}
+
+/// R2 (#169 F11): the ring keeps the card's shape: the global `:focus-visible` rule rounds it
+/// with `--r-sm`, the card is `--r-md`, so the card's focus rule sets its radius back. Fails
+/// today: no `.tcard:focus-visible` rule.
+#[test]
+fn a_focused_cards_ring_keeps_its_radius() {
+    let css = source("ui/task_card.css");
+    let radius = rules_for(&css, ".tcard:focus-visible")
+        .iter()
+        .find_map(|d| value(d, "border-radius").map(str::to_string));
+    assert!(
+        matches!(radius.as_deref(), Some("var(--r-md)")),
+        "`.tcard:focus-visible` border-radius is {radius:?}, not var(--r-md)"
+    );
+}
