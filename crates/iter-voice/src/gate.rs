@@ -2,7 +2,7 @@
 //! threshold and ends after [`END_AFTER`] of quieter windows. whisper's own VAD then drops what
 //! is not speech; this only decides where a turn ends.
 
-use crate::audio::SAMPLE_RATE;
+use crate::audio::{SAMPLE_RATE, samples_in};
 use std::time::Duration;
 
 /// The silence that ends a turn.
@@ -134,8 +134,7 @@ impl Gate {
                     return None;
                 }
                 self.quiet += WINDOW;
-                let end = (END_AFTER.as_millis() as usize) * (SAMPLE_RATE as usize) / 1000;
-                if self.quiet >= end {
+                if self.quiet >= samples_in(END_AFTER) {
                     return self.close();
                 }
                 None
