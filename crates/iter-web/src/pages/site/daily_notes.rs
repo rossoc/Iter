@@ -86,11 +86,9 @@ impl Owner {
     }
 
     fn crumbs(&self) -> Vec<Crumb> {
-        trail(
-            &self.org,
-            self.project.as_ref(),
-            Crumb::link("Notes", notes_tab_url(&self.base)),
-        )
+        let mut crumbs = trail(&self.org, self.project.as_ref());
+        crumbs.push(Crumb::link("Notes", notes_tab_url(&self.base)));
+        crumbs
     }
 
     /// The note of `day`, with its neighbours. No such note is a 404.
@@ -223,7 +221,7 @@ pub(crate) async fn note_editor(
     text: &str,
 ) -> Result<impl View> {
     Ok(view! {
-        form_shell(action: here, error: error, cancel: here,
+        form_shell(action: here, error: error, cancel: Some(here),
             textarea(name: TEXT, label: "Note", value: text, hide_label: true)
         )
     })

@@ -61,7 +61,7 @@ pub async fn edit_page(
             if let Some(items) = sections {
                 tabs(label: "Sections", items: items)
             }
-            form_shell(action: action, error: error, cancel: cancel, submit_label: submit_label,
+            form_shell(action: action, error: error, cancel: Some(cancel.as_str()), submit_label: submit_label,
                 name_and_description(name: name, description: description, error: error)
                 (child)
             )

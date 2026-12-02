@@ -1,6 +1,6 @@
 //! A pop-up without script: the page links to its own URL with a flag
 //! (`?new=task`) and the server renders the modal over it. The page behind is
-//! `inert`; closing is a link back to the URL without the flag (the ✕, Cancel, the
+//! `inert`; closing is a link back to the URL without the flag (the ✕ and the
 //! backdrop). `/modal.js` adds Esc and the focus trap; without it Esc does
 //! nothing and Tab can leave the pop-up.
 
@@ -28,7 +28,7 @@ pub async fn modal(
     })
 }
 
-/// A pop-up holding one form: `modal` over `form_shell`, cancelling to `close`.
+/// A pop-up holding one form: `modal` over `form_shell`; its ✕ goes to `close` (no Cancel, P1).
 #[component]
 pub async fn form_modal(
     id: &str,
@@ -41,7 +41,7 @@ pub async fn form_modal(
 ) -> Result<impl View> {
     Ok(view! {
         modal(id: id, title: title, close: close.as_str(),
-            form_shell(action: action, error: error, cancel: close.as_str(), submit_label: submit, (child))
+            form_shell(action: action, error: error, submit_label: submit, (child))
         )
     })
 }

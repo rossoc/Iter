@@ -18,7 +18,7 @@ pub async fn screen(
     #[default] error: Option<&FormError>,
 ) -> Result<impl View> {
     let base = board_info_url(stored.id());
-    let crumbs = [boards_crumb(), Crumb::label("Settings")];
+    let crumbs = [boards_crumb()];
     let sections = board_tabs(stored.id(), BoardSection::Settings);
     Ok(view! {
         edit_page(

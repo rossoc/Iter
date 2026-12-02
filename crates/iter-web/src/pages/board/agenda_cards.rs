@@ -122,17 +122,17 @@ pub async fn side(
                             }
                         )
                     }
-                    unplaced_list(id: "important-title", title: "Important, not scheduled", empty: "No important tasks waiting.", count: split.important.len(), collapsible: true,
+                    unplaced_list(id: "important-title", title: "Important", empty: "No important tasks.", count: split.important.len(), collapsible: true,
                         for card in split.important.iter() {
                             task_card(card: ctx.view(card), draggable: true)
                         }
                     )
-                    unplaced_list(id: "other-title", title: "Urgent, not scheduled", empty: "No urgent tasks waiting.", count: split.other.len(), collapsible: true,
+                    unplaced_list(id: "urgent-title", title: "Urgent", empty: "No urgent tasks.", count: split.other.len(), collapsible: true,
                         for card in split.other.iter() {
                             task_card(card: ctx.view(card), draggable: true)
                         }
                     )
-                    unplaced_list(id: "backlog-title", title: "Backlog", empty: "Nothing in the backlog.", count: split.backlog.len(), collapsible: true,
+                    unplaced_list(id: "other-title", title: "Other", empty: "No other tasks.", count: split.backlog.len(), collapsible: true,
                         for card in split.backlog.iter() {
                             task_card(card: ctx.view(card), draggable: true)
                         }

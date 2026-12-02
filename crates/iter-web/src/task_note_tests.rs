@@ -42,7 +42,7 @@ fn ok(path: &str) -> String {
     page.body
 }
 
-/// R1a: a task note opens on its own page, with the crumbs Project / Task / Notes / name
+/// R1a: a task note opens on its own page, with the crumbs Projects / project / task / Notes / name
 /// (no organization here) and the whole note rendered.
 #[test]
 fn a_task_note_has_its_own_page() {

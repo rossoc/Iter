@@ -6,7 +6,7 @@ use super::{all::*, kit::*};
 /// in `url.rs`). The brand links to `/`, the chat.
 pub const NAV: [(&str, &str, &str); 5] = [
     ("Projects", "/projects", FOLDER),
-    ("Board", "/boards", KANBAN),
+    ("Boards", "/boards", KANBAN),
     ("Agents", "/agents", ICON_AGENTS),
     ("Instructions", "/instructions", FILE_TEXT),
     ("Settings", "/settings", SLIDERS),
@@ -58,7 +58,7 @@ pub async fn frame(
             <a class="skip" href="#main" if covered { inert="" }>"Skip to content"</a>
             <header class="bar" if covered { inert="" }>
                 <a class="brand" href="/">(icon(MARK)) "iter"</a>
-                <nav aria-label="Main">
+                <nav class="pills" aria-label="Main">
                     for (label, href, svg) in NAV.iter() {
                         <a href=(*href) if *href == current { aria-current="true" }>(icon(svg)) (*label)</a>
                     }

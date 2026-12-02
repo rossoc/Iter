@@ -139,7 +139,7 @@ fn yes_no(b: bool) -> &'static str {
 async fn agents_part(uses: &[Use]) -> Result<impl View> {
     Ok(view! {
         data_table(caption: "Agents given this instruction, the latest first", columns: &["Agent", "Task", "Status"],
-            class: "tasks agents", empty: uses.is_empty().then_some("No agent has been given this instruction yet."),
+            class: "tasks agents", empty: uses.is_empty().then_some("No agents yet."),
             for u in uses.iter() {
                 table_row(
                     cell(
@@ -197,11 +197,8 @@ async fn detail_screen(
     let heading = label_of(name);
     let crumbs = match &scope.project {
         Some(p) => {
-            let mut c = trail(
-                &scope.org,
-                Some(p),
-                Crumb::link("Instructions", instructions_target(scope)),
-            );
+            let mut c = trail(&scope.org, Some(p));
+            c.push(Crumb::link("Instructions", instructions_target(scope)));
             c.push(Crumb::label(heading.as_str()));
             c
         }

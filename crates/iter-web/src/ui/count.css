@@ -1,4 +1,4 @@
-.count{font:500 .75rem var(--mono);padding:0 6px;border:1px solid transparent;border-radius:var(--r-pill);background:var(--bg-3);color:var(--fg);
+.count{font:500 var(--t-small) var(--mono);padding:0 6px;border:1px solid transparent;border-radius:var(--r-pill);background:var(--bg-3);color:var(--fg);
   font-variant-numeric:tabular-nums}
 /* forced colors paint transparent borders; with no background the pill needs a line */
 @media (forced-colors:active){.count{border-color:CanvasText}}

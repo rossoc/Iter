@@ -46,7 +46,7 @@ pub async fn screen(
     #[default] error: Option<&FormError>,
 ) -> Result<impl View> {
     let base = org_url(stored.id());
-    let crumbs = [Crumb::label("Organization")];
+    let crumbs = trail(&None, None);
     let settings = org.settings();
     let db = fresh_db()?;
     let (projects_n, tasks_n) = (

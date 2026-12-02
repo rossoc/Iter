@@ -32,7 +32,7 @@ pub async fn pick_bar(
             </p>
             <div class="pick-actions">
                 (child)
-                <a class="button small" href=(cancel.as_str())>"Cancel"</a>
+                <a class="u" href=(cancel.as_str())>"Cancel"</a>
             </div>
         </div>
     })

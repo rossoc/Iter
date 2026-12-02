@@ -43,7 +43,7 @@ async fn list_screen(scope: &Scope, rows: &[ListRow], adding: bool) -> Result<im
     let dialog = adding.then(|| Child::new(view! { new_instruction_modal(scope: scope) }));
     Ok(view! {
         frame(title: &["Instructions"], current: "/instructions", dialog: dialog,
-            page_header(title: "Instructions", kicker: Kicker::Eyebrow("Global"))
+            page_header(title: "Instructions")
             <p class="prompts-intro">
                 "What an agent is told, in the format of an opencode agent: front matter over the prompt. "
                 "These are the ones every project shares, in iter's config folder (instructions/<name>.md); a project or its organization can keep its own of the same name."

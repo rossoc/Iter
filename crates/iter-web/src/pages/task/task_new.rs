@@ -13,13 +13,16 @@ use crate::{
 use iter_core::{db::Table, front::query::DEFAULT};
 use serde::Deserialize;
 
+/// What the pop-up asks (design/04 P6); the rest is the project's template (the config's
+/// status, the project's branch prefix) and is changed on the task's Settings tab.
 #[derive(Deserialize)]
 pub(super) struct NewTask {
     project: String,
     org: Option<String>,
     q: Option<String>,
-    #[serde(flatten)]
-    form: TaskForm,
+    name: String,
+    #[serde(default)]
+    description: String,
 }
 
 impl NewTask {
@@ -49,12 +52,18 @@ pub(super) async fn save(Form(new): Form<NewTask>) -> Result<impl View> {
     let NewTask {
         project: chosen,
         q,
-        form: typed,
+        name,
+        description,
         ..
     } = new;
     let db = fresh_db()?;
     let project = project_of(&db, id)?;
     let start = template(&project);
+    let typed = TaskForm {
+        name,
+        description,
+        ..TaskForm::of(&start, "")
+    };
     let refused = create_to(
         &typed,
         |_| Ok((start, ())),
@@ -103,15 +112,14 @@ pub(super) async fn save(Form(new): Form<NewTask>) -> Result<impl View> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use iter_core::models::Task;
 
     fn new(org: Option<&str>) -> NewTask {
-        let template = Task::template(4, "feat/".into(), iter_core::models::TaskStatus::Queue);
         NewTask {
             project: "4".into(),
             org: org.map(String::from),
             q: None,
-            form: TaskForm::of(&template, ""),
+            name: "Fix it".into(),
+            description: String::new(),
         }
     }
 

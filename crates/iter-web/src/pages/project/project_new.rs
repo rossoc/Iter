@@ -9,15 +9,17 @@ use crate::{
     parts::all::*,
     prelude::*,
 };
+use iter_core::models::Configured;
 use serde::Deserialize;
 
+/// What the pop-up asks (design/04 P6): the settings are the template's, the organization's
+/// over the config's, and are changed on the project's Settings tab.
 #[derive(Deserialize)]
 pub(crate) struct NewProject {
     pub name: String,
+    #[serde(default)]
     pub description: String,
     pub base_path: String,
-    #[serde(flatten)]
-    pub settings: SettingsForm,
 }
 
 /// Done, the browser goes to the list's page (this does not return); refused, the pop-up shows again.
@@ -33,7 +35,7 @@ fn add(home: Home, typed: NewProject) -> Result<ProjectCreate> {
             Home::Org(id) => id.to_string(),
             Home::Board(_) => String::new(),
         },
-        settings: typed.settings,
+        settings: SettingsForm::of(&template.settings()),
     };
     let refused = create_to(
         &project,
@@ -43,7 +45,6 @@ fn add(home: Home, typed: NewProject) -> Result<ProjectCreate> {
     )?;
     Ok(ProjectCreate {
         home,
-        settings: project.settings.settings(),
         name: project.name,
         description: project.description,
         base_path: project.base_path,
@@ -92,14 +93,7 @@ mod tests {
     use iter_core::models::{Configured, Organization, Project, Settings};
 
     fn settings_form(settings: &Settings) -> SettingsForm {
-        SettingsForm {
-            github: settings.github,
-            tmux: settings.tmux,
-            auto_branch: settings.auto_branch,
-            branch_template: settings.branch_template.clone(),
-            default_branch: settings.default_branch.clone(),
-            github_project: settings.github_project.clone(),
-        }
+        SettingsForm::of(settings)
     }
 
     /// The settings a quick project is made with survive the form: the organization's, over the config's.

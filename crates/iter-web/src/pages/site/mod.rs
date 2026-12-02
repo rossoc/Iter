@@ -4,6 +4,7 @@ use crate::prelude::*;
 
 pub mod daily_notes;
 pub mod document;
+pub mod error_page;
 pub mod folder_picker;
 pub mod folders;
 pub mod footer;

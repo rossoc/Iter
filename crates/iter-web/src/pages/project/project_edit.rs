@@ -44,7 +44,7 @@ pub async fn screen(
     #[default] error: Option<&FormError>,
 ) -> Result<impl View> {
     let base = project_url(stored.id());
-    let crumbs = trail(org, None, Crumb::label("Project"));
+    let crumbs = trail(org, None);
     let options = optional_options(
         "No organization",
         orgs.iter().map(|o| (o.id(), o.name.as_str())),

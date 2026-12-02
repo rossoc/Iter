@@ -62,9 +62,9 @@ pub(super) async fn list_page(cx: &Cx) -> Result<impl View> {
 async fn list_screen(uses: &[Use]) -> Result<impl View> {
     Ok(view! {
         frame(title: &["Agents"], current: "/agents",
-            page_header(title: "Agents", kicker: Kicker::Eyebrow("Global"))
+            page_header(title: "Agents")
             data_table(caption: "Agents of every task, the latest first", columns: &["Agent", "Task", "Status"],
-                class: "tasks agents", empty: uses.is_empty().then_some("No agent has worked on any task yet."),
+                class: "tasks agents", empty: uses.is_empty().then_some("No agents yet."),
                 for u in uses.iter() {
                     use_row(u: u)
                 }
@@ -277,7 +277,7 @@ async fn settings_part(a: &Loaded) -> Result<impl View> {
         prompt: a.prompt.clone(),
         error: None,
     };
-    Ok(view! { compose_form(task_id: a.task_id, c: &c, harness: run.agent, close: None) })
+    Ok(view! { compose_form(task_id: a.task_id, c: &c, harness: run.agent) })
 }
 
 #[component]
@@ -297,7 +297,6 @@ async fn detail_screen(a: &Loaded, part: Part, raw: bool) -> Result<impl View> {
     let crumbs = [
         Crumb::link("Agents", agents_url()),
         Crumb::link(a.task.as_str(), agent_tab_url(&task_url(a.task_id))),
-        Crumb::label(format!("#{}", run.n)),
     ];
     let parts = [a.task.as_str(), "Agent"];
     Ok(view! {

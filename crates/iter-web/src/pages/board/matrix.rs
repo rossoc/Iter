@@ -70,8 +70,11 @@ fn quadrant_of(task: &Picked) -> Option<usize> {
     task.placed.then(|| quadrant_index(task.priority))
 }
 
+/// The matrix's side list: the tasks not yet placed in a quadrant (design/04 P10).
+const UNPLACED: &str = "Unplaced";
+
 fn place_name(task: &Picked) -> &'static str {
-    quadrant_of(task).map_or("Backlog", |q| QUADRANTS[q].label)
+    quadrant_of(task).map_or(UNPLACED, |q| QUADRANTS[q].label)
 }
 
 fn pick_words(task: &Picked) -> PickWords {
@@ -95,7 +98,7 @@ async fn screen(page: &BoardPage<Matrix, usize>, lead: &str, folded: bool) -> Re
         data: matrix,
         side,
     } = page;
-    // the backlog's size: counted when folded, else the cards read
+    // the unplaced list's size: counted when folded, else the cards read
     let waiting = side.unwrap_or(matrix.waiting.len());
     let empty = matrix.is_empty() && waiting == 0;
     let id = board.id();
@@ -127,11 +130,11 @@ async fn screen(page: &BoardPage<Matrix, usize>, lead: &str, folded: bool) -> Re
         board_screen(board: board, section: BoardSection::Matrix, title: &title, post: &base, style: &style, said: &note, folded: folded, empty: empty,
             side: Child::new(view! {
                 if folded {
-                    side_rail(href: here.as_str(), label: "Backlog", total: waiting, overdue: 0, target: "left")
+                    side_rail(href: here.as_str(), label: UNPLACED, total: waiting, overdue: 0, target: "left")
                 } else {
-                    side_lists(id: NOT_PLACED, label: "Backlog",
-                        side_fold(href: fold.as_str(), label: "Backlog")
-                        unplaced_list(id: "waiting-title", title: "Backlog", empty: "Everything is placed.", count: matrix.waiting.len(), target: "left", alone: true,
+                    side_lists(id: NOT_PLACED, label: UNPLACED,
+                        side_fold(href: fold.as_str(), label: UNPLACED)
+                        unplaced_list(id: "waiting-title", title: UNPLACED, empty: "No unplaced tasks.", count: matrix.waiting.len(), target: "left", alone: true,
                             for card in matrix.waiting.iter() {
                                 task_card(card: ctx.view(card, "Place", side_links.pick(card.task.id())), draggable: true)
                             }
@@ -149,7 +152,7 @@ async fn screen(page: &BoardPage<Matrix, usize>, lead: &str, folded: bool) -> Re
                 )
             }
             if !folded {
-                jump_link(target: format!("#{NOT_PLACED}"), "Skip to the backlog")
+                jump_link(target: format!("#{NOT_PLACED}"), "Skip to unplaced tasks")
             }
             // 1 2 / 3 4; the quadrants stack (still 1 to 4) when narrow
             <div class="quad-grid">
@@ -170,7 +173,7 @@ async fn screen(page: &BoardPage<Matrix, usize>, lead: &str, folded: bool) -> Re
     })
 }
 
-/// What the board's script posts: a quadrant's target word, or `left` for the backlog.
+/// What the board's script posts: a quadrant's target word, or `left` for the unplaced list.
 fn place(task: &mut Task, target: &str) -> std::result::Result<Option<Priority>, String> {
     let chosen = match target {
         "left" => None,
@@ -206,7 +209,7 @@ mod tests {
             (pick_words(&waiting).verb, pick_words(&waiting).action),
             ("Placing", "Place")
         );
-        assert_eq!(place_name(&waiting), "Backlog");
+        assert_eq!(place_name(&waiting), "Unplaced");
         let placed = task(true, true, false);
         assert_eq!(pick_words(&placed), PickWords::MOVING);
         assert_eq!(quadrant_of(&placed), Some(2));
@@ -223,7 +226,7 @@ mod tests {
         let left = task(false, false, true);
         assert_eq!(
             moved_note(&left.title, place_name(&left)),
-            "Moved p/t to Backlog"
+            "Moved p/t to Unplaced"
         );
     }
 

@@ -112,6 +112,11 @@ fn tab(base: &str, name: &str) -> String {
     page_url(base, &[("tab", Some(name))])
 }
 
+/// An organization's or project's Info tab; the bare URL is its Tasks tab (design/04 P2).
+pub fn info_tab_url(base: &str) -> String {
+    tab(base, "info")
+}
+
 pub fn notes_tab_url(base: &str) -> String {
     tab(base, "notes")
 }

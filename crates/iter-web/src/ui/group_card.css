@@ -2,9 +2,9 @@
 .group{padding:18px 20px 16px;background:var(--bg);border:1px solid var(--line);border-radius:var(--r-lg);
   box-shadow:var(--shadow);transition:transform var(--fast) var(--ease-out),box-shadow var(--fast) var(--ease-out),border-color var(--fast) var(--ease-out)}
 .group:hover{box-shadow:var(--shadow-lift);border-color:var(--line-2)}
-.group .empty-line{font-size:.875rem}
+.group .empty-line{font-size:var(--t-small)}
 .group header{display:flex;align-items:baseline;gap:12px;padding-bottom:12px;margin-bottom:10px;border-bottom:1px solid var(--line)}
-.group h2{margin:0;font-size:1.0625rem;font-weight:600;letter-spacing:-.015em}
+.group h2{margin:0;font-size:var(--t-title);font-weight:600;letter-spacing:-.015em}
 .group h2 a{display:inline-flex;align-items:center;gap:6px}
 .group h2 a .i{width:.85em;height:.85em;color:var(--faint);transition:transform var(--fast) var(--ease-out),color var(--fast) var(--ease-out)}
 .group h2 a:hover .i{color:var(--accent)}
@@ -13,5 +13,5 @@
   .group:hover{transform:translateY(-2px)}
   .group h2 a:hover .i{transform:translate(2px,-2px)}
 }
-.group .note{margin:0 0 10px;color:var(--muted);font-size:.875rem;
+.group .note{margin:0 0 10px;color:var(--muted);font-size:var(--t-small);
   display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}

@@ -16,7 +16,7 @@ main:has(.chat){max-width:none;padding:0}
 .chat-days .label{padding:0 10px 8px}
 .chat-days ol{display:flex;flex-direction:column;gap:2px;margin:0;padding:0;list-style:none}
 .chat-days a{display:flex;align-items:center;gap:8px;padding:7px 10px;border-radius:var(--r-md);color:var(--muted);
-  font-size:.875rem;font-weight:500;transition:background var(--fast) ease-in-out,color var(--fast) ease-in-out}
+  font-size:var(--t-small);font-weight:500;transition:background var(--fast) ease-in-out,color var(--fast) ease-in-out}
 /* one highlight (as a table's add row): the shown day's, unless another day is pointed at or
    focused, then that one's alone; the shown day keeps its accent words */
 .chat-days a:is(:hover,:focus-visible){background:var(--accent-tint);color:var(--fg)}
@@ -24,13 +24,13 @@ main:has(.chat){max-width:none;padding:0}
 .chat-days ol:not(:has(a:is(:hover,:focus-visible))) a[aria-current]{background:var(--accent-tint)}
 .chat-day-name{flex:1;white-space:nowrap}
 .chat-count{min-width:1.5rem;padding:0 6px;border-radius:var(--r-pill);background:var(--bg);color:var(--muted);
-  font-size:.75rem;text-align:center;font-variant-numeric:tabular-nums}
+  font-size:var(--t-small);text-align:center;font-variant-numeric:tabular-nums}
 .chat-days a[aria-current] .chat-count{color:var(--accent)}
-.chat-quiet{margin:0;padding:0 10px;font-size:.875rem;color:var(--muted)}
+.chat-quiet{margin:0;padding:0 10px;font-size:var(--t-small);color:var(--muted)}
 
 /* the day: 351's page in a reading column; its band reaches 16px out of it (voice.css) */
 .chat-day{grid-area:day;width:100%;max-width:var(--chat-col);margin:0 auto;padding:32px var(--chat-col-pad) 0}
-.chat-title{margin:0;font-size:1.25rem;font-weight:650;letter-spacing:-.02em}
+.chat-title{margin:0;font-size:var(--t-title);font-weight:650;letter-spacing:-.02em}
 /* a session begins with its time alone (no rules at its sides), the anchor a tick jumps to */
 .chat .voice-started.chat-session{margin-top:20px;font-variant-numeric:tabular-nums}
 /* the AI button sits inside the band's field, 4px in from the day column's right edge, where the
@@ -50,7 +50,7 @@ main:has(.chat){max-width:none;padding:0}
 .chat-index a:hover::after,.chat-index a:focus-visible::after{content:attr(aria-label);position:absolute;right:36px;top:50%;
   transform:translateY(-50%);max-width:20rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:4px 10px;
   border:1px solid var(--line);border-radius:var(--r-pill);background:var(--bg);color:var(--fg);box-shadow:var(--shadow-lift);
-  font-size:.8125rem;pointer-events:none}
+  font-size:var(--t-small);pointer-events:none}
 @media (pointer:coarse){.chat-index a{min-height:var(--touch)}}
 
 @media (max-width:900px){

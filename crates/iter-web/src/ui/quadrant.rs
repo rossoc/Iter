@@ -30,7 +30,7 @@ pub async fn quadrant(
             </h2>
             drop_zone(target: target, class: "drop-list",
                 if count == 0 {
-                    empty_line("Nothing placed here.")
+                    empty_line("No tasks in this quadrant.")
                 }
                 (child)
             )
