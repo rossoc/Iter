@@ -114,7 +114,10 @@ mod tests {
         let mut config = Config::default();
         config.project.branch_template = "cfg/{task}".into();
         let bare = Project::template_in(&config, None);
-        assert_eq!(bare.settings(), Project::template(&config.project).settings());
+        assert_eq!(
+            bare.settings(),
+            Project::template(&config.project).settings()
+        );
         assert_eq!(bare.organization_id, None);
 
         let mut org = Organization::template(&Settings::default());

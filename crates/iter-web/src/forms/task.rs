@@ -240,6 +240,38 @@ mod tests {
         assert_eq!(TaskForm::field(&unknown), Some(TaskForm::TAGS));
     }
 
+    /// Task 174 R5: a field that does not parse is an `InvalidField` naming its field, whose
+    /// text is only the message; the field is told by the variant, never by the message's words.
+    #[test]
+    fn a_bad_field_is_an_invalid_field_error_mapped_by_its_field() {
+        let error = |form: TaskForm| form.apply(task()).1.expect_err("refused");
+        let issue = task_form("x", "abc", "wip");
+        let mut start = task_form("x", "", "wip");
+        start.start_time = "tomorrow".into();
+        let mut duration = task_form("x", "", "wip");
+        duration.duration = "1h".into();
+        for (form, want, typed) in [
+            (issue, TaskForm::GITHUB_ISSUE, "abc"),
+            (start, TaskForm::START_TIME, "tomorrow"),
+            (duration, TaskForm::DURATION, "1h"),
+        ] {
+            let e = error(form);
+            match &e {
+                IterError::InvalidField { field: got, message } => {
+                    assert_eq!(*got, want);
+                    assert_eq!(e.to_string(), *message);
+                    assert!(message.contains(typed), "{message}");
+                }
+                other => panic!("{want}: not an InvalidField: {other:?}"),
+            }
+            assert_eq!(TaskForm::field(&e), Some(want));
+        }
+        for words in ["Start time 'x' is bad", "Duration 'x'", "GitHub issue 'x'"] {
+            let failed = IterError::CommandFailed(words.into());
+            assert_eq!(TaskForm::field(&failed), None, "{words}");
+        }
+    }
+
     #[test]
     fn a_task_makes_the_form_that_applies_back_to_it() {
         let mut t = task();

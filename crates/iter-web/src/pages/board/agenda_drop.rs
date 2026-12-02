@@ -85,4 +85,12 @@ mod tests {
         assert_eq!(t.start_time, None);
         assert!(schedule(&mut t, "later").is_err());
     }
+
+    /// Task 174 R6: a drop on a slot that does not parse says the shared start-time error, with
+    /// its example.
+    #[test]
+    fn a_bad_slot_is_refused_in_the_shared_wording() {
+        let refused = schedule(&mut task(), " later ").expect_err("refused");
+        assert_eq!(refused, iter_core::models::start_time_error("later"));
+    }
 }

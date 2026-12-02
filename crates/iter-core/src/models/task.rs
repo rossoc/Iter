@@ -385,6 +385,41 @@ mod tests {
         }
     }
 
+    /// Task 174 R6/R8: the start-time and duration wording lives here. Each example parses with
+    /// its own parser and is rendered back the same, and the hint and the error name that one
+    /// example; the error also quotes what was typed.
+    #[test]
+    fn every_hint_and_error_names_an_example_that_parses() {
+        let start = start_time_example();
+        let at = parse_start_time(&start).unwrap_or_else(|| panic!("{start} parses"));
+        assert_eq!(at.format(START_TIME_FMT).to_string(), start);
+        let length = duration_example();
+        let span = Duration::parse(&length).unwrap_or_else(|| panic!("{length} parses"));
+        assert_eq!(span.to_string(), length);
+        for (example, hint, error) in [
+            (&start, start_time_hint(), start_time_error("tomorrow")),
+            (&length, duration_hint(), duration_error("tomorrow")),
+        ] {
+            assert!(hint.contains(example.as_str()), "{hint}");
+            assert!(error.contains(example.as_str()), "{error}");
+            assert!(error.contains("tomorrow"), "{error}");
+        }
+    }
+
+    /// Task 174 R6: the editor buffer's parse errors say what the form says.
+    #[test]
+    fn a_bad_schedule_in_the_editor_is_reported_in_the_shared_wording() {
+        let error = |front: &str| {
+            serde_yaml::from_str::<Task>(front)
+                .expect_err("refused")
+                .to_string()
+        };
+        let start = error("name: t\nstart_time: tomorrow\n");
+        assert!(start.contains(&start_time_error("tomorrow")), "{start}");
+        let length = error("name: t\nduration: soon\n");
+        assert!(length.contains(&duration_error("soon")), "{length}");
+    }
+
     #[test]
     fn the_end_of_a_slot_past_the_calendar_is_none_not_a_panic() {
         let mut task = Task::template(1, String::new(), TaskStatus::Queue);
