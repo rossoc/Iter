@@ -179,6 +179,75 @@ mod tests {
         assert_eq!(with_side("/board/2".into(), true), "/board/2?side=off");
     }
 
+    /// The links of the cards of `page`, in page order: each card's own and its action's (and,
+    /// in pick mode, the fold link, which also keeps the pick); not the day links, one of which
+    /// is today's.
+    fn card_links(page: &str) -> Vec<&str> {
+        page.split("href=\"")
+            .skip(1)
+            .filter_map(|rest| rest.split('"').next())
+            .filter(|href| href.starts_with("/task/") || href.contains("date=2026-09-29&amp;pick="))
+            .collect()
+    }
+
+    /// Task 171 R12 (characterisation): building the page's URL prefix once keeps every card's
+    /// links as they are, unfolded and folded, in pick mode too. Runs in a scratch config.
+    #[test]
+    fn the_agenda_cards_keep_their_links() {
+        use crate::toast_tests::{get, isolated_in};
+        use iter_core::{
+            config::config,
+            db::Db,
+            fixtures,
+            models::{Project, Task},
+        };
+        let name = "the_agenda_cards_keep_their_links";
+        if isolated_in(module_path!(), name, None) {
+            return;
+        }
+        let db = Db::open(config().db_path().expect("a scratch path")).expect("opens");
+        let board = db.insert(&fixtures::board("Week")).expect("board");
+        let project = db
+            .insert(&Project {
+                board_id: Some(board),
+                ..fixtures::project("app")
+            })
+            .expect("project");
+        for (name, start) in [
+            ("waiting", None),
+            ("due", Some("2026-09-20 09:00")),
+            ("at nine", Some("2026-09-29 09:00")),
+        ] {
+            db.insert(&Task {
+                start_time: start.map(fixtures::dt),
+                ..fixtures::task(project, name)
+            })
+            .expect("task");
+        }
+        let page = |query: &str| {
+            let page = get(&format!("/board/{board}?date=2026-09-29{query}"));
+            assert_eq!(page.status.as_u16(), 200, "{}", page.body);
+            page.body
+        };
+        let day = "/board/1?date=2026-09-29&amp;";
+        let open: Vec<String> = [3, 2, 1]
+            .iter()
+            .flat_map(|id| [format!("/task/{id}"), format!("{day}pick={id}#pick")])
+            .collect();
+        assert_eq!(card_links(&page("")), open);
+        // folded: the hour's card only, its action keeping the fold
+        assert_eq!(
+            card_links(&page("&side=off")),
+            [
+                "/task/3".to_string(),
+                format!("{day}pick=3&amp;side=off#pick")
+            ]
+        );
+        let mut picking = open.clone();
+        picking.insert(2, format!("{day}pick=1&amp;side=off#pick"));
+        assert_eq!(card_links(&page("&pick=1")), picking);
+    }
+
     #[test]
     fn leaving_the_mode_and_a_move_land_on_the_card() {
         assert_eq!(links(2, day()).cancel(7), "/board/2?date=2026-09-29#card-7");

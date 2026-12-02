@@ -441,4 +441,25 @@ impl Db {
             .execute_batch("DROP TABLE task_tags")
             .expect("the tag table drops");
     }
+
+    /// Test support: marks this connection with a `TEMP` table, which no other connection sees,
+    /// even to the same file; [`Self::connection_marked`] then tells whether a `Db` is this
+    /// connection again (task 171 R13).
+    pub fn mark_connection(&self) {
+        self.conn
+            .execute_batch("CREATE TEMP TABLE IF NOT EXISTS iter_test_mark (x)")
+            .expect("the mark is made");
+    }
+
+    /// Test support: whether [`Self::mark_connection`] was called on this connection.
+    pub fn connection_marked(&self) -> bool {
+        self.conn
+            .query_row(
+                "SELECT COUNT(*) FROM temp.sqlite_master WHERE name = 'iter_test_mark'",
+                [],
+                |row| row.get::<_, i64>(0),
+            )
+            .expect("temp.sqlite_master reads")
+            > 0
+    }
 }

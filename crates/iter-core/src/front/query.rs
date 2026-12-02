@@ -351,7 +351,13 @@ mod tests {
             (web, "zeta login", TaskStatus::Queue, Some(12), &["X"]),
             (web, "alpha", TaskStatus::Done, None, &["Ärger"]),
             (web, "mid", TaskStatus::Wip, None, &[]),
-            (app, "Login form", TaskStatus::Wip, None, &["X", "Two Words"]),
+            (
+                app,
+                "Login form",
+                TaskStatus::Wip,
+                None,
+                &["X", "Two Words"],
+            ),
             (app, "beta", TaskStatus::Queue, None, &["Ärger"]),
             (app, "old", TaskStatus::Done, None, &["X"]),
             (other, "stray", TaskStatus::Queue, None, &["X"]),
@@ -372,7 +378,10 @@ mod tests {
 
     /// The Tasks tab's queries and the rows (by name, in order) the organization shows for each.
     const QUERY_TABLE: [(&str, &[&str]); 16] = [
-        ("", &["Login form", "beta", "old", "alpha", "mid", "zeta login"]),
+        (
+            "",
+            &["Login form", "beta", "old", "alpha", "mid", "zeta login"],
+        ),
         ("is:open", &["Login form", "beta", "mid", "zeta login"]),
         ("is:done", &["old", "alpha"]),
         ("-is:done", &["Login form", "beta", "mid", "zeta login"]),
@@ -380,7 +389,10 @@ mod tests {
         ("-tag:x", &["beta", "alpha", "mid"]),
         ("tag:ÄRGER", &["beta", "alpha"]),
         ("tag:nosuch", &[]),
-        ("-tag:nosuch", &["Login form", "beta", "old", "alpha", "mid", "zeta login"]),
+        (
+            "-tag:nosuch",
+            &["Login form", "beta", "old", "alpha", "mid", "zeta login"],
+        ),
         ("tag:x login", &["Login form", "zeta login"]),
         ("is:open -tag:x", &["beta", "mid"]),
         (r#"tag:"two words""#, &["Login form"]),
@@ -446,10 +458,19 @@ mod tests {
             seen += 1;
             let stored = db.get::<Task>(task.id()).expect("read").expect("row");
             assert!(!stored.description.is_empty());
-            assert_eq!(task.description, "", "{} came with its description", task.name);
+            assert_eq!(
+                task.description, "",
+                "{} came with its description",
+                task.name
+            );
             assert_eq!(
                 (task.name, task.status, task.github_issue, task.project_id),
-                (stored.name, stored.status, stored.github_issue, stored.project_id)
+                (
+                    stored.name,
+                    stored.status,
+                    stored.github_issue,
+                    stored.project_id
+                )
             );
         }
         assert_eq!(seen, 9);

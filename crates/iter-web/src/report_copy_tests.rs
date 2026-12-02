@@ -125,7 +125,10 @@ fn the_share_form_does_not_repeat_the_status_list() {
         .map(|at| &page.body[page.body[..at].rfind('<').expect("the form tag")..])
         .expect("the Share pop-up is open");
     let tag = &form[..form.find('>').expect("the tag closes")];
-    assert!(!tag.contains("data-status"), "the form repeats the status list: {tag}");
+    assert!(
+        !tag.contains("data-status"),
+        "the form repeats the status list: {tag}"
+    );
     assert!(
         !page.body.contains("Quokka task: work in progress"),
         "a status line is in the page"

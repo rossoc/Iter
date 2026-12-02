@@ -131,6 +131,36 @@ fn merged_total_bridges_pauses_and_keeps_breaks() {
     }
 }
 
+/// Task 171 R14 (characterisation): what a report hands over is each task's sessions in start
+/// order, one task after the other; however the runs are merged, the total is the same:
+/// contained, overlapping across tasks, a pause of exactly the gap, an ongoing session.
+#[test]
+fn merged_total_of_runs_task_after_task() {
+    let runs = [
+        vec![
+            sess(1, "2026-09-03 09:00", Some("2026-09-03 10:00"), None),
+            sess(1, "2026-09-03 13:00", Some("2026-09-03 13:30"), None),
+        ],
+        vec![
+            sess(2, "2026-09-03 09:30", Some("2026-09-03 11:00"), None),
+            sess(2, "2026-09-03 12:50", Some("2026-09-03 13:10"), None),
+        ],
+        vec![
+            sess(3, "2026-09-03 09:10", Some("2026-09-03 09:20"), None),
+            sess(3, "2026-09-03 11:17", Some("2026-09-03 11:40"), None),
+            sess(3, "2026-09-04 11:00", None, None),
+        ],
+    ];
+    let concatenated: Vec<Session> = runs.concat();
+    // 09:00-11:40 (11:17 is a pause after 11:00), 12:50-13:30, then 11:00 to now (12:00)
+    assert_eq!(
+        merged_total_minutes(&concatenated, now(), 17),
+        160 + 40 + 60
+    );
+    let reversed: Vec<Session> = runs.iter().rev().flatten().cloned().collect();
+    assert_eq!(merged_total_minutes(&reversed, now(), 17), 260);
+}
+
 #[test]
 fn weekday_averages_basic() {
     let sessions = vec![

@@ -1698,3 +1698,159 @@ fn task_labels_are_every_task_with_its_id_in_project_and_title_order() {
     assert_eq!(wip[0].title, "docs");
     assert_eq!(wip[0].id, first);
 }
+
+/// Task 171: board `work` with projects `p`, `q` and, off the board, `off`; unfinished tasks
+/// placed and not, scheduled today (2026-09-29), before, later and never, flagged and not; a
+/// done task.
+fn board_world(db: &Db) -> i64 {
+    let work = db.insert(&board("work")).expect("board");
+    let (p, q, off) = (
+        insert_project(db, "p"),
+        insert_project(db, "q"),
+        insert_project(db, "off"),
+    );
+    db.set_projects::<Board>(work, &[p, q]).expect("roster");
+    let rows: [(i64, &str, TaskStatus, bool, Option<&str>, bool, bool); 10] = [
+        (p, "a", TaskStatus::Queue, false, None, true, false),
+        (p, "b", TaskStatus::Wip, true, None, false, true),
+        (
+            p,
+            "c",
+            TaskStatus::Queue,
+            false,
+            Some("2026-09-29 09:30"),
+            false,
+            false,
+        ),
+        (
+            p,
+            "d",
+            TaskStatus::Wip,
+            false,
+            Some("2026-09-20 09:00"),
+            true,
+            true,
+        ),
+        (
+            p,
+            "e",
+            TaskStatus::Queue,
+            true,
+            Some("2026-10-05 08:00"),
+            false,
+            false,
+        ),
+        (p, "f", TaskStatus::Done, false, None, false, false),
+        (q, "g", TaskStatus::Queue, false, None, false, true),
+        (
+            q,
+            "i",
+            TaskStatus::Queue,
+            false,
+            Some("2026-09-28 10:00"),
+            false,
+            false,
+        ),
+        (
+            q,
+            "j",
+            TaskStatus::Wip,
+            true,
+            Some("2026-09-28 23:59"),
+            true,
+            false,
+        ),
+        (off, "h", TaskStatus::Queue, false, None, false, false),
+    ];
+    for (project, name, status, placed, start, urgent, important) in rows {
+        let task = Task {
+            status,
+            matrix_placed: placed,
+            start_time: start.map(dt),
+            ..fixtures::task(project, name)
+        };
+        let id = db.insert(&task).expect("task");
+        db.set_priority(id, Priority { urgent, important })
+            .expect("flags");
+    }
+    work
+}
+
+/// Task 171 R7: the folded Backlog of the matrix counts its cards in SQL: as many as the split
+/// of the loaded cards leaves waiting. Fails today: no `count_unplaced`.
+#[test]
+fn the_unplaced_count_is_the_matrix_backlog() {
+    let db = db();
+    let work = board_world(&db);
+    let loaded = crate::front::matrix::split(db.cards_unfinished(work).expect("cards"));
+    assert_eq!(
+        db.count_unplaced(work).expect("count"),
+        loaded.waiting.len()
+    );
+    assert_eq!(loaded.waiting.len(), 5);
+    let empty = db.insert(&board("empty")).expect("board");
+    assert_eq!(db.count_unplaced(empty).expect("count"), 0);
+}
+
+/// Task 171 R7: the folded side of the agenda counts in SQL what the day split shows on its rail:
+/// the unscheduled cards (overdue included) and the overdue ones, for the day shown against today.
+/// Fails today: no `count_unscheduled`.
+#[test]
+fn the_unscheduled_counts_are_the_agenda_rail() {
+    let db = db();
+    let work = board_world(&db);
+    let today = day("2026-09-29");
+    for shown in ["2026-09-29", "2026-09-28", "2026-09-10", "2026-10-05"] {
+        let shown = day(shown);
+        let split =
+            crate::front::day::split(db.cards_unfinished(work).expect("cards"), shown, today);
+        assert_eq!(
+            db.count_unscheduled(work, shown, today).expect("count"),
+            (split.unscheduled(), split.overdue.len()),
+            "day {shown}"
+        );
+    }
+}
+
+/// The plan SQLite makes for `sql` (one `?1`), its detail lines joined.
+fn query_plan(db: &Db, sql: &str) -> String {
+    let mut stmt = db
+        .conn
+        .prepare(&format!("EXPLAIN QUERY PLAN {sql}"))
+        .expect("plans");
+    let lines = stmt
+        .query_map(params![1], |row| row.get::<_, String>(3))
+        .expect("runs")
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .expect("rows");
+    lines.join("\n")
+}
+
+/// Task 171 R8: a migration adds a partial index of the unfinished tasks by project, and the
+/// unfinished-cards query (as `tasks_of` writes it, or as a join with the project) uses it.
+/// Fails today: there is no such index.
+#[test]
+fn the_unfinished_cards_query_uses_the_partial_index() {
+    let db = db();
+    let index: Option<String> = db
+        .conn
+        .query_row(
+            "SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'tasks'
+             AND sql LIKE '%(project_id)%' AND sql LIKE '%WHERE%status <> ''done''%'",
+            [],
+            |row| row.get(0),
+        )
+        .optional()
+        .expect("reads");
+    let index = index.expect("a partial index ON tasks(project_id) WHERE status <> 'done'");
+    for sql in [
+        "SELECT id FROM tasks WHERE project_id = ?1 AND status <> 'done'",
+        "SELECT id FROM tasks WHERE project_id IN (SELECT id FROM projects WHERE board_id = ?1)
+         AND status <> 'done'",
+        "SELECT t.id, p.name FROM tasks t JOIN projects p ON p.id = t.project_id
+         WHERE p.board_id = ?1 AND t.status <> 'done'",
+    ] {
+        let plan = query_plan(&db, sql);
+        assert!(plan.contains(&index), "{sql}\nplans:\n{plan}");
+    }
+}

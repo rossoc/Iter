@@ -36,4 +36,34 @@ mod tests {
             .abs();
         assert!(off < 5, "{off}s from the local time");
     }
+
+    /// Task 171 R13: two requests in a row on the same database file get the same connection
+    /// (opened and migrated once, so `prepare_cached` hits across requests); a connection opened
+    /// apart is another one. Runs in a scratch config, so the database is a scratch file. Fails
+    /// today: `fresh_db` opens a new connection per call.
+    #[test]
+    fn requests_on_one_database_share_a_connection() {
+        let name = "requests_on_one_database_share_a_connection";
+        if crate::toast_tests::isolated_in(module_path!(), name, None) {
+            return;
+        }
+        {
+            let first = fresh_db().expect("opens");
+            first.mark_connection();
+            assert!(first.connection_marked(), "the probe marks a connection");
+        }
+        let second = fresh_db().expect("opens");
+        assert!(
+            second.connection_marked(),
+            "the second request opened its own"
+        );
+        let path = iter_core::config::config()
+            .db_path()
+            .expect("a scratch database path");
+        let apart = Db::open(path).expect("opens");
+        assert!(
+            !apart.connection_marked(),
+            "a connection of its own is not marked"
+        );
+    }
 }

@@ -336,11 +336,7 @@ mod tests {
         ] {
             let now_read = project_reports(&db, &projects, range, now).expect("report");
             let before = read_every_task(&db, &projects, range, now);
-            assert_eq!(
-                format!("{now_read:?}"),
-                format!("{before:?}"),
-                "{range:?}"
-            );
+            assert_eq!(format!("{now_read:?}"), format!("{before:?}"), "{range:?}");
         }
     }
 
