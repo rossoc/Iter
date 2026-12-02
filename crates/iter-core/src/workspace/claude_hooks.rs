@@ -1,7 +1,10 @@
 //! The Claude Code hooks `iter session new` merges into `<cwd>/.claude/settings.local.json`, so
 //! the claude in a task's session tells iter when it waits for the user and when it works again
-//! (task 340): `Stop` and `Notification` run `iter internal agent awaiting`, `UserPromptSubmit`
-//! and `PreToolUse` run `... working`.
+//! (task 340): `Stop` and `Notification` run `iter internal agent awaiting`; `UserPromptSubmit`,
+//! `PreToolUse`, `PostToolUse` and `PostToolUseFailure` run `... working`. The last two (task
+//! 342) clear the marker a permission prompt set as soon as the approved tool finishes, so a
+//! long tool keeps the task Awaiting until it ends. A user's own hooks under the same events
+//! (a `PostToolUse` formatter, say) stay beside iter's.
 //!
 //! With no worktree the file is the project folder's, shared by every session there (task 343):
 //! so a hook names no task (`internal agent` finds it like every command, through `ITER_TASK`,
@@ -14,11 +17,13 @@ use serde_json::{Map, Value, json};
 use std::path::{Path, PathBuf};
 
 /// Each hook event iter uses and the word its command ends with.
-const EVENTS: [(&str, &str); 4] = [
+const EVENTS: [(&str, &str); 6] = [
     ("Stop", "awaiting"),
     ("Notification", "awaiting"),
     ("UserPromptSubmit", "working"),
     ("PreToolUse", "working"),
+    ("PostToolUse", "working"),
+    ("PostToolUseFailure", "working"),
 ];
 
 /// What marks a command as one of iter's hooks.
