@@ -508,6 +508,43 @@ mod tests {
         assert!(message.contains(&format!("#{id}")), "{message}");
     }
 
+    /// Task 174 R1/R4: the editor's saves write the task and its tags in one transaction, so a
+    /// failing tag step leaves neither a new task row nor a changed one.
+    #[test]
+    fn an_editor_save_that_fails_at_its_tags_writes_nothing() {
+        let app = app();
+        let (project_id, task_id) = seed(&app);
+        let project: Project = app.db.get(project_id).expect("reload").expect("project");
+        app.db.fail_task_tag_writes();
+        let urgent = vec!["Urgent".to_string()];
+
+        let new = TaskEdit {
+            task: iter_core::fixtures::task(project_id, "fresh"),
+            tags: urgent.clone(),
+            project: project.name.clone(),
+        };
+        save_new_task(&app.db, &project, new).expect_err("the tag step fails");
+        let names: Vec<String> = app
+            .db
+            .tasks_for_project(project_id)
+            .expect("rows")
+            .into_iter()
+            .map(|t| t.name)
+            .collect();
+        assert_eq!(names, ["a task"], "no half-saved new task");
+
+        let mut task: Task = app.db.get(task_id).expect("reload").expect("task");
+        task.name = "renamed".into();
+        let edit = TaskEdit {
+            task,
+            tags: urgent,
+            project: project.name.clone(),
+        };
+        save_edited_task(&app.db, task_id, &project, edit).expect_err("the tag step fails");
+        let task: Task = app.db.get(task_id).expect("reload").expect("task");
+        assert_eq!(task.name, "a task", "the edit is not half-saved");
+    }
+
     #[test]
     fn marking_a_task_done_closes_its_open_session_and_persists_the_status() {
         let app = app();

@@ -1298,6 +1298,33 @@ fn save_task_writes_the_row_and_its_tags_together() {
     assert_eq!(db.tasks_for_project(project).expect("rows").len(), before);
 }
 
+/// Task 174 R4: when the tag step of a save fails, neither the insert nor the update of the task
+/// row is left behind.
+#[test]
+fn a_save_that_fails_at_its_tags_writes_nothing() {
+    let db = db();
+    let project = insert_project(&db, "a");
+    let id = insert_task(&db, project, "kept");
+    let urgent = db.ids_by_name::<Tag>(&["Urgent".to_string()]).expect("tag");
+    db.fail_task_tag_writes();
+
+    let mut task = db.get::<Task>(id).expect("get").expect("row");
+    task.name = "changed".into();
+    assert!(db.save_task(Some(id), &task, &urgent).is_err());
+    assert_eq!(db.get::<Task>(id).expect("get").expect("row").name, "kept");
+
+    task.id = None;
+    task.name = "new".into();
+    assert!(db.save_task(None, &task, &urgent).is_err());
+    let names: Vec<String> = db
+        .tasks_for_project(project)
+        .expect("rows")
+        .into_iter()
+        .map(|t| t.name)
+        .collect();
+    assert_eq!(names, ["kept"]);
+}
+
 #[test]
 fn a_project_counts_its_tasks_without_reading_them() {
     let db = db();

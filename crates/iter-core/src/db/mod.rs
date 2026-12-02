@@ -412,3 +412,17 @@ impl Db {
         self.find_all(T::LIST_TAIL, [])
     }
 }
+
+#[cfg(any(test, feature = "test-support"))]
+impl Db {
+    /// Test support: from now on every write of a task's tag aborts, so a test can prove a save
+    /// that fails at its tag step leaves nothing behind.
+    pub fn fail_task_tag_writes(&self) {
+        self.conn
+            .execute_batch(
+                "CREATE TRIGGER fail_task_tags BEFORE INSERT ON task_tags
+                 BEGIN SELECT RAISE(ABORT, 'injected tag failure'); END;",
+            )
+            .expect("the failure trigger installs");
+    }
+}
