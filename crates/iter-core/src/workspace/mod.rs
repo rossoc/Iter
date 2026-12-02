@@ -39,7 +39,7 @@ pub fn open(
 ) -> Result<SessionConfig> {
     // An empty prefix (blank, or a task from before the field) falls back to the project's template.
     let prefix = match task.branch_prefix.trim() {
-        "" => git::branch_prefix(&project.branch_template),
+        "" => project.branch_prefix(),
         prefix => prefix.to_string(),
     };
     let slug = task.slug();

@@ -308,7 +308,7 @@ impl Task {
     pub fn for_project(project: &crate::models::Project, status: TaskStatus) -> Self {
         Task::template(
             crate::models::Table::id(project),
-            crate::git::branch_prefix(&project.branch_template),
+            project.branch_prefix(),
             status,
         )
     }

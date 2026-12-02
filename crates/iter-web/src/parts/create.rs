@@ -65,13 +65,13 @@ impl Home {
         Ok(match self {
             Home::Org(id) => {
                 let org = db.get::<Organization>(id)?.ok_or_not_found()?;
-                Project::template_in(config(), Some(&org))
+                Project::template_in(&config().project, Some(&org))
             }
             Home::Board(id) => {
                 db.get::<Board>(id)?.ok_or_not_found()?;
                 Project {
                     board_id: Some(id),
-                    ..Project::template_in(config(), None)
+                    ..Project::template_in(&config().project, None)
                 }
             }
         })

@@ -50,7 +50,10 @@ fn new_project_template(db: &Db, organization: Option<&str>) -> Result<Project> 
         Some(name) => Some(db.resolve::<Organization>(name)?),
         None => None,
     };
-    Ok(Project::template_in(config(), organization.as_ref()))
+    Ok(Project::template_in(
+        &config().project,
+        organization.as_ref(),
+    ))
 }
 
 pub(crate) fn init_cmd(app: &App, organization: Option<&str>) -> Result<()> {
