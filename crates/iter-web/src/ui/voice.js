@@ -34,7 +34,11 @@
 //   which sends without leaving; on the newest day (no data-voice-before) the open conversation
 //   shows as it goes on. A page is a whole day: nothing older is loaded into it. Once it drew,
 //   it tells the page with `iter:voice-drawn` on document (task 371): chat.js keeps the tick
-//   index in step with the log's sessions.
+//   index in step with the log's sessions. The page says its day (data-voice-day, task 372): the
+//   open conversation is drawn only when it is of that day. One of a later day (today's first,
+//   while / still shows yesterday; or any, on the empty /) makes the page reload once per
+//   conversation (sessionStorage `iter.voice.reload`: its id, and the composer's draft and focus,
+//   which the next chat page gives back), so the server shows it under Today.
 // - At rest the button sits in the bar's row, in its slot after Search ([data-voice-slot], R58):
 //   it scrolls and overscrolls with the bar. The open chat (and Q's pie) take it into #voice; the
 //   user's open and close move it with a FLIP (none under reduced motion), a restore after a
@@ -56,6 +60,7 @@
   var MARGIN = 96; // px the pie at the mouse keeps from the window's edges
   var DRAG_DOWN = 30; // px of a touch drag down that expands the chat
   var KEY = "iter.voice";
+  var RELOAD = "iter.voice.reload"; // the chat page's reload for a later day's conversation (task 372)
   var EARLY = "voice-open"; // voice_early.js's mark on <html>: the chat was open on the last page
   var FLIP_MS = 300; // ms of the button's move between the bar and the chat
 
@@ -1080,13 +1085,46 @@
       var log = main.querySelector("[data-voice-log]");
       var form = main.querySelector("form[data-voice-page-send]");
       var newest = !main.hasAttribute("data-voice-before");
+      var day = main.getAttribute("data-voice-day"); // the day shown; none on the empty /
       var drawn = null; // what the open conversation showed last
-      // the form is the composer (sent by the button and Enter, above); the bottom chat's unsent
+      var reloaded = reloadMark(); // the last reload for a later day's conversation (task 372)
+      // the form is the composer (sent by the button and Enter, above); after a reload for a later
+      // day's conversation it is as it was (its draft and focus); else the bottom chat's unsent
       // draft comes along (its maximize, R32), and goes once sent here (forgetDraft)
       if (form && field) {
         var kept = saved();
-        if (!field.value && kept && kept.draft) field.value = kept.draft;
+        var back = reloaded && typeof reloaded.draft === "string";
+        if (back) field.value = reloaded.draft;
+        else if (!field.value && kept && kept.draft) field.value = kept.draft;
         drafted();
+        if (back && reloaded.focus) field.focus();
+        // given back once: the id stays, against a second reload for the same conversation
+        if (reloaded && (back || reloaded.focus)) setReloadMark({ id: reloaded.id });
+      }
+      function reloadMark() {
+        try {
+          var raw = window.sessionStorage.getItem(RELOAD);
+          return raw ? JSON.parse(raw) : null;
+        } catch (e) {
+          return null;
+        }
+      }
+      function setReloadMark(m) {
+        try {
+          window.sessionStorage.setItem(RELOAD, JSON.stringify(m));
+          return true;
+        } catch (e) {
+          return false; // no storage: no reload either, it could not be told from a loop
+        }
+      }
+      // The open conversation is of a later day than the page's (or the page has none): the page
+      // reloads once for it, the composer kept, so the server shows it under Today (task 372).
+      function later(c) {
+        var of = String(c.started || c.id).slice(0, 10);
+        if (day && !(of > day)) return;
+        if (reloaded && reloaded.id === c.id) return;
+        reloaded = { id: c.id, draft: field ? field.value : "", focus: !!field && document.activeElement === field };
+        if (setReloadMark(reloaded)) window.location.replace(window.location.href);
       }
       // The log's newest item (a bubble).
       function last() {
@@ -1113,6 +1151,8 @@
         render: function (n) {
           var c = n.conversation;
           if (!newest || !log || !c || !c.lines) return;
+          // only a conversation of the page's day is drawn here (task 372)
+          if (!day || String(c.started || c.id).slice(0, 10) !== day) return later(c);
           var key = JSON.stringify(c);
           if (key === drawn) return;
           drawn = key;
