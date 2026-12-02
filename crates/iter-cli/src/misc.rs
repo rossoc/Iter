@@ -143,6 +143,11 @@ impl Run for InternalCommand {
                 *send,
             ),
             Self::Agent { task, state } => {
+                // a headless claude in the same folder fires the same hooks (task 342)
+                let entrypoint = std::env::var(crate::claude_hooks::ENTRYPOINT).ok();
+                if crate::claude_hooks::headless(entrypoint.as_deref()) {
+                    return Ok(());
+                }
                 // the hooks name no task (task 343): found like every command finds it; none
                 // found is said and is no error, a hook must never break claude
                 let task_id = match task {
@@ -327,6 +332,21 @@ mod tests {
         assert_eq!(dir.asked(), asked(AskedKind::Question, ""));
     }
 
+    /// Task 342 R2: an idle input prompt means no dialog is open, so a notice still in the
+    /// marker is stale (Esc on a menu, a denied permission, an interrupt): it gives way to a
+    /// question with nothing recorded, and the task reads as waiting for an answer, not for a
+    /// dialog. Fails today: `idle_prompt` keeps whatever marker is there.
+    #[test]
+    fn an_idle_notification_replaces_a_stale_notice_with_a_question() {
+        let (app, task, dir) = world("hook-idle-notice");
+        let notice = r#"{"hook_event_name":"Notification","message":"Claude needs your permission to use Bash","notification_type":"permission_prompt"}"#;
+        agent_cmd(&app, task, AgentState::Awaiting, notice);
+        assert_eq!(dir.asked().map(|a| a.kind), Some(AskedKind::Notice));
+        let idle = r#"{"hook_event_name":"Notification","message":"Claude is waiting for your input","notification_type":"idle_prompt"}"#;
+        agent_cmd(&app, task, AgentState::Awaiting, idle);
+        assert_eq!(dir.asked(), asked(AskedKind::Question, ""));
+    }
+
     /// A notification replaces a notice (a second dialog), and a stop replaces a notice.
     #[test]
     fn a_notice_gives_way_to_a_newer_notice_and_to_a_stop() {
@@ -460,6 +480,63 @@ mod tests {
             "each question before its options: {:?}",
             got.text
         );
+    }
+
+    /// Task 342 R2b: `idle_prompt` while the transcript still ends on a tool call with no
+    /// result: the dialog is still open, so its notice stays. Once the call has its result
+    /// (the dialog went: Esc on a menu, a denial), idle_prompt replaces the notice with a
+    /// question with nothing recorded. Fails today: round 1 replaces any notice.
+    #[test]
+    fn an_idle_notification_keeps_the_notice_of_a_dialog_still_open() {
+        let bash = pending(
+            "Bash",
+            serde_json::json!({"command":"rm -rf target/debug","description":"Clean the build"}),
+        );
+        let transcript_of = |payload: &str| {
+            let v: serde_json::Value = serde_json::from_str(payload).unwrap();
+            std::path::PathBuf::from(v["transcript_path"].as_str().unwrap())
+        };
+        let idle = |path: &std::path::Path| {
+            serde_json::json!({
+                "hook_event_name": "Notification",
+                "transcript_path": path,
+                "message": "Claude is waiting for your input",
+                "notification_type": "idle_prompt",
+            })
+            .to_string()
+        };
+
+        // the call is still pending: the notice stays
+        let (app, task, dir) = world("hook-idle-open");
+        let payload = notice_payload(
+            "hook-idle-open-file",
+            &[user("Clean up."), bash.clone()],
+            "Claude needs your permission to use Bash",
+        );
+        agent_cmd(&app, task, AgentState::Awaiting, &payload);
+        let notice = dir.asked().expect("waiting");
+        assert_eq!(notice.kind, AskedKind::Notice);
+        let path = transcript_of(&payload);
+        agent_cmd(&app, task, AgentState::Awaiting, &idle(&path));
+        assert_eq!(dir.asked(), Some(notice));
+
+        // the call has its result (the dialog went): the notice gives way
+        let (app, task, dir) = world("hook-idle-gone");
+        let payload = notice_payload(
+            "hook-idle-gone-file",
+            &[user("Clean up."), bash],
+            "Claude needs your permission to use Bash",
+        );
+        agent_cmd(&app, task, AgentState::Awaiting, &payload);
+        let path = transcript_of(&payload);
+        let denied = serde_json::json!({"type":"user","message":{"role":"user","content":[
+            {"type":"tool_result","tool_use_id":"toolu_1","content":"The user doesn't want to proceed with this tool use.","is_error":true}
+        ]}});
+        let mut text = std::fs::read_to_string(&path).unwrap();
+        text.push_str(&format!("{denied}\n"));
+        std::fs::write(&path, text).unwrap();
+        agent_cmd(&app, task, AgentState::Awaiting, &idle(&path));
+        assert_eq!(dir.asked(), asked(AskedKind::Question, ""));
     }
 
     /// A pending Bash call held for permission: the notice names the tool and the command.
