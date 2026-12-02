@@ -166,7 +166,11 @@ fn a_pid_handed_at_spawn_is_ingesting_at_once() {
     );
     assert_eq!(lines(&dir), [child.pid().to_string()]);
     listen_state::hand_ingest(&dir, child.pid()).expect("handed again");
-    assert_eq!(lines(&dir), [child.pid().to_string()], "handed twice, two lines");
+    assert_eq!(
+        lines(&dir),
+        [child.pid().to_string()],
+        "handed twice, two lines"
+    );
 }
 
 /// R2 (task 373): the child's hold adopts the line its parent handed: still one line, and it
@@ -181,7 +185,10 @@ fn a_hold_adopts_the_line_handed_for_it() {
     assert_eq!(lines(&dir), [me.to_string()], "the hold added a line");
     drop(hold);
     assert!(lines(&dir).is_empty(), "the line stays: {:?}", lines(&dir));
-    assert!(!listen_state::ingesting(&dir), "a dropped ingest still ingests");
+    assert!(
+        !listen_state::ingesting(&dir),
+        "a dropped ingest still ingests"
+    );
 }
 
 /// R4 (task 373): writing the marker (handing a pid, holding, dropping) drops the lines of
@@ -195,32 +202,49 @@ fn writing_the_marker_drops_dead_lines() {
     std::fs::write(dir.join("ingest.pid"), format!("{}\n", dead_pid())).unwrap();
     let child = Child::spawn();
     listen_state::hand_ingest(&dir, child.pid()).expect("the pid is handed");
-    assert_eq!(lines(&dir), [child.pid().to_string()], "handing kept a dead line");
+    assert_eq!(
+        lines(&dir),
+        [child.pid().to_string()],
+        "handing kept a dead line"
+    );
 
     std::fs::write(dir.join("ingest.pid"), format!("{}\n", dead_pid())).unwrap();
     let hold = listen_state::hold_ingest(&dir).expect("the hold");
-    assert_eq!(lines(&dir), [me.clone()], "holding kept a dead line");
+    assert_eq!(
+        lines(&dir),
+        std::slice::from_ref(&me),
+        "holding kept a dead line"
+    );
 
     std::fs::write(dir.join("ingest.pid"), format!("{}\n{me}\n", dead_pid())).unwrap();
     drop(hold);
-    assert!(lines(&dir).is_empty(), "dropping kept a dead line: {:?}", lines(&dir));
+    assert!(
+        lines(&dir).is_empty(),
+        "dropping kept a dead line: {:?}",
+        lines(&dir)
+    );
 }
 
 /// R1 (task 373): `spawn_transcript_ingest` starts its child through
-/// `iter_core::agent::ingest_job::spawn_handed(command, transcripts) -> Result<u32>`, which
+/// `iter_core::voice::closing_ingest::spawn_handed(command, transcripts) -> Result<u32>`, which
 /// starts it detached and writes its pid in the marker before it returns (a seam taking the
-/// command and the folder: `process::host()` is the test binary here). Fails today: no
-/// `spawn_handed`, and `spawn_detached`'s pid is dropped.
+/// command and the folder: `process::host()` is the test binary here). The transcript's closing
+/// ingest lives in `voice`, not `agent` (R5: `agent` names no `crate::voice`). Fails today: it
+/// is `agent::ingest_job::spawn_handed`, and there is no `voice::closing_ingest`.
 #[test]
 fn a_spawned_ingest_is_in_the_marker_when_the_spawn_returns() {
     let dir = scratch("spawned");
     let mut command = std::process::Command::new("sleep");
     command.arg("30");
-    let pid = iter_core::agent::ingest_job::spawn_handed(&mut command, &dir)
+    let pid = iter_core::voice::closing_ingest::spawn_handed(&mut command, &dir)
         .expect("the child starts");
     let found = lines(&dir);
     let _ = std::process::Command::new("kill")
         .arg(pid.to_string())
         .status();
-    assert_eq!(found, [pid.to_string()], "the spawned pid is not in the marker");
+    assert_eq!(
+        found,
+        [pid.to_string()],
+        "the spawned pid is not in the marker"
+    );
 }
