@@ -515,3 +515,141 @@ fn instructions_are_listed_and_shown_from_the_project_or_task_asked_for() {
     assert!(is_error(&none), "{none}");
     server.finish();
 }
+
+// ---- task 184, R11: the tools wrap the CLI's core edit and create ----
+
+/// R11: `task_edit` takes every field `iter task edit` does (status, start_time, duration,
+/// branch_prefix, issue) and changes only those given; `dry_run` writes nothing. Fails today:
+/// task_edit takes name and description only (the rest is ignored).
+#[test]
+fn task_edit_takes_every_field_and_a_dry_run() {
+    let (world, mut server, task) = with_task("t184-edit");
+    let dry = server.call(
+        "task_edit",
+        json!({"task": task, "status": "wip", "dry_run": true}),
+    );
+    assert!(!is_error(&dry), "{}", text_of(&dry));
+    assert_eq!(
+        world.task(world.task_id).status,
+        TaskStatus::Queue,
+        "a dry run wrote"
+    );
+
+    let edited = server.call(
+        "task_edit",
+        json!({
+            "task": task,
+            "status": "wip",
+            "start_time": "2026-12-03 09:00",
+            "duration": "1:30",
+            "branch_prefix": "fix/",
+            "issue": 42
+        }),
+    );
+    assert!(!is_error(&edited), "{}", text_of(&edited));
+    let stored = world.task(world.task_id);
+    assert_eq!(stored.status, TaskStatus::Wip);
+    assert_eq!(
+        stored.start_time,
+        iter_core::models::parse_start_time("2026-12-03 09:00")
+    );
+    assert_eq!(stored.duration.map(|d| d.minutes()), Some(90));
+    assert_eq!(stored.branch_prefix, "fix/");
+    assert_eq!(stored.github_issue, Some(42));
+    assert_eq!(stored.name, "Fix it", "only the fields given");
+    assert_eq!(stored.description, "Retries hammer the api.");
+    server.finish();
+}
+
+/// R11 (and R7): a bad value is a tool error naming its field, and nothing is written. Fails
+/// today: the duration is ignored, the call succeeds.
+#[test]
+fn a_bad_field_is_a_tool_error_naming_it() {
+    let (world, mut server, task) = with_task("t184-bad-field");
+    let result = server.call(
+        "task_edit",
+        json!({"task": task, "name": "Renamed", "duration": "abc"}),
+    );
+    assert!(
+        is_error(&result),
+        "a bad duration was taken: {}",
+        text_of(&result)
+    );
+    assert!(
+        text_of(&result).contains("duration"),
+        "{}",
+        text_of(&result)
+    );
+    let stored = world.task(world.task_id);
+    assert_eq!((stored.name.as_str(), stored.duration), ("Fix it", None));
+    server.finish();
+}
+
+/// R11 (and R2, R9): `task_create` takes the schedule and the branch prefix, refuses a title the
+/// project already has (naming its id) unless `duplicate`. Fails today: a second `Fix it` is made
+/// and the schedule is ignored.
+#[test]
+fn task_create_takes_the_schedule_and_refuses_a_duplicate() {
+    let (world, mut server, _) = with_task("t184-create");
+    let made = server.data(
+        "task_create",
+        json!({
+            "project": "app",
+            "name": "Planned",
+            "start_time": "2026-12-03 09:00",
+            "duration": "0:45",
+            "branch_prefix": "fix/"
+        }),
+    );
+    let stored = world.task(made["id"].as_i64().expect("an id"));
+    assert_eq!(stored.duration.map(|d| d.minutes()), Some(45));
+    assert_eq!(stored.branch_prefix, "fix/");
+    assert!(stored.start_time.is_some());
+
+    let again = server.call("task_create", json!({"project": "app", "name": "Fix it"}));
+    assert!(
+        is_error(&again),
+        "a duplicate was made: {}",
+        text_of(&again)
+    );
+    assert!(
+        text_of(&again).contains(&format!("#{}", world.task_id)),
+        "the existing id: {}",
+        text_of(&again)
+    );
+    let count = |world: &Scratch| {
+        world
+            .db()
+            .list::<Task>()
+            .unwrap()
+            .into_iter()
+            .filter(|t| t.name == "Fix it")
+            .count()
+    };
+    assert_eq!(count(&world), 1);
+    let forced = server.call(
+        "task_create",
+        json!({"project": "app", "name": "Fix it", "duplicate": true}),
+    );
+    assert!(!is_error(&forced), "{}", text_of(&forced));
+    assert_eq!(count(&world), 2);
+    server.finish();
+}
+
+/// R11: the tool descriptions tell an agent that priority is the `urgent`/`important` tags and
+/// that starting a task is status `wip`. Fails today: they do not say so.
+#[test]
+fn the_descriptions_say_how_to_prioritise_and_start() {
+    let (_world, mut server, _) = with_task("t184-descriptions");
+    let answer = server.request("tools/list", json!({}));
+    let tools = answer["result"]["tools"].as_array().expect("tools");
+    let description = |name: &str| {
+        let tool = tools.iter().find(|t| t["name"] == name).expect(name);
+        format!("{} {}", tool["description"], tool["inputSchema"]).to_lowercase()
+    };
+    let tag = description("task_tag");
+    assert!(tag.contains("urgent") && tag.contains("important"), "{tag}");
+    let edit = description("task_edit");
+    assert!(edit.contains("wip"), "{edit}");
+    server.finish();
+}
