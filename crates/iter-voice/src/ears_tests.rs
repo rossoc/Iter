@@ -491,13 +491,16 @@ fn while_iter_talks_the_open_turn_gives_its_words_every_second() {
 /// before; told, silence alone is never transcribed.
 #[test]
 fn without_the_flag_no_words_and_one_transcription_per_turn() {
-    let (items, lengths) =
-        hear_talking([hush(0.5), tone(3.0, 0.3), hush(3.0)].concat(), false);
+    let (items, lengths) = hear_talking([hush(0.5), tone(3.0, 0.3), hush(3.0)].concat(), false);
     assert!(
         !items.iter().any(|(item, _)| matches!(item, Item::Words(_))),
         "{items:?}"
     );
-    assert_eq!(lengths.len(), 1, "one transcription for one turn: {lengths:?}");
+    assert_eq!(
+        lengths.len(),
+        1,
+        "one transcription for one turn: {lengths:?}"
+    );
     assert_eq!(
         items
             .iter()
@@ -508,5 +511,8 @@ fn without_the_flag_no_words_and_one_transcription_per_turn() {
 
     let (items, lengths) = hear_talking(hush(5.0), true);
     assert!(lengths.is_empty(), "silence transcribed: {lengths:?}");
-    assert!(items.iter().all(|(item, _)| *item == Item::Quiet), "{items:?}");
+    assert!(
+        items.iter().all(|(item, _)| *item == Item::Quiet),
+        "{items:?}"
+    );
 }

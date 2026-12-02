@@ -1182,7 +1182,10 @@ fn an_interrupted_conversation_writes_each_speech_once_and_nothing_else() {
                 vec![
                     (1500, turn(0, FIRST)),
                     (interrupt, speech(interrupt)),
-                    (interrupt + 1000, said_words(interrupt + 1000, "And the web ones.")),
+                    (
+                        interrupt + 1000,
+                        said_words(interrupt + 1000, "And the web ones."),
+                    ),
                     (interrupt + 2000, turn(interrupt - 150, "And the web ones.")),
                 ],
                 30_000,
@@ -2088,9 +2091,11 @@ fn a_short_foreign_turn_over_the_reply_interrupts_as_today() {
         Some(FakeBrain::default()),
         FakeWatch::new(&[&[]]),
     );
+    // The script hands the loop the "Stop." turn before its 7.4 s tick, so the loop's
+    // clock still reads the last tick, 7.3 s, when it interrupts.
     assert_eq!(
         out.mouth.stops.first().map(|s| s.0),
-        Some(ms(7400)),
+        Some(ms(7300)),
         "{:?}",
         out.mouth.stops
     );
