@@ -1040,8 +1040,14 @@
       });
     }
 
-    if (compose) {
-      var resumeAfter = false; // the loop typing paused resumes once the text reached it
+    var resumeAfter = false; // the loop typing paused resumes once the text reached it
+
+    // Binds the composer (the bottom chat's, or the chat page's form): sent by a submit and Enter,
+    // its text followed as a draft. A form is armed once (data-armed): on the chat page a live swap
+    // brings a fresh form, armed again on iter:live (armPage), while the armed one is left alone.
+    function armComposer() {
+      if (!compose || compose.dataset.armed) return;
+      compose.dataset.armed = "1";
       compose.addEventListener(
         "submit",
         sender(
@@ -1071,6 +1077,7 @@
         });
       }
     }
+    armComposer();
 
     window.addEventListener("pagehide", save);
     window.addEventListener("resize", placeTools);
@@ -1078,15 +1085,40 @@
     // ---- the chat page ---------------------------------------------------------------------------
 
     var page = voicePage();
+    if (onPage) document.addEventListener("iter:live", armPage);
+
+    // A live swap of <main> (live.js, task 424) put a fresh section, log and composer in place of
+    // those of the load: the composer is armed (once: data-armed), the page reads its log again,
+    // and both are drawn as the state stands (the mic's mode, the draft, the open conversation).
+    // live.js holds the swap while the composer is edited or focused; a draft the script put in it
+    // (the bottom chat's, carried over) goes on to the fresh field.
+    function armPage() {
+      var form = document.querySelector("form[data-voice-page-send]");
+      if (!form) return;
+      var was = field;
+      compose = form;
+      field = form.querySelector("textarea");
+      if (field && was && was !== field && was.value && !field.value) field.value = was.value;
+      armComposer();
+      if (page) page.arm();
+      drafted();
+      if (page && now) page.render(now);
+    }
 
     function voicePage() {
-      var main = document.querySelector("[data-voice-page]");
-      if (!main) return null;
-      var log = main.querySelector("[data-voice-log]");
-      var form = main.querySelector("form[data-voice-page-send]");
-      var newest = !main.hasAttribute("data-voice-before");
-      var day = main.getAttribute("data-voice-day"); // the day shown; none on the empty /
+      var main, log, newest, day;
       var drawn = null; // what the open conversation showed last
+      // The page's section and log, read at load and again after a live swap (task 424).
+      function find() {
+        main = document.querySelector("[data-voice-page]");
+        log = main && main.querySelector("[data-voice-log]");
+        newest = !!main && !main.hasAttribute("data-voice-before");
+        day = main && main.getAttribute("data-voice-day"); // the day shown; none on the empty /
+        drawn = null;
+      }
+      find();
+      if (!main) return null;
+      var form = main.querySelector("form[data-voice-page-send]");
       var reloaded = reloadMark(); // the last reload for a later day's conversation (task 372)
       // the form is the composer (sent by the button and Enter, above); after a reload for a later
       // day's conversation it is as it was (its draft and focus); else the bottom chat's unsent
@@ -1146,6 +1178,8 @@
       }
       if (newest) showNewest();
       return {
+        // after a live swap: the fresh section and log, the open conversation drawn into it again
+        arm: find,
         // the open conversation as it goes on: its bubbles replace the page's copy of it, or join
         // the page when it is new (only on the newest page)
         render: function (n) {
