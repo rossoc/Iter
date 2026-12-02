@@ -251,13 +251,16 @@ fn assert_flash_cookie_attributes(attributes: &str) {
 const REFUSED: &str = "/task/x/edit";
 
 /// a saved form redirects (303) and the answer sets the short-lived, script-readable
-/// flash cookie with a success message.
+/// flash cookie with a success message. It goes back to the bare `/settings`: the toast says
+/// the save, so no `?saved=1` query is left in the address bar.
 #[test]
 fn a_saved_form_redirects_with_a_success_flash() {
     if isolated("a_saved_form_redirects_with_a_success_flash", None) {
         return;
     }
-    assert_success_flash(&post_settings(&settings_form(true, "5")));
+    let saved = post_settings(&settings_form(true, "5"));
+    assert_success_flash(&saved);
+    assert_eq!(saved.header("location"), Some("/settings"));
 }
 
 /// a POST refused with a 400 from a form goes back (303) to the same-origin page it came
