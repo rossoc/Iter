@@ -1,9 +1,23 @@
 //! What a Claude Code hook's payload says claude asked (task 344): `iter internal agent awaiting`
 //! records it in the task's `awaiting` marker. The hooks themselves are installed by
-//! [`iter_core::workspace::claude_hooks`].
+//! [`iter_core::workspace::claude_hooks`]. A hook run by a headless claude (`claude -p` or the
+//! SDK in the same folder, task 342) leaves the marker alone: see [`headless`].
 
 use iter_core::agent::taskdir::{Asked, AskedKind};
 use serde_json::{Value, json};
+
+// ---- which claude runs the hook (task 342) ----
+
+/// The variable Claude Code sets in a hook's environment for how it was started.
+pub const ENTRYPOINT: &str = "CLAUDE_CODE_ENTRYPOINT";
+
+/// Whether a hook runs under a headless claude, from its [`ENTRYPOINT`] value: `sdk-cli`
+/// (`claude -p`), `sdk-ts`, `sdk-py`. Nobody watches one: a `claude -p` in the task's folder
+/// reads the same settings, and must not mark the task. An interactive claude sets `cli`;
+/// unset (an older claude, a hand-run command) acts as interactive.
+pub fn headless(entrypoint: Option<&str>) -> bool {
+    entrypoint.is_some_and(|e| e.starts_with("sdk-"))
+}
 
 // ---- what a hook's payload says was asked (task 344, round 5, decisions 2 and 7) ----
 
@@ -13,7 +27,9 @@ use serde_json::{Value, json};
 /// - `Notification`: a dialog, a notice, read off the pending tool call in the transcript (a
 ///   menu's questions and options, the command a permission is asked for), else its `message`.
 ///   It never replaces a recorded question: a minute after a stop comes "Claude is waiting for
-///   your input". That idle one is no dialog: alone it is a question with nothing recorded.
+///   your input". That idle one is no dialog: the input prompt is idle, so a notice still
+///   recorded is stale (Esc on a menu, a denied permission, an interrupt; task 342) and it
+///   gives way, like no marker at all, to a question with nothing recorded.
 /// - anything else (no payload, garbage, another event): waiting, nothing recorded, and what
 ///   is already recorded stays.
 pub fn asked(payload: &str, now: Option<&Asked>) -> Option<Asked> {
@@ -33,7 +49,10 @@ pub fn asked(payload: &str, now: Option<&Asked>) -> Option<Asked> {
             };
             Some(Asked::new(AskedKind::Question, text.trim()))
         }
-        Some("Notification") if field("notification_type") == Some("idle_prompt") => nothing(),
+        Some("Notification") if field("notification_type") == Some("idle_prompt") => match now {
+            Some(asked) if asked.kind == AskedKind::Question => None,
+            _ => Some(Asked::new(AskedKind::Question, "")),
+        },
         Some("Notification") => {
             if now.is_some_and(|a| a.kind == AskedKind::Question) {
                 return None;

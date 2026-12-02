@@ -143,6 +143,11 @@ impl Run for InternalCommand {
                 *send,
             ),
             Self::Agent { task, state } => {
+                // a headless claude in the same folder fires the same hooks (task 342)
+                let entrypoint = std::env::var(crate::claude_hooks::ENTRYPOINT).ok();
+                if crate::claude_hooks::headless(entrypoint.as_deref()) {
+                    return Ok(());
+                }
                 // the hooks name no task (task 343): found like every command finds it; none
                 // found is said and is no error, a hook must never break claude
                 let task_id = match task {
