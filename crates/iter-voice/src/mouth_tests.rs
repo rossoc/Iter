@@ -1,9 +1,10 @@
-//! V5 of task 344, round 4 (barge-in), decision 7: the mouth speaks a sentence per `say`, so what
-//! the user heard is known to the sentence. `speak` starts and returns at once, `poll` starts the
-//! next `say` when the last one exited and tells how many are done, `stop` kills the running one
-//! and tells how many were done. No thread, and the mouth does not mute the microphone: iter's own
-//! voice heard back is told apart by its words in the loop (`echo.rs`, task 402). `--quiet`
-//! (`Silent`) is done at once. Stand-ins for `say` are shell scripts.
+//! V5 of task 344, round 4 (barge-in), decision 7: what the user heard is known to the sentence.
+//! Since task 356 a reply is one `say --interactive` run, the sentences one per line on standard
+//! input, and the line breaks it writes as it finishes each line tell how many were heard.
+//! `speak` starts and returns at once, `poll` tells how many are done, `stop` kills the run and
+//! tells how many were done. A thread reads what `say` writes; the mouth does not mute the
+//! microphone: iter's own voice heard back is told apart by its words in the loop (`echo.rs`,
+//! task 402). `--quiet` (`Silent`) is done at once. Stand-ins for `say` are shell scripts.
 
 use crate::mouth::{Mouth, Say, Silent, sentences};
 use std::path::{Path, PathBuf};

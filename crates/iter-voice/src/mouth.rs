@@ -1,6 +1,7 @@
-//! The mouth: macOS `say`, or nothing (`--quiet`). It speaks a sentence per `say`, so what the
-//! user heard is known to the sentence, and it never blocks: `speak` starts, `poll` moves on to
-//! the next sentence, `stop` cuts it. The microphone stays open meanwhile: on loudspeakers it
+//! The mouth: macOS `say`, or nothing (`--quiet`). It speaks a reply with one `say
+//! --interactive` (a new `say` per sentence put a ~0.7 s pause at every full stop, task 356) and
+//! counts the line breaks it writes, one per sentence finished, so what the user heard is known to
+//! the sentence. It never blocks: `speak` starts, `poll` counts, `stop` cuts. The microphone stays open meanwhile: on loudspeakers it
 //! hears this voice, which the loop tells from the user by its words (task 402, `echo`).
 
 use std::io::{Read, Write};
