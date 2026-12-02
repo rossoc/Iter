@@ -136,6 +136,12 @@ mod tests {
         ));
     }
 
+    /// Task 430 R4: the read past the mark is at most 64 KiB (it was 1 MiB).
+    #[test]
+    fn the_window_is_at_most_64_kib() {
+        assert!(TAIL <= 64 * 1024, "TAIL is {TAIL} bytes");
+    }
+
     #[test]
     fn a_record_reads_back() {
         let mark = Mark {
