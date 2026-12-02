@@ -187,8 +187,8 @@ pub struct PromptArgs {
     /// The instruction to follow: `instructions/<name>.md` in the task's
     /// folder, the project's or organization's notes, or iter's config
     /// folder (nearest first)
-    #[clap(long, short = 'i')]
-    pub instruction: String,
+    #[clap(long, short = 'i', required_unless_present = "run")]
+    pub instruction: Option<String>,
 
     /// Use this template instead of the instruction's file
     #[clap(long)]
@@ -197,6 +197,11 @@ pub struct PromptArgs {
     /// Leave out what the project's wiki knows about the task
     #[clap(long)]
     pub no_onboarding: bool,
+
+    /// Print the prompt run N was given, as stored (what `solve --subagent`
+    /// tells the subagent to fetch)
+    #[clap(long, value_name = "N", conflicts_with_all = ["instruction", "template", "no_onboarding"])]
+    pub run: Option<u32>,
 }
 
 #[derive(clap::Args, Debug)]
@@ -230,7 +235,8 @@ pub struct SolveArgs {
     pub wait: bool,
 
     /// For a subagent of the session you are in: start nothing, record
-    /// the run and print its prompt. Close it with `iter task runs
+    /// the run and print the line to give the subagent, which fetches the
+    /// run's prompt (`iter task prompt --run <n>`). Close it with `iter task runs
     /// --close <n>` when the subagent is done. `--model` and `--effort`
     /// record what the subagent is started with (default: inherit)
     #[clap(long, conflicts_with_all = ["agent", "wait", "extra"])]

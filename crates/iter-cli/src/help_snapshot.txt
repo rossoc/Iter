@@ -670,7 +670,7 @@ Options:
 ===== iter task prompt
 Print the prompt that tells an agent what to do with a task, from one of the instructions: plan it, work through its plan, fix it...
 
-Usage: iter task prompt [OPTIONS] --instruction <INSTRUCTION> [TASK]
+Usage: iter task prompt [OPTIONS] [TASK]
 
 Arguments:
   [TASK]
@@ -685,6 +685,9 @@ Options:
 
       --no-onboarding
           Leave out what the project's wiki knows about the task
+
+      --run <N>
+          Print the prompt run N was given, as stored (what `solve --subagent` tells the subagent to fetch)
 
   -h, --help
           Print help
@@ -722,7 +725,7 @@ Options:
           Stay until the agent has finished instead of leaving it running
 
       --subagent
-          For a subagent of the session you are in: start nothing, record the run and print its prompt. Close it with `iter task runs --close <n>` when the subagent is done. `--model` and `--effort` record what the subagent is started with (default: inherit)
+          For a subagent of the session you are in: start nothing, record the run and print the line to give the subagent, which fetches the run's prompt (`iter task prompt --run <n>`). Close it with `iter task runs --close <n>` when the subagent is done. `--model` and `--effort` record what the subagent is started with (default: inherit)
 
   -h, --help
           Print help
@@ -2075,7 +2078,7 @@ Commands:
   kill-server  Stops the clock of every task with a tmux session, then kills the tmux server -- tmux has no hook of its own for the server exiting
   restore      Re-links iter's sessions to a freshly started tmux server: recreates the tmux sessions it lacks, installs the hooks, closes the clocks the previous server left open and starts those of attached sessions. Meant for tmux-resurrect's `@resurrect-hook-post-restore-all`
   paste        Started detached by `session new` for a window with `paste` in `session.windows`: waits until the window's program runs, then pastes the prompt of `instruction` into it, without pressing Enter unless `--send` is given
-  agent        Called by the Claude Code hooks `session new` installs: `awaiting` when claude waits for the user (Stop, Notification), `working` when it works again (UserPromptSubmit, PreToolUse). Makes or removes the task's `awaiting` marker; never fails, so a hook never breaks claude
+  agent        Called by the Claude Code hooks `session new` installs: `awaiting` when claude waits for the user (Stop, Notification), `working` when it works again (UserPromptSubmit, PreToolUse, PostToolUse, PostToolUseFailure). Makes or removes the task's `awaiting` marker; a headless claude (`claude -p`, the SDK) is ignored. Never fails, so a hook never breaks claude
   help         Print this message or the help of the given subcommand(s)
 
 Options:
@@ -2157,7 +2160,7 @@ Options:
       --send
           Press Enter after the paste, so the prompt starts
 ===== iter internal agent
-Called by the Claude Code hooks `session new` installs: `awaiting` when claude waits for the user (Stop, Notification), `working` when it works again (UserPromptSubmit, PreToolUse). Makes or removes the task's `awaiting` marker; never fails, so a hook never breaks claude
+Called by the Claude Code hooks `session new` installs: `awaiting` when claude waits for the user (Stop, Notification), `working` when it works again (UserPromptSubmit, PreToolUse, PostToolUse, PostToolUseFailure). Makes or removes the task's `awaiting` marker; a headless claude (`claude -p`, the SDK) is ignored. Never fails, so a hook never breaks claude
 
 Usage: iter internal agent [TASK] <STATE>
 

@@ -155,11 +155,35 @@ pub fn ingest_prompt(
         Some(path) => extra + &transcript_section(path),
         None => extra,
     };
+    // sorting a daily note's ideas into pages and tasks: only when there is one (or a
+    // conversation) to sort, not for a task alone
+    let sort = if notes.is_empty() && transcript.is_none() {
+        ""
+    } else {
+        include_str!("prompts/ingest_sort.md")
+    };
+    let template = include_str!("prompts/ingest.md").replace("{{sort}}\n", sort);
     fill(
-        include_str!("prompts/ingest.md"),
+        &number_steps(&template),
         job,
         &[("dirty", dirty), ("extra", extra)],
     )
+}
+
+/// The template's steps are written `#. `: each such line gets the next number, so a step left
+/// out leaves no gap.
+fn number_steps(template: &str) -> String {
+    let mut n = 0;
+    template
+        .split_inclusive('\n')
+        .map(|line| match line.strip_prefix("#. ") {
+            Some(rest) => {
+                n += 1;
+                format!("{n}. {rest}")
+            }
+            None => line.to_string(),
+        })
+        .collect()
 }
 
 /// The section of [`ingest_prompt`] for a voice transcript: what the user said aloud to
@@ -267,13 +291,13 @@ mod tests {
         assert!(!concept.contains("{{"));
     }
 
-    /// The ingest instruction is laid out like a CLAUDE.md (purpose, sources, workflow, rules)
-    /// and reads only through iter commands.
+    /// The ingest instruction is laid out like a CLAUDE.md (sources, workflow, rules: task 345
+    /// folded the purpose into the rules) and reads only through iter commands.
     #[test]
     fn the_ingest_instruction_has_the_claude_md_sections_and_reads_through_iter() {
         let text = ingest_prompt(&job(), &new_note(), None, None);
         let mut at = 0;
-        for section in ["## Purpose", "## Sources", "## Workflow", "## Rules"] {
+        for section in ["## Sources", "## Workflow", "## Rules"] {
             let found = text[at..]
                 .find(section)
                 .unwrap_or_else(|| panic!("{section} missing or out of order: {text}"));
@@ -364,6 +388,99 @@ mod tests {
         let alone = ingest_prompt(&job(), &[], None, Some(path));
         assert!(alone.contains("### The transcript"), "{alone}");
         assert!(!alone.contains("(none: only the task below)"), "{alone}");
+    }
+
+    /// The Workflow section of a rendered ingest prompt.
+    fn workflow_of(text: &str) -> &str {
+        let workflow = &text[text.find("## Workflow").expect("a Workflow")..];
+        &workflow[..workflow.find("## Rules").expect("Rules after the Workflow")]
+    }
+
+    /// The numbers of the Workflow's top-level steps (`<n>. ` at the start of a line), in order.
+    fn step_numbers(workflow: &str) -> Vec<u32> {
+        workflow
+            .lines()
+            .filter_map(|l| l.split_once(". ").and_then(|(n, _)| n.parse().ok()))
+            .collect()
+    }
+
+    /// R3 of task 345: the Sort step (daily notes into pages and tasks) is there only when notes
+    /// wait or a transcript is given; for a task alone it is gone. Either way the steps are
+    /// numbered 1..n with no gap and no placeholder is left. Fails today: Sort is always there.
+    #[test]
+    fn the_sort_step_is_there_only_when_notes_or_a_transcript_are() {
+        let path = Path::new("/c/iter/transcripts/2026-11-29/1405.md");
+        let task_alone = ingest_prompt(&job(), &[], Some("app/Fix it"), None);
+        let workflow = workflow_of(&task_alone);
+        assert!(
+            !workflow.contains("Sort"),
+            "a task alone has no Sort step: {workflow}"
+        );
+        assert!(
+            !task_alone.to_lowercase().contains("daily note"),
+            "{task_alone}"
+        );
+        assert_eq!(
+            step_numbers(workflow),
+            (1..=6).collect::<Vec<_>>(),
+            "{workflow}"
+        );
+        assert!(!task_alone.contains("{{"), "{task_alone}");
+        for (what, text) in [
+            ("notes", ingest_prompt(&job(), &new_note(), None, None)),
+            (
+                "notes and a task",
+                ingest_prompt(&job(), &new_note(), Some("app/Fix it"), None),
+            ),
+            ("a transcript", ingest_prompt(&job(), &[], None, Some(path))),
+        ] {
+            let workflow = workflow_of(&text);
+            assert!(
+                workflow.contains("**Sort"),
+                "{what}: no Sort step: {workflow}"
+            );
+            assert_eq!(
+                step_numbers(workflow),
+                (1..=7).collect::<Vec<_>>(),
+                "{what}: {workflow}"
+            );
+            assert!(!text.contains("{{"), "{what}: {text}");
+        }
+    }
+
+    /// R4 of task 345: no `## Purpose`; what it said is in the Rules, so "never edit" a note is
+    /// said once, and nothing else of it is lost (the notes are the user's words and the source
+    /// of truth; one idea per page, linked; fold each idea into a page that exists, else a new
+    /// one). Fails today: Purpose is there and says "never edit" a second time.
+    #[test]
+    fn the_purpose_is_folded_into_the_rules() {
+        for text in [
+            ingest_prompt(&job(), &new_note(), None, None),
+            ingest_prompt(&job(), &[], Some("app/Fix it"), None),
+        ] {
+            assert!(!text.contains("## Purpose"), "{text}");
+            let lower = text.to_lowercase();
+            assert_eq!(
+                lower.matches("never edit").count(),
+                1,
+                "\"never edit\" said once: {text}"
+            );
+            let rules = &lower[lower.find("## rules").expect("a Rules section")..];
+            let rules = &rules[..rules.find("## the wiki's schema").unwrap_or(rules.len())];
+            for needle in [
+                "never edit",
+                "source of truth",
+                "user's",
+                "one idea per page",
+                "link",
+                "prefer updating",
+            ] {
+                assert!(
+                    rules.contains(needle),
+                    "{needle} missing from the Rules: {rules}"
+                );
+            }
+        }
     }
 
     /// Without a transcript the prompt has no transcript section.

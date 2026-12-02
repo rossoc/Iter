@@ -100,19 +100,25 @@ pub fn plan(app: &App, req: &PlanArgs) -> Result<()> {
     Ok(())
 }
 
-/// `iter task prompt`: the prompt for the instruction, as it is, on standard output.
+/// `iter task prompt`: the prompt for the instruction, as it is, on standard output; with
+/// `--run`, the prompt that run was given, as stored.
 pub fn prompt_cmd(app: &App, a: &PromptArgs) -> Result<()> {
-    let template = a.template.as_deref();
-    print!(
-        "{}",
-        prompt_text(
+    let text = match (a.run, &a.instruction) {
+        (Some(n), _) => {
+            let (_, _, dir) = locate(app, a.task.name())?;
+            dir.read_prompt(n)?
+        }
+        (None, Some(instruction)) => prompt_text(
             app,
             a.task.name(),
-            &a.instruction,
-            template,
-            !a.no_onboarding
-        )?
-    );
+            instruction,
+            a.template.as_deref(),
+            !a.no_onboarding,
+        )?,
+        // clap requires `-i` unless `--run` is given
+        (None, None) => unreachable!("iter task prompt needs -i or --run"),
+    };
+    print!("{text}");
     Ok(())
 }
 

@@ -447,7 +447,7 @@ fn agent(argv: &[&str]) -> (Option<i64>, super::args::AgentState) {
 /// R1 of task 343: the Claude Code hooks `session new` installs name no task (two sessions on
 /// one folder share the file, so a task id in it would be the last session's), and each parses
 /// as `internal agent <state>` with no task, `awaiting` for Stop and Notification, `working` for
-/// UserPromptSubmit and PreToolUse. Fails today: the hooks carry the task id and the task is a
+/// UserPromptSubmit, PreToolUse, PostToolUse and PostToolUseFailure (task 342). Fails today: the hooks carry the task id and the task is a
 /// required positional (and the hooks are installed from the cli, not `iter_core`).
 #[test]
 fn every_installed_claude_hook_parses_as_internal_agent_with_no_task() {
@@ -463,6 +463,9 @@ fn every_installed_claude_hook_parses_as_internal_agent_with_no_task() {
         ("Notification", AgentState::Awaiting),
         ("UserPromptSubmit", AgentState::Working),
         ("PreToolUse", AgentState::Working),
+        // task 342 R1: an approved tool's end clears the marker a permission prompt set
+        ("PostToolUse", AgentState::Working),
+        ("PostToolUseFailure", AgentState::Working),
     ] {
         let commands: Vec<&str> = settings["hooks"][event]
             .as_array()

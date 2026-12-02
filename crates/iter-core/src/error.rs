@@ -261,6 +261,8 @@ pub enum AgentError {
     RunBegun(u32),
     #[error("run {0} has no log")]
     RunLogMissing(u32),
+    #[error("run {0} has no stored prompt (no such run?)")]
+    RunPromptMissing(u32),
     #[error("run {0} was started by iter, not for a subagent: it closes itself")]
     RunNotSubagent(u32),
     #[error("run {run} is {status}: only a running subagent's run can be closed")]

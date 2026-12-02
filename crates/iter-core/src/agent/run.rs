@@ -420,6 +420,12 @@ impl TaskDir {
         self.runs_dir().join(format!("{n}.prompt.md"))
     }
 
+    /// The prompt run `n` was given; [`AgentError::RunPromptMissing`] when it has none.
+    pub fn read_prompt(&self, n: u32) -> AgentResult<String> {
+        std::fs::read_to_string(self.run_prompt_path(n))
+            .map_err(|_| AgentError::RunPromptMissing(n))
+    }
+
     /// The next run number: one past the highest file in the folder.
     pub(super) fn next_run(&self) -> u32 {
         let highest = std::fs::read_dir(self.runs_dir())
