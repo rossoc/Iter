@@ -55,6 +55,8 @@ mod serve_tests;
 #[cfg(test)]
 mod structure_tests;
 #[cfg(test)]
+mod task_finish_tests;
+#[cfg(test)]
 mod task_note_tests;
 #[cfg(test)]
 mod task_state_tests;

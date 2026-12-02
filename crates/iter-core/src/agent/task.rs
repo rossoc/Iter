@@ -1,7 +1,7 @@
 //! What `iter task new --name`, `edit --tag`, `list` and `done` do, as calls that return values
 //! and print nothing: the command line prints what they return, and so does any other interface
-//! (the MCP server). `done --save` is not here: it merges branches, which only the command line
-//! asks for.
+//! (the MCP server, the web). `done` takes a [`Finish`]: how the task's branch lands on the
+//! default branch (merged, some commits picked, or not at all) and whether its workspace stays.
 
 use crate::agent::ingest_job::{self, Auto, Trigger};
 use crate::agent::state::task_states;
@@ -9,6 +9,8 @@ use crate::agent::taskdir;
 use crate::app::App;
 use crate::db::{Db, Table};
 use crate::error::{IterError, Result};
+use crate::git;
+use crate::locate::{require_git_repo, require_github};
 use crate::models::{
     Duration, Named, Project, SessionConfig, Tag, Task, TaskState, TaskStatus, duration_error,
     parse_start_time, require_name, start_time_error,
@@ -444,10 +446,42 @@ pub fn refuse_if_running(db: &Db, project: &Project, task: &Task) -> Result<()> 
     Ok(())
 }
 
+/// What happens to a task's work when it is marked done: how its branch lands on the default
+/// branch, and whether its workspace (tmux session, worktree, branch) is kept.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Finish {
+    pub land: Land,
+    /// Leave the session config, worktree, branch and tmux session in place, so the task can be
+    /// re-specified, reopened and worked on again where it was.
+    pub keep: bool,
+}
+
+impl Finish {
+    /// Land nothing and tear the workspace down: what `iter task done` does with no flag.
+    pub const DISCARD: Finish = Finish {
+        land: Land::Nothing,
+        keep: false,
+    };
+}
+
+/// How a task's branch lands on the project's default branch before the task is done.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Land {
+    Nothing,
+    /// `--save`: the default branch merged into the worktree, then the branch into the default
+    /// branch.
+    Merge,
+    /// `--pick`: these commits of the branch (shas or anything naming them) cherry-picked onto the
+    /// default branch, in the branch's order whatever order they are given in.
+    Pick(Vec<String>),
+}
+
 /// What marking a task done did, for the caller to say.
 pub struct Done {
     /// The task's label.
     pub label: String,
+    /// What the landing did ("merged 'b' into 'main'"), if anything landed.
+    pub landed: Option<String>,
     /// How many notes of the task went into today's note of the project, or why none did.
     pub bridged: std::result::Result<usize, String>,
     /// What the project's `ingest` setting did.
@@ -459,16 +493,27 @@ pub fn session_config_of(db: &Db, task: &Task) -> Result<Option<SessionConfig>> 
     db.find_session_config_by_task(task.id())
 }
 
-/// Marks `task` done: refused while a run works; closes its open session, stores the status,
-/// bridges its notes into today's note, may start the wiki ingest, and tears the workspace down.
-/// A failed bridge or ingest never stops the task from being done.
-pub fn done(app: &App, mux: &dyn Multiplexer, project: &Project, task: &Task) -> Result<Done> {
+/// Marks `task` done as `finish` says: refused while a run works; lands its branch first (a
+/// refused or stopped landing leaves the task as it was), closes its open session, stores the
+/// status, bridges its notes into today's note, may start the wiki ingest, and tears the
+/// workspace down unless `finish.keep`. A failed bridge or ingest never stops the task from
+/// being done.
+pub fn done(
+    app: &App,
+    mux: &dyn Multiplexer,
+    project: &Project,
+    task: &Task,
+    finish: &Finish,
+) -> Result<Done> {
     let db = &app.db;
     let mut task = task.clone();
     let task_id = task.id();
     let label = task.label(project).to_string();
     refuse_if_running(db, project, &task)?;
     let session_config = db.find_session_config_by_task(task_id)?;
+
+    // the landing goes first: it can stop halfway, and a stopped merge or pick must leave the task `wip` with its worktree, where the half-done work waits
+    let landed = land(project, session_config.as_ref(), &label, &finish.land)?;
 
     close_open_session(db, task_id, None)?;
 
@@ -478,14 +523,140 @@ pub fn done(app: &App, mux: &dyn Multiplexer, project: &Project, task: &Task) ->
 
     let Finished { bridged, ingest } = on_done(app, project, &task);
 
-    if let Some(session_config) = session_config {
+    if let Some(session_config) = session_config.filter(|_| !finish.keep) {
         teardown_and_kill(db, mux, project, &session_config);
     }
     Ok(Done {
         label,
+        landed,
         bridged,
         ingest,
     })
+}
+
+/// Lands the task's branch on the project's default branch as `land` says, before anything else
+/// of the task changes; what it did, `None` for [`Land::Nothing`]. Needs the session config's
+/// worktree and branch (else [`IterError::NothingToSave`] naming `label`), and `base_path` on the
+/// default branch, both checked before git is asked to change anything. A merge or pick that
+/// stops is left as git left it, and the error says where.
+pub fn land(
+    project: &Project,
+    session_config: Option<&SessionConfig>,
+    label: &str,
+    land: &Land,
+) -> Result<Option<String>> {
+    if *land == Land::Nothing {
+        return Ok(None);
+    }
+    let nothing = || IterError::NothingToSave(label.to_string());
+    let session_config = session_config.ok_or_else(nothing)?;
+    let (Some(worktree), Some(branch)) = (
+        session_config.worktree_path.as_deref(),
+        session_config.github_branch.as_deref(),
+    ) else {
+        return Err(nothing());
+    };
+    require_github(project)?;
+    require_git_repo(project)?;
+    let default_branch = project.default_branch.as_str();
+    let base = project.base_path.as_str();
+
+    // the landing commits in whatever `base_path` has checked out, so verify that branch before any merge or pick, not after a commit exists
+    if git::current_branch(base).as_deref() != Some(default_branch) {
+        return Err(IterError::NotOnDefaultBranch {
+            path: base.to_string(),
+            branch: default_branch.to_string(),
+        });
+    }
+
+    match land {
+        Land::Nothing => Ok(None),
+        Land::Merge => {
+            merge_into_default(project, worktree, branch)?;
+            Ok(Some(format!("merged '{branch}' into '{default_branch}'")))
+        }
+        Land::Pick(commits) => {
+            let picks = picks_in_branch_order(project, branch, commits)?;
+            if !git::cherry_pick(base, &picks)? {
+                return Err(IterError::PickStopped {
+                    branch: branch.to_string(),
+                    into: default_branch.to_string(),
+                    path: base.to_string(),
+                });
+            }
+            let n = picks.len();
+            let commits = if n == 1 { "commit" } else { "commits" };
+            Ok(Some(format!(
+                "picked {n} {commits} of '{branch}' onto '{default_branch}'"
+            )))
+        }
+    }
+}
+
+/// `--save`: merges the default branch into the task's worktree first (conflicts happen there),
+/// then the task's branch into the default branch (a fast-forward).
+fn merge_into_default(project: &Project, worktree: &str, branch: &str) -> Result<()> {
+    let default_branch = &project.default_branch;
+    if !git::merge(worktree, default_branch)? {
+        return Err(IterError::MergeStopped {
+            branch: default_branch.clone(),
+            into: branch.to_string(),
+            path: worktree.to_string(),
+        });
+    }
+    if !git::merge(&project.base_path, branch)? {
+        return Err(IterError::MergeStopped {
+            branch: branch.to_string(),
+            into: default_branch.clone(),
+            path: project.base_path.clone(),
+        });
+    }
+    Ok(())
+}
+
+/// The full shas of `commits`, each one a commit (not a merge) of `branch` that the default
+/// branch lacks, in the branch's order (oldest first); the first one that is not is refused,
+/// before any pick.
+fn picks_in_branch_order(
+    project: &Project,
+    branch: &str,
+    commits: &[String],
+) -> Result<Vec<String>> {
+    if commits.is_empty() {
+        return Err(IterError::CommandFailed(
+            "no commit to pick -- name at least one commit of the task's branch".to_string(),
+        ));
+    }
+    let base = project.base_path.as_str();
+    let default_branch = project.default_branch.as_str();
+    let ahead = git::commits_ahead(base, default_branch, branch);
+    let mut wanted = HashSet::new();
+    for commit in commits {
+        let sha = git::resolve_commit(base, commit)
+            .filter(|sha| ahead.iter().any(|c| c.sha == *sha))
+            .ok_or_else(|| IterError::NotAPick {
+                commit: commit.clone(),
+                branch: branch.to_string(),
+                default_branch: default_branch.to_string(),
+            })?;
+        wanted.insert(sha);
+    }
+    Ok(ahead
+        .into_iter()
+        .filter(|c| wanted.contains(&c.sha))
+        .map(|c| c.sha)
+        .collect())
+}
+
+/// The commits of the task's branch that `--pick` can land, oldest first: none when the task has
+/// no branch or the project no repository.
+pub fn pickable_commits(project: &Project, session_config: &SessionConfig) -> Vec<git::Commit> {
+    match session_config.github_branch.as_deref() {
+        Some(branch) if git::is_git_repo(&project.base_path) => {
+            git::commits_ahead(&project.base_path, &project.default_branch, branch)
+        }
+        _ => Vec::new(),
+    }
 }
 
 /// What [`on_done`] did with a task that became done.
@@ -732,7 +903,7 @@ mod tests {
         let task = create(&app, &project, "t", "", &[], TaskStatus::Wip).unwrap();
         let runner = FakeRunner::default();
         let mux = TmuxClient::new(&runner, false);
-        let done = done(&app, &mux, &project, &task).unwrap();
+        let done = done(&app, &mux, &project, &task, &Finish::DISCARD).unwrap();
         assert_eq!(done.label, task.label(&project).to_string());
         let stored: Task = app.db.get(task.id()).unwrap().unwrap();
         assert_eq!(stored.status, TaskStatus::Done);

@@ -852,7 +852,13 @@ fn task_done(cx: &Cx, arguments: &Value) -> Done {
     let OnTask { task } = args(arguments)?;
     let app = cx.ctx.app()?;
     let (project, task) = task_of(&app, &task)?;
-    let done = tasks::done(&app, &*cx.ctx.mux(), &project, &task)?;
+    let done = tasks::done(
+        &app,
+        &*cx.ctx.mux(),
+        &project,
+        &task,
+        &tasks::Finish::DISCARD,
+    )?;
     let (notes, warning) = match &done.bridged {
         Ok(n) => (*n, None),
         Err(e) => (
