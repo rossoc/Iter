@@ -1677,6 +1677,197 @@ mod tests {
         assert!(a.dir.is_awaiting());
     }
 
+    // ---- task 449: a session tmux-resurrect restored with a shell where claude was ----
+
+    /// A task whose tmux session lives (tmux-resurrect restored it) and whose row names a
+    /// worktree, there when `worktree_lives`. The `claude` pane runs `pane` until a
+    /// `respawn-pane` replaces it, then `claude`; claude takes the first Enter (its hook fires).
+    /// The `resume` instruction is installed with the shipped ones. Gives back the task and the
+    /// worktree.
+    fn restored(tag: &str, pane: &'static str, worktree_lives: bool) -> (Arranged, String) {
+        let notes = fixtures::scratch(tag);
+        fixtures::install_instructions(&notes);
+        std::fs::write(
+            notes.join("instructions").join("resume.md"),
+            fixtures::shipped("resume"),
+        )
+        .unwrap();
+        let a = arrange(
+            App::with_db(fixtures::db()),
+            &notes,
+            Some(QUESTION),
+            pane,
+            true,
+        );
+        let worktree = fixtures::scratch(&format!("{tag}-worktree"));
+        if worktree_lives {
+            std::fs::create_dir_all(&worktree).unwrap();
+        }
+        let worktree = worktree.display().to_string();
+        let mut config = a
+            .app
+            .db
+            .find_session_config_by_task(a.task_id)
+            .unwrap()
+            .unwrap();
+        config.worktree_path = Some(worktree.clone());
+        a.app.db.update(config.id.unwrap(), &config).unwrap();
+        a.runner
+            .reply_with("tmux display-message -p -t", move |calls| {
+                match calls.iter().any(|c| c.starts_with("tmux respawn-pane")) {
+                    true => "claude",
+                    false => pane,
+                }
+                .to_string()
+            });
+        hook_on_enter(&a, 1);
+        (a, worktree)
+    }
+
+    /// R1, R5 of task 449: the claude window runs only a shell and the worktree lives. `say -m`
+    /// replaces the shell with `claude --continue` in the worktree (`respawn-pane -k -c`, the
+    /// command #444's resumed windows run), then pastes ONE prompt, the `resume` instruction and
+    /// the message after it, and sends it with Enter; the marker goes. In a scratch config (the
+    /// default windows: the command is `claude`). Fails today: refused, "claude no longer runs".
+    #[test]
+    fn session_say_resumes_claude_in_a_shell_window() {
+        if fixtures::in_scratch_config(
+            module_path!(),
+            "session_say_resumes_claude_in_a_shell_window",
+            None,
+        ) {
+            return;
+        }
+        let (a, worktree) = restored("say-449-resume", "zsh", true);
+        let message = "Ship the fix.";
+        let out = session_say(
+            &a.app,
+            &TmuxClient::new(&a.runner, false),
+            Some("app/Fix it"),
+            Some(message),
+        );
+        let calls = a.runner.calls();
+        let out = out.unwrap_or_else(|e| panic!("{e}: {calls:?}"));
+        assert!(out.to_lowercase().contains("resum"), "{out:?}");
+
+        let target = iter_core::tmux::window_target(&a.session, "claude");
+        let respawn = format!("tmux respawn-pane -k -t {target} -c {worktree} claude --continue");
+        let respawned = calls
+            .iter()
+            .position(|c| *c == respawn)
+            .unwrap_or_else(|| panic!("{respawn}: {calls:?}"));
+        let sets = positions(&calls, "tmux set-buffer");
+        assert_eq!(sets.len(), 1, "one prompt: {calls:?}");
+        let set = &calls[sets[0]];
+        assert!(
+            respawned < sets[0],
+            "claude starts before the paste: {calls:?}"
+        );
+        let resume = set
+            .find("restarted")
+            .unwrap_or_else(|| panic!("the resume instruction: {set}"));
+        assert!(set.contains("Fix it"), "rendered for the task: {set}");
+        assert!(
+            set.ends_with(&format!("\n\n{message}")) && resume < set.len() - message.len(),
+            "the message after the resume instruction, a blank line between: {set}"
+        );
+        let pasted = positions(&calls, "tmux paste-buffer");
+        assert_eq!(pasted.len(), 1, "{calls:?}");
+        assert!(
+            calls[pasted[0]].ends_with(&format!("-t {target}")),
+            "{calls:?}"
+        );
+        assert_eq!(
+            typed(&calls).last().map(|c| c.as_str()),
+            Some(format!("tmux send-keys -t {target} Enter").as_str()),
+            "sent with Enter: {calls:?}"
+        );
+        assert!(!a.dir.awaiting_path().exists(), "the marker is cleared");
+        let _ = std::fs::remove_dir_all(&worktree);
+    }
+
+    /// R1 of task 449: without -m, the resumed claude gets the `resume` instruction alone, sent;
+    /// not "nothing to send". Fails today: refused, "claude no longer runs".
+    #[test]
+    fn session_say_without_a_message_resumes_with_resume_alone() {
+        if fixtures::in_scratch_config(
+            module_path!(),
+            "session_say_without_a_message_resumes_with_resume_alone",
+            None,
+        ) {
+            return;
+        }
+        let (a, worktree) = restored("say-449-bare", "zsh", true);
+        let out = session_say(
+            &a.app,
+            &TmuxClient::new(&a.runner, false),
+            Some("app/Fix it"),
+            None,
+        );
+        let calls = a.runner.calls();
+        out.unwrap_or_else(|e| panic!("{e}: {calls:?}"));
+        assert_eq!(positions(&calls, "tmux respawn-pane").len(), 1, "{calls:?}");
+        let sets = positions(&calls, "tmux set-buffer");
+        assert_eq!(sets.len(), 1, "{calls:?}");
+        assert!(calls[sets[0]].contains("restarted"), "{}", calls[sets[0]]);
+        assert!(
+            typed(&calls).last().is_some_and(|c| c.ends_with("Enter")),
+            "sent with Enter: {calls:?}"
+        );
+        assert!(!a.dir.awaiting_path().exists(), "the marker is cleared");
+        let _ = std::fs::remove_dir_all(&worktree);
+    }
+
+    /// R2 of task 449: a window that runs claude is sent to as before, though the worktree
+    /// lives: no respawn, and the buffer holds the message alone (no resume instruction).
+    #[test]
+    fn session_say_to_a_running_claude_does_not_resume() {
+        let (a, worktree) = restored("say-449-running", "claude", true);
+        let out = session_say(
+            &a.app,
+            &TmuxClient::new(&a.runner, false),
+            Some("app/Fix it"),
+            Some("Ship the fix."),
+        )
+        .unwrap();
+        assert_eq!(out.trim_end(), format!("sent to {}", a.label));
+        let calls = a.runner.calls();
+        assert!(
+            positions(&calls, "tmux respawn-pane").is_empty(),
+            "{calls:?}"
+        );
+        let sets = positions(&calls, "tmux set-buffer");
+        assert_eq!(sets.len(), 1, "{calls:?}");
+        assert!(
+            calls[sets[0]].ends_with(" -- Ship the fix."),
+            "{}",
+            calls[sets[0]]
+        );
+        let _ = std::fs::remove_dir_all(&worktree);
+    }
+
+    /// R3 of task 449: a shell in the claude window and the worktree gone: refused as before,
+    /// nothing respawned nor typed, still waiting. (Guard: passes today.)
+    #[test]
+    fn session_say_to_a_shell_with_its_worktree_gone_is_refused() {
+        let (a, _) = restored("say-449-gone", "zsh", false);
+        let e = session_say(
+            &a.app,
+            &TmuxClient::new(&a.runner, false),
+            Some("app/Fix it"),
+            Some("Ship the fix."),
+        )
+        .unwrap_err();
+        assert!(one_line(&e).contains("claude no longer runs"), "{e}");
+        let calls = a.runner.calls();
+        assert!(
+            positions(&calls, "tmux respawn-pane").is_empty(),
+            "{calls:?}"
+        );
+        assert!(typed(&calls).is_empty(), "{calls:?}");
+        assert!(a.dir.is_awaiting());
+    }
+
     // ---- round 5 addition, decision 8: `iter session open` puts the session in front of the user ----
 
     /// An opener that must not be called.
