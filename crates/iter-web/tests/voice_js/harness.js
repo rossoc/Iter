@@ -2519,6 +2519,51 @@ const scenarios = {
     check(head.textContent.trim() === "16:00", "the new conversation's divider says " + JSON.stringify(head.textContent.trim()) + ", not its time 16:00");
   },
 
+  // Task 371 (R1, R5): when voice.js draws the open conversation on the newest day's page it
+  // tells chat.js, which keeps the tick index: `iter:voice-drawn` on document, once the log holds
+  // what it drew (a new session's heading is there when the event comes). Not in the bottom chat
+  // nor on an older day (`data-voice-before`), where nothing joins a day's log. Fails today: no
+  // event, so a session started while the page is open gets no tick until a reload.
+  async the_day_render_tells_the_chat_index() {
+    const DRAWN = "iter:voice-drawn";
+    const fresh = (id, hhmm, text) => ({ id, started: id.slice(0, 10) + " " + hhmm, lines: [{ at: hhmm + ":00", who: "user", text }] });
+    // Counts the events from now on, and whether the log held `id`'s heading at each.
+    const listen = (id) => {
+      const heard = [];
+      world.document.addEventListener(DRAWN, () => heard.push(!!$('[data-voice-conversation="' + id + '"]')));
+      return heard;
+    };
+    // the bottom chat (any other page): its list is not a day's log
+    world.now = { ...quiet(), conversation: OPEN };
+    await openChat();
+    await advance(2000);
+    let heard = listen("2026-11-29/1600");
+    world.now = { ...quiet(), conversation: fresh("2026-11-29/1600", "16:00", "In the bottom chat.") };
+    await advance(3000);
+    check(textOf(list()).includes("In the bottom chat."), "the harness: the bottom chat did not show the new conversation");
+    check(heard.length === 0, "the bottom chat sent " + DRAWN + " " + heard.length + " times");
+    // an older day
+    world.pageKind = "olderDay";
+    world.now = { ...quiet(), conversation: OPEN };
+    await navigate();
+    await advance(2000);
+    heard = listen("2026-11-30/0900");
+    world.now = { ...quiet(), conversation: fresh("2026-11-30/0900", "09:00", "Not on an older day.") };
+    await advance(3000);
+    check(heard.length === 0, "an older day sent " + DRAWN + " " + heard.length + " times");
+    // the newest day: a new conversation joins the log, and the page is told
+    world.pageKind = "voice";
+    world.now = { ...quiet(), conversation: OPEN };
+    await navigate();
+    await advance(2000);
+    heard = listen("2026-11-29/1630");
+    world.now = { ...quiet(), conversation: fresh("2026-11-29/1630", "16:30", "Started while the page is open.") };
+    await advance(3000);
+    check(!!$('[data-voice-conversation="2026-11-29/1630"]'), "the harness: the newest day did not draw the new conversation");
+    check(heard.length >= 1, "the newest day drew a new conversation and did not send " + DRAWN);
+    check(heard.every(Boolean), DRAWN + " came before the new heading was in the log: " + JSON.stringify(heard));
+  },
+
   // ---- task 358, round 4 ------------------------------------------------------------------------
 
   // R32: the closing ingest outlives the listen: /voice/now says activity "ingesting" with
