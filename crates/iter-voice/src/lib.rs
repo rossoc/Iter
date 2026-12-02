@@ -77,6 +77,11 @@ pub fn listen(app: &App, options: Options) -> Result<()> {
         &models.join(models::WHISPER.file),
         &models.join(models::VAD.file),
     )?;
+    // a second model (its own context) drafts the words while the user speaks (task 357)
+    let draft = ears::Whisper::load(
+        &models.join(models::DRAFT.file),
+        &models.join(models::VAD.file),
+    )?;
 
     let mut mouth: Box<dyn mouth::Mouth> = match options.quiet {
         true => Box::new(mouth::Silent::default()),
@@ -111,7 +116,7 @@ pub fn listen(app: &App, options: Options) -> Result<()> {
         // paced when an agent answers, so it has the time to answer and be interrupted
         Some(file) => listen::run(
             listen::with_inbox(
-                ears::from_wav(file, whisper, !options.no_agent, talking)?,
+                ears::from_wav(file, whisper, draft, !options.no_agent, talking)?,
                 &transcripts,
             ),
             parts,
@@ -119,7 +124,7 @@ pub fn listen(app: &App, options: Options) -> Result<()> {
         // a WAV file never calls `loaded`: any Ctrl-C leaves at once
         None => {
             let stop = interrupts.loaded();
-            let (_stream, heard) = ears::from_microphone(whisper, stop, talking)?;
+            let (_stream, heard) = ears::from_microphone(whisper, draft, stop, talking)?;
             println!("listening (Ctrl-C to stop)");
             listen::run(listen::with_inbox(heard, &transcripts), parts)
         }
