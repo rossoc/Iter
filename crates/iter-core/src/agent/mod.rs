@@ -2,6 +2,8 @@
 //! See `doc/architecture_agent_wiki.md`.
 
 pub mod exec;
+#[cfg(test)]
+mod finish_tests;
 pub mod ingest_job;
 pub mod instruction;
 pub mod orchestrator;
