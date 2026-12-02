@@ -263,7 +263,7 @@ fn became_done(db: &Db, id: i64, task: &Task) {
                 name: task.project_id.to_string(),
             })?;
         Ok(iter_core::agent::task::on_done(
-            &crate::cx::app()?,
+            &*crate::cx::app()?,
             &project,
             task,
         ))

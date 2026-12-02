@@ -17,17 +17,12 @@ impl App {
     /// none) and stamps the run's `now`. A database that will not open is [`IterError::OpenDb`],
     /// naming its path.
     pub fn open() -> Result<Self> {
-        let db = Self::open_db(config::load()?.db_path()?)?;
-        Ok(App::over(db, Local::now().naive_local()))
-    }
-
-    /// Opens (and migrates) the database at `path`; one that will not open is
-    /// [`IterError::OpenDb`], naming its path.
-    pub fn open_db(path: std::path::PathBuf) -> Result<Db> {
-        Db::open(&path).map_err(|source| IterError::OpenDb {
+        let path = config::load()?.db_path()?;
+        let db = Db::open(&path).map_err(|source| IterError::OpenDb {
             path,
             source: Box::new(source),
-        })
+        })?;
+        Ok(App::over(db, Local::now().naive_local()))
     }
 
     /// An app over a database the caller already has, at an instant it chose: what a web request

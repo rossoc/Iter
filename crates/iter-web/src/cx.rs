@@ -1,7 +1,7 @@
 //! What a handler takes from the request and the process: the `{id}` of the path, the app (database and clock).
 
 use chrono::NaiveDateTime;
-use iter_core::{app::App, db::Db};
+use iter_core::{app::App, db::Db, error::IterError};
 use std::{ops::Deref, path::PathBuf, sync::Mutex};
 use topcoat::{Result, context::Cx, router::path_param};
 
@@ -12,8 +12,15 @@ pub fn path_id(cx: &Cx) -> Result<i64> {
     Ok(*path_param::<Id>(cx)?)
 }
 
-pub fn app() -> Result<App> {
-    Ok(App::open()?)
+/// The app of a request: a kept connection ([`fresh_db`]) and the request's `now`. Its
+/// connection goes back to the idle ones when it is dropped.
+pub fn app() -> Result<KeptApp> {
+    let mut kept = fresh_db()?;
+    let db = kept.db.take().expect("held until dropped");
+    Ok(KeptApp {
+        app: Some(App::over(db, now())),
+        path: std::mem::take(&mut kept.path),
+    })
 }
 
 /// The connections no request holds, with the file each is over: opened and migrated once, so
@@ -34,9 +41,21 @@ pub fn fresh_db() -> Result<KeptDb> {
     // a file removed since (a scratch database made again) is opened anew
     let db = match idle {
         Some(db) if path.exists() => db,
-        _ => App::open_db(path.clone())?,
+        _ => Db::open(&path).map_err(|source| IterError::OpenDb {
+            path: path.clone(),
+            source: Box::new(source),
+        })?,
     };
     Ok(KeptDb { db: Some(db), path })
+}
+
+/// Puts `db` (over the file `path`) with the idle connections, unless there are enough.
+fn give_back(path: PathBuf, db: Db) {
+    if let Ok(mut idle) = IDLE.lock()
+        && idle.len() < MOST_IDLE
+    {
+        idle.push((path, db));
+    }
 }
 
 /// A connection held by one request; it derefs to [`Db`] and goes back to the idle ones when
@@ -56,11 +75,31 @@ impl Deref for KeptDb {
 
 impl Drop for KeptDb {
     fn drop(&mut self) {
-        let Some(db) = self.db.take() else { return };
-        if let Ok(mut idle) = IDLE.lock()
-            && idle.len() < MOST_IDLE
-        {
-            idle.push((std::mem::take(&mut self.path), db));
+        if let Some(db) = self.db.take() {
+            give_back(std::mem::take(&mut self.path), db);
+        }
+    }
+}
+
+/// An [`App`] over a kept connection, held by one request; it derefs to the app and gives its
+/// connection back when dropped.
+pub struct KeptApp {
+    app: Option<App>,
+    path: PathBuf,
+}
+
+impl Deref for KeptApp {
+    type Target = App;
+
+    fn deref(&self) -> &App {
+        self.app.as_ref().expect("held until dropped")
+    }
+}
+
+impl Drop for KeptApp {
+    fn drop(&mut self) {
+        if let Some(app) = self.app.take() {
+            give_back(std::mem::take(&mut self.path), app.db);
         }
     }
 }
