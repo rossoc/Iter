@@ -616,7 +616,11 @@ fn merge_into_default(project: &Project, worktree: &str, branch: &str) -> Result
 
 /// The full shas of `commits`, each one a commit of `branch` that the default branch lacks, in
 /// the branch's order (oldest first); the first one that is not is refused, before any pick.
-fn picks_in_branch_order(project: &Project, branch: &str, commits: &[String]) -> Result<Vec<String>> {
+fn picks_in_branch_order(
+    project: &Project,
+    branch: &str,
+    commits: &[String],
+) -> Result<Vec<String>> {
     if commits.is_empty() {
         return Err(IterError::CommandFailed(
             "no commit to pick -- name at least one commit of the task's branch".to_string(),

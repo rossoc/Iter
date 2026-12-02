@@ -12,11 +12,10 @@ use iter_core::app::App;
 use iter_core::config::config;
 use iter_core::db::{Db, Table};
 use iter_core::error::{IterError, Result};
-use iter_core::git;
 use iter_core::github::{self, GhCli, IssueTracker};
-use iter_core::locate::{project_or_current, require_git_repo, require_github, task_or_current};
+use iter_core::locate::{project_or_current, require_github, task_or_current};
 use iter_core::models::require_name;
-use iter_core::models::{Project, SessionConfig, Task, TaskEdit, TaskLabel, TaskState};
+use iter_core::models::{Project, Task, TaskEdit, TaskLabel, TaskState};
 use iter_core::reporting::{TaskInfo, WeekdayReport, print_report, session_rows, weekday_averages};
 use iter_core::tmux::{Multiplexer, TmuxClient};
 use iter_core::workspace::teardown_and_kill;
@@ -154,7 +153,20 @@ impl Run for TaskCommand {
                 run,
                 extra,
             } => iter_core::agent::solve::worker(app, *task_id, *run, extra),
-            Self::Done { task, save } => task_done(app, &TmuxClient::system(), task.name(), *save),
+            Self::Done {
+                task,
+                save,
+                pick,
+                keep,
+            } => {
+                let land = match (*save, pick.is_empty()) {
+                    (true, _) => task::Land::Merge,
+                    (false, false) => task::Land::Pick(pick.clone()),
+                    (false, true) => task::Land::Nothing,
+                };
+                let finish = task::Finish { land, keep: *keep };
+                task_done(app, &TmuxClient::system(), task.name(), &finish)
+            }
             Self::Pull(a) => task_pull(
                 app,
                 &GhCli::system(),
@@ -544,25 +556,22 @@ fn expand(template: &str, label: &TaskLabel) -> String {
     line
 }
 
-fn task_done(app: &App, mux: &dyn Multiplexer, task_ref: Option<&str>, save: bool) -> Result<()> {
-    let db = &app.db;
-    let (project, task) = task_or_current(db, task_ref)?;
-    let display = task.label(&project).to_string();
-
-    // tearing the worktree down under an agent that is working in it would
-    // take its commits with it
-    task::refuse_if_running(db, &project, &task)?;
-
-    // `--save` goes first: it can stop halfway, and a stopped merge must leave the task `wip` with its worktree, where the half-done merge waits
-    if save {
-        let session_config = task::session_config_of(db, &task)?
-            .ok_or_else(|| IterError::NothingToSave(display.clone()))?;
-        save_to_default_branch(&project, &session_config, &display)?;
+fn task_done(
+    app: &App,
+    mux: &dyn Multiplexer,
+    task_ref: Option<&str>,
+    finish: &task::Finish,
+) -> Result<()> {
+    let (project, task) = task_or_current(&app.db, task_ref)?;
+    let done = task::done(app, mux, &project, &task, finish)?;
+    if let Some(landed) = &done.landed {
+        println!("{landed}");
     }
-
-    let done = task::done(app, mux, &project, &task)?;
     say_finished(&project, "the task", &done.bridged, &done.ingest);
-    println!("task '{}' marked done", done.label);
+    match finish.keep {
+        true => println!("task '{}' marked done, its worktree kept", done.label),
+        false => println!("task '{}' marked done", done.label),
+    }
     Ok(())
 }
 
@@ -583,49 +592,6 @@ pub(crate) fn say_finished(
         Err(e) => eprintln!("warning: the notes of {whose} were not added to today's note: {e}"),
     }
     say_auto(project, ingest);
-}
-
-/// What `--save` does: merges the default branch into the task's worktree first (conflicts happen there), then the task's branch into the default branch (a fast-forward).
-/// A stopped merge is left as git left it (conflicted files and `MERGE_HEAD` are the report); nothing is torn down or marked done; commit and re-run `--save`.
-fn save_to_default_branch(
-    project: &Project,
-    session_config: &SessionConfig,
-    display: &str,
-) -> Result<()> {
-    require_github(project)?;
-    require_git_repo(project)?;
-    let (Some(worktree), Some(branch)) = (
-        session_config.worktree_path.as_deref(),
-        session_config.github_branch.as_deref(),
-    ) else {
-        return Err(IterError::NothingToSave(display.to_string()));
-    };
-    let default_branch = &project.default_branch;
-
-    // the second merge lands in whatever `base_path` has checked out, so verify that branch before the first merge, not after a merge commit exists
-    if git::current_branch(&project.base_path).as_deref() != Some(default_branch.as_str()) {
-        return Err(IterError::NotOnDefaultBranch {
-            path: project.base_path.clone(),
-            branch: default_branch.clone(),
-        });
-    }
-
-    if !git::merge(worktree, default_branch)? {
-        return Err(IterError::MergeStopped {
-            branch: default_branch.clone(),
-            into: branch.to_string(),
-            path: worktree.to_string(),
-        });
-    }
-    if !git::merge(&project.base_path, branch)? {
-        return Err(IterError::MergeStopped {
-            branch: branch.to_string(),
-            into: default_branch.clone(),
-            path: project.base_path.clone(),
-        });
-    }
-    println!("merged '{branch}' into '{default_branch}'");
-    Ok(())
 }
 
 fn task_weekday(app: &App, task_ref: Option<&str>) -> Result<()> {
@@ -776,7 +742,8 @@ mod tests {
         let start = iter_core::fixtures::dt("2026-09-01 09:00");
         iter_core::fixtures::add_session(&app.db, task_id, start, None);
 
-        task_done(&app, &mux(), Some("proj/a task"), false).expect("task done succeeds");
+        task_done(&app, &mux(), Some("proj/a task"), &task::Finish::DISCARD)
+            .expect("task done succeeds");
 
         let task: Task = app.db.get(task_id).expect("reload").expect("task exists");
         assert_eq!(task.status, TaskStatus::Done);
@@ -795,8 +762,12 @@ mod tests {
         let app = app();
         let (_, task_id) = seed(&app);
 
+        let save = task::Finish {
+            land: task::Land::Merge,
+            keep: false,
+        };
         let error =
-            task_done(&app, &mux(), Some("proj/a task"), true).expect_err("nothing to save");
+            task_done(&app, &mux(), Some("proj/a task"), &save).expect_err("nothing to save");
         assert!(error.to_string().contains("proj/a task"), "{error}");
 
         let task: Task = app.db.get(task_id).expect("reload").expect("task exists");
@@ -840,10 +811,12 @@ mod tests {
         let (b, _) = solve::open_subagent(&app, name, "check", &spec, &Silent)
             .expect("run b opens beside run a");
 
-        let refused = task_done(&app, &mux(), Some(name), false).expect_err("a and b work");
+        let refused =
+            task_done(&app, &mux(), Some(name), &task::Finish::DISCARD).expect_err("a and b work");
         assert!(refused.to_string().contains("still working"), "{refused}");
         solve::close(&app, name, a, iter_core::agent::run::Status::Done, "").expect("a closes");
-        let refused = task_done(&app, &mux(), Some(name), false).expect_err("b still works");
+        let refused =
+            task_done(&app, &mux(), Some(name), &task::Finish::DISCARD).expect_err("b still works");
         assert!(
             refused.to_string().contains(&format!("run {b} ")),
             "{refused}"
@@ -857,10 +830,11 @@ mod tests {
     fn an_unknown_task_ref_is_reported() {
         let app = app();
         seed(&app);
-        let error = task_done(&app, &mux(), Some("proj/nope"), false).expect_err("no such task");
+        let error = task_done(&app, &mux(), Some("proj/nope"), &task::Finish::DISCARD)
+            .expect_err("no such task");
         assert!(error.to_string().contains("nope"), "{error}");
-        let error =
-            task_done(&app, &mux(), Some("nosuch/a task"), false).expect_err("no such project");
+        let error = task_done(&app, &mux(), Some("nosuch/a task"), &task::Finish::DISCARD)
+            .expect_err("no such project");
         assert!(error.to_string().contains("nosuch"), "{error}");
     }
 
