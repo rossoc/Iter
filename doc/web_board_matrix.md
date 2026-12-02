@@ -15,15 +15,15 @@ Scope: the board's Eisenhower matrix (page 10 of `doc/web.md`). The info and edi
 3. Body in `info_columns` as on the agenda: the matrix on the left (the hero), the **Backlog** list on the right (`side_lists`, sticky, drop target `left`). Under 900px one column: the matrix first, in reading order 1-4, then Backlog; a `jump_link` "Skip to the backlog" (visible when narrow, focus-only when wide) reaches the list.
 4. **Four quadrants**, numbered, in reading order (row by row):
 
-   | # | Name | Rule (shown) | Flags a drop sets | Drop target |
-   |---|---|---|---|---|
-   | 1 | Do first | Important, urgent | urgent + important | `both` |
-   | 2 | Plan | Important, not urgent | important | `important` |
-   | 3 | Delegate | Not important, urgent | urgent | `urgent` |
-   | 4 | Eliminate | Not important, not urgent | neither | `neither` |
+   | # | Label (the heading) | Flags a drop sets | Drop target |
+   |---|---|---|---|
+   | 1 | Important, urgent | urgent + important | `both` |
+   | 2 | Important, not urgent | important | `important` |
+   | 3 | Not important, urgent | urgent | `urgent` |
+   | 4 | Not important, not urgent | neither | `neither` |
 
-   Each quadrant is a section named by its heading (numeral, name, count; the rule is its description), holding a drop zone with cards or a quiet line ("Nothing to do first.", "Nothing to plan.", "Nothing to delegate.", "Nothing to eliminate."). Two columns (1 2 / 3 4) when there is room, one column when the matrix is narrower than about 500px (`flex-wrap`, no breakpoint: the matrix sits beside a list at some widths, so the viewport is the wrong measure).
-5. **Color is meaning only, never the only cue.** A quadrant has a 4px top edge in the board's own priority colors, the same as the cards' left edge (`edge-*`): Do first = Urgent and Important side by side, Plan = Important, Delegate = Urgent, Eliminate = neutral. The numeral, the name and the rule are text, so the edge is decoration. Text is on `--bg`, never on those colors (13:1 and up). No new colors, no fills at rest; a dragged card over a quadrant gets the drop zone's dashed accent outline and tint.
+   Each quadrant is a section named by its heading (numeral, label, count), holding a drop zone with cards or the quiet line "Nothing placed here.". The quadrants have no other names (task 411 dropped Do first / Plan / Delegate / Eliminate: the label says what puts a task there). Two columns (1 2 / 3 4) when there is room, one column when the matrix is narrower than about 500px (`flex-wrap`, no breakpoint: the matrix sits beside a list at some widths, so the viewport is the wrong measure).
+5. **Color is meaning only, never the only cue.** A quadrant has a 4px top edge in the board's own priority colors, the same as the cards' left edge (`edge-*`): 1 = Urgent and Important side by side, 2 = Important, 3 = Urgent, 4 = neutral. The numeral and the label are text, so the edge is decoration. Text is on `--bg`, never on those colors (13:1 and up). No new colors, no fills at rest; a dragged card over a quadrant gets the drop zone's dashed accent outline and tint.
 6. **Cards** are `task_card`: in Backlog they keep their chips (the flags are what the card brings along); in a quadrant the chips are left off (the quadrant says it, as the Important chip on the agenda's Important list). Link "Place" (Backlog) / "Move" (placed).
 7. Colors from board settings: `board_root` (`--urgent`, `--important`, only `#rrggbb`).
 8. `?design=old` shows the previous matrix (`compared`, GET only) with the switch, keeping `?pick=`.
@@ -31,7 +31,7 @@ Scope: the board's Eisenhower matrix (page 10 of `doc/web.md`). The info and edi
 
 ### Placing without a mouse (accessibility)
 10. Drag and drop is progressive enhancement: `board.js` (unchanged) posts to `/board/{id}/matrix` and reloads; a failed drop says so in the `role=alert` note and does not reload.
-11. **Pick mode, no script**: a card's **Place** / **Move** link (hidden text: the task) opens `?pick={task}#pick`. `pick_bar`, in a `sticky_head`: "Moving {task} (now Do first). Choose a quadrant." (a task not placed yet: "Placing {task}. Choose a quadrant."; the verbs and the `moving` accent are the agenda's) with **Cancel** (back to the card) and, when the task is placed, **Unplace** (back to Backlog). Every quadrant gets a **Place here** (**Move here**) button, first in it (before the cards, so it is the first tab stop after the banner) (hidden text " at Do first"), a `post_button` form with `task_id` and `target`; none in the quadrant the task is already in. The picked card is marked "Being moved" (words, dashed border).
+11. **Pick mode, no script**: a card's **Place** / **Move** link (hidden text: the task) opens `?pick={task}#pick`. `pick_bar`, in a `sticky_head`: "Moving {task} (now Important, urgent). Choose a quadrant." (a task not placed yet: "Placing {task}. Choose a quadrant."; the verbs and the `moving` accent are the agenda's) with **Cancel** (back to the card) and, when the task is placed, **Unplace** (back to Backlog). Every quadrant gets a **Place here** (**Move here**) button, first in it (before the cards, so it is the first tab stop after the banner) (hidden text " at Important, urgent"), a `post_button` form with `task_id` and `target`; none in the quadrant the task is already in. The picked card is marked "Being moved" (words, dashed border).
 12. **Endpoint**: `POST /board/{id}/matrix` behaves as before (`task_id`, `target`; answers `true` as JSON; unknown quadrant 400; a task of another board 404; same-origin guard `guard::local_only`). New and optional: a `form` field, sent by the pick forms only (a page without script has no `board.js` to reload); when present the route answers `303` (`back_or`, as the agenda) to `/board/{id}/matrix#card-{task}`, a URL built from the ids, never from the request. Focus lands on the moved card (the fragment; `board.js` does it after a drop's reload).
 13. `prefers-reduced-motion`: nothing new moves (the card lift is already behind `no-preference`); forced colors: the top edge (a background) becomes a 4px `CanvasText` border, `.over` keeps its outline.
 
@@ -41,7 +41,7 @@ Scope: the board's Eisenhower matrix (page 10 of `doc/web.md`). The info and edi
 ### Components
 Reused: `frame`, `board_header`, `board_root`, `info_columns`, `sticky_head`, `pick_bar`, `pick_here`, `post_button`, `jump_link`, `side_lists`, `unplaced_list` (with `target: "left"`), `drop_zone`, `task_card`, `count_badge`, `empty_line`, `empty_state`, `compared`, `page_url`, board URL helpers, `board.js`.
 New, one feature each (`src/web/ui/`, rules next to them under `.v2`, ui takes no models):
-- `quadrant`: one numbered, named, counted section holding a drop zone; the top edge takes the card edge's classes (`Edge::modifier`).
+- `quadrant`: one numbered, labelled, counted section holding a drop zone; the top edge takes the card edge's classes (`Edge::modifier`).
 - `matrix_grid`: the two-column wrap of the four quadrants.
 Web-level: `web/quadrants.rs` (the four quadrants as data, `split` into buckets, `place`; tested), `web/matrix.rs` (route, loading, pick words, the POST route).
 Changed: `Edge::modifier` (the class part shared by cards and quadrants); `pick_fields` takes the name and value of its "where to land" field (the agenda's `date`, the matrix's `form`).
