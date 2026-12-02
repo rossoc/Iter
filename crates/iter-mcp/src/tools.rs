@@ -47,7 +47,7 @@ fn json_of(value: impl serde::Serialize) -> Done {
     Ok(Reply::Json(serde_json::to_value(value)?))
 }
 
-/// An argument of a tool: its name, its kind in the schema and what it is.
+/// An argument of a tool: its name, its kind in the schema (`a|b` for either) and what it is.
 struct Arg(&'static str, &'static str, &'static str);
 
 struct Tool {
@@ -208,7 +208,7 @@ const TOOLS: &[Tool] = &[
             BRANCH_PREFIX,
             Arg(
                 "issue",
-                "integer",
+                "integer|string",
                 "The GitHub issue it tracks; \"none\" for none",
             ),
             DRY_RUN,
@@ -317,7 +317,13 @@ pub(crate) fn list() -> Value {
                 .args
                 .iter()
                 .map(|Arg(name, kind, doc)| {
-                    let mut property = json!({"type": kind, "description": doc});
+                    // `integer|string`: either type
+                    let types: Vec<&str> = kind.split('|').collect();
+                    let kind_json = match types.as_slice() {
+                        [one] => json!(one),
+                        many => json!(many),
+                    };
+                    let mut property = json!({"type": kind_json, "description": doc});
                     if *kind == "array" {
                         property["items"] = json!({"type": "string"});
                     }
