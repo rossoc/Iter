@@ -288,3 +288,87 @@ fn sign_and_close(
     println!("closed issue #{number} -- '{display}' is done");
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use iter_core::agent::taskdir;
+    use iter_core::fixtures;
+    use iter_core::github::fake::Recorder;
+
+    /// A GitHub project keeping its notes in a scratch folder, with the wip task `Fix it`
+    /// tracking issue #7 and holding one note: the app, the notes folder and the task's id.
+    fn tracked(tag: &str) -> (App, std::path::PathBuf, i64) {
+        let notes = fixtures::scratch(&format!("{tag}-notes"));
+        std::fs::create_dir_all(&notes).expect("the notes folder");
+        let repo = fixtures::git_repo(&format!("{tag}-repo"));
+        let app = App::with_db(fixtures::db());
+        let project_id = app
+            .db
+            .insert(&Project {
+                github: true,
+                base_path: repo.display().to_string(),
+                notes_path: notes.display().to_string(),
+                ..fixtures::project("app")
+            })
+            .expect("the project");
+        let project: Project = app.db.get(project_id).unwrap().unwrap();
+        let task_id = app
+            .db
+            .insert(&Task {
+                status: TaskStatus::Wip,
+                github_issue: Some(7),
+                ..fixtures::task(project_id, "Fix it")
+            })
+            .expect("the task");
+        let task: Task = app.db.get(task_id).unwrap().unwrap();
+        let dir = taskdir::of(&app.db, &project, &task).expect("the task folder");
+        dir.ensure().expect("the folder is made");
+        std::fs::write(dir.notes_dir().join("thought.md"), "Maybe per route.\n").unwrap();
+        (app, notes, task_id)
+    }
+
+    fn todays_note(notes: &std::path::Path) -> String {
+        let today = chrono::Local::now().date_naive();
+        std::fs::read_to_string(notes.join(format!("{}.md", today.format("%Y-%m-%d"))))
+            .unwrap_or_default()
+    }
+
+    /// R4 of task 241: a pull that finds the tracked issue closed upstream marks the task done
+    /// and bridges its notes into today's note of the project, as `iter task done` does.
+    /// Fails today: `relink_task` only writes the row.
+    #[test]
+    fn a_pull_of_a_closed_issue_bridges_the_tasks_notes() {
+        let (app, notes, task_id) = tracked("pull-closed");
+        let gh = Recorder {
+            closed: true,
+            ..Recorder::default()
+        };
+        task_pull(&app, &gh, Some("app"), Some("Fix it"), false).expect("the pull");
+        let task: Task = app.db.get(task_id).unwrap().unwrap();
+        assert_eq!(task.status, TaskStatus::Done);
+        let text = todays_note(&notes);
+        assert!(
+            text.contains(&format!("## Task: Fix it #{task_id}")) && text.contains("Maybe per route."),
+            "the task's notes are not in today's note: {text:?}"
+        );
+        let _ = std::fs::remove_dir_all(&notes);
+    }
+
+    /// R5 of task 241: a pull that leaves the status alone (the issue is still open) bridges
+    /// nothing.
+    #[test]
+    fn a_pull_of_an_open_issue_bridges_nothing() {
+        let (app, notes, task_id) = tracked("pull-open");
+        task_pull(&app, &Recorder::default(), Some("app"), Some("Fix it"), false)
+            .expect("the pull");
+        let task: Task = app.db.get(task_id).unwrap().unwrap();
+        assert_eq!(task.status, TaskStatus::Wip);
+        assert!(
+            !todays_note(&notes).contains("## Task: Fix it"),
+            "{}",
+            todays_note(&notes)
+        );
+        let _ = std::fs::remove_dir_all(&notes);
+    }
+}
