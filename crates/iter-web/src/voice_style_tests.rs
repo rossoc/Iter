@@ -2038,7 +2038,17 @@ fn the_icon_readers_read_right() {
     assert!(picks(".voice-slot [data-voice-icon=\"ai\"]", on_page, "ai").is_none());
     let not_draft = ".voice:not([data-draft]) [data-voice-icon=\"mic\"]";
     assert!(picks(not_draft, paused, "mic").is_some());
-    assert!(picks(not_draft, IconState { draft: true, ..paused }, "mic").is_none());
+    assert!(
+        picks(
+            not_draft,
+            IconState {
+                draft: true,
+                ..paused
+            },
+            "mic"
+        )
+        .is_none()
+    );
     assert!(picks(".voice-icon::after", talking_hover, "ai").is_none());
     // a sheet written as task 403 says passes; a hover swap, send without a draft and 351's
     // per-activity icons do not
@@ -2053,7 +2063,10 @@ fn the_icon_readers_read_right() {
         "[data-draft] [data-voice-icon=\"send\"]",
         " [data-voice-icon=\"send\"]",
     );
-    assert!(!mode_icon_errors(&no_draft).is_empty(), "send without a draft");
+    assert!(
+        !mode_icon_errors(&no_draft).is_empty(),
+        "send without a draft"
+    );
     let by_activity = MODE_SHEET.replace(
         ".voice[data-mode=\"mic\"] [data-voice-icon=\"stop\"]",
         ".voice:is([data-activity=\"listening\"],[data-activity=\"talking\"]) [data-voice-icon=\"stop\"]",
@@ -5612,7 +5625,11 @@ const HTML: El = node("html", &[], &[]);
 const HTML_CHAT: El = node(
     "html",
     &[],
-    &[":has(.chat)", ":has([data-voice-page])", ":has(.voice-page)"],
+    &[
+        ":has(.chat)",
+        ":has([data-voice-page])",
+        ":has(.voice-page)",
+    ],
 );
 const BODY: El = node("body", &[], &[]);
 /// `#voice` with the bottom chat open, in text mode (listen off) and in mic mode (listening);
@@ -5620,18 +5637,33 @@ const BODY: El = node("body", &[], &[]);
 const VOICE_OPEN: El = node(
     "div",
     &["voice"],
-    &["#voice", "data-open", "data-activity=idle", "data-mode=text"],
+    &[
+        "#voice",
+        "data-open",
+        "data-activity=idle",
+        "data-mode=text",
+    ],
 );
 const VOICE_OPEN_MIC: El = node(
     "div",
     &["voice"],
-    &["#voice", "data-open", "data-activity=listening", "data-mode=mic"],
+    &[
+        "#voice",
+        "data-open",
+        "data-activity=listening",
+        "data-mode=mic",
+    ],
 );
 /// `#voice` on the chat page, in text mode and in mic mode.
 const VOICE_PAGE: El = node(
     "div",
     &["voice"],
-    &["#voice", "data-page=voice", "data-activity=idle", "data-mode=text"],
+    &[
+        "#voice",
+        "data-page=voice",
+        "data-activity=idle",
+        "data-mode=text",
+    ],
 );
 const VOICE_PAGE_MIC: El = node(
     "div",
@@ -5802,7 +5834,13 @@ fn el_first(css: &str, el: El, ancestors: &[El], properties: &[&str]) -> Option<
 
 /// [`el_cascade`] for a side (0 top, 1 right, 2 bottom, 3 left) of `margin` or `padding`, from its
 /// long form or its shorthand.
-fn el_side_value(css: &str, el: El, ancestors: &[El], property: &str, side: usize) -> Option<String> {
+fn el_side_value(
+    css: &str,
+    el: El,
+    ancestors: &[El],
+    property: &str,
+    side: usize,
+) -> Option<String> {
     type Rank = (bool, (u32, u32, u32));
     let mut best: Option<(Rank, String)> = None;
     for (list, d) in rules(css) {
@@ -5866,8 +5904,12 @@ fn el_draws_border(css: &str, el: El, ancestors: &[El], units: Units) -> bool {
 /// Whether `el` paints a background (a colour, a mix, an image): not unset, `transparent` or
 /// `none`.
 fn el_paints(css: &str, el: El, ancestors: &[El]) -> bool {
-    el_first(css, el, ancestors, &["background", "background-color"])
-        .is_some_and(|v| !matches!(v.as_str(), "transparent" | "none" | "0" | "unset" | "initial"))
+    el_first(css, el, ancestors, &["background", "background-color"]).is_some_and(|v| {
+        !matches!(
+            v.as_str(),
+            "transparent" | "none" | "0" | "unset" | "initial"
+        )
+    })
 }
 
 /// The height of `el`, a `rows=1` textarea sized to its content (`box-sizing:border-box`), with one
@@ -5973,7 +6015,8 @@ fn field_place(css: &str, c: &Composer, units: Units) -> FieldPlace {
             + side(section, "padding", 1)
             + side(form, "margin", 1)
             + side(form, "padding", 1);
-        bottom = len(form, at(form, &["bottom"])) + side(form, "margin", 2) + side(form, "padding", 2);
+        bottom =
+            len(form, at(form, &["bottom"])) + side(form, "margin", 2) + side(form, "padding", 2);
     } else {
         let section = &out[..4];
         let chat_w = len(section, at(section, &["width"]));
@@ -5994,11 +6037,9 @@ fn field_place(css: &str, c: &Composer, units: Units) -> FieldPlace {
     text_chain.push(c.text);
     let text_vars = el_vars(css, &text_chain, narrow);
     let text_line = el_one_line(css, c.text, &inside, units, &text_vars);
-    let line = (2.0 * border
-        + side(&inside, "padding", 0)
-        + side(&inside, "padding", 2)
-        + text_line)
-        .max(len(&inside, at(&inside, &["min-height"])));
+    let line =
+        (2.0 * border + side(&inside, "padding", 0) + side(&inside, "padding", 2) + text_line)
+            .max(len(&inside, at(&inside, &["min-height"])));
     let text_end = right
         + border
         + side(&inside, "padding", 1)
@@ -6096,7 +6137,11 @@ fn the_ai_button_sits_inside_the_fields_box() {
             }
         }
     }
-    assert!(wrong.is_empty(), "{SHEET}, {CHAT_SHEET}:\n{}", wrong.join("\n"));
+    assert!(
+        wrong.is_empty(),
+        "{SHEET}, {CHAT_SHEET}:\n{}",
+        wrong.join("\n")
+    );
 }
 
 /// R1 (task 403; replaces round 4's `the_button_sits_on_the_composers_row`, R34, and round 5's
@@ -6122,7 +6167,11 @@ fn the_ai_button_is_centred_on_the_fields_one_line() {
             }
         }
     }
-    assert!(wrong.is_empty(), "{SHEET}, {CHAT_SHEET}:\n{}", wrong.join("\n"));
+    assert!(
+        wrong.is_empty(),
+        "{SHEET}, {CHAT_SHEET}:\n{}",
+        wrong.join("\n")
+    );
 }
 
 /// R2 (task 403; replaces the second half of round 4's
@@ -6172,7 +6221,9 @@ fn off_the_bar_the_button_is_a_plain_button() {
             .as_deref()
             .is_some_and(|c| c == "var(--muted)" || c == button_look("color"))
         {
-            wrong.push(format!("{what}: colour {colour:?}, not --muted or .button's"));
+            wrong.push(format!(
+                "{what}: colour {colour:?}, not --muted or .button's"
+            ));
         }
         for p in ["background", "background-color", "border-color", "color"] {
             if let Some(v) = get(&[p])
@@ -6284,11 +6335,18 @@ fn the_chat_button_hovers_and_focuses_like_a_button() {
         let get = |p: &[&str]| cascade(&css, "voice-button", hovered, p);
         let colour = get(&["color"]);
         if !colour.as_deref().is_some_and(|c| c == "var(--accent)") {
-            wrong.push(format!("{what}, hovered: colour {colour:?}, not var(--accent)"));
+            wrong.push(format!(
+                "{what}, hovered: colour {colour:?}, not var(--accent)"
+            ));
         }
         let border = get(&["border-color", "border"]);
-        if !border.as_deref().is_some_and(|b| b.contains("var(--accent)")) {
-            wrong.push(format!("{what}, hovered: border {border:?}, not the accent"));
+        if !border
+            .as_deref()
+            .is_some_and(|b| b.contains("var(--accent)"))
+        {
+            wrong.push(format!(
+                "{what}, hovered: border {border:?}, not the accent"
+            ));
         }
         let fill = get(&["background", "background-color"]);
         if fill.as_deref() != Some(hover_fill.as_str()) {
@@ -6307,10 +6365,9 @@ fn the_chat_button_hovers_and_focuses_like_a_button() {
             ..place
         };
         let outline = cascade(&css, "voice-button", focused, &["outline"]);
-        if !outline
-            .as_deref()
-            .is_some_and(|o| o.contains("2px") && o.contains("solid") && o.contains("var(--accent)"))
-        {
+        if !outline.as_deref().is_some_and(|o| {
+            o.contains("2px") && o.contains("solid") && o.contains("var(--accent)")
+        }) {
             wrong.push(format!(
                 "{what}, focused: outline {outline:?}, not a 2px solid accent line"
             ));
@@ -6346,7 +6403,9 @@ fn in_mic_mode_the_state_reads_as_a_status() {
             let parents = mic.state_parents();
             let cursor = el_first(&css, STATE_WORD, &parents, &["cursor"]);
             if cursor.as_deref() != Some("default") {
-                wrong.push(format!("{at}: the state word's cursor is {cursor:?}, not default"));
+                wrong.push(format!(
+                    "{at}: the state word's cursor is {cursor:?}, not default"
+                ));
             }
             if el_draws_border(&css, STATE_WORD, &parents, units) {
                 wrong.push(format!("{at}: the state word draws a border, like a field"));
@@ -6354,12 +6413,19 @@ fn in_mic_mode_the_state_reads_as_a_status() {
             if el_paints(&css, STATE_WORD, &parents) {
                 wrong.push(format!(
                     "{at}: the state word paints a background, like a field: {:?}",
-                    el_first(&css, STATE_WORD, &parents, &["background", "background-color"])
+                    el_first(
+                        &css,
+                        STATE_WORD,
+                        &parents,
+                        &["background", "background-color"]
+                    )
                 ));
             }
             let colour = el_first(&css, STATE_WORD, &parents, &["color"]);
             if !colour.as_deref().is_some_and(|c| c.contains("--muted")) {
-                wrong.push(format!("{at}: the state word's colour is {colour:?}, not muted"));
+                wrong.push(format!(
+                    "{at}: the state word's colour is {colour:?}, not muted"
+                ));
             }
             let drawn = el_first(&css, mic.field_box, &mic.outside, &["display"]).as_deref()
                 != Some("none");
@@ -6389,7 +6455,11 @@ fn in_mic_mode_the_state_reads_as_a_status() {
             }
         }
     }
-    assert!(wrong.is_empty(), "{SHEET}, {CHAT_SHEET}:\n{}", wrong.join("\n"));
+    assert!(
+        wrong.is_empty(),
+        "{SHEET}, {CHAT_SHEET}:\n{}",
+        wrong.join("\n")
+    );
 }
 
 /// The task 403 readers read right (passes today).
@@ -6407,8 +6477,14 @@ fn the_task_403_readers_read_right() {
     let b = node("p", &["b"], &[]);
     assert!(el_draws_border(css, a, &[], WIDE));
     assert!(!el_draws_border(css, a, &[b], WIDE));
-    assert_eq!(el_side_value(css, a, &[], "padding", 1).as_deref(), Some("3px"));
-    assert_eq!(el_side_value(css, a, &[b], "padding", 1).as_deref(), Some("9px"));
+    assert_eq!(
+        el_side_value(css, a, &[], "padding", 1).as_deref(),
+        Some("3px")
+    );
+    assert_eq!(
+        el_side_value(css, a, &[b], "padding", 1).as_deref(),
+        Some("9px")
+    );
     assert!(!el_paints(css, node("i", &["c"], &[]), &[]));
     assert!(el_paints(css, node("i", &["d"], &[]), &[]));
     assert!(!el_paints(css, a, &[]));
@@ -6423,7 +6499,15 @@ fn the_task_403_readers_read_right() {
         Some("a")
     );
     assert_eq!(
-        cascade(slot, "voice-button", Place { hover: true, ..PAGE }, &["color"]),
+        cascade(
+            slot,
+            "voice-button",
+            Place {
+                hover: true,
+                ..PAGE
+            },
+            &["color"]
+        ),
         None
     );
 }

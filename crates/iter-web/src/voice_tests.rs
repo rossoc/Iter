@@ -1514,7 +1514,11 @@ fn the_voice_page_has_no_send_button() {
 /// `data-voice-icon`. Fails today: it holds 351's seven.
 #[test]
 fn the_ai_button_holds_one_icon_per_mode() {
-    if isolated_in(module_path!(), "the_ai_button_holds_one_icon_per_mode", None) {
+    if isolated_in(
+        module_path!(),
+        "the_ai_button_holds_one_icon_per_mode",
+        None,
+    ) {
         return;
     }
     let page = get("/settings");
