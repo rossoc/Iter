@@ -4,12 +4,17 @@ use crate::Run;
 use crate::args::BoardCommand;
 use crate::entity::{create, delete_group, update_group};
 use crate::output::list_names;
+use iter_core::agent::state::task_states;
 use iter_core::app::App;
 use iter_core::db::Table;
 use iter_core::error::Result;
 use iter_core::locate::group_or_current;
-use iter_core::models::{Board, Card, Priority, Project, START_TIME_FMT, TaskStatus, end_text};
+use iter_core::models::{
+    Board, Card, Project, START_TIME_FMT, Task, TaskState, TaskStatus, end_text,
+};
 use iter_core::reporting::non_empty;
+use iter_core::tmux::TmuxClient;
+use std::collections::HashMap;
 use std::fmt::Write as _;
 
 impl Run for BoardCommand {
@@ -33,11 +38,19 @@ fn board_info(app: &App, board: &Board) -> Result<()> {
     let projects = app.db.projects_in::<Board>(board.id())?;
     // flattened across projects and named `<project>/<task>`: an agenda is about when, not projects
     let cards = app.db.cards(board.id())?;
-    print!("{}", render_info(board, &projects, &cards));
+    // derived like the web cards and `iter task list` (task 341): one tmux ask for all of them
+    let tasks: Vec<Task> = cards.iter().map(|c| c.task.clone()).collect();
+    let states = task_states(&app.db, &TmuxClient::system(), &tasks)?;
+    print!("{}", render_info(board, &projects, &cards, &states));
     Ok(())
 }
 
-fn render_info(board: &Board, projects: &[Project], cards: &[Card]) -> String {
+fn render_info(
+    board: &Board,
+    projects: &[Project],
+    cards: &[Card],
+    states: &HashMap<i64, TaskState>,
+) -> String {
     let mut out = format!("{}\n", board.name);
     if let Some(description) = non_empty(&board.description) {
         let _ = write!(out, "\n{description}\n");
@@ -49,12 +62,13 @@ fn render_info(board: &Board, projects: &[Project], cards: &[Card]) -> String {
     for project in projects {
         let _ = writeln!(out, "  {}", project.name);
     }
-    out.push_str(&render_agenda(cards));
+    out.push_str(&render_agenda(cards, states));
     out
 }
 
 /// Open tasks with a `start_time`, soonest first, then those without; finished work is left off.
-fn render_agenda(cards: &[Card]) -> String {
+/// Each line ends with the task's derived state from `states` (its stored status when missing).
+fn render_agenda(cards: &[Card], states: &HashMap<i64, TaskState>) -> String {
     let open = cards.iter().filter(|c| c.task.status != TaskStatus::Done);
     let (mut scheduled, mut unscheduled): (Vec<_>, Vec<_>) =
         open.partition(|c| c.task.start_time.is_some());
@@ -71,28 +85,33 @@ fn render_agenda(cards: &[Card]) -> String {
         if let Some(end) = card.task.end_time() {
             let _ = write!(slot, "-{}", end_text(start, end));
         }
-        let _ = writeln!(out, "  {slot}  {}{}", card.label, markers(card.priority));
+        let _ = writeln!(
+            out,
+            "  {slot}  {}{}",
+            card.label,
+            state_marker(card, states)
+        );
     }
     if !unscheduled.is_empty() {
         out.push_str("\nunscheduled:\n");
         for card in unscheduled {
-            let _ = writeln!(out, "  {}{}", card.label, markers(card.priority));
+            let _ = writeln!(out, "  {}{}", card.label, state_marker(card, states));
         }
     }
     out
 }
 
-/// ` [U]`, ` [I]` or ` [UI]` for urgent and/or important tasks, else empty.
-fn markers(priority: Priority) -> String {
-    let flags: String = [(priority.urgent, 'U'), (priority.important, 'I')]
-        .iter()
-        .filter(|(on, _)| *on)
-        .map(|(_, c)| *c)
-        .collect();
-    if flags.is_empty() {
-        flags
+/// ` [<state>]` for every state but Queue, else empty: the spelling `iter task list` prints.
+fn state_marker(card: &Card, states: &HashMap<i64, TaskState>) -> String {
+    let state = card
+        .task
+        .id
+        .and_then(|id| states.get(&id).copied())
+        .unwrap_or_else(|| TaskState::from(card.task.status));
+    if state == TaskState::Queue {
+        String::new()
     } else {
-        format!(" [{flags}]")
+        format!(" [{state}]")
     }
 }
 
@@ -100,7 +119,7 @@ fn markers(priority: Priority) -> String {
 mod tests {
     use super::*;
     use chrono::NaiveDateTime;
-    use iter_core::models::{Duration, Task, TaskState, TaskStatus};
+    use iter_core::models::{Duration, Priority, Task, TaskState, TaskStatus};
     use std::collections::HashMap;
     use std::sync::atomic::{AtomicI64, Ordering};
 
@@ -145,7 +164,10 @@ mod tests {
         let late = urgent_important(task("late", Some("2026-09-29 10:00"), Some(90)));
         let early = task("early", Some("2026-09-28 23:30"), Some(60));
         let floating = task("floating", None, None);
-        let done = with_status(task("done", Some("2026-09-27 08:00"), None), TaskStatus::Done);
+        let done = with_status(
+            task("done", Some("2026-09-27 08:00"), None),
+            TaskStatus::Done,
+        );
         let states = states_of(&[
             (&late, TaskState::Queue),
             (&early, TaskState::Queue),
@@ -186,7 +208,10 @@ mod tests {
     // R1: every derived state but Queue is appended as ` [<state>]`, on both sections
     #[test]
     fn agenda_appends_every_state_but_queue() {
-        let wip = with_status(task("a-wip", Some("2026-09-28 09:00"), None), TaskStatus::Wip);
+        let wip = with_status(
+            task("a-wip", Some("2026-09-28 09:00"), None),
+            TaskStatus::Wip,
+        );
         let live = task("b-live", None, None);
         let running = task("c-running", None, None);
         let awaiting = with_status(task("d-awaiting", None, None), TaskStatus::Wip);
