@@ -1,10 +1,11 @@
 //! The [`TaskState`] of many tasks at once: the open time sessions (`sessions` rows with no
 //! end, read in one query) for Live, each task's runs for Running, and for Awaiting the
-//! `awaiting` marker the claude hooks leave in its folder while its tmux session exists (the
+//! `awaiting` marker the claude hooks leave in its folder, or an interrupt its recorded
+//! transcript ends on (task 425), while its tmux session exists (the
 //! `session_configs` rows read in one query and tmux asked once, `list_sessions`), attached or
 //! not.
 
-use crate::agent::taskdir::{self, TaskDir};
+use crate::agent::taskdir;
 use crate::db::{Db, Table};
 use crate::error::Result;
 use crate::models::{Project, Task, TaskState, TaskStatus};
@@ -61,7 +62,8 @@ pub fn task_states(
         let running = dir
             .as_ref()
             .is_some_and(|d| d.runs().iter().any(|r| r.is_running()));
-        let awaiting = in_tmux && dir.as_ref().is_some_and(TaskDir::is_awaiting);
+        // the marker, or an Esc after the last hook (task 425): read only for a task in tmux
+        let awaiting = in_tmux && dir.as_ref().is_some_and(|d| d.waiting().is_some());
         states.insert(
             task.id(),
             TaskState::derive(task.status, live, running, awaiting),
