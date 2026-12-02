@@ -167,6 +167,10 @@ pub mod fake {
         pub failing: RefCell<Vec<String>>,
         /// `(prefix, answers)`: answered in turn, the last repeating; before `replies`.
         pub in_turn: RefCell<Vec<(String, std::collections::VecDeque<String>)>>,
+        /// `(prefix, answer)`: answered from the calls so far (a pane that shows what was
+        /// typed into it); before `in_turn` and `replies`.
+        #[allow(clippy::type_complexity)]
+        pub computed: RefCell<Vec<(String, Box<dyn Fn(&[String]) -> String>)>>,
     }
 
     impl FakeRunner {
@@ -182,6 +186,13 @@ pub mod fake {
                 prefix.into(),
                 answers.iter().map(|a| a.to_string()).collect(),
             ));
+        }
+        /// Answers calls starting with `prefix` with `answer` of the calls recorded so far,
+        /// this one included.
+        pub fn reply_with(&self, prefix: &str, answer: impl Fn(&[String]) -> String + 'static) {
+            self.computed
+                .borrow_mut()
+                .push((prefix.into(), Box::new(answer)));
         }
         pub fn fail(&self, prefix: &str) {
             self.failing.borrow_mut().push(prefix.into());
@@ -212,6 +223,14 @@ pub mod fake {
             let (line, ok) = self.record(tool, dir, args);
             if !ok {
                 return Err(IterError::CommandFailed(failure_message(tool, args)));
+            }
+            if let Some((_, answer)) = self
+                .computed
+                .borrow()
+                .iter()
+                .find(|(p, _)| line.starts_with(p.as_str()))
+            {
+                return Ok(answer(&self.calls.borrow()));
             }
             if let Some((_, answers)) = self
                 .in_turn
@@ -290,6 +309,21 @@ mod fake_runner_tests {
             "other prefixes keep their fixed reply"
         );
         assert_eq!(runner.calls().len(), 6, "every call is still recorded");
+    }
+
+    /// Task 412: a pane that shows what was typed into it (a lost Enter, then one taken) is
+    /// answered from the calls made so far.
+    #[test]
+    fn the_fake_answers_from_the_calls_so_far() {
+        let runner = FakeRunner::default();
+        runner.reply_with("tmux capture-pane", |calls| {
+            let enters = calls.iter().filter(|c| c.contains("send-keys")).count();
+            format!("enters: {enters}")
+        });
+        let read = || runner.output("tmux", None, &["capture-pane", "-p"]).unwrap();
+        assert_eq!(read(), "enters: 0");
+        runner.run("tmux", None, &["send-keys", "Enter"]).unwrap();
+        assert_eq!(read(), "enters: 1");
     }
 }
 
