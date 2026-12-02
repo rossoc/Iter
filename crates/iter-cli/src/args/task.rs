@@ -9,6 +9,10 @@ pub enum TaskCommand {
     /// no editor, and its label printed; with --from-file the buffer is read
     /// from a file
     #[clap(after_help = TASK_NEW_EXAMPLES)]
+    #[command(group(clap::ArgGroup::new("with_name").multiple(true).requires("name").args([
+        "description", "description_file", "status", "start_time", "duration",
+        "branch_prefix", "tags", "duplicate", "dry_run",
+    ])))]
     New {
         /// Project the task belongs to (default: the project of the tmux
         /// session you're in)
@@ -19,48 +23,12 @@ pub enum TaskCommand {
         #[clap(long, conflicts_with = "name")]
         issue: Option<i64>,
 
-        /// Make the task with this name, without the editor
-        #[clap(long)]
-        name: Option<String>,
-
-        /// With --name: the description (else standard input when it is
-        /// not a terminal)
-        #[clap(long, short = 'd', requires = "name")]
-        description: Option<String>,
-
-        /// With --name: the description from this file (`-` for standard
-        /// input)
-        #[clap(
-            long,
-            value_name = "PATH",
-            requires = "name",
-            conflicts_with = "description"
-        )]
-        description_file: Option<String>,
-
-        /// With --name: a tag, made if it does not exist (repeatable)
-        #[clap(long = "tag", requires = "name")]
-        tags: Vec<String>,
-
-        /// With --name: queue, wip or done (default: the configured status)
-        #[clap(long, requires = "name")]
-        status: Option<String>,
-
-        /// With --name: when it starts, `yyyy-mm-dd hh:mm`
-        #[clap(long, value_name = "WHEN", requires = "name")]
-        start_time: Option<String>,
-
-        /// With --name: how long it takes, `hh:mm`
-        #[clap(long, value_name = "HH:MM", requires = "name")]
-        duration: Option<String>,
-
-        /// With --name: put before the branch's name, e.g. `fix/`
-        #[clap(long, value_name = "PREFIX", requires = "name")]
-        branch_prefix: Option<String>,
+        #[clap(flatten)]
+        fields: TaskFieldArgs,
 
         /// With --name: make it even if the project has a task of that title
         /// (else that is refused, naming the task)
-        #[clap(long, requires = "name")]
+        #[clap(long)]
         duplicate: bool,
 
         /// Take the whole buffer (front matter and description, as `iter
@@ -70,7 +38,7 @@ pub enum TaskCommand {
         from_file: Option<String>,
 
         /// With --name: check and print what would be made, make nothing
-        #[clap(long, requires = "name")]
+        #[clap(long)]
         dry_run: bool,
 
         /// Output format of what was made
@@ -86,41 +54,12 @@ pub enum TaskCommand {
         #[clap(flatten)]
         task: TaskRef,
 
-        /// The new name
-        #[clap(long)]
-        name: Option<String>,
-
-        /// The new description
-        #[clap(long, short = 'd')]
-        description: Option<String>,
-
-        /// The new description from this file (`-` for standard input)
-        #[clap(long, value_name = "PATH", conflicts_with = "description")]
-        description_file: Option<String>,
-
-        /// queue, wip (started) or done
-        #[clap(long)]
-        status: Option<String>,
-
-        /// When it starts, `yyyy-mm-dd hh:mm`; `none` for none
-        #[clap(long, value_name = "WHEN")]
-        start_time: Option<String>,
-
-        /// How long it takes, `hh:mm`; `none` for none
-        #[clap(long, value_name = "HH:MM")]
-        duration: Option<String>,
-
-        /// Put before the branch's name, e.g. `fix/`
-        #[clap(long, value_name = "PREFIX")]
-        branch_prefix: Option<String>,
+        #[clap(flatten)]
+        fields: TaskFieldArgs,
 
         /// The GitHub issue number the task tracks; `none` for none
         #[clap(long, value_name = "N")]
         issue: Option<String>,
-
-        /// Add a tag, made if it does not exist (repeatable)
-        #[clap(long = "tag")]
-        tags: Vec<String>,
 
         /// Take a tag off; the tag itself stays (repeatable)
         #[clap(long = "untag")]
@@ -129,10 +68,7 @@ pub enum TaskCommand {
         /// Take the whole buffer (front matter and description, as the
         /// editor shows it) from this file, `-` for standard input, instead
         /// of opening the editor
-        #[clap(long, value_name = "PATH", conflicts_with_all = [
-            "name", "description", "description_file", "status", "start_time",
-            "duration", "branch_prefix", "issue", "tags", "untags",
-        ])]
+        #[clap(long, value_name = "PATH", conflicts_with_all = ["TaskFieldArgs", "issue", "untags"])]
         from_file: Option<String>,
 
         /// Check and print what would be saved, save nothing (exit 2 when
@@ -144,9 +80,7 @@ pub enum TaskCommand {
         /// description) and change nothing: edit it and hand it back with
         /// --from-file
         #[clap(long, conflicts_with_all = [
-            "name", "description", "description_file", "status", "start_time",
-            "duration", "branch_prefix", "issue", "tags", "untags", "from_file",
-            "dry_run", "format",
+            "TaskFieldArgs", "issue", "untags", "from_file", "dry_run", "format",
         ])]
         print: bool,
 
@@ -264,6 +198,45 @@ pub enum TaskCommand {
         #[clap(flatten)]
         task: TaskRef,
     },
+}
+
+/// The field flags `task new --name` and `task edit` share: each sets one field, without the
+/// editor. Their group's id, `TaskFieldArgs`, names them all in a conflict.
+#[derive(clap::Args, Debug)]
+pub struct TaskFieldArgs {
+    /// The name; on `task new` it makes the task at once, without the editor
+    #[clap(long)]
+    pub name: Option<String>,
+
+    /// The description (`task new --name`: else standard input when it is
+    /// not a terminal)
+    #[clap(long, short = 'd')]
+    pub description: Option<String>,
+
+    /// The description from this file (`-` for standard input)
+    #[clap(long, value_name = "PATH", conflicts_with = "description")]
+    pub description_file: Option<String>,
+
+    /// queue, wip (started) or done (`task new`: default the configured
+    /// status)
+    #[clap(long)]
+    pub status: Option<String>,
+
+    /// When it starts, `yyyy-mm-dd hh:mm`; `none` for none
+    #[clap(long, value_name = "WHEN")]
+    pub start_time: Option<String>,
+
+    /// How long it takes, `hh:mm`; `none` for none
+    #[clap(long, value_name = "HH:MM")]
+    pub duration: Option<String>,
+
+    /// Put before the branch's name, e.g. `fix/`
+    #[clap(long, value_name = "PREFIX")]
+    pub branch_prefix: Option<String>,
+
+    /// A tag to add, made if it does not exist (repeatable)
+    #[clap(long = "tag")]
+    pub tags: Vec<String>,
 }
 
 /// What `iter task new --help` shows after the flags: the non-interactive way, to copy.

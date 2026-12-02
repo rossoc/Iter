@@ -553,28 +553,28 @@ Options:
           Pre-fill name/description/github_issue from this issue number
 
       --name <NAME>
-          Make the task with this name, without the editor
+          The name; on `task new` it makes the task at once, without the editor
 
   -d, --description <DESCRIPTION>
-          With --name: the description (else standard input when it is not a terminal)
+          The description (`task new --name`: else standard input when it is not a terminal)
 
       --description-file <PATH>
-          With --name: the description from this file (`-` for standard input)
-
-      --tag <TAGS>
-          With --name: a tag, made if it does not exist (repeatable)
+          The description from this file (`-` for standard input)
 
       --status <STATUS>
-          With --name: queue, wip or done (default: the configured status)
+          queue, wip (started) or done (`task new`: default the configured status)
 
       --start-time <WHEN>
-          With --name: when it starts, `yyyy-mm-dd hh:mm`
+          When it starts, `yyyy-mm-dd hh:mm`; `none` for none
 
       --duration <HH:MM>
-          With --name: how long it takes, `hh:mm`
+          How long it takes, `hh:mm`; `none` for none
 
       --branch-prefix <PREFIX>
-          With --name: put before the branch's name, e.g. `fix/`
+          Put before the branch's name, e.g. `fix/`
+
+      --tag <TAGS>
+          A tag to add, made if it does not exist (repeatable)
 
       --duplicate
           With --name: make it even if the project has a task of that title (else that is refused, naming the task)
@@ -614,16 +614,16 @@ Arguments:
 
 Options:
       --name <NAME>
-          The new name
+          The name; on `task new` it makes the task at once, without the editor
 
   -d, --description <DESCRIPTION>
-          The new description
+          The description (`task new --name`: else standard input when it is not a terminal)
 
       --description-file <PATH>
-          The new description from this file (`-` for standard input)
+          The description from this file (`-` for standard input)
 
       --status <STATUS>
-          queue, wip (started) or done
+          queue, wip (started) or done (`task new`: default the configured status)
 
       --start-time <WHEN>
           When it starts, `yyyy-mm-dd hh:mm`; `none` for none
@@ -634,11 +634,11 @@ Options:
       --branch-prefix <PREFIX>
           Put before the branch's name, e.g. `fix/`
 
+      --tag <TAGS>
+          A tag to add, made if it does not exist (repeatable)
+
       --issue <N>
           The GitHub issue number the task tracks; `none` for none
-
-      --tag <TAGS>
-          Add a tag, made if it does not exist (repeatable)
 
       --untag <UNTAGS>
           Take a tag off; the tag itself stays (repeatable)
