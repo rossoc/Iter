@@ -57,12 +57,6 @@ impl TaskForm {
     }
 }
 
-/// How the messages of `TaskForm::apply` begin, which is how
-/// `TaskForm::field` tells which field one is about.
-const BAD_ISSUE: &str = "GitHub issue";
-const BAD_START: &str = "Start time";
-const BAD_DURATION: &str = "Duration";
-
 impl EditForm for TaskForm {
     type Row = Task;
 
@@ -74,9 +68,7 @@ impl EditForm for TaskForm {
                 kind: "project", ..
             }
             | IterError::TaskHasSession(_) => Some(Self::MOVE_TO),
-            IterError::CommandFailed(m) if m.starts_with(BAD_ISSUE) => Some(Self::GITHUB_ISSUE),
-            IterError::CommandFailed(m) if m.starts_with(BAD_START) => Some(Self::START_TIME),
-            IterError::CommandFailed(m) if m.starts_with(BAD_DURATION) => Some(Self::DURATION),
+            IterError::InvalidField { field: name, .. } => Some(name),
             _ => name_field(error),
         }
     }
@@ -93,10 +85,11 @@ impl EditForm for TaskForm {
             &mut task.github_issue,
             &self.github_issue,
             |s| s.parse().ok(),
-            |raw| {
-                IterError::CommandFailed(format!(
-                    "{BAD_ISSUE} '{raw}' is not valid. Use a whole number such as 42."
-                ))
+            |raw| IterError::InvalidField {
+                field: Self::GITHUB_ISSUE,
+                message: format!(
+                    "GitHub issue '{raw}' is not valid. Use a whole number such as 42."
+                ),
             },
         ));
         match TaskStatus::parse(&self.status) {
@@ -107,20 +100,20 @@ impl EditForm for TaskForm {
             &mut task.start_time,
             &self.start_time,
             parse_start_time,
-            |raw| {
-                IterError::CommandFailed(format!(
-                    "{BAD_START} '{raw}' is not valid. Use 2026-09-29 14:30."
-                ))
+            |raw| IterError::InvalidField {
+                field: Self::START_TIME,
+                message: format!("Start time '{raw}' is not valid. Use 2026-09-29 14:30."),
             },
         ));
         valid = valid.and(optional(
             &mut task.duration,
             &self.duration,
             Duration::parse,
-            |raw| {
-                IterError::CommandFailed(format!(
-                    "{BAD_DURATION} '{raw}' is not valid. Use hours:minutes, such as 01:30."
-                ))
+            |raw| IterError::InvalidField {
+                field: Self::DURATION,
+                message: format!(
+                    "Duration '{raw}' is not valid. Use hours:minutes, such as 01:30."
+                ),
             },
         ));
         task.name = self.name.trim().to_string();
