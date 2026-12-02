@@ -19,6 +19,8 @@ mod chat_js_tests;
 mod chat_tests;
 mod cx;
 #[cfg(test)]
+mod edge_style_tests;
+#[cfg(test)]
 mod field_group_tests;
 #[cfg(test)]
 mod focus_border_tests;
