@@ -290,15 +290,17 @@ pub(super) fn send_text(
     enter_taken(tmux, target, shown)
 }
 
-/// Presses Enter in `target`, which shows `shown`, and checks claude took it: the pane
-/// changes. Unchanged, Enter is pressed once more; still unchanged, not taken. A pane that
-/// cannot be read (`shown` none) cannot be checked: one Enter, taken.
+/// Presses Enter in `target`, which shows `shown`, and checks claude took it: the pane shows
+/// claude working ([`claude_works`]; a pane that only redraws, the paste still in the box, is
+/// not: session 422 logged `sent` and sat idle). Not working, Enter is pressed once more; still
+/// not, not taken, and the pane last read is given back (an empty box there is a lost paste). A
+/// pane that cannot be read (`shown` none) cannot be checked: one Enter, taken.
 pub(super) fn enter_taken(
     tmux: &dyn Multiplexer,
     target: &str,
     shown: Option<String>,
 ) -> Result<Entered> {
-    let Some(shown) = shown else {
+    let Some(mut last) = shown else {
         tmux.press_enter(target)?;
         return Ok(Entered {
             taken: true,
@@ -311,15 +313,23 @@ pub(super) fn enter_taken(
             std::thread::sleep(SEND_POLL);
             // a pane that can no longer be read cannot say the Enter was lost
             match tmux.capture_pane(target) {
-                Some(now) if now == shown => {}
+                Some(now) if !claude_works(&now) => last = now,
                 pane => return Ok(Entered { taken: true, pane }),
             }
         }
     }
     Ok(Entered {
         taken: false,
-        pane: Some(shown),
+        pane: Some(last),
     })
+}
+
+/// Whether the pane shows claude working: its busy indicator (`esc to interrupt`) in the last
+/// lines.
+fn claude_works(pane: &str) -> bool {
+    tail(pane)
+        .iter()
+        .any(|line| line.contains("esc to interrupt"))
 }
 
 /// How the awaiting marker iter leaves on a twice-lost Enter starts: `session say` reads it as
@@ -402,7 +412,7 @@ fn input_box_is_empty(pane: &str) -> bool {
             .map(str::trim)
             .is_some_and(|rest| rest.is_empty() || rest.starts_with("Try \""))
     };
-    !tail.iter().any(|line| line.contains("esc to interrupt")) && tail.iter().any(bare)
+    !claude_works(pane) && tail.iter().any(bare)
 }
 
 /// The last lines of the claude pane: its input box and the status under it.
