@@ -275,6 +275,66 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// Task 436 R7: the landing merges while the database's write lock is held, so `merge` must
+    /// never wait on an editor for the merge message. `GIT_MERGE_AUTOEDIT=yes` makes git ask the
+    /// editor as it does from a terminal (`iter task done --save` in a shell), and
+    /// `GIT_EDITOR=false` makes that editor fail: a merge without `--no-edit` stops "Not committing
+    /// merge". The body runs in a child of the test binary, so the environment of the other tests
+    /// is never changed. Fails before 436's `--no-edit`.
+    #[test]
+    fn merging_a_diverged_branch_never_opens_an_editor() {
+        const CHILD: &str = "ITER_TEST_MERGE_EDITOR_CHILD";
+        let name = "merging_a_diverged_branch_never_opens_an_editor";
+        if std::env::var_os(CHILD).is_none() {
+            let module = module_path!().split_once("::").map_or("", |(_, m)| m);
+            let test = format!("{module}::{name}");
+            let out = std::process::Command::new(std::env::current_exe().expect("the test binary"))
+                .args([test.as_str(), "--exact", "--nocapture", "--test-threads=1"])
+                .env(CHILD, "1")
+                .env("GIT_MERGE_AUTOEDIT", "yes")
+                .env("GIT_EDITOR", "false")
+                // `merge` commits as whoever git is configured for: a committer, unsigned
+                .env("GIT_AUTHOR_NAME", "t")
+                .env("GIT_AUTHOR_EMAIL", "t@t")
+                .env("GIT_COMMITTER_NAME", "t")
+                .env("GIT_COMMITTER_EMAIL", "t@t")
+                .env("GIT_CONFIG_COUNT", "1")
+                .env("GIT_CONFIG_KEY_0", "commit.gpgsign")
+                .env("GIT_CONFIG_VALUE_0", "false")
+                .output()
+                .expect("the test binary runs");
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            assert!(
+                out.status.success() && stdout.contains("1 passed"),
+                "{test} with an editor that fails:\n--- stdout\n{stdout}\n--- stderr\n{stderr}"
+            );
+            return;
+        }
+
+        let dir = crate::fixtures::git_repo("git-merge-no-editor");
+        let base = dir.to_str().unwrap();
+        let commit = |file: &str| {
+            std::fs::write(dir.join(file), file).unwrap();
+            run(&dir, &["add", file]);
+            run(&dir, &["commit", "-q", "-m", file]);
+        };
+        run(&dir, &["checkout", "-q", "-b", "feat/x"]);
+        commit("b.txt");
+        run(&dir, &["checkout", "-q", "main"]);
+        // main moves on: no fast-forward, so git makes a merge commit and wants its message
+        commit("m.txt");
+
+        let clean = merge(base, "feat/x").expect("git runs");
+        assert!(clean, "the merge commits without asking an editor");
+        assert!(dir.join("b.txt").is_file(), "the branch's work is on main");
+        assert!(
+            is_merged(base, "feat/x"),
+            "the merge is committed, not left waiting"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     fn exists(branch: &str, base: &str) -> bool {
         process::succeeds(
             "git",
