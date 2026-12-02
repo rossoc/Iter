@@ -171,7 +171,7 @@ const TOOLS: &[Tool] = &[
     },
     Tool {
         name: "task_create",
-        description: "Makes a task, like `iter task new --name`; tags that do not exist are made. A title the project already has is refused (naming that task) unless duplicate. Answers {id, task, name, project, status, tags, changed}.",
+        description: "Makes a task, like `iter task new --name`; tags that do not exist are made. A title the project already has is refused (naming that task) unless duplicate: true. Answers {id, task, name, project, status, tags, changed}.",
         args: &[
             Arg("project", "string", "The project"),
             Arg("name", "string", "The task's name"),
@@ -629,6 +629,7 @@ fn instruction_show(cx: &Cx, arguments: &Value) -> Done {
 fn failed(error: IterError) -> Failed {
     match &error {
         IterError::InvalidField { field, message } => Failed(format!("{field}: {message}")),
+        IterError::DuplicateTitle { .. } => Failed(format!("{error} with duplicate: true")),
         _ => Failed(error.to_string()),
     }
 }

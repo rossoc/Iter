@@ -4,10 +4,10 @@ use super::*;
 
 #[derive(clap::Subcommand, Debug)]
 pub enum BoardCommand {
-    /// Open a blank board in nvim; saving & quitting creates it
+    /// Open a blank board in the editor; saving & quitting creates it
     New,
 
-    /// Edit an existing board in nvim; saving & quitting updates it
+    /// Edit an existing board in the editor; saving & quitting updates it
     Edit {
         /// Default: the board of the tmux session's project
         #[arg(add = ArgValueCompleter::new(board_completer))]

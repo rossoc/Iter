@@ -18,7 +18,7 @@ impl ProjectRef {
 
 #[derive(clap::Subcommand, Debug)]
 pub enum ProjectCommand {
-    /// Open a blank project in nvim; saving & quitting creates it
+    /// Open a blank project in the editor; saving & quitting creates it
     New {
         /// Organization to put the project in; its settings become the
         /// project's starting defaults (optional -- a project need not
@@ -38,7 +38,7 @@ pub enum ProjectCommand {
         from_file: Option<String>,
     },
 
-    /// Edit an existing project in nvim; saving & quitting updates it
+    /// Edit an existing project in the editor; saving & quitting updates it
     Edit {
         #[clap(flatten)]
         name: ProjectRef,

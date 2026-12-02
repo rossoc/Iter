@@ -94,6 +94,7 @@ fn field_of(error: &IterError) -> Option<&'static str> {
 pub fn error_text(error: &IterError) -> String {
     match error {
         IterError::InvalidField { field, message } => format!("{}: {message}", flag_of(field)),
+        IterError::DuplicateTitle { .. } => format!("{error} with --duplicate"),
         _ => error.to_string(),
     }
 }

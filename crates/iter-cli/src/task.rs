@@ -472,6 +472,8 @@ fn task_info(app: &App, task_ref: Option<&str>, opts: &ReportOpts) -> Result<()>
             &sessions,
             now,
         )?,
+        id: task.id(),
+        tags: db.tags_for_task(task.id())?.into_iter().map(|t| t.name).collect(),
         sessions: session_rows(&sessions, now, range.single_day().is_none()),
     };
     print_report(&info, opts.format)

@@ -201,6 +201,9 @@ pub struct ProjectReport {
 pub struct TaskInfo {
     #[serde(flatten)]
     pub header: Header,
+    /// The task's row id and its tags' names: in `-f json|yaml`, not in the text's front matter.
+    pub id: i64,
+    pub tags: Vec<String>,
     pub sessions: Vec<SessionRow>,
 }
 
