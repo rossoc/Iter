@@ -939,6 +939,10 @@ fn the_day_page_says_its_day() {
         (format!("/chat/{}", ymd(yesterday)), yesterday),
         (format!("/chat/{}", ymd(older)), older),
     ] {
-        assert_eq!(day_of(&path), Some(ymd(day)), "{path} says the day it shows");
+        assert_eq!(
+            day_of(&path),
+            Some(ymd(day)),
+            "{path} says the day it shows"
+        );
     }
 }
