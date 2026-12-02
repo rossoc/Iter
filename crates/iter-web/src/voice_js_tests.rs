@@ -67,7 +67,7 @@ fn every_scenario_of_the_voice_harness_has_a_test() {
     assert_eq!(listed, tested);
 }
 
-const SCENARIOS: [&str; 76] = [
+const SCENARIOS: [&str; 80] = [
     "a_click_shows_the_dots_and_does_not_leave_the_page",
     "a_click_on_chat_opens_the_chat",
     "a_release_picks_the_nearest_dot",
@@ -144,6 +144,10 @@ const SCENARIOS: [&str; 76] = [
     "the_chat_page_sends_by_fetch_after_a_live_swap",
     "the_chat_page_draws_into_the_fresh_log_after_a_live_swap",
     "the_chat_page_composer_follows_the_mic_and_the_draft_after_a_live_swap",
+    "a_reload_of_the_chat_page_does_not_toast_the_same_error_again",
+    "the_chat_page_keeps_the_rest_of_the_saved_state",
+    "the_chat_page_clears_the_error_toasted_when_it_is_gone",
+    "an_error_toasted_on_one_page_is_not_toasted_on_the_other",
 ];
 
 /// R1 (347 R2, kept): a click on the resting button shows the three dots (chat, talk, open) round
@@ -755,4 +759,36 @@ fn the_chat_page_draws_into_the_fresh_log_after_a_live_swap() {
 #[test]
 fn the_chat_page_composer_follows_the_mic_and_the_draft_after_a_live_swap() {
     scenario("the_chat_page_composer_follows_the_mic_and_the_draft_after_a_live_swap");
+}
+
+// ---- task 360 -------------------------------------------------------------------------------------
+
+/// Task 360, R1: an error toasted on the chat page is kept as `toasted` in sessionStorage
+/// `iter.voice` (never as an open bottom chat), and a reload of the chat page with the same error
+/// raises no toast. Fails today: save() skips the chat page, so the reload toasts again.
+#[test]
+fn a_reload_of_the_chat_page_does_not_toast_the_same_error_again() {
+    scenario("a_reload_of_the_chat_page_does_not_toast_the_same_error_again");
+}
+
+/// Task 360, R2: the chat page adds `toasted` to the saved state and leaves the rest (an open
+/// bottom chat, its mode and draft) as it is, so the next task page shows it without the same
+/// toast; with no saved state and no error it writes nothing. Fails today on `toasted`.
+#[test]
+fn the_chat_page_keeps_the_rest_of_the_saved_state() {
+    scenario("the_chat_page_keeps_the_rest_of_the_saved_state");
+}
+
+/// Task 360, R3: with no error from /voice/now the chat page clears `toasted` (an empty entry is
+/// removed), so the same error coming back is toasted again. Fails today: nothing is kept at all.
+#[test]
+fn the_chat_page_clears_the_error_toasted_when_it_is_gone() {
+    scenario("the_chat_page_clears_the_error_toasted_when_it_is_gone");
+}
+
+/// Task 360, R4: an error toasted on the chat page is not toasted again on a task page, and the
+/// other way round. Fails today on the first half.
+#[test]
+fn an_error_toasted_on_one_page_is_not_toasted_on_the_other() {
+    scenario("an_error_toasted_on_one_page_is_not_toasted_on_the_other");
 }

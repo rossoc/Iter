@@ -2950,7 +2950,108 @@ const scenarios = {
     inText(true, "paused after a swap");
     check(!$("form[data-voice-page-send]").hasAttribute("data-mic"), "paused after a swap: the fresh form still says data-mic");
   },
+
+  // ---- task 360 ------------------------------------------------------------------------------
+  // The chat page (`/`, `/chat/<day>`: no bottom chat) keeps the last error toasted in
+  // sessionStorage `iter.voice` (`toasted`), as the other pages do since R61, so a reload or a
+  // navigation does not toast it again; it adds or clears only `toasted`, never the rest.
+
+  // R1: an error from /voice/now toasted on the chat page is kept as `toasted` (and the chat page
+  // does not say the bottom chat is open); a reload of the chat page with the same error raises no
+  // toast. Fails today: save() skips the chat page, `iter.voice` stays unset, the reload toasts again.
+  async a_reload_of_the_chat_page_does_not_toast_the_same_error_again() {
+    world.pageKind = "voice";
+    world.now = { ...quiet(), error: FAILED_TURN };
+    await navigate();
+    await advance(2000);
+    check(errorToasts(FAILED_TURN).length === 1, "the chat page did not say the error in one error toast: " + JSON.stringify(world.toasts));
+    const state = saved();
+    check(state && state.toasted === FAILED_TURN, "the chat page did not keep the error toasted in sessionStorage iter.voice: " + JSON.stringify(state));
+    check(state.open !== true, "the chat page saved the bottom chat as open: " + JSON.stringify(state));
+    await navigate();
+    await advance(6000);
+    check(errorToasts(FAILED_TURN).length === 0, "a reload of the chat page toasted the same error again: " + JSON.stringify(world.toasts));
+  },
+
+  // R2: the chat page leaves the rest of the saved state as it is: a bottom chat left open on a task
+  // page (chat mode, a draft) is still in `iter.voice` once the chat page has toasted an error, and
+  // the next task page shows it open with the draft, without the same toast. With no saved state
+  // and no error the chat page writes nothing. Fails today on `toasted` (and the next page's toast).
+  async the_chat_page_keeps_the_rest_of_the_saved_state() {
+    world.pageKind = "voice";
+    world.now = quiet();
+    await navigate();
+    await advance(4000);
+    check(world.session.get("iter.voice") == null, "with no saved state and no error the chat page wrote iter.voice: " + world.session.get("iter.voice"));
+    world.pageKind = null;
+    world.now = { ...quiet(), conversation: OPEN };
+    await navigate();
+    await openChat();
+    await typeInto("half a thought");
+    world.pageKind = "voice";
+    world.now = { ...quiet(), error: FAILED_TURN, conversation: OPEN };
+    await navigate();
+    await advance(2000);
+    check(errorToasts(FAILED_TURN).length === 1, "the chat page did not say the error in one error toast: " + JSON.stringify(world.toasts));
+    const state = saved();
+    check(state && state.open === true && state.mode === "chat" && state.draft === "half a thought", "the chat page lost the open bottom chat's saved state: " + JSON.stringify(state));
+    check(state.toasted === FAILED_TURN, "the chat page did not add the error toasted to the saved state: " + JSON.stringify(state));
+    world.pageKind = null;
+    await navigate();
+    chatOn("chat", "the task page after the chat page");
+    check(field().value === "half a thought", "the draft did not come back after the chat page: " + JSON.stringify(field().value));
+    await advance(4000);
+    check(errorToasts(FAILED_TURN).length === 0, "the task page toasted the error the chat page had toasted: " + JSON.stringify(world.toasts));
+  },
+
+  // R3: when /voice/now brings no error on the chat page, `toasted` is cleared from the saved state
+  // (the entry removed when nothing else is in it), so the same error coming back later, also after
+  // a reload, is toasted again. Fails today: the chat page never keeps the error in the first place.
+  async the_chat_page_clears_the_error_toasted_when_it_is_gone() {
+    world.pageKind = "voice";
+    world.now = { ...quiet(), error: FAILED_TURN };
+    await navigate();
+    await advance(2000);
+    check(errorToasts(FAILED_TURN).length === 1, "the chat page did not say the error in one error toast: " + JSON.stringify(world.toasts));
+    check((saved() || {}).toasted === FAILED_TURN, "the chat page did not keep the error toasted: " + JSON.stringify(saved()));
+    world.now = quiet();
+    await advance(2000);
+    check(world.session.get("iter.voice") == null, "the error is gone and iter.voice is still there: " + world.session.get("iter.voice"));
+    world.now = { ...quiet(), error: FAILED_TURN };
+    await navigate();
+    await advance(2000);
+    check(errorToasts(FAILED_TURN).length === 1, "the error came back after it was gone and was not toasted again: " + JSON.stringify(world.toasts));
+  },
+
+  // R4: an error toasted on the chat page is not toasted again on a task page, and one toasted on a
+  // task page is not toasted again on the chat page. Fails today on the first half (the chat page
+  // keeps nothing); the second half held already.
+  async an_error_toasted_on_one_page_is_not_toasted_on_the_other() {
+    world.pageKind = "voice";
+    world.now = { ...quiet(), error: FAILED_TURN };
+    await navigate();
+    await advance(2000);
+    check(errorToasts(FAILED_TURN).length === 1, "the chat page did not say the error in one error toast: " + JSON.stringify(world.toasts));
+    world.pageKind = null;
+    await navigate();
+    await advance(4000);
+    check(errorToasts(FAILED_TURN).length === 0, "the task page toasted the error the chat page had toasted: " + JSON.stringify(world.toasts));
+    const OTHER = "error: whisper could not load its model";
+    world.now = { ...quiet(), log: OTHER };
+    await advance(2000);
+    check(errorToasts(OTHER).length === 1, "the task page did not say listen's error in one error toast: " + JSON.stringify(world.toasts));
+    world.pageKind = "voice";
+    await navigate();
+    await advance(4000);
+    check(errorToasts(OTHER).length === 0, "the chat page toasted the error the task page had toasted: " + JSON.stringify(world.toasts));
+  },
 };
+
+// Task 360: a failed typed turn as /voice/now brings it, and the error toasts that say `text`.
+const FAILED_TURN = "claude exited with 1";
+function errorToasts(text) {
+  return world.toasts.filter((t) => t.kind === "error" && t.text.includes(text));
+}
 
 // Task 424: a live swap of the chat page, as live.js does it: <main>'s children replaced by the
 // server's fresh ones (a new section, log, composer and field), then iter:live on document,
