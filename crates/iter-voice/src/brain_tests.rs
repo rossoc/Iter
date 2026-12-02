@@ -807,7 +807,12 @@ fn a_first_turn_cancelled_before_its_reply_keeps_its_session() {
     let program = stand_in(
         &dir,
         &log,
-        &format!("case \"$*\" in *--session-id*) exec sleep 30 ;; esac\n{ANSWER}"),
+        // The flag is touched only once the first call is fully logged: waiting for the log
+        // alone cancels mid-`cat`, which then appends the first prompt after the second call.
+        &format!(
+            "case \"$*\" in *--session-id*) touch '{flag}'; exec sleep 30 ;; esac\n{ANSWER}",
+            flag = dir.join("started").display()
+        ),
     );
     let mut brain = Claude::new(
         program,
@@ -816,7 +821,7 @@ fn a_first_turn_cancelled_before_its_reply_keeps_its_session() {
         "VOICE-INSTRUCTION".into(),
     );
     brain.ask("first, which thinks for long").unwrap();
-    started(&log);
+    started(&dir.join("started"));
     brain.cancel();
     let id = brain.session().expect("the first turn's id");
     brain.ask("[iter: a note]\n\nsecond").unwrap();
