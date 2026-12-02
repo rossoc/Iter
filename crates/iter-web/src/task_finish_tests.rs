@@ -250,3 +250,61 @@ fn done_in_the_form_with_picks_lands_them_or_is_refused() {
     assert!(!w.base.join("B.txt").exists(), "the unpicked B stays out");
     assert!(!w.has_session_config(), "torn down");
 }
+
+/// Task 436 R1: the row write and the landing are one transaction, the write first. A done save
+/// with picks whose row write fails (a trigger on the scratch database refuses a task made done)
+/// is a form error that lands nothing: `main` is not moved and the task stays wip with its
+/// worktree. Fails before 436: the picks land on `main`, then the write is refused.
+#[test]
+fn a_done_save_whose_write_fails_lands_nothing() {
+    if isolated_in(
+        module_path!(),
+        "a_done_save_whose_write_fails_lands_nothing",
+        None,
+    ) {
+        return;
+    }
+    let w = world("write-fails");
+    let main = git(&w.base, &["rev-parse", "main"]);
+    let path = config().db_path().expect("a scratch database path");
+    rusqlite::Connection::open(path)
+        .expect("the scratch database opens")
+        .execute_batch(
+            "CREATE TRIGGER refuse_done BEFORE UPDATE ON tasks WHEN NEW.status = 'done' \
+             BEGIN SELECT RAISE(ABORT, 'refused by the test'); END;",
+        )
+        .expect("the trigger is made");
+
+    let [a, _, c] = &w.commits;
+    let refused = save_done(&format!("&finish=pick&pick={a}&pick={c}"));
+    assert_ne!(refused.status, StatusCode::SEE_OTHER, "{}", refused.body);
+    assert_eq!(git(&w.base, &["rev-parse", "main"]), main, "main not moved");
+    assert!(!w.base.join("A.txt").exists(), "A did not land");
+    assert_eq!(w.status(), TaskStatus::Wip, "not done");
+    assert!(w.has_session_config(), "not torn down");
+    assert!(w.worktree.is_dir(), "the worktree stays");
+}
+
+/// Task 436 R2: the web's done save finishes through the same core path as `iter task done`,
+/// so it closes the task's open clock session as the CLI does. Fails before 436: the form saves
+/// the row and never closes the session.
+#[test]
+fn a_done_save_closes_the_open_clock_session() {
+    if isolated_in(
+        module_path!(),
+        "a_done_save_closes_the_open_clock_session",
+        None,
+    ) {
+        return;
+    }
+    let w = world("clock");
+    fixtures::add_session(&w.db, 1, fixtures::dt("2026-09-01 09:00"), None);
+
+    let saved = save_done("&finish=keep");
+    assert_eq!(saved.status, StatusCode::SEE_OTHER, "{}", saved.body);
+    assert_eq!(w.status(), TaskStatus::Done);
+    assert!(
+        w.db.open_session_for_task(1).expect("reads").is_none(),
+        "the open clock session is closed"
+    );
+}
