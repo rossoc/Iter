@@ -256,6 +256,16 @@ impl Task {
             duration: None,
         }
     }
+
+    /// The template of a new task of `project`, everywhere one is made (CLI, web, agent, sync):
+    /// the project's id and the branch prefix of its `branch_template`.
+    pub fn for_project(project: &crate::models::Project, status: TaskStatus) -> Self {
+        Task::template(
+            crate::models::Table::id(project),
+            crate::git::branch_prefix(&project.branch_template),
+            status,
+        )
+    }
 }
 
 #[cfg(test)]

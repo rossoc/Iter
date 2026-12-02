@@ -265,6 +265,14 @@ impl Db {
             .collect()
     }
 
+    /// The one check before a task is saved, shared by the CLI editor and the web form: the task
+    /// must have a name, then its tags must all exist. Nothing is written, so a refusal leaves the
+    /// task untouched.
+    pub fn checked_tag_ids(&self, task: &Task, tags: &[String]) -> Result<Vec<i64>> {
+        crate::models::require_name("task", &task.name)?;
+        self.ids_by_name::<Tag>(tags)
+    }
+
     /// Every `T`'s name in listing order. Reads only `name`: completion runs this on every TAB.
     pub fn names<T: Named>(&self) -> Result<Vec<String>> {
         self.query_all(

@@ -16,9 +16,7 @@ use iter_core::git;
 use iter_core::github::{self, GhCli, IssueTracker};
 use iter_core::locate::{project_or_current, require_git_repo, require_github, task_or_current};
 use iter_core::models::require_name;
-use iter_core::models::{
-    Project, SessionConfig, Tag, Task, TaskEdit, TaskLabel, TaskState, TaskStatus,
-};
+use iter_core::models::{Project, SessionConfig, Task, TaskEdit, TaskLabel, TaskState, TaskStatus};
 use iter_core::reporting::{TaskInfo, WeekdayReport, print_report, session_rows, weekday_averages};
 use iter_core::tmux::{Multiplexer, TmuxClient};
 use iter_core::workspace::teardown_and_kill;
@@ -110,13 +108,8 @@ impl Run for TaskCommand {
 fn task_new(app: &App, project_name: Option<&str>, issue: Option<i64>) -> Result<()> {
     let db = &app.db;
     let project = project_or_current(db, project_name)?;
-    let project_id = project.id();
 
-    let mut template = Task::template(
-        project_id,
-        git::branch_prefix(&project.branch_template),
-        config().task.status,
-    );
+    let mut template = Task::for_project(&project, config().task.status);
     if let Some(issue_number) = issue {
         require_github(&project)?;
         let issue = GhCli::system().fetch(&project.base_path, issue_number)?;
@@ -140,12 +133,11 @@ fn task_new(app: &App, project_name: Option<&str>, issue: Option<i64>) -> Result
 /// Writes the task saved from `iter task new`'s buffer and says what was made. The inserted id is
 /// set on the task before it is labelled, since a label names the task by its id.
 fn save_new_task(db: &Db, opened: &Project, mut edit: TaskEdit) -> Result<String> {
-    let tag_ids = checked_tags(db, &edit)?;
+    let tag_ids = db.checked_tag_ids(&edit.task, &edit.tags)?;
     let project = chosen_project(db, opened, &edit.project)?;
     edit.task.project_id = project.id();
-    let id = db.insert(&edit.task)?;
+    let id = db.save_task(None, &edit.task, &tag_ids)?;
     edit.task.id = Some(id);
-    db.set_task_tags(id, &tag_ids)?;
     Ok(format!("created task '{}'", edit.task.label(&project)))
 }
 
@@ -195,12 +187,6 @@ fn task_retag(app: &App, task_ref: Option<&str>, tags: &[String], untags: &[Stri
     Ok(())
 }
 
-/// Validates an edited task and resolves its tags before anything is written, so an unknown tag leaves the task untouched.
-fn checked_tags(db: &Db, edit: &TaskEdit) -> Result<Vec<i64>> {
-    require_name("task", &edit.task.name)?;
-    db.ids_by_name::<Tag>(&edit.tags)
-}
-
 /// The project named in the edited buffer; empty or unchanged means the
 /// one the task was opened with.
 fn chosen_project(db: &Db, current: &Project, typed: &str) -> Result<Project> {
@@ -221,14 +207,19 @@ fn task_edit(app: &App, task_ref: Option<&str>) -> Result<()> {
         tags,
         project: project.name.clone(),
     };
-    edited(&template, "task", "updated", |mut edit| {
-        let tag_ids = checked_tags(db, &edit)?;
-        let target = chosen_project(db, &project, &edit.project)?;
-        db.move_task(id, &mut edit.task, &project, &target)?;
-        db.update(id, &edit.task)?;
-        db.set_task_tags(id, &tag_ids)?;
-        Ok(format!("updated task '{}'", edit.task.label(&target)))
+    edited(&template, "task", "updated", |edit| {
+        save_edited_task(db, id, &project, edit)
     })
+}
+
+/// Writes the task saved from `iter task edit`'s buffer, row and tags in one transaction, and says
+/// what was saved. A move to another project runs first, outside that transaction, as on the web.
+fn save_edited_task(db: &Db, id: i64, opened: &Project, mut edit: TaskEdit) -> Result<String> {
+    let tag_ids = db.checked_tag_ids(&edit.task, &edit.tags)?;
+    let target = chosen_project(db, opened, &edit.project)?;
+    db.move_task(id, &mut edit.task, opened, &target)?;
+    db.save_task(Some(id), &edit.task, &tag_ids)?;
+    Ok(format!("updated task '{}'", edit.task.label(&target)))
 }
 
 fn task_delete(app: &App, mux: &dyn Multiplexer, task_ref: Option<&str>) -> Result<()> {

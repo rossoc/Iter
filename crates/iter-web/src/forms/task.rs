@@ -8,7 +8,7 @@ use crate::{
 use iter_core::{
     db::Db,
     error::{IterError, Result},
-    models::{Duration, Project, Tag, Task, TaskStatus, parse_start_time, require_name},
+    models::{Duration, Project, Task, TaskStatus, parse_start_time, require_name},
 };
 use serde::Deserialize;
 
@@ -51,9 +51,9 @@ impl TaskForm {
         }
     }
 
-    /// Tags are resolved first so an unknown name writes nothing.
-    fn tag_ids(&self, db: &Db) -> Result<Vec<i64>> {
-        db.ids_by_name::<Tag>(&names(&self.tags))
+    /// Checked before anything is written ([`Db::checked_tag_ids`]), so an unknown name writes nothing.
+    fn tag_ids(&self, db: &Db, task: &Task) -> Result<Vec<i64>> {
+        db.checked_tag_ids(task, &names(&self.tags))
     }
 }
 
@@ -132,7 +132,7 @@ impl EditForm for TaskForm {
     /// Tags are resolved first, so an unknown tag is reported before a taken name (only the write checks the name).
     /// A save that makes the task done bridges its notes as `iter task done` does (see [`became_done`]).
     fn save(&self, db: &Db, id: i64, task: &Task) -> Result<()> {
-        let tag_ids = self.tag_ids(db)?;
+        let tag_ids = self.tag_ids(db, task)?;
         let was_done = db
             .get::<Task>(id)?
             .is_some_and(|stored| stored.status == TaskStatus::Done);
@@ -160,7 +160,7 @@ impl EditForm for TaskForm {
     }
 
     fn insert(&self, db: &Db, task: &Task) -> Result<i64> {
-        db.save_task(None, task, &self.tag_ids(db)?)
+        db.save_task(None, task, &self.tag_ids(db, task)?)
     }
 }
 
@@ -199,6 +199,7 @@ mod tests {
     use super::*;
     use crate::forms::edit::NAME;
     use iter_core::fixtures;
+    use iter_core::models::Tag;
 
     fn task_form(name: &str, issue: &str, status: &str) -> TaskForm {
         TaskForm {
@@ -257,7 +258,10 @@ mod tests {
         ] {
             let e = error(form);
             match &e {
-                IterError::InvalidField { field: got, message } => {
+                IterError::InvalidField {
+                    field: got,
+                    message,
+                } => {
                     assert_eq!(*got, want);
                     assert_eq!(e.to_string(), *message);
                     assert!(message.contains(typed), "{message}");

@@ -234,7 +234,10 @@ mod tests {
             .apply(Config::default())
             .expect_err("refused");
         match &error {
-            IterError::InvalidField { field: got, message } => {
+            IterError::InvalidField {
+                field: got,
+                message,
+            } => {
                 assert_eq!(*got, PAUSE_GAP);
                 assert_eq!(error.to_string(), *message);
             }

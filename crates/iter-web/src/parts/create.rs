@@ -14,7 +14,6 @@ use crate::{
 use iter_core::{
     config::config,
     db::Table,
-    git,
     models::{Board, Configured, Organization, Project, Settings, Task},
 };
 
@@ -70,18 +69,19 @@ impl Home {
 
     pub(crate) fn template(self) -> Result<Project> {
         let db = fresh_db()?;
-        let mut template = Project::template(&config().project);
-        match self {
+        Ok(match self {
             Home::Org(id) => {
                 let org = db.get::<Organization>(id)?.ok_or_not_found()?;
-                template.inherit_from(&org);
+                Project::template_in(config(), Some(&org))
             }
             Home::Board(id) => {
                 db.get::<Board>(id)?.ok_or_not_found()?;
-                template.board_id = Some(id);
+                Project {
+                    board_id: Some(id),
+                    ..Project::template_in(config(), None)
+                }
             }
-        }
-        Ok(template)
+        })
     }
 }
 
@@ -135,11 +135,7 @@ impl TaskHome {
 }
 
 pub(crate) fn template(project: &Project) -> Task {
-    Task::template(
-        project.id(),
-        git::branch_prefix(&project.branch_template),
-        config().task.status,
-    )
+    Task::for_project(project, config().task.status)
 }
 
 pub struct TaskCreate {

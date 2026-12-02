@@ -9,7 +9,7 @@ use iter_core::error::Result;
 use iter_core::github::{self, IssueTracker};
 use iter_core::locate::{github_project, linked_issue, task_in};
 use iter_core::models::{Project, Task, TaskStatus};
-use iter_core::{git, sync};
+use iter_core::sync;
 
 /// Sets a task's issue link, status and description in the database and in the copy in hand (a pull plans each issue against the tasks it holds); `None` means the issue says nothing about it.
 fn relink_task(
@@ -56,7 +56,6 @@ pub(crate) fn task_pull(
     let db = &app.db;
     let project = github_project(db, project_name)?;
     let project_id = project.id();
-    let branch_prefix = git::branch_prefix(&project.branch_template);
 
     let issues = issues_to_pull(gh, db, &project, task_name)?;
     // read once, then kept current: each issue is planned against what the ones before did, so a second issue sharing a title finds the unlinked task already taken and creates its own
@@ -74,7 +73,7 @@ pub(crate) fn task_pull(
                         name: issue.title.clone(),
                         description: issue.body.clone(),
                         github_issue: Some(issue.number),
-                        ..Task::template(project_id, branch_prefix.clone(), status)
+                        ..Task::for_project(&project, status)
                     };
                     task.id = Some(db.insert(&task)?);
                     println!(

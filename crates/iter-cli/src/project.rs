@@ -46,11 +46,11 @@ fn create_project_interactively(
 
 /// A blank project template seeded with `organization`'s defaults when one was named.
 fn new_project_template(db: &Db, organization: Option<&str>) -> Result<Project> {
-    let mut template = Project::template(&config().project);
-    if let Some(name) = organization {
-        template.inherit_from(&db.resolve::<Organization>(name)?);
-    }
-    Ok(template)
+    let organization = match organization {
+        Some(name) => Some(db.resolve::<Organization>(name)?),
+        None => None,
+    };
+    Ok(Project::template_in(config(), organization.as_ref()))
 }
 
 pub(crate) fn init_cmd(app: &App, organization: Option<&str>) -> Result<()> {

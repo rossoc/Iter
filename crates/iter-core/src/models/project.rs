@@ -78,6 +78,19 @@ impl Project {
         project
     }
 
+    /// The template of a new project, everywhere one is made (CLI, web): a member of
+    /// `organization` with its defaults, else the config file's project defaults.
+    pub fn template_in(
+        config: &crate::config::Config,
+        organization: Option<&Organization>,
+    ) -> Self {
+        let mut project = Project::template(&config.project);
+        if let Some(organization) = organization {
+            project.inherit_from(organization);
+        }
+        project
+    }
+
     /// Beyond a name: no comma ([`require_no_comma`]) and a `base_path`. Callers that write a
     /// project absolutise the path first ([`crate::scaffold::absolutise_base_path`]).
     fn check(&mut self) -> Result<()> {
