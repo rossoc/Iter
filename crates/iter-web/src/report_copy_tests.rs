@@ -3,7 +3,7 @@
 //! `pages/org/org.js`, run under node against `tests/org_js/harness.js` (skipped, and says so,
 //! when `node` is not installed).
 
-use super::toast_tests::{get, isolated_in};
+use super::testutil::{get, isolated_in};
 use iter_core::{
     config::config,
     db::Db,

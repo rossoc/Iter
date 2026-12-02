@@ -233,8 +233,8 @@ mod tests {
     use iter_core::{fixtures, models::Settings};
 
     /// Task 171 R6: off the Tasks tab there is nothing to filter, so `?q=` with a tag term runs
-    /// no tag query: with the tags table gone, every other tab still loads. Fails today:
-    /// `filter_named` asks for the (empty) rows' tags.
+    /// no tag query: with the tags table gone, every other tab still loads. Failed before #171:
+    /// the old filter asked for the (empty) rows' tags.
     #[test]
     fn only_the_tasks_tab_filters() {
         let db = fixtures::db();

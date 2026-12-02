@@ -1,13 +1,7 @@
 //! The query box of a task list (`?q=`): a few GitHub-style terms in one
 //! text field, parsed here and matched against tasks. Pure, no markup.
 
-use crate::error::Result;
 use crate::models::{ListFilter, Task, TaskStatus};
-use std::collections::HashMap;
-
-/// The tags of the tasks with the given ids (what `Db::tag_names_for_tasks` answers): handed in by
-/// the caller, so a query that never asks about tags reads none.
-pub type TagsOf<'a> = &'a dyn Fn(&[i64]) -> Result<HashMap<i64, Vec<String>>>;
 
 /// What a list starts with: the tasks that are not done. The links into a
 /// list spell it out (`url::tasks_tab_url`); no `q` at all is no filter.
@@ -132,10 +126,6 @@ impl TaskQuery {
         q.unwrap_or("")
     }
 
-    pub fn needs_tags(&self) -> bool {
-        self.terms.iter().any(|t| matches!(t.kind, Kind::Tag(_)))
-    }
-
     pub fn matches(&self, task: &Task, project: &str, tags: &[String]) -> bool {
         self.holds(task, project, Some(tags))
     }
@@ -183,47 +173,6 @@ impl TaskQuery {
             };
             holds != term.negated
         })
-    }
-
-    /// Keeps the rows whose task and project name match; tags are read (one query) only when the
-    /// query asks about them.
-    fn filter<T>(
-        &self,
-        tags_of: TagsOf,
-        rows: Vec<T>,
-        view: impl Fn(&T) -> (&Task, &str),
-    ) -> Result<Vec<T>> {
-        let tags = match self.needs_tags() {
-            true => tags_of(&rows.iter().filter_map(|r| view(r).0.id).collect::<Vec<_>>())?,
-            false => HashMap::new(),
-        };
-        Ok(rows
-            .into_iter()
-            .filter(|row| {
-                let (task, project) = view(row);
-                let mine = task.id.and_then(|id| tags.get(&id));
-                self.matches(task, project, mine.map_or(&[], Vec::as_slice))
-            })
-            .collect())
-    }
-
-    pub fn filter_tasks(
-        &self,
-        tags_of: TagsOf,
-        tasks: Vec<Task>,
-        project: &str,
-    ) -> Result<Vec<Task>> {
-        let rows = tasks.into_iter().map(|t| (project, t)).collect();
-        let kept = self.filter(tags_of, rows, |(p, t)| (t, p))?;
-        Ok(kept.into_iter().map(|(_, t)| t).collect())
-    }
-
-    pub fn filter_named(
-        &self,
-        tags_of: TagsOf,
-        rows: Vec<(String, Task)>,
-    ) -> Result<Vec<(String, Task)>> {
-        self.filter(tags_of, rows, |(p, t)| (t, p))
     }
 
     /// The terms the database decides ([`Self::statuses`] and [`Self::tags`]), for the list
@@ -334,8 +283,6 @@ mod tests {
         assert!(hits(r#"tag:"two words""#, &t, "", &["Two Words"]));
         assert!(hits("-tag:agent", &t, "", &["x"]));
         assert!(!hits("-tag:agent", &t, "", &["agent"]));
-        assert!(TaskQuery::parse("tag:x").needs_tags());
-        assert!(!TaskQuery::parse("is:open x").needs_tags());
     }
 
     #[test]
@@ -373,34 +320,6 @@ mod tests {
             &[]
         ));
         assert_eq!(TaskQuery::parse("-"), TaskQuery::parse(""));
-    }
-
-    #[test]
-    fn filter_reads_tags_only_when_asked() {
-        let db = fixtures::db();
-        let project = fixtures::add_project(&db, "p");
-        let mut ids = Vec::new();
-        for n in ["one", "two"] {
-            let mut t = Task::template(project, String::new(), TaskStatus::Queue);
-            t.name = n.into();
-            ids.push(db.insert(&t).expect("task"));
-        }
-        let agent = db
-            .ids_by_name::<crate::models::Tag>(&["Urgent".to_string()])
-            .expect("tag");
-        db.set_task_tags(ids[0], &agent).expect("tagged");
-        let rows = db.tasks_for_project(project).expect("rows");
-        let names = |q: &str| -> Vec<String> {
-            TaskQuery::parse(q)
-                .filter_tasks(&|ids| db.tag_names_for_tasks(ids), rows.clone(), "p")
-                .expect("filtered")
-                .into_iter()
-                .map(|t| t.name)
-                .collect()
-        };
-        assert_eq!(names("tag:urgent"), ["one"]);
-        assert_eq!(names("-tag:urgent"), ["two"]);
-        assert_eq!(names(""), ["one", "two"]);
     }
 
     /// Task 171 R1: organization `acme` with projects `web` (made first) and `app`, tags `X`,
@@ -490,7 +409,7 @@ mod tests {
     ];
 
     /// The organization's Tasks tab for `q`, by the SQL path (the table was checked against the
-    /// old `tasks_in` + `filter_named` first).
+    /// old load-then-filter path first).
     fn org_rows(db: &Db, org: i64, q: &str) -> Vec<String> {
         org_tasks(db, org, &TaskQuery::parse(q))
             .into_iter()

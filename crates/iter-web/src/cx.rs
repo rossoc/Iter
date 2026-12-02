@@ -143,7 +143,7 @@ mod tests {
     #[test]
     fn requests_on_one_database_share_a_connection() {
         let name = "requests_on_one_database_share_a_connection";
-        if crate::toast_tests::isolated_in(module_path!(), name, None) {
+        if crate::testutil::isolated_in(module_path!(), name, None) {
             return;
         }
         {

@@ -213,7 +213,7 @@ mod tests {
     /// links as they are, unfolded and folded, in pick mode too. Runs in a scratch config.
     #[test]
     fn the_agenda_cards_keep_their_links() {
-        use crate::toast_tests::{get, isolated_in};
+        use crate::testutil::{get, isolated_in};
         use iter_core::{
             config::config,
             db::Db,

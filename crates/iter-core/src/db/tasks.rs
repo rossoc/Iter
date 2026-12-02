@@ -308,23 +308,6 @@ impl Db {
         )
     }
 
-    /// Tag names per task id, one query; untagged tasks are absent.
-    pub fn tag_names_for_tasks(&self, ids: &[i64]) -> Result<HashMap<i64, Vec<String>>> {
-        let rows = self.query_all(
-            "SELECT tt.task_id, g.name FROM task_tags tt
-             JOIN tags g ON g.id = tt.tag_id
-             WHERE tt.task_id IN (SELECT value FROM json_each(?1))
-             ORDER BY g.name",
-            params![json_ids(ids)],
-            |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)),
-        )?;
-        let mut names: HashMap<i64, Vec<String>> = HashMap::new();
-        for (task, name) in rows {
-            names.entry(task).or_default().push(name);
-        }
-        Ok(names)
-    }
-
     /// The tasks of group `id` (an organization) that `filter` lets by, each with its project's
     /// name, unordered. See [`Self::listed_tasks`].
     pub fn tasks_matching<G: ProjectGroup>(
