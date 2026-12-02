@@ -2240,6 +2240,120 @@ fn an_announcement_is_stopped_only_by_foreign_words() {
     );
 }
 
+// Task 417 (refactor of the echo guard): characterization tests that pass on 402's code and pin
+// the paths the refactor touches, so that behaviour does not move by accident.
+
+/// An announcement stopped by foreign words (at 1.5 s) still has its [`ECHO_TAIL`] from the stop:
+/// the flag stays up for a second, and speech that begins in it (2.2 s) with the announcement's
+/// words is dropped as echo; the foreign turn that stopped it is the user's.
+///
+/// [`ECHO_TAIL`]: crate::echo::ECHO_TAIL
+#[test]
+fn the_tail_runs_from_a_stopped_announcement() {
+    let dir = scratch("echo-announce-tail");
+    let out = go(
+        &dir,
+        script(
+            vec![
+                (500, speech(500)),
+                (1000, said_words(1000, "App fix it is waiting")),
+                (1500, said_words(1500, "Hold on, not now.")),
+                (1800, turn(400, "Hold on, not now.")),
+                (2200, speech(2200)),
+                (3500, turn(2100, "App fix it is waiting.")),
+            ],
+            6000,
+        ),
+        None,
+        FakeWatch::new(&[&["app/fix-it"]]),
+    );
+    assert_eq!(out.mouth.stops.first().map(|s| s.0), Some(ms(1500)));
+    let flag_at = |when: i64| {
+        out.talking
+            .iter()
+            .find(|(at, _)| *at == ms(when))
+            .map(|(_, talking)| *talking)
+            .unwrap_or_else(|| panic!("no item at {when} ms"))
+    };
+    assert!(
+        flag_at(2400),
+        "not talking in the tail of the stopped announcement"
+    );
+    assert!(!flag_at(2600), "still talking a second after the stop");
+    assert_eq!(
+        turn_lines(&out.closed[0]),
+        ["- 14:05:00 Hold on, not now."],
+        "the echo in the tail was written as the user's"
+    );
+}
+
+/// What iter said is kept across a new talk that begins while an earlier talk's echo turn is
+/// still open: the announcement ends at 2 s, the typed turn waiting for it is sent, speech begins
+/// in the tail (2.5 s: an echo turn, the thinking brain is not cancelled), the reply starts at
+/// 4 s, and the turn that comes then with the announcement's words is still its echo: dropped,
+/// the reply spoken to its end.
+#[test]
+fn what_was_said_is_kept_while_an_echo_turn_is_open() {
+    let dir = scratch("echo-said-kept");
+    let out = go(
+        &dir,
+        script(
+            vec![
+                (
+                    1000,
+                    Heard::Typed {
+                        at: ms(1000),
+                        text: "Typed words.".into(),
+                    },
+                ),
+                (2500, speech(2500)),
+                (4500, turn(2400, "App fix it is waiting for you.")),
+            ],
+            20_000,
+        ),
+        Some(FakeBrain::default()),
+        FakeWatch::new(&[&["app/fix-it"]]),
+    );
+    assert_eq!(
+        out.mouth.spoken.first().map(|s| s.1.clone()),
+        Some(vec!["app/fix-it is waiting for you.".to_string()])
+    );
+    assert!(out.brain.cancels.is_empty(), "{:?}", out.brain.cancels);
+    assert!(out.mouth.stops.is_empty(), "{:?}", out.mouth.stops);
+    assert_eq!(out.brain.messages(), ["Typed words."]);
+    assert_eq!(out.mouth.all()[1..], reply_sentences(1));
+    assert_eq!(
+        turn_lines(&out.closed[0]),
+        ["- 14:05:01 Typed words."],
+        "the announcement's echo was written as the user's"
+    );
+}
+
+/// The known limit of 402, pinned: a "Stop." that whisper merges into the reply's echo is
+/// one foreign word in five, so the turn is echo and dropped; the reply goes on.
+#[test]
+fn a_lone_stop_merged_into_echo_is_dropped() {
+    let dir = scratch("echo-lone-stop");
+    let out = go(
+        &dir,
+        script(
+            vec![
+                (1500, turn(0, FIRST)),
+                (5000, speech(5000)),
+                (6000, said_words(6000, "R1 one.")),
+                (7000, turn(4900, "R1 one. R1 two. Stop.")),
+            ],
+            25_000,
+        ),
+        Some(FakeBrain::default()),
+        FakeWatch::new(&[&[]]),
+    );
+    assert!(out.mouth.stops.is_empty(), "{:?}", out.mouth.stops);
+    assert_eq!(out.mouth.all(), reply_sentences(1));
+    assert_eq!(out.brain.messages(), [FIRST]);
+    assert_eq!(turn_lines(&out.closed[0]), ["- 14:05:00 List my tasks."]);
+}
+
 // ---- R7: recorded echo through the real ears and whisper ----
 
 /// The models `iter listen` uses (`~/.config/iter/models`).
