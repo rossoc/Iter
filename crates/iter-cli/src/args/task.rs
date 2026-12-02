@@ -4,9 +4,11 @@ use super::*;
 
 #[derive(clap::Subcommand, Debug)]
 pub enum TaskCommand {
-    /// Open a new task in nvim (optionally pre-filled from a GitHub issue);
-    /// saving & quitting creates it. With --name it is made at once, no
-    /// editor, and its label printed
+    /// Open a new task in the editor (optionally pre-filled from a GitHub
+    /// issue); saving & quitting creates it. With --name it is made at once,
+    /// no editor, and its label printed; with --from-file the buffer is read
+    /// from a file
+    #[clap(after_help = TASK_NEW_EXAMPLES)]
     New {
         /// Project the task belongs to (default: the project of the tmux
         /// session you're in)
@@ -26,20 +28,95 @@ pub enum TaskCommand {
         #[clap(long, short = 'd', requires = "name")]
         description: Option<String>,
 
+        /// With --name: the description from this file (`-` for standard
+        /// input)
+        #[clap(
+            long,
+            value_name = "PATH",
+            requires = "name",
+            conflicts_with = "description"
+        )]
+        description_file: Option<String>,
+
         /// With --name: a tag, made if it does not exist (repeatable)
         #[clap(long = "tag", requires = "name")]
         tags: Vec<String>,
 
-        /// With --name: queue or wip (default: the configured status)
-        #[clap(long, requires = "name", value_parser = ["queue", "wip"])]
+        /// With --name: queue, wip or done (default: the configured status)
+        #[clap(long, requires = "name")]
         status: Option<String>,
+
+        /// With --name: when it starts, `yyyy-mm-dd hh:mm`
+        #[clap(long, value_name = "WHEN", requires = "name")]
+        start_time: Option<String>,
+
+        /// With --name: how long it takes, `hh:mm`
+        #[clap(long, value_name = "HH:MM", requires = "name")]
+        duration: Option<String>,
+
+        /// With --name: put before the branch's name, e.g. `fix/`
+        #[clap(long, value_name = "PREFIX", requires = "name")]
+        branch_prefix: Option<String>,
+
+        /// With --name: make it even if the project has a task of that title
+        /// (else that is refused, naming the task)
+        #[clap(long, requires = "name")]
+        duplicate: bool,
+
+        /// Take the whole buffer (front matter and description, as `iter
+        /// task edit` opens it) from this file, `-` for standard input,
+        /// instead of opening the editor
+        #[clap(long, value_name = "PATH", conflicts_with_all = ["name", "issue"])]
+        from_file: Option<String>,
+
+        /// With --name: check and print what would be made, make nothing
+        #[clap(long, requires = "name")]
+        dry_run: bool,
+
+        /// Output format of what was made
+        #[clap(long, short = 'f', value_enum, default_value_t = DataFormat::Text)]
+        format: DataFormat,
     },
 
-    /// Edit an existing task in nvim; saving & quitting updates it. With
-    /// --tag or --untag only its tags change, without the editor
+    /// Edit an existing task in the editor; saving & quitting updates it.
+    /// With field flags only those fields change, without the editor; with
+    /// --from-file the buffer is read from a file
+    #[clap(after_help = TASK_EDIT_EXAMPLES)]
     Edit {
         #[clap(flatten)]
         task: TaskRef,
+
+        /// The new name
+        #[clap(long)]
+        name: Option<String>,
+
+        /// The new description
+        #[clap(long, short = 'd')]
+        description: Option<String>,
+
+        /// The new description from this file (`-` for standard input)
+        #[clap(long, value_name = "PATH", conflicts_with = "description")]
+        description_file: Option<String>,
+
+        /// queue, wip (started) or done
+        #[clap(long)]
+        status: Option<String>,
+
+        /// When it starts, `yyyy-mm-dd hh:mm`; `none` for none
+        #[clap(long, value_name = "WHEN")]
+        start_time: Option<String>,
+
+        /// How long it takes, `hh:mm`; `none` for none
+        #[clap(long, value_name = "HH:MM")]
+        duration: Option<String>,
+
+        /// Put before the branch's name, e.g. `fix/`
+        #[clap(long, value_name = "PREFIX")]
+        branch_prefix: Option<String>,
+
+        /// The GitHub issue number the task tracks; `none` for none
+        #[clap(long, value_name = "N")]
+        issue: Option<String>,
 
         /// Add a tag, made if it does not exist (repeatable)
         #[clap(long = "tag")]
@@ -48,6 +125,24 @@ pub enum TaskCommand {
         /// Take a tag off; the tag itself stays (repeatable)
         #[clap(long = "untag")]
         untags: Vec<String>,
+
+        /// Take the whole buffer (front matter and description, as the
+        /// editor shows it) from this file, `-` for standard input, instead
+        /// of opening the editor
+        #[clap(long, value_name = "PATH", conflicts_with_all = [
+            "name", "description", "description_file", "status", "start_time",
+            "duration", "branch_prefix", "issue", "tags", "untags",
+        ])]
+        from_file: Option<String>,
+
+        /// Check and print what would be saved, save nothing (exit 2 when
+        /// nothing would change)
+        #[clap(long)]
+        dry_run: bool,
+
+        /// Output format of what was saved
+        #[clap(long, short = 'f', value_enum, default_value_t = DataFormat::Text)]
+        format: DataFormat,
     },
 
     /// Delete a task (and its session-config and sessions)
@@ -144,6 +239,23 @@ pub enum TaskCommand {
         task: TaskRef,
     },
 }
+
+/// What `iter task new --help` shows after the flags: the non-interactive way, to copy.
+const TASK_NEW_EXAMPLES: &str = "\
+Without an editor (for agents and scripts):
+  iter task new app --name 'Fix the retry' -d 'Retries hammer the api.' --tag urgent
+  iter task new app --name 'Fix the retry' --start-time '2026-12-03 09:00' --duration 1:30 -f json
+  iter task new app --from-file buffer.md   # front matter and description, as the editor shows them
+Exit codes: 0 made, 1 error (a bad value names its flag), 2 nothing made.";
+
+/// What `iter task edit --help` shows after the flags: the non-interactive way, to copy.
+const TASK_EDIT_EXAMPLES: &str = "\
+Without an editor (for agents and scripts):
+  iter task edit '#12' --status wip
+  iter task edit app/Fix\\ it --duration 1:30 --start-time none --tag urgent --untag later
+  iter task edit '#12' --description-file - < notes.md
+  iter task edit '#12' --from-file - < buffer.md   # the whole buffer the editor would show
+Exit codes: 0 updated, 1 error (a bad value names its flag), 2 no change.";
 
 /// How a subagent's run ended (`iter task runs --close`).
 #[derive(clap::ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]

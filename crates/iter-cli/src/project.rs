@@ -2,7 +2,7 @@
 
 use crate::Run;
 use crate::args::{ProjectCommand, ReportOpts};
-use crate::editor::edited;
+use crate::editor::{buffer_from_arg, edited};
 use crate::entity::update;
 use crate::output::{list_names, report_header};
 use iter_core::agent::orchestrator::{
@@ -142,19 +142,27 @@ impl Run for ProjectCommand {
             Self::New {
                 organization,
                 board,
-            } => project_new(app, organization.as_deref(), board.as_deref()),
+                from_file,
+            } => {
+                buffer_from_arg(from_file.as_deref())?;
+                project_new(app, organization.as_deref(), board.as_deref())
+            }
             Self::Edit {
                 name,
                 organization,
                 board,
                 no_board,
-            } => project_edit(
-                app,
-                name.name(),
-                organization.as_deref(),
-                board.as_deref(),
-                *no_board,
-            ),
+                from_file,
+            } => {
+                buffer_from_arg(from_file.as_deref())?;
+                project_edit(
+                    app,
+                    name.name(),
+                    organization.as_deref(),
+                    board.as_deref(),
+                    *no_board,
+                )
+            }
             Self::Delete { name } => project_delete(app, &TmuxClient::system(), name.name()),
             Self::Info { name, report } => project_info(app, name.name(), report),
             Self::List => project_list(app),

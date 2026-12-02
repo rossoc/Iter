@@ -20,6 +20,8 @@ pub enum Format {
     Text,
     /// The same report as plain YAML, for piping somewhere else
     Yaml,
+    /// The YAML report as JSON
+    Json,
     /// One line per task worked on in the period: `Completed <task>` when
     /// the task is done, `Worked on <task>` otherwise -- what is pushed to
     /// a time platform
@@ -238,6 +240,11 @@ pub trait Report: Serialize {
     fn render(&self, format: Format) -> Result<String> {
         match format {
             Format::Yaml => return Ok(serde_yaml::to_string(self)?),
+            Format::Json => {
+                let json = serde_json::to_string_pretty(self)
+                    .map_err(|e| IterError::CommandFailed(e.to_string()))?;
+                return Ok(format!("{json}\n"));
+            }
             Format::Worklog => return self.worklog(),
             Format::Text => {}
         }

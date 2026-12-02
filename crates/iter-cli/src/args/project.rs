@@ -30,6 +30,12 @@ pub enum ProjectCommand {
         /// Board to bind the project to (optional)
         #[clap(long, short = 'b', add = ArgValueCompleter::new(board_completer))]
         board: Option<String>,
+
+        /// Take the whole buffer (front matter and description, as the
+        /// editor shows it) from this file, `-` for standard input, instead
+        /// of opening the editor
+        #[clap(long, value_name = "PATH")]
+        from_file: Option<String>,
     },
 
     /// Edit an existing project in nvim; saving & quitting updates it
@@ -51,6 +57,12 @@ pub enum ProjectCommand {
         /// Unbind the project from its board
         #[clap(long, conflicts_with = "board")]
         no_board: bool,
+
+        /// Take the whole buffer (front matter and description, as the
+        /// editor shows it) from this file, `-` for standard input, instead
+        /// of opening the editor
+        #[clap(long, value_name = "PATH")]
+        from_file: Option<String>,
     },
 
     /// Delete a project (and its tasks, session-configs and sessions)

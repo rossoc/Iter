@@ -3,7 +3,7 @@
 //! check beyond [`Named::validate`] -- and the editor round trip, the write
 //! and the message come from here.
 
-use crate::editor::{edit_in_editor, edited, no_changes};
+use crate::editor::{edit_in_editor, edited, unchanged};
 use iter_core::db::{Db, Table};
 use iter_core::error::Result;
 use iter_core::models::{Editable, GroupEdit, Named, Project, ProjectGroup};
@@ -28,10 +28,7 @@ pub(crate) fn update<T: Named + Editable + Clone>(
     let mut item = match edit_in_editor(existing)? {
         Some(item) => item,
         None if pending => existing.clone(),
-        None => {
-            println!("{}", no_changes(T::KIND, "updated"));
-            return Ok(());
-        }
+        None => return unchanged(T::KIND, "updated"),
     };
     fixup(&mut item)?;
     item.validate()?;

@@ -8,6 +8,7 @@ use iter_core::process;
 use iter_core::text::split_front;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
+use std::sync::OnceLock;
 
 /// Renders `item` as the editor buffer: YAML front matter between `---` lines, then the description.
 fn render_template<T: Serialize + MarkdownBody>(item: &T) -> Result<String> {
@@ -50,12 +51,56 @@ pub fn resolve_edit<T: DeserializeOwned + MarkdownBody>(
     Ok(Some(item))
 }
 
-/// Opens `template` in the configured editor (`nvim` by default). `Ok(None)` if it exited
-/// without saving. Unparseable front matter is an error carrying the path the buffer is left at.
+/// The buffer `--from-file` gave: every editor round trip of this process reads it instead of
+/// opening the editor.
+static BUFFER: OnceLock<String> = OnceLock::new();
+
+/// The text of a file argument: the file at `path`, or standard input for `-`.
+pub fn read_arg(flag: &str, path: &str) -> Result<String> {
+    use std::io::Read;
+    let mut text = String::new();
+    let read = match path {
+        "-" => std::io::stdin().read_to_string(&mut text).map(|_| ()),
+        path => std::fs::read_to_string(path).map(|t| text = t),
+    };
+    read.map_err(|e| IterError::CommandFailed(format!("{flag} {path}: {e}")))?;
+    Ok(text)
+}
+
+/// `--from-file <path|->`: from now on the editor is not opened; the buffer is this file's (or
+/// standard input's) text, saved as the editor's save would be. Read once, before any round trip.
+pub fn buffer_from(path: &str) -> Result<()> {
+    let text = read_arg("--from-file", path)?;
+    let _ = BUFFER.set(text);
+    Ok(())
+}
+
+/// [`buffer_from`] when `--from-file` was given.
+pub fn buffer_from_arg(path: Option<&str>) -> Result<()> {
+    match path {
+        Some(path) => buffer_from(path),
+        None => Ok(()),
+    }
+}
+
+/// Opens `template` in the configured editor (`nvim` by default), or takes the `--from-file`
+/// buffer ([`buffer_from`]). `Ok(None)` if it exited without saving or the buffer is the one it
+/// was given. Unparseable front matter is an error carrying the path the buffer is left at.
 pub fn edit_in_editor<T: Serialize + DeserializeOwned + MarkdownBody>(
     template: &T,
 ) -> Result<Option<T>> {
     let original = render_template(template)?;
+    if let Some(given) = BUFFER.get() {
+        return match resolve_edit::<T>(&original, given) {
+            Ok(item) => Ok(item.map(|mut item| {
+                item.carry_over(template);
+                item
+            })),
+            Err(source) => Err(IterError::CommandFailed(format!(
+                "--from-file: the front matter does not read: {source}"
+            ))),
+        };
+    }
 
     let path = iter_core::files::temp_buffer(&original)?;
 
@@ -114,7 +159,7 @@ pub fn open_file(path: &std::path::Path) -> Result<()> {
 }
 
 /// Opens `template` and hands the result to `save`, which writes and returns the line to print.
-/// The no-change message is shared (`noun`/`verb`: "no changes -- project not updated").
+/// Nothing saved prints the shared no-change line and is [`IterError::Unchanged`] (exit 2).
 pub fn edited<T: Serialize + DeserializeOwned + MarkdownBody>(
     template: &T,
     noun: &str,
@@ -123,13 +168,20 @@ pub fn edited<T: Serialize + DeserializeOwned + MarkdownBody>(
 ) -> Result<()> {
     match edit_in_editor(template)? {
         Some(item) => println!("{}", save(item)?),
-        None => println!("{}", no_changes(noun, verb)),
+        None => return unchanged(noun, verb),
     }
     Ok(())
 }
 
 pub fn no_changes(noun: &str, verb: &str) -> String {
     format!("no changes -- {noun} not {verb}")
+}
+
+/// Says nothing was saved ("no changes -- project not updated") and ends the command with the
+/// no-change status.
+pub fn unchanged(noun: &str, verb: &str) -> Result<()> {
+    println!("{}", no_changes(noun, verb));
+    Err(IterError::Unchanged)
 }
 
 #[cfg(test)]
