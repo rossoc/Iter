@@ -53,8 +53,7 @@ pub fn render<T: Serialize>(
     Ok(match format {
         Format::Text => text(),
         Format::Yaml => serde_yaml::to_string(value)?,
-        Format::Json => serde_json::to_string_pretty(value)
-            .map_err(|e| IterError::CommandFailed(e.to_string()))?,
+        Format::Json => serde_json::to_string_pretty(value)?,
     })
 }
 

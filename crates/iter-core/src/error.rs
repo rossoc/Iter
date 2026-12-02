@@ -17,6 +17,10 @@ pub enum IterError {
     #[error("YAML error: {0}")]
     Yaml(#[from] serde_yaml::Error),
 
+    /// A value that would not encode as JSON (`-f json`).
+    #[error("{0}")]
+    Json(#[from] serde_json::Error),
+
     #[error("cannot locate a config directory -- set $XDG_CONFIG_HOME or $HOME")]
     NoConfigDir,
 

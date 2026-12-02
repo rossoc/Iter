@@ -243,11 +243,7 @@ pub trait Report: Serialize {
     fn render(&self, format: Format) -> Result<String> {
         match format {
             Format::Yaml => return Ok(serde_yaml::to_string(self)?),
-            Format::Json => {
-                let json = serde_json::to_string_pretty(self)
-                    .map_err(|e| IterError::CommandFailed(e.to_string()))?;
-                return Ok(format!("{json}\n"));
-            }
+            Format::Json => return Ok(format!("{}\n", serde_json::to_string_pretty(self)?)),
             Format::Worklog => return self.worklog(),
             Format::Text => {}
         }
