@@ -47,7 +47,10 @@
 //   the AI's whatever they say (task 403).
 // - The search palette (search.js's .palette-open on <html>) folds the pie and keeps Q from
 //   opening it; voice.css hides the chat under it, its state kept (R52).
-// The button lives outside <main>, so a live swap (iter:live) never touches it.
+// The button and the bottom chat live outside <main>, so a live swap (iter:live) never touches
+// them. The chat page's section, log and composer are inside it (task 424): on iter:live the
+// fresh composer is armed (marked data-armed, so none is bound twice), the page reads its log
+// again and draws the open conversation and the composer's mode and draft into them.
 (function () {
   "use strict";
   if (window.iterVoice) return;
