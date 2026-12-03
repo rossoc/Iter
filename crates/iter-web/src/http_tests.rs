@@ -7,7 +7,7 @@
 use super::testutil::{Answer, HOST, board_with_a_project, db, get, isolated_in, post, send};
 use iter_core::{
     fixtures,
-    models::{IMPORTANT_TAG, Organization, Project, Settings, Tag, Task, URGENT_TAG},
+    models::{IMPORTANT_TAG, Organization, Project, Settings, Tag, Task, TaskStatus, URGENT_TAG},
 };
 use topcoat::router::{Method, StatusCode};
 
@@ -390,6 +390,43 @@ fn board_drops_refuse_and_store() {
         iter_core::models::parse_start_time("2026-09-28 09:00"),
         "the date is stored"
     );
+}
+
+/// Task 152 R16: a done card is history, so `POST /board/{id}/schedule` refuses a done task (a
+/// pick bar or a forged form cannot move it to another hour or unschedule it) and writes nothing.
+#[test]
+fn schedule_refuses_a_done_task() {
+    if isolated_in(module_path!(), "schedule_refuses_a_done_task", None) {
+        return;
+    }
+    let (board, _, task) = board_with_a_task("Week", "app");
+    let mut done = db().get::<Task>(task).expect("reads").expect("there");
+    done.status = TaskStatus::Done;
+    done.start_time = iter_core::models::parse_start_time("2026-09-28 09:00");
+    db().update(task, &done).expect("marks it done");
+    let before = db().get::<Task>(task).expect("reads").expect("there");
+
+    for (what, target) in [
+        ("another hour", "2026-09-29+10%3A00"),
+        ("the unscheduled list", ""),
+    ] {
+        let answer = fetch(
+            &format!("/board/{board}/schedule"),
+            &format!("task_id={task}&target={target}"),
+        );
+        assert!(
+            answer.status.is_client_error(),
+            "{what}: a done task is refused, got {}: {}",
+            answer.status,
+            answer.body
+        );
+        let stored = db().get::<Task>(task).expect("reads").expect("there");
+        assert_eq!(
+            (stored.start_time, stored.duration, stored.status),
+            (before.start_time, before.duration, before.status),
+            "{what}: a refused drop wrote nothing"
+        );
+    }
 }
 
 /// R3, through the router: HEAD is a GET (a cross-site origin does not matter, a foreign host
