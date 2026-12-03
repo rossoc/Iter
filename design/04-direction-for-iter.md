@@ -163,7 +163,7 @@ tasks.", "No urgent tasks.", "No other tasks.", "No unplaced tasks.".
 ### Consistency rules (task 179)
 
 **Approved 2026-12-02** by the user as proposed, and built (task 179) but
-P16, which waits for #152. Each rule says what the user saw **before** (the
+P16, approved 2026-12-03 and built by task 152. Each rule says what the user saw **before** (the
 code then, and shots of the pages it touches: *Today*) and the **rule**
 (*Proposal*). The router tests of `crates/iter-web/src/consistency_tests.rs`
 hold P1-P15. The shots are 1280x900, light, made by
@@ -406,7 +406,7 @@ to the footer task (#160).
 lists, plus its fold; three ways to move a card (drag, the card's link, the
 pick bar). Shots: [board-agenda](04-shots/before/board-agenda.png),
 [pick-agenda](04-shots/before/pick-agenda.png).
-*Proposal (task 152, proposed, not yet approved):* **a done task stays in
+*Proposal (task 152, approved 2026-12-03 by the user as written, and built):* **a done task stays in
 its hour as history.** A task scheduled on the day and done keeps its card
 in that hour row: translucent (no surface, no shadow, its priority edge
 faded; the title and meta keep their colours, so the words keep their
