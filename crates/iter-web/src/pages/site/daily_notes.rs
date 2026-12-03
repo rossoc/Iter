@@ -87,7 +87,7 @@ impl Owner {
 
     fn crumbs(&self) -> Vec<Crumb> {
         let mut crumbs = trail(&self.org, self.project.as_ref());
-        crumbs.push(Crumb::link("Notes", notes_tab_url(&self.base)));
+        crumbs.push(notes_crumb(&self.base));
         crumbs
     }
 

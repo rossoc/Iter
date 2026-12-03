@@ -6,12 +6,11 @@
 //! Like `task_state_tests`, each test runs again in a child process whose config folder and
 //! database are a scratch folder. Fails today: the headings and the pick texts say the names.
 
-use super::testutil::{board_with_a_project, db, get, isolated_in};
+use super::testutil::{board_with_a_project, db, isolated_in, ok};
 use iter_core::{
     fixtures,
     models::{IMPORTANT_TAG, Tag, Task, URGENT_TAG},
 };
-use topcoat::router::StatusCode;
 
 /// The quadrants in reading order: target word, label.
 const QUADRANTS: [(&str, &str); 4] = [
@@ -22,12 +21,6 @@ const QUADRANTS: [(&str, &str); 4] = [
 ];
 
 const OLD_NAMES: [&str; 4] = ["Do first", "Plan", "Delegate", "Eliminate"];
-
-fn ok(path: &str) -> String {
-    let page = get(path);
-    assert_eq!(page.status, StatusCode::OK, "{path}: {}", page.body);
-    page.body
-}
 
 /// A board whose one task is placed in the Important, urgent quadrant: (board, task).
 pub(super) fn board_with_a_placed_task() -> (i64, i64) {

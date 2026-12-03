@@ -9,7 +9,7 @@
 //! has no notes folder, so a task's folder is the config folder's `tasks/<id>/`.
 //! Fails today: the pages show the stored status only, and the cards their priority chips.
 
-use super::testutil::{board_with_a_project, db, get, isolated_in};
+use super::testutil::{board_with_a_project, db, isolated_in, ok};
 use crate::ui::status::status_class;
 use iter_core::{
     agent::run::{RunRecord, Status},
@@ -19,7 +19,6 @@ use iter_core::{
     models::{IMPORTANT_TAG, Project, Tag, Task, TaskState, TaskStatus, URGENT_TAG},
 };
 use std::path::PathBuf;
-use topcoat::router::StatusCode;
 
 /// Task `name` of `project`, stored as `status`: its id.
 fn add_task(db: &Db, project: i64, name: &str, status: TaskStatus) -> i64 {
@@ -53,12 +52,6 @@ fn start_run(db: &Db, task: i64) {
             ..fixtures::run(1, "develop")
         })
         .expect("the run is written");
-}
-
-fn ok(path: &str) -> String {
-    let page = get(path);
-    assert_eq!(page.status, StatusCode::OK, "{path}: {}", page.body);
-    page.body
 }
 
 /// The status chip of `state`, as `ui/status.rs` draws it.

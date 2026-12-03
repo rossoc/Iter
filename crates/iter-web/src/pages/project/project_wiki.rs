@@ -113,7 +113,7 @@ async fn changes_block(
                     post_button(action: wiki_action_url(project_id, WikiAction::Accept), fields: vec![], (format!("Accept {} files", files.len())))
                     post_button(action: wiki_action_url(project_id, WikiAction::Revert), fields: vec![], (format!("Throw away {} files", files.len())))
                 </div>
-                <p class="empty-line">"Accept commits them in the notes' repository. Throw away removes every uncommitted change under " <code>"wiki/"</code> ", yours too."</p>
+                empty_line("Accept commits them in the notes' repository. Throw away removes every uncommitted change under " <code>"wiki/"</code> ", yours too.")
                 <div class="files diffs">
                     for file in files.iter() {
                         <details open="">
@@ -136,7 +136,7 @@ async fn waiting_block(project_id: i64, review: &Review) -> Result<impl View> {
     let waiting = &review.waiting;
     Ok(view! {
         labelled_section(id: "waiting-title", label: "Waiting to be ingested", count: Some(waiting.len()), noun: "notes",
-            <p class="empty-line">"Ingest runs " (mode_text(review.mode)) ". Set " <code>"ingest"</code> " in " <code>"wiki/settings.yaml"</code> " of the project or its organization to change it."</p>
+            empty_line("Ingest runs " (mode_text(review.mode)) ". Set " <code>"ingest"</code> " in " <code>"wiki/settings.yaml"</code> " of the project or its organization to change it.")
             if waiting.is_empty() {
                 empty_line("Every note has pages made after it last changed.")
             } else {

@@ -27,6 +27,20 @@ pub fn boards_crumb() -> Crumb {
     Crumb::link("Boards", BOARDS)
 }
 
+pub fn agents_crumb() -> Crumb {
+    Crumb::link("Agents", agents_url())
+}
+
+/// The Instructions list a page of one instruction sits under: the site's or a project's.
+pub fn instructions_crumb(href: impl Into<String>) -> Crumb {
+    Crumb::link("Instructions", href)
+}
+
+/// The Notes tab of the page at `base` (a task, a project, an organization).
+pub fn notes_crumb(base: &str) -> Crumb {
+    Crumb::link("Notes", notes_tab_url(base))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

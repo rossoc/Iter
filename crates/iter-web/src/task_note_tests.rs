@@ -5,7 +5,7 @@
 //! are a scratch folder, so the user's own are never read or written. The project has no notes
 //! folder, so the task folder is the config folder's `tasks/1/`.
 
-use super::testutil::{get, isolated_in, post};
+use super::testutil::{get, isolated_in, ok, post};
 use iter_core::{
     agent::taskdir::{self, TaskDir},
     config::config,
@@ -34,12 +34,6 @@ fn task_with_files() -> TaskDir {
     std::fs::write(dir.sketches_dir().join("bar.md"), SKETCH).expect("the sketch");
     std::fs::write(dir.plan_path(), "# Plan words\n").expect("the plan");
     dir
-}
-
-fn ok(path: &str) -> String {
-    let page = get(path);
-    assert_eq!(page.status, StatusCode::OK, "{path}: {}", page.body);
-    page.body
 }
 
 /// R1a: a task note opens on its own page, with the crumbs Projects / project / task / Notes / name

@@ -1,14 +1,7 @@
 //! The accessibility fixes of task 303 (R10, #169) and the run page that follows its log (R9,
 //! #244), read from the sources the pages are built from: the components and their stylesheets.
 
-use std::path::PathBuf;
-
-fn source(path: &str) -> String {
-    let file = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("src")
-        .join(path);
-    std::fs::read_to_string(&file).unwrap_or_else(|e| panic!("{}: {e}", file.display()))
-}
+use super::testutil::{rules, source};
 
 /// The `<summary>…</summary>` parts of a component's markup.
 fn summaries(text: &str) -> Vec<&str> {
@@ -48,31 +41,6 @@ fn no_list_puts_a_heading_inside_its_summary() {
         summaries("<details><summary><h2>x</h2></summary></details>"),
         ["<summary><h2>x</h2>"]
     );
-}
-
-/// The `selector { declarations }` rules of a stylesheet, those inside `@media` included (with
-/// their own selector); the `@` rules themselves are left out.
-fn rules(css: &str) -> Vec<(String, String)> {
-    let mut out = Vec::new();
-    for (open, _) in css.match_indices('{') {
-        let before = &css[..open];
-        let start = before.rfind(['{', '}']).map_or(0, |i| i + 1);
-        let selector = before[start..].trim();
-        // a comment before the selector
-        let selector = selector
-            .rsplit("*/")
-            .next()
-            .unwrap_or(selector)
-            .trim()
-            .to_string();
-        if selector.starts_with('@') {
-            continue;
-        }
-        let body = &css[open + 1..];
-        let end = body.find('}').unwrap_or(body.len());
-        out.push((selector, body[..end].to_string()));
-    }
-    out
 }
 
 /// The value of `property` in a rule's declarations, if it sets it.
