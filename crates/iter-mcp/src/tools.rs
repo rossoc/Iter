@@ -295,8 +295,25 @@ const TOOLS: &[Tool] = &[
     },
     Tool {
         name: "task_done",
-        description: "Marks a task done, like `iter task done` (without --save). Refused while a run works.",
-        args: &[TASK],
+        description: "Marks a task done, like `iter task done`: with neither save nor pick its branch lands nothing, and without keep its worktree, branch and tmux session are torn down. A merge or pick that stops is left for the user and the task stays as it was. Refused while a run works, unless it only keeps. Answers {task, status, landed, notes_added, warning, ingest}.",
+        args: &[
+            TASK,
+            Arg(
+                "save",
+                "boolean",
+                "Merge the default branch into the worktree, then the task's branch into the default branch",
+            ),
+            Arg(
+                "pick",
+                "array",
+                "Only these commits of the task's branch (shas), cherry-picked onto the default branch in the branch's order; not with save",
+            ),
+            Arg(
+                "keep",
+                "boolean",
+                "Keep the worktree, branch and tmux session so the task can be worked on again",
+            ),
+        ],
         required: &["task"],
         run: task_done,
     },
@@ -860,17 +877,23 @@ fn run_cancel(cx: &Cx, arguments: &Value) -> Done {
     Ok(Reply::Json(json!({"run": run, "status": "cancelled"})))
 }
 
+#[derive(Deserialize)]
+struct Finish {
+    task: String,
+    #[serde(default)]
+    save: bool,
+    #[serde(default)]
+    pick: Vec<String>,
+    #[serde(default)]
+    keep: bool,
+}
+
 fn task_done(cx: &Cx, arguments: &Value) -> Done {
-    let OnTask { task } = args(arguments)?;
+    let a: Finish = args(arguments)?;
+    let finish = tasks::Finish::new(a.save, a.pick, a.keep)?;
     let app = cx.ctx.app()?;
-    let (project, task) = task_of(&app, &task)?;
-    let done = tasks::done(
-        &app,
-        &*cx.ctx.mux(),
-        &project,
-        &task,
-        &tasks::Finish::DISCARD,
-    )?;
+    let (project, task) = task_of(&app, &a.task)?;
+    let done = tasks::done(&app, &*cx.ctx.mux(), &project, &task, &finish)?;
     let (notes, warning) = match &done.bridged {
         Ok(n) => (*n, None),
         Err(e) => (
@@ -888,6 +911,7 @@ fn task_done(cx: &Cx, arguments: &Value) -> Done {
     Ok(Reply::Json(json!({
         "task": done.label,
         "status": "done",
+        "landed": done.landed,
         "notes_added": notes,
         "warning": warning,
         "ingest": ingest,

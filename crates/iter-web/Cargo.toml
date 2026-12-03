@@ -19,3 +19,5 @@ serde_yaml.workspace = true
 
 [dev-dependencies]
 iter-core = { workspace = true, features = ["test-support"] }
+# A trigger on the scratch database that refuses a write, to fail a save on purpose.
+rusqlite.workspace = true

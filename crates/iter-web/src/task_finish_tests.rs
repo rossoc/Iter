@@ -10,37 +10,11 @@ use super::testutil::{Answer, get, isolated_in, post};
 use iter_core::{
     config::config,
     db::Db,
-    fixtures,
+    fixtures::{self, commit, git},
     models::{Project, SessionConfig, Task, TaskStatus},
 };
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use topcoat::router::StatusCode;
-
-/// Runs git in `dir` as a committer; its trimmed standard output. Panics on a failure.
-fn git(dir: &Path, args: &[&str]) -> String {
-    let out = std::process::Command::new("git")
-        .args([
-            "-c",
-            "user.name=t",
-            "-c",
-            "user.email=t@t",
-            "-c",
-            "commit.gpgsign=false",
-        ])
-        .args(args)
-        .current_dir(dir)
-        .output()
-        .expect("git runs");
-    assert!(out.status.success(), "git {args:?} in {dir:?}: {out:?}");
-    String::from_utf8_lossy(&out.stdout).trim().to_string()
-}
-
-fn commit(dir: &Path, file: &str, subject: &str) -> String {
-    std::fs::write(dir.join(file), format!("{subject}\n")).expect("the file is written");
-    git(dir, &["add", file]);
-    git(dir, &["commit", "-q", "-m", subject]);
-    git(dir, &["rev-parse", "HEAD"])
-}
 
 /// Project 1 on a scratch repository on `main`; task 1 `a task`, wip, with the worktree `wt` on
 /// `feat/x` holding the commits `A`, `B`, `C` (their shas, in that order); task 2 `bare`, wip,
@@ -62,17 +36,11 @@ impl Drop for World {
 fn world(tag: &str) -> World {
     let db = Db::open(config().db_path().expect("a scratch database path")).expect("opens");
     let root = fixtures::scratch(&format!("web-finish-{tag}"));
-    let (base, worktree, notes) = (root.join("repo"), root.join("wt"), root.join("notes"));
-    std::fs::create_dir_all(&base).expect("the repo folder");
+    let (base, worktree) = fixtures::repo_with_worktree(&root);
+    let (wt, notes) = (worktree.display().to_string(), root.join("notes"));
     std::fs::create_dir_all(&notes).expect("the notes folder");
-    git(&base, &["init", "-q", "-b", "main"]);
-    git(&base, &["config", "user.name", "t"]);
-    git(&base, &["config", "user.email", "t@t"]);
-    git(&base, &["config", "commit.gpgsign", "false"]);
-    commit(&base, "f.txt", "base");
-    let wt = worktree.to_str().unwrap();
-    git(&base, &["worktree", "add", "-q", "-b", "feat/x", wt]);
-    let commits = ["A", "B", "C"].map(|s| commit(&worktree, &format!("{s}.txt"), s));
+    let commits =
+        ["A", "B", "C"].map(|s| commit(&worktree, &format!("{s}.txt"), &format!("{s}\n"), s));
 
     let project_id = db
         .insert(&Project {
@@ -97,7 +65,7 @@ fn world(tag: &str) -> World {
         task_id: 1,
         tmux_session_name: None,
         github_branch: Some("feat/x".into()),
-        worktree_path: Some(wt.to_string()),
+        worktree_path: Some(wt),
     })
     .expect("the session config");
     World {
@@ -249,4 +217,62 @@ fn done_in_the_form_with_picks_lands_them_or_is_refused() {
     assert!(w.base.join("A.txt").is_file() && w.base.join("C.txt").is_file());
     assert!(!w.base.join("B.txt").exists(), "the unpicked B stays out");
     assert!(!w.has_session_config(), "torn down");
+}
+
+/// Task 436 R1: the row write and the landing are one transaction, the write first. A done save
+/// with picks whose row write fails (a trigger on the scratch database refuses a task made done)
+/// is a form error that lands nothing: `main` is not moved and the task stays wip with its
+/// worktree. Fails before 436: the picks land on `main`, then the write is refused.
+#[test]
+fn a_done_save_whose_write_fails_lands_nothing() {
+    if isolated_in(
+        module_path!(),
+        "a_done_save_whose_write_fails_lands_nothing",
+        None,
+    ) {
+        return;
+    }
+    let w = world("write-fails");
+    let main = git(&w.base, &["rev-parse", "main"]);
+    let path = config().db_path().expect("a scratch database path");
+    rusqlite::Connection::open(path)
+        .expect("the scratch database opens")
+        .execute_batch(
+            "CREATE TRIGGER refuse_done BEFORE UPDATE ON tasks WHEN NEW.status = 'done' \
+             BEGIN SELECT RAISE(ABORT, 'refused by the test'); END;",
+        )
+        .expect("the trigger is made");
+
+    let [a, _, c] = &w.commits;
+    let refused = save_done(&format!("&finish=pick&pick={a}&pick={c}"));
+    assert_ne!(refused.status, StatusCode::SEE_OTHER, "{}", refused.body);
+    assert_eq!(git(&w.base, &["rev-parse", "main"]), main, "main not moved");
+    assert!(!w.base.join("A.txt").exists(), "A did not land");
+    assert_eq!(w.status(), TaskStatus::Wip, "not done");
+    assert!(w.has_session_config(), "not torn down");
+    assert!(w.worktree.is_dir(), "the worktree stays");
+}
+
+/// Task 436 R2: the web's done save finishes through the same core path as `iter task done`,
+/// so it closes the task's open clock session as the CLI does. Fails before 436: the form saves
+/// the row and never closes the session.
+#[test]
+fn a_done_save_closes_the_open_clock_session() {
+    if isolated_in(
+        module_path!(),
+        "a_done_save_closes_the_open_clock_session",
+        None,
+    ) {
+        return;
+    }
+    let w = world("clock");
+    fixtures::add_session(&w.db, 1, fixtures::dt("2026-09-01 09:00"), None);
+
+    let saved = save_done("&finish=keep");
+    assert_eq!(saved.status, StatusCode::SEE_OTHER, "{}", saved.body);
+    assert_eq!(w.status(), TaskStatus::Done);
+    assert!(
+        w.db.open_session_for_task(1).expect("reads").is_none(),
+        "the open clock session is closed"
+    );
 }

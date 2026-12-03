@@ -40,10 +40,10 @@ Each tool calls the core function the CLI command of the same name calls. An err
 | `run_start` | `task`, `run` | begins a queued run: its agent works in the background |
 | `run_amend` | `task`, `run`, `instruction`, `model`, `effort`, `prompt` | changes a queued run |
 | `run_cancel` | `task`, `run` | drops a queued run, stops a working one |
-| `task_done` | `task` | `iter task done` without `--save`; refused while a run works |
+| `task_done` | `task`, `save?`, `pick?`, `keep?` | `iter task done --save` / `--pick` / `--keep` (the same `Finish`); save with pick is refused; none of them discards the workspace. Refused while a run works, unless it only keeps. Answers `{task, status, landed, notes_added, warning, ingest}` |
 | `watch` | `scope`, `timeout_s?` | what changed in a scope (below) |
 
-Out of scope: `task done --save` (it merges branches), subagent runs, wiki writes, and any network transport (it needs an authentication design; until then a relay that the user runs carries the stdio).
+Out of scope: subagent runs, wiki writes, and any network transport (it needs an authentication design; until then a relay that the user runs carries the stdio).
 
 ## Resources and scopes
 
