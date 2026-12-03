@@ -420,18 +420,21 @@ impl State {
     /// The open turn's words while iter talks (task 402): words that are not what iter said are
     /// the user speaking over it, and interrupt; from then on the turn is the user's. The words
     /// themselves are never written nor sent (task 442): the ears keep only what follows the stop.
+    /// Every Words while iter talks is judged, also those of a turn the gate opened just before
+    /// iter began (task 442, R3c): the ears cut iter's voice out of that turn all the same.
     fn words(&mut self, at: NaiveDateTime, text: &str, parts: &mut Parts) {
         let echo = is_echo(text, &self.said);
+        let over_iter = self.echo_turn || self.talking();
         if std::env::var_os("ITER_LISTEN_TIMING").is_some() {
             // task 442: why a stop said over iter stops it late, or not at all
-            let verdict = match (self.echo_turn, echo) {
-                (false, _) => "ignored: no echo turn open",
+            let verdict = match (over_iter, echo) {
+                (false, _) => "ignored: iter is not talking",
                 (true, true) => "echo",
                 (true, false) => "the user: iter stops",
             };
             eprintln!("(words over iter {text:?}: {verdict})");
         }
-        if self.echo_turn && !echo {
+        if over_iter && !echo && !self.barged {
             self.echo_turn = false;
             self.barged = true;
             self.interrupt(at, parts);
