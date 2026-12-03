@@ -439,12 +439,13 @@ fn claude_window() -> Option<WindowConfig> {
 /// with none, presses Enter on a prompt pasted there but unsent (iter's own lost-Enter marker,
 /// or the box showing `[Pasted text`). Enter is checked and pressed once more when lost (a
 /// twice-lost one leaves the marker and fails); sent, the marker goes, so the same answer is
-/// never sent twice. A claude window that runs only its shell (tmux-resurrect restored it) in a
-/// session whose worktree lives gets claude back first, resumed ([`resume_in_shell`]). Refused,
-/// with nothing typed, when the session is gone, a dialog is open (typed letters would pick a
-/// choice), no window runs claude or claude no longer runs in it and its worktree is gone (the
-/// text would run in its shell), a message would be added to an unsent paste, or there is
-/// nothing to send.
+/// never sent twice. A claude window that runs only its shell (tmux-resurrect restored it), or
+/// that is missing (`iter internal restore` started the session again bare), in a session whose
+/// worktree lives gets claude back first, resumed ([`resume_in_shell`]). Refused, with nothing
+/// typed, when the session is gone, a dialog is open (typed letters would pick a choice), no
+/// window runs claude or claude no longer runs in it (or its window is missing) and its worktree
+/// is gone (the text would run in its shell), a message would be added to an unsent paste, or
+/// there is nothing to send.
 fn session_say(
     app: &App,
     tmux: &dyn Multiplexer,
@@ -468,9 +469,13 @@ fn session_say(
         refused("no window of session.windows runs claude: nothing was sent".to_string())
     })?;
     let target = iter_core::tmux::window_target(&session, &window.name);
-    if !program_runs(tmux.pane_command(&target).as_deref()) {
-        // tmux-resurrect restored the window as a shell (task 449): claude comes back in a
-        // worktree that lives, else the text would run in the shell
+    let current = tmux.pane_command(&target);
+    if !program_runs(current.as_deref()) {
+        // the session lives (checked above), so no answer is no such window: `iter internal
+        // restore` started the session again bare (task 452); an answer is a shell
+        // tmux-resurrect restored there (task 449). Either way claude comes back in a worktree
+        // that lives, else the text would go nowhere or run in the shell
+        let missing = current.is_none();
         return match live_worktree(app, &task)? {
             Some(worktree) => {
                 let resumed = Resumed {
@@ -480,9 +485,13 @@ fn session_say(
                     window: &window,
                     target: &target,
                     worktree: &worktree,
+                    missing,
                 };
-                resume_in_shell(app, tmux, &resumed, message)
+                resume_in_shell(app, tmux, &session, &resumed, message)
             }
+            None if missing => Err(refused(format!(
+                "'{session}' has no claude window ('{target}') and its worktree is gone, so claude cannot be resumed there: nothing was sent"
+            ))),
             None => Err(refused(format!(
                 "claude no longer runs in '{target}': the text would run in its shell, so nothing was sent"
             ))),
@@ -566,7 +575,8 @@ pub(crate) fn restored_shell_note(
     )))
 }
 
-/// A claude window tmux-resurrect restored as a shell, in a session whose worktree lives.
+/// A claude window tmux-resurrect restored as a shell (task 449), or missing from a session
+/// `iter internal restore` started again bare (task 452), in a session whose worktree lives.
 struct Resumed<'a> {
     project: &'a Project,
     task: &'a Task,
@@ -574,15 +584,19 @@ struct Resumed<'a> {
     window: &'a WindowConfig,
     target: &'a str,
     worktree: &'a str,
+    /// No such window in the session: it is created, not respawned.
+    missing: bool,
 }
 
-/// `session say` to a claude window that runs only its shell (task 449): replaces the shell with
-/// the window's command resumed (`claude --continue`, as a session the reboot killed runs it) in
-/// the worktree, waits for claude and its input box, then pastes ONE prompt, the `resume`
-/// instruction with `message` after it (a blank line between), and sends it as `say` sends.
+/// `session say` to a claude window that runs only its shell (task 449) or is not there (task
+/// 452): replaces the shell with, or opens the window running, the window's command resumed
+/// (`claude --continue`, as a session the reboot killed runs it) in the worktree, waits for
+/// claude and its input box, then pastes ONE prompt, the `resume` instruction with `message`
+/// after it (a blank line between), and sends it as `say` sends.
 fn resume_in_shell(
     app: &App,
     tmux: &dyn Multiplexer,
+    session: &str,
     resumed: &Resumed,
     message: Option<&str>,
 ) -> Result<String> {
@@ -593,6 +607,7 @@ fn resume_in_shell(
         window,
         target,
         worktree,
+        missing,
     } = *resumed;
     // rendered first: an instruction that will not render leaves the shell as it was
     let resume =
@@ -603,7 +618,13 @@ fn resume_in_shell(
     };
     let command = resumed_command(window.command.as_deref().unwrap_or("claude"));
     let dir = iter_core::agent::taskdir::of(&app.db, project, task)?;
-    tmux.respawn_window(target, worktree, &command)?;
+    let how = if missing {
+        tmux.new_window(session, &window.name, worktree, Some(&command))?;
+        format!("created the missing window '{target}' and resumed claude there")
+    } else {
+        tmux.respawn_window(target, worktree, &command)?;
+        format!("resumed claude in '{target}'")
+    };
     send::wait_for_program(tmux, target, &window.name, "resume")?;
     let before = send::wait_for_box(tmux, target);
     let buffer = format!("iter-say-{}", task.id());
@@ -615,10 +636,10 @@ fn resume_in_shell(
     dir.restamp_transcript()?;
     Ok(match message {
         Some(_) => format!(
-            "resumed claude in '{target}' ({command}) and sent it the resume prompt and the message for {label}"
+            "{how} ({command}) and sent it the resume prompt and the message for {label}"
         ),
         None => format!(
-            "resumed claude in '{target}' ({command}) and sent it the resume prompt for {label}"
+            "{how} ({command}) and sent it the resume prompt for {label}"
         ),
     })
 }
