@@ -17,7 +17,8 @@
 //! - `run_queue {task, instruction, model?, effort?, agent?, prompt?}` -> `{run}`; `run_start
 //!   {task, run}`; `run_amend {task, run, instruction, model, effort, prompt}`; `run_cancel
 //!   {task, run}`; `run_log {task, run}` -> the log as text;
-//! - `task_done {task}`; `wiki_find {project, query}` / `wiki_show {project, id}` (the JSON `iter
+//! - `task_done {task, save?, pick?, keep?}` (`pick` an array of shas; save with pick is
+//!   refused; none of them discards); `wiki_find {project, query}` / `wiki_show {project, id}` (the JSON `iter
 //!   wiki find|show --format json` prints); `instruction_list {project?|task?}`,
 //!   `instruction_show {name, project?|task?}`.
 //!
@@ -28,6 +29,7 @@ mod common;
 
 use common::{Scratch, Server, is_error, text_of};
 use iter_core::agent::run::{Harness, RunRecord, Status};
+use iter_core::fixtures::{self, git};
 use iter_core::models::{Task, TaskStatus};
 use serde_json::{Value, json};
 
@@ -730,5 +732,85 @@ fn task_edit_issue_admits_none() {
     let cleared = server.call("task_edit", json!({"task": task, "issue": "none"}));
     assert!(!is_error(&cleared), "{}", text_of(&cleared));
     assert_eq!(world.task(world.task_id).github_issue, None);
+    server.finish();
+}
+
+/// [`with_task`] whose project is a scratch repository on `main` and whose task has the worktree
+/// `wt` on `feat/x` holding the commits `A` and `B`: the repository, the worktree and the shas.
+fn with_worktree(
+    tag: &str,
+) -> (
+    Scratch,
+    Server,
+    String,
+    [std::path::PathBuf; 2],
+    [String; 2],
+) {
+    use iter_core::models::{Project, SessionConfig};
+    let (world, server, task) = with_task(tag);
+    let (base, wt) = fixtures::repo_with_worktree(&world.root);
+    let commits = ["A", "B"].map(|s| fixtures::commit(&wt, &format!("{s}.txt"), s, s));
+    let db = world.db();
+    db.update(
+        world.project_id,
+        &Project {
+            github: true,
+            default_branch: "main".into(),
+            base_path: base.display().to_string(),
+            ..world.project()
+        },
+    )
+    .unwrap();
+    db.insert(&SessionConfig {
+        id: None,
+        task_id: world.task_id,
+        tmux_session_name: None,
+        github_branch: Some("feat/x".into()),
+        worktree_path: Some(wt.display().to_string()),
+    })
+    .unwrap();
+    (world, server, task, [base, wt], commits)
+}
+
+/// Task 436 R4: `task_done` takes `save`, `pick` and `keep` as `iter task done` does. Save with
+/// pick is refused and changes nothing; a pick lands the given commit on `main` and tears the
+/// worktree down; keep leaves the session config and the worktree. Fails before 436: the
+/// arguments are ignored, every done discards.
+#[test]
+fn done_takes_save_pick_and_keep() {
+    let (world, mut server, task, [base, wt], [a, _]) = with_worktree("done-pick");
+    let main = git(&base, &["rev-parse", "main"]);
+    let has_config = |w: &Scratch| {
+        w.db()
+            .find_session_config_by_task(w.task_id)
+            .unwrap()
+            .is_some()
+    };
+
+    let refused = server.call(
+        "task_done",
+        json!({"task": task, "save": true, "pick": [a.clone()]}),
+    );
+    assert!(is_error(&refused), "save with pick: {}", text_of(&refused));
+    assert_eq!(world.task(world.task_id).status, TaskStatus::Queue);
+    assert_eq!(git(&base, &["rev-parse", "main"]), main, "main not moved");
+
+    let picked = server.call("task_done", json!({"task": task, "pick": [a]}));
+    assert!(!is_error(&picked), "{}", text_of(&picked));
+    assert_eq!(world.task(world.task_id).status, TaskStatus::Done);
+    assert!(base.join("A.txt").is_file(), "A landed on main");
+    assert!(!base.join("B.txt").exists(), "the unpicked B did not");
+    assert!(!has_config(&world), "torn down");
+    assert!(!wt.exists(), "the worktree is removed");
+    server.finish();
+
+    let (world, mut server, task, [base, wt], _) = with_worktree("done-keep");
+    let main = git(&base, &["rev-parse", "main"]);
+    let kept = server.call("task_done", json!({"task": task, "keep": true}));
+    assert!(!is_error(&kept), "{}", text_of(&kept));
+    assert_eq!(world.task(world.task_id).status, TaskStatus::Done);
+    assert!(has_config(&world), "the session config stays");
+    assert!(wt.join("A.txt").is_file(), "the worktree stays");
+    assert_eq!(git(&base, &["rev-parse", "main"]), main, "nothing landed");
     server.finish();
 }

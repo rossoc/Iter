@@ -7,38 +7,11 @@
 use super::task::{self, Finish, Land};
 use crate::app::App;
 use crate::db::Table;
-use crate::fixtures;
+use crate::fixtures::{self, commit, git};
 use crate::models::{Project, SessionConfig, Task, TaskStatus};
 use crate::process::fake::FakeRunner;
 use crate::tmux::TmuxClient;
-use std::path::{Path, PathBuf};
-
-/// Runs git in `dir` as a committer; its trimmed standard output. Panics on a failure.
-fn git(dir: &Path, args: &[&str]) -> String {
-    let out = std::process::Command::new("git")
-        .args([
-            "-c",
-            "user.name=t",
-            "-c",
-            "user.email=t@t",
-            "-c",
-            "commit.gpgsign=false",
-        ])
-        .args(args)
-        .current_dir(dir)
-        .output()
-        .expect("git runs");
-    assert!(out.status.success(), "git {args:?} in {dir:?}: {out:?}");
-    String::from_utf8_lossy(&out.stdout).trim().to_string()
-}
-
-/// Writes `file` with `text` in `dir` and commits it as `subject`: the commit's sha.
-fn commit(dir: &Path, file: &str, text: &str, subject: &str) -> String {
-    std::fs::write(dir.join(file), text).expect("the file is written");
-    git(dir, &["add", file]);
-    git(dir, &["commit", "-q", "-m", subject]);
-    git(dir, &["rev-parse", "HEAD"])
-}
+use std::path::PathBuf;
 
 /// A project on a scratch repository on `main` (holding `f.txt`), with a wip task whose
 /// session config has the worktree `wt` on the branch `feat/x`.
@@ -54,28 +27,9 @@ struct World {
 impl World {
     fn new(tag: &str) -> World {
         let root = fixtures::scratch(&format!("finish-{tag}"));
-        let base = root.join("repo");
-        let worktree = root.join("wt");
+        let (base, worktree) = fixtures::repo_with_worktree(&root);
         let notes = root.join("notes");
-        std::fs::create_dir_all(&base).expect("the repo folder");
         std::fs::create_dir_all(&notes).expect("the notes folder");
-        git(&base, &["init", "-q", "-b", "main"]);
-        // what iter's own git calls (the cherry-pick, the merge) commit as
-        git(&base, &["config", "user.name", "t"]);
-        git(&base, &["config", "user.email", "t@t"]);
-        git(&base, &["config", "commit.gpgsign", "false"]);
-        commit(&base, "f.txt", "base\n", "base");
-        git(
-            &base,
-            &[
-                "worktree",
-                "add",
-                "-q",
-                "-b",
-                "feat/x",
-                worktree.to_str().unwrap(),
-            ],
-        );
 
         let app = App::with_db(fixtures::db());
         let project_id = app
@@ -373,4 +327,108 @@ fn a_merge_commit_is_not_pickable() {
         );
         w.assert_untouched(&head, why);
     }
+}
+
+/// Task 436 R3: a pick of every commit of the branch leaves nothing of it unmerged by patch, so
+/// the teardown deletes `feat/x` (no "unmerged" warning); a partial pick keeps it. Fails before
+/// 436: cherry-picks get new shas, so `is_merged` says no and the fully picked branch is kept.
+#[test]
+fn a_pick_of_every_commit_deletes_the_branch_and_a_partial_one_keeps_it() {
+    let branch_exists = |w: &World| !git(&w.base, &["branch", "--list", "feat/x"]).is_empty();
+
+    let all = World::new("pick-all");
+    let a = commit(&all.worktree, "a.txt", "a\n", "A");
+    let b = commit(&all.worktree, "b.txt", "b\n", "B");
+    // main moves on, so the picks get new shas (on the same parent in the same second, git would
+    // make the very same commits, merged by ancestry)
+    commit(&all.base, "m.txt", "m\n", "M");
+    all.done(&Finish {
+        land: Land::Pick(vec![a, b]),
+        keep: false,
+    })
+    .expect("picked");
+    assert_eq!(all.main_subjects(), ["M", "A", "B"]);
+    assert!(
+        !branch_exists(&all),
+        "every commit picked: the branch is deleted"
+    );
+
+    let part = World::new("pick-part");
+    let a = commit(&part.worktree, "a.txt", "a\n", "A");
+    commit(&part.worktree, "b.txt", "b\n", "B");
+    commit(&part.base, "m.txt", "m\n", "M");
+    part.done(&Finish {
+        land: Land::Pick(vec![a]),
+        keep: false,
+    })
+    .expect("picked");
+    assert_eq!(part.main_subjects(), ["M", "A"]);
+    assert!(branch_exists(&part), "B is only on the branch: it is kept");
+}
+
+/// Task 436 R8: while a run of the task works, a plain keep (land nothing, keep the workspace)
+/// changes nothing on disk, so it marks the task done; a pick and a discard would land work or
+/// tear the worktree down under the agent, so they are refused and change nothing. Pins the one
+/// behaviour change of 436: `iter task done --keep` used to be refused while a run worked.
+#[test]
+fn a_plain_keep_is_done_while_a_run_works_and_a_pick_is_refused() {
+    use crate::agent::run::{Harness, RunRecord, Status};
+    let w = World::new("keep-running");
+    let a = commit(&w.worktree, "a.txt", "a\n", "A");
+    let dir = crate::agent::taskdir::of(&w.app.db, &w.project, &w.task).expect("the task folder");
+    dir.ensure().expect("the folder is made");
+    dir.write_run(&RunRecord {
+        n: 1,
+        agent: Harness::Claude,
+        model: "haiku".into(),
+        effort: "low".into(),
+        instruction: "develop".into(),
+        wants_worktree: false,
+        status: Status::Running,
+        started: "2026-11-29 10:00:00".into(),
+        ended: None,
+        exit_code: None,
+        branch: None,
+        worktree: None,
+        // this test process: alive while the test runs
+        pid: Some(std::process::id()),
+        subagent: false,
+    })
+    .expect("the working run");
+    let head = w.main_head();
+
+    for (finish, why) in [
+        (
+            Finish {
+                land: Land::Pick(vec![a.clone()]),
+                keep: false,
+            },
+            "a pick",
+        ),
+        (
+            Finish {
+                land: Land::Pick(vec![a.clone()]),
+                keep: true,
+            },
+            "a pick that keeps",
+        ),
+        (Finish::DISCARD, "a discard"),
+    ] {
+        let refused = w.done(&finish).expect_err("a run works");
+        assert!(
+            refused.to_string().contains("still working"),
+            "{why}: {refused}"
+        );
+        w.assert_untouched(&head, why);
+    }
+
+    w.done(&Finish {
+        land: Land::Nothing,
+        keep: true,
+    })
+    .expect("a plain keep is done while the run works");
+    assert_eq!(w.status(), TaskStatus::Done);
+    assert!(w.has_session_config(), "the session config row stays");
+    assert!(w.worktree.join("a.txt").is_file(), "the worktree stays");
+    assert_eq!(w.main_head(), head, "main is not moved");
 }

@@ -13,9 +13,10 @@ pub fn path_id(cx: &Cx) -> Result<i64> {
 }
 
 /// The app of a request: a kept connection ([`fresh_db`]) and the request's `now`. Its
-/// connection goes back to the idle ones when it is dropped.
-pub fn app() -> Result<KeptApp> {
-    let mut kept = fresh_db()?;
+/// connection goes back to the idle ones when it is dropped. An iter error, so a form's save
+/// (which answers one) can open it too.
+pub fn app() -> iter_core::error::Result<KeptApp> {
+    let mut kept = kept_db()?;
     let db = kept.db.take().expect("held until dropped");
     Ok(KeptApp {
         app: Some(App::over(db, now())),
@@ -33,6 +34,10 @@ const MOST_IDLE: usize = 8;
 /// A request's connection to the database the config names: an idle one over that file, or a
 /// new one (opened and migrated) when there is none. Given back when dropped.
 pub fn fresh_db() -> Result<KeptDb> {
+    Ok(kept_db()?)
+}
+
+fn kept_db() -> iter_core::error::Result<KeptDb> {
     let path = iter_core::config::load()?.db_path()?;
     let idle = IDLE.lock().ok().and_then(|mut idle| {
         let at = idle.iter().rposition(|(file, _)| *file == path)?;
