@@ -33,7 +33,7 @@ main:has(.chat){max-width:none;padding:0}
 .chat-title{margin:0;font-size:var(--t-title);font-weight:650;letter-spacing:-.02em}
 /* a session begins with its time alone (no rules at its sides), the anchor a tick jumps to */
 .chat .voice-started.chat-session{margin-top:20px;font-variant-numeric:tabular-nums}
-/* the AI button sits inside the band's field, 12px in from the day column's right edge, where the
+/* the AI button sits inside the band's field, --voice-inset in from the day column's right edge, where the
    field ends (voice.css places it at main's column, which the chat widens; task 403): the ticks'
    width, then half of what the column leaves of its cell, then the column's padding, then the inset */
 :root:has(.chat) .voice[data-page="voice"]{right:calc(var(--chat-index-w) + var(--chat-col-pad)
