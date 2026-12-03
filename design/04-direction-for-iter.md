@@ -423,6 +423,11 @@ the exception next to the rule, with its reason.** The ones approved:
 - P14: the share pop-up writes its own actions row, because it holds two
   submit buttons (Copy, Push) that script shows one at a time; it still
   carries the required note. The push preview is a `form_shell`.
+- P14: the agent's run form (Run now, Save, Queue: `pages/agent/task_compose.rs`)
+  and an instruction's Settings (Save, Use the inherited one, Back:
+  `pages/agent/instructions/page.rs`) write their own actions row, because
+  each holds several submit buttons that post a `do` value; `form_shell` has
+  one submit (task 454).
 
 ## 4. Motion
 

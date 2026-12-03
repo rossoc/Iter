@@ -49,6 +49,8 @@
 .compose form{display:grid;gap:14px;min-width:0}
 .compose form>*,.compose-pick>*{min-width:0}
 .compose-pick{display:grid;grid-template-columns:repeat(auto-fit,minmax(10rem,1fr));gap:12px}
+/* a date-time input does not shrink under its own ~200px: a pair of them wraps before they overlap (a 420px screen, task 454) */
+.compose-pick:has(input[type=datetime-local]){grid-template-columns:repeat(auto-fit,minmax(14rem,1fr))}
 .compose textarea.control{min-height:22rem;font:var(--t-small)/1.5 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere}
 /* the agent page side panel: Run now / Remove / Stop, one post button each; not a form footer, so not centered like `.actions` */
 .run-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:4px}

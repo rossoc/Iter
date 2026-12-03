@@ -1064,11 +1064,16 @@ fn the_form_scan_sees_what_it_checks() {
 
 /// Task 454 R5 (P14): a page's form that posts is a `form_shell` (or a `form_modal`, or one of
 /// `ui/button.rs`'s one-button forms), never its own `<form method="post">`, but for the share
-/// pop-up P17 lists (two submits that script shows one at a time). A GET form (a filter, a day
-/// pick, a period) is no form to fill in and is left alone.
+/// pop-up P17 lists (two submits that script shows one at a time), and the two forms P17 lists
+/// for their several `do` submits (the agent's run form, an instruction's Settings). A GET form
+/// (a filter, a day pick, a period) is no form to fill in and is left alone.
 #[test]
 fn every_page_form_that_posts_is_a_form_shell() {
-    let allowed = ["pages/org/share_dialog.rs"];
+    let allowed = [
+        "pages/org/share_dialog.rs",
+        "pages/agent/task_compose.rs",
+        "pages/agent/instructions/page.rs",
+    ];
     let mut wrong = Vec::new();
     for dir in ["pages", "parts"] {
         for (name, text) in sources(dir, "rs") {

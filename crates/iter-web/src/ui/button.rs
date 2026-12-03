@@ -38,3 +38,18 @@ pub async fn post_button(
         </form>
     })
 }
+
+/// A small icon-only button that posts to `action`, `label` naming it for assistive technology
+/// and as a tooltip (a run's start, drop and stop).
+#[component]
+pub async fn icon_post_button(
+    #[into] action: String,
+    label: &str,
+    svg: &'static str,
+) -> Result<impl View> {
+    Ok(view! {
+        <form class="post-form" method="post" action=(action.as_str())>
+            <button class="button small icon-only" type="submit" title=(label) aria-label=(label)>(icon(svg))</button>
+        </form>
+    })
+}

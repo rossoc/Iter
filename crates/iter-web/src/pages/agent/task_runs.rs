@@ -28,30 +28,16 @@ pub(crate) fn label_of(name: &str) -> String {
     .to_string()
 }
 
-/// Named for assistive technology and as a tooltip.
-#[component]
-pub(crate) async fn act(
-    #[into] action: String,
-    label: &str,
-    svg: &'static str,
-) -> Result<impl View> {
-    Ok(view! {
-        <form class="post-form" method="post" action=(action.as_str())>
-            <button class="button small icon-only" type="submit" title=(label) aria-label=(label)>(icon(svg))</button>
-        </form>
-    })
-}
-
 /// What can be done to a run now: start or drop a queued one, stop a running one.
 #[component]
 pub(crate) async fn run_acts(task_id: i64, run: &RunRecord, stop: &str) -> Result<impl View> {
     let shown = run.shown_status();
     Ok(view! {
         if shown == "queued" {
-            act(action: run_action_url(task_id, run.n, RunAction::Run), label: "Run now", svg: PLAY)
-            act(action: run_action_url(task_id, run.n, RunAction::Cancel), label: "Remove from the queue", svg: X)
+            icon_post_button(action: run_action_url(task_id, run.n, RunAction::Run), label: "Run now", svg: PLAY)
+            icon_post_button(action: run_action_url(task_id, run.n, RunAction::Cancel), label: "Remove from the queue", svg: X)
         } else if shown == "running" {
-            act(action: run_action_url(task_id, run.n, RunAction::Cancel), label: stop, svg: STOP)
+            icon_post_button(action: run_action_url(task_id, run.n, RunAction::Cancel), label: stop, svg: STOP)
         }
     })
 }
