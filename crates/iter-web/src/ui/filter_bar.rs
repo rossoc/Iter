@@ -54,6 +54,6 @@ pub async fn filter_bar(search: &Search) -> Result<impl View> {
                 <a class="u filter-clear" href=(href.as_str())>"Clear"</a>
             }
         </form>
-        <script src="/filter_bar.js" defer=""></script>
+        <script src=(asset::FILTER_BAR_JS) defer=""></script>
     })
 }

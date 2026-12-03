@@ -117,7 +117,7 @@ pub async fn board_screen(
                         (side)
                     )
                 </div>
-                <script src="/board.js" defer=""></script>
+                <script src=(asset::BOARD_JS) defer=""></script>
             }
         )
     })

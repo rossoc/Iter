@@ -1,4 +1,6 @@
 //! Static files are compiled in and served with an ETag and `no-cache`: the browser revalidates and gets a bodiless 304.
+//! The path each is served at is one of the [`asset`] constants, which both the `serve` tables
+//! and the pages' `<link>`/`<script>` use (task 176).
 
 use std::{
     borrow::Cow,
@@ -17,6 +19,27 @@ use topcoat::{
         response::{IntoResponse, Response},
     },
 };
+
+/// The path of every served file.
+pub mod asset {
+    pub const STYLE_CSS: &str = "/style.css";
+    pub const NOTICE_JS: &str = "/notice.js";
+    pub const MODAL_JS: &str = "/modal.js";
+    pub const FILTER_BAR_JS: &str = "/filter_bar.js";
+    pub const SEARCH_JS: &str = "/search.js";
+    pub const COMBOBOX_JS: &str = "/combobox.js";
+    pub const PATH_PICK_JS: &str = "/path_pick.js";
+    pub const TOAST_JS: &str = "/toast.js";
+    pub const LIVE_JS: &str = "/live.js";
+    pub const STICKY_JS: &str = "/sticky.js";
+    pub const VOICE_JS: &str = "/voice.js";
+    pub const CHAT_JS: &str = "/chat.js";
+    pub const VOICE_EARLY_JS: &str = "/voice_early.js";
+    pub const ORG_JS: &str = "/org.js";
+    pub const PLATFORM_JS: &str = "/platform.js";
+    pub const BOARD_JS: &str = "/board.js";
+    pub const FAVICON_ICO: &str = "/favicon.ico";
+}
 
 /// Registers one `GET` route per `(path, asset)`.
 pub fn serve(builder: RouterBuilder, table: &[(&'static str, &'static Asset)]) -> RouterBuilder {

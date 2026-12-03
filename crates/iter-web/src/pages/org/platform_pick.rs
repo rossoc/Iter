@@ -14,7 +14,7 @@ use serde::Deserialize;
 const WAIT_SECONDS: u64 = 5;
 
 pub(super) fn assets(builder: RouterBuilder) -> RouterBuilder {
-    serve(builder, &[("/platform.js", &PLATFORM_JS)])
+    serve(builder, &[(asset::PLATFORM_JS, &PLATFORM_JS)])
 }
 
 static PLATFORM_JS: Asset = Asset::js(include_str!("platform.js"));
@@ -59,7 +59,7 @@ pub async fn platform_lists(
                 <option value=(a.name.as_str())></option>
             }
         </datalist>
-        <script src="/platform.js" defer=""></script>
+        <script src=(asset::PLATFORM_JS) defer=""></script>
     })
 }
 

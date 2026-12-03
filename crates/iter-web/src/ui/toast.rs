@@ -29,6 +29,6 @@ pub async fn toasts(
                 <div class="toast error" data-echo=""><p class="toast-text">(error.message.as_str())</p></div>
             }
         </div>
-        <script src="/toast.js" defer=""></script>
+        <script src=(asset::TOAST_JS) defer=""></script>
     })
 }

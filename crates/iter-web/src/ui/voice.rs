@@ -78,7 +78,7 @@ pub async fn voice(covered: bool, chat: bool) -> Result<impl View> {
                 </section>
             }
         </div>
-        <script src="/voice.js" defer=""></script>
+        <script src=(asset::VOICE_JS) defer=""></script>
     })
 }
 

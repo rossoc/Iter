@@ -1,7 +1,7 @@
 //! What every component imports: topcoat's page, route and view items, the request helpers of
 //! `cx` and the URL builders. `prelude` adds the components themselves on top.
 
-pub use crate::{cx::*, url::*};
+pub use crate::{assets::asset, cx::*, url::*};
 pub use topcoat::{
     Result,
     context::Cx,

@@ -112,7 +112,7 @@ pub async fn chat_view(
                     }
                 </nav>
             }
-            <script src="/chat.js" defer=""></script>
+            <script src=(asset::CHAT_JS) defer=""></script>
         </div>
     })
 }

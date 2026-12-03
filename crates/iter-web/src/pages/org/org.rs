@@ -21,7 +21,7 @@ use iter_core::{
 use std::collections::HashMap;
 
 pub(super) fn assets(builder: RouterBuilder) -> RouterBuilder {
-    serve(builder, &[("/org.js", &ORG_JS)])
+    serve(builder, &[(asset::ORG_JS, &ORG_JS)])
 }
 
 static ORG_JS: Asset = Asset::js(include_str!("org.js"));

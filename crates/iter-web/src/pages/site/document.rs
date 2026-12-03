@@ -13,6 +13,6 @@ static FAVICON: Asset = Asset::icon(include_bytes!("favicon.ico"));
 pub(super) fn register(builder: RouterBuilder) -> RouterBuilder {
     serve(
         builder,
-        &[("/board.js", &BOARD_JS), ("/favicon.ico", &FAVICON)],
+        &[(asset::BOARD_JS, &BOARD_JS), (asset::FAVICON_ICO, &FAVICON)],
     )
 }

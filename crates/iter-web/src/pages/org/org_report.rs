@@ -195,7 +195,7 @@ async fn period_picker(base: &str, report: &Report, today: NaiveDate) -> Result<
                 // Dates apply as they change (`org.js`); this button makes Enter submit, also without JavaScript.
                 <button type="submit" class="button small apply">"Apply"</button>
             </form>
-            <script src="/org.js" defer=""></script>
+            <script src=(asset::ORG_JS) defer=""></script>
         </div>
     })
 }

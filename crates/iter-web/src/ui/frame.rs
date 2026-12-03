@@ -58,18 +58,18 @@ pub async fn frame(
         <head>
             <meta charset="utf-8">
             <meta name="viewport" content="width=device-width, initial-scale=1">
-            <link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48">
-            <link rel="stylesheet" href="/style.css">
+            <link rel="icon" href=(asset::FAVICON_ICO) sizes="16x16 32x32 48x48">
+            <link rel="stylesheet" href=(asset::STYLE_CSS)>
             <title>(document_title(title, error.is_some()))</title>
         </head>
         <body>
-        <script src="/search.js"></script>
-        <script src="/voice_early.js"></script>
-        <script src="/combobox.js" defer=""></script>
-        <script src="/path_pick.js" defer=""></script>
-        <script src="/notice.js" defer=""></script>
-        <script src="/live.js" defer=""></script>
-        <script src="/sticky.js" defer=""></script>
+        <script src=(asset::SEARCH_JS)></script>
+        <script src=(asset::VOICE_EARLY_JS)></script>
+        <script src=(asset::COMBOBOX_JS) defer=""></script>
+        <script src=(asset::PATH_PICK_JS) defer=""></script>
+        <script src=(asset::NOTICE_JS) defer=""></script>
+        <script src=(asset::LIVE_JS) defer=""></script>
+        <script src=(asset::STICKY_JS) defer=""></script>
         <div class="page">
             <a class="skip" href="#main" if covered { inert="" }>"Skip to content"</a>
             <header class="bar" if covered { inert="" }>
@@ -92,7 +92,7 @@ pub async fn frame(
                 (dialog)
             }
             if covered {
-                <script src="/modal.js" defer=""></script>
+                <script src=(asset::MODAL_JS) defer=""></script>
             }
         </div>
         if let Some(footer) = footer {

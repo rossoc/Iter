@@ -99,7 +99,7 @@ pub(crate) mod all {
     pub use super::voice::*;
 }
 
-use crate::assets::{Asset, serve};
+use crate::assets::{Asset, asset, serve};
 use topcoat::router::RouterBuilder;
 
 // Order is the cascade: later sheets win, `org.css` last.
@@ -169,19 +169,19 @@ pub fn register(builder: RouterBuilder) -> RouterBuilder {
     serve(
         builder,
         &[
-            ("/style.css", &CSS),
-            ("/notice.js", &NOTICE_JS),
-            ("/modal.js", &MODAL_JS),
-            ("/filter_bar.js", &FILTER_BAR_JS),
-            ("/search.js", &SEARCH_JS),
-            ("/combobox.js", &COMBOBOX_JS),
-            ("/path_pick.js", &PATH_PICK_JS),
-            ("/toast.js", &TOAST_JS),
-            ("/live.js", &LIVE_JS),
-            ("/sticky.js", &STICKY_JS),
-            ("/voice.js", &VOICE_JS),
-            ("/chat.js", &CHAT_JS),
-            ("/voice_early.js", &VOICE_EARLY_JS),
+            (asset::STYLE_CSS, &CSS),
+            (asset::NOTICE_JS, &NOTICE_JS),
+            (asset::MODAL_JS, &MODAL_JS),
+            (asset::FILTER_BAR_JS, &FILTER_BAR_JS),
+            (asset::SEARCH_JS, &SEARCH_JS),
+            (asset::COMBOBOX_JS, &COMBOBOX_JS),
+            (asset::PATH_PICK_JS, &PATH_PICK_JS),
+            (asset::TOAST_JS, &TOAST_JS),
+            (asset::LIVE_JS, &LIVE_JS),
+            (asset::STICKY_JS, &STICKY_JS),
+            (asset::VOICE_JS, &VOICE_JS),
+            (asset::CHAT_JS, &CHAT_JS),
+            (asset::VOICE_EARLY_JS, &VOICE_EARLY_JS),
         ],
     )
 }
