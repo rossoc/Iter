@@ -2390,6 +2390,38 @@ fn a_stop_merged_into_echo_stops_the_reply() {
     );
 }
 
+/// Task 442, R3c: while iter talks every `Words` is judged, also those of a gate turn that opened
+/// before iter began talking (on the live mic the gate opened on the room 0.4 s before the reply,
+/// its speech came only with iter's voice, so the loop saw no `Speech` while iter talked). Its
+/// "Stop." stops the reply at those words, and its turn, cut of iter's voice by the ears, adds no
+/// text. Fails today: the words are "ignored: no echo turn open" and the reply goes on.
+#[test]
+fn words_of_a_turn_opened_before_iter_talked_still_stop_it() {
+    let dir = scratch("echo-turn-before-talk");
+    let out = go(
+        &dir,
+        script(
+            vec![
+                (1500, turn(0, FIRST)),
+                (4500, said_words(4500, "R1 one.")),
+                (5500, said_words(5500, "R1 one. Stop.")),
+                (7500, turn(3100, "")),
+            ],
+            25_000,
+        ),
+        Run::default(),
+    );
+    assert_eq!(
+        out.mouth.stops.first().map(|s| s.0),
+        Some(ms(5500)),
+        "the stop said over the reply did not stop it: {:?}",
+        out.mouth.stops
+    );
+    assert_eq!(out.mouth.spoken.len(), 1, "{:?}", out.mouth.spoken);
+    assert_eq!(out.brain.messages(), [FIRST]);
+    assert_eq!(turn_lines(&out.closed[0]), ["- 14:05:00 List my tasks."]);
+}
+
 // ---- R7: recorded echo through the real ears and whisper ----
 
 /// The models `iter listen` uses (`~/.config/iter/models`).
