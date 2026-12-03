@@ -572,9 +572,9 @@ pub(crate) fn restored_note(
     );
     let command = resumed_command(window.command.as_deref().unwrap_or("claude"));
     Ok(Some(match current {
-        Some(_) => format!(
-            "note: claude is not running in '{target}': `{say}` resumes it ({command})"
-        ),
+        Some(_) => {
+            format!("note: claude is not running in '{target}': `{say}` resumes it ({command})")
+        }
         None => format!("note: '{session}' has no claude window: `{say}` creates it ({command})"),
     }))
 }
@@ -639,12 +639,10 @@ fn resume_in_shell(
     dir.set_awaiting(None)?;
     dir.restamp_transcript()?;
     Ok(match message {
-        Some(_) => format!(
-            "{how} ({command}) and sent it the resume prompt and the message for {label}"
-        ),
-        None => format!(
-            "{how} ({command}) and sent it the resume prompt for {label}"
-        ),
+        Some(_) => {
+            format!("{how} ({command}) and sent it the resume prompt and the message for {label}")
+        }
+        None => format!("{how} ({command}) and sent it the resume prompt for {label}"),
     })
 }
 
@@ -2050,7 +2048,10 @@ mod tests {
         );
         let calls = a.runner.calls();
         let out = out.unwrap_or_else(|e| panic!("{e}: {calls:?}"));
-        assert!(out.contains("created"), "says the window was created: {out:?}");
+        assert!(
+            out.contains("created"),
+            "says the window was created: {out:?}"
+        );
         assert!(out.to_lowercase().contains("resum"), "{out:?}");
 
         let new_window = format!(
@@ -2068,7 +2069,10 @@ mod tests {
         );
         let sets = positions(&calls, "tmux set-buffer");
         assert_eq!(sets.len(), 1, "one prompt: {calls:?}");
-        assert!(created < sets[0], "claude starts before the paste: {calls:?}");
+        assert!(
+            created < sets[0],
+            "claude starts before the paste: {calls:?}"
+        );
         let set = &calls[sets[0]];
         let resume = set
             .find("restarted")
