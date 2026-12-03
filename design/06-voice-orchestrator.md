@@ -1,9 +1,16 @@
 # 06 – A voice orchestrator for iter
 
-**Status: research and design (task #344).** Nothing is built: no code in
-`crates/`, no instruction installed. The doc answers four questions the user
-asked: *which model can I talk to, can it run on my machine (Apple M1, 8 GB),
-what are the alternatives, and how does it drive iter?*
+**Status: research and design (task #344); `iter listen` is built.** The numbered
+sections are the research as it was written. Task 344 built a smaller cut of it, `iter listen` (the
+voice loop: whisper small.en, a `claude -p` session running iter's own commands, macOS
+`say`), and tasks 347, 351, 402 and 442 extended it: transcripts with both sides, the web's
+AI button and `/voice` page on the same conversation, talking through loudspeakers. The
+section "What was built, what is still a follow-up" says what runs today. Still a plan:
+measuring the larger stack of section 3, the `define` instruction and `propose_task`,
+`argv-check`, the fine-tuned model and KittenTTS. `iter mcp` and the bus with its `watch`
+exist, but the voice agent still drives iter through the CLI and polls for awaiting tasks.
+The doc answers four questions the user asked: *which model can I talk to, can it run on my
+machine (Apple M1, 8 GB), what are the alternatives, and how does it drive iter?*
 
 **Short answer.** A voice assistant that drives iter runs on this M1 **with
 the ears and the mouth local and the brain in the cloud**: whisper.cpp
@@ -12,9 +19,12 @@ which iter command to run. That adds about 1.3 GB to a machine that already
 swaps (section 3). A fully local brain (a 4B tool-calling LLM) does not fit
 next to the claude sessions on 8 GB; it does on 16 GB. The assistant knows
 iter only through a handful of tools, each one an existing `iter` command
-(section 6); the hard part is not the model but three things iter lacks
-today: an MCP server, a way to answer an awaiting session, and an event
-stream (section 8).
+(section 6); the hard part was not the model but three things iter lacked
+when this was written: an MCP server, answering a waiting session, and an
+event stream (section 8). The first two exist now (`iter mcp`, `iter
+session say`/`last`); the third is half met: the bus pushes changes to `iter
+mcp`'s `watch`, but `iter listen` still polls. What was built hears with
+whisper small.en and speaks with macOS `say`, not the stack above.
 
 Every figure from outside is **cited** with a link (a footnote or an inline
 link); a figure taken on this machine says **measured**; an estimate says
