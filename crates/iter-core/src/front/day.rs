@@ -3,12 +3,15 @@
 use crate::models::{Card, START_TIME_FMT, TaskStatus};
 use chrono::{NaiveDate, Timelike};
 
+/// The hours of a day, one list of cards each.
+pub const HOURS: usize = 24;
+
 #[derive(Default)]
 pub struct Day {
     pub important: Vec<Card>,
     pub other: Vec<Card>,
     pub backlog: Vec<Card>,
-    pub hours: [Vec<Card>; 24],
+    pub hours: [Vec<Card>; HOURS],
     /// Scheduled before today and still open, oldest first: on no hour of this page.
     pub overdue: Vec<Card>,
     /// Starts on a later day: not shown, but counted so the page is not empty.

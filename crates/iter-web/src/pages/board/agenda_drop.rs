@@ -8,14 +8,14 @@ use crate::{
     prelude::*,
 };
 use iter_core::{
-    models::{Duration, Task, TaskStatus, parse_start_time, start_time_error},
+    models::{DEFAULT_DURATION, Task, TaskStatus, parse_start_time, start_time_error},
     reporting::parse_day,
 };
 use topcoat::router::content::Json;
 
 const DONE_STAYS: &str = "A done task stays in the hour it was planned for.";
 
-/// A task with no duration gets an hour, so it has a length on the agenda. A done task is
+/// A task with no duration gets the default duration ([`DEFAULT_DURATION`]), so it has a length on the agenda. A done task is
 /// history (task 152): its hour is when it was planned, and it is not moved.
 fn schedule(task: &mut Task, target: &str) -> std::result::Result<(), String> {
     if task.status == TaskStatus::Done {
@@ -28,7 +28,7 @@ fn schedule(task: &mut Task, target: &str) -> std::result::Result<(), String> {
     }
     let start = parse_start_time(target).ok_or_else(|| start_time_error(target))?;
     task.start_time = Some(start);
-    task.duration.get_or_insert(Duration(60));
+    task.duration.get_or_insert(DEFAULT_DURATION);
     Ok(())
 }
 
@@ -50,6 +50,7 @@ pub(super) async fn schedule_task(cx: &Cx, Form(drop): Form<Drop>) -> Result<Jso
 #[cfg(test)]
 mod tests {
     use super::*;
+    use iter_core::models::Duration;
 
     fn task() -> Task {
         iter_core::fixtures::task(1, "")

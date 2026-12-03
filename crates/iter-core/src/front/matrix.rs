@@ -22,6 +22,9 @@ const fn flags_at(n: usize) -> Priority {
     flags(n & 1 == 0, n & 2 == 0)
 }
 
+/// The drop target of the "Not placed" list, beside the quadrants' and none of theirs.
+pub const BACKLOG_TARGET: &str = "left";
+
 pub const QUADRANTS: [Quadrant; 4] = [
     Quadrant {
         target: "both",

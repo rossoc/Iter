@@ -12,7 +12,7 @@ use crate::{
 };
 use iter_core::{
     db::Table,
-    front::matrix::{self, Matrix, QUADRANTS, quadrant_index, split},
+    front::matrix::{self, BACKLOG_TARGET, Matrix, QUADRANTS, quadrant_index, split},
     models::{Priority, Task},
 };
 use topcoat::router::content::Json;
@@ -123,11 +123,11 @@ async fn screen(page: &BoardPage<Matrix, usize>, lead: &str, folded: bool) -> Re
         board_screen(board: board, section: BoardSection::Matrix, title: &title, post: &base, style: &style, said: &note, folded: folded, empty: empty,
             side: Child::new(view! {
                 if folded {
-                    side_rail(href: here.as_str(), label: UNPLACED, total: waiting, overdue: 0, target: "left")
+                    side_rail(href: here.as_str(), label: UNPLACED, total: waiting, overdue: 0, target: BACKLOG_TARGET)
                 } else {
                     side_lists(id: NOT_PLACED, label: UNPLACED,
                         side_fold(href: fold.as_str(), label: UNPLACED)
-                        unplaced_list(id: "waiting-title", title: UNPLACED, empty: "No unplaced tasks.", count: matrix.waiting.len(), target: "left", alone: true,
+                        unplaced_list(id: "waiting-title", title: UNPLACED, empty: "No unplaced tasks.", count: matrix.waiting.len(), target: BACKLOG_TARGET, alone: true,
                             for card in matrix.waiting.iter() {
                                 task_card(card: ctx.view(card, "Place", side_links.pick(card.task.id())), draggable: true)
                             }
@@ -139,7 +139,7 @@ async fn screen(page: &BoardPage<Matrix, usize>, lead: &str, folded: bool) -> Re
                 sticky_head(
                     pick_bar(verb: verb, title: &p.title, state: state, prompt: "Choose a quadrant.", cancel: links.cancel(p.id),
                         if now.is_some() {
-                            post_button(action: base.as_str(), fields: pick_fields(p.id, "left", Some(FORM_POST)), small: true, "Unplace")
+                            post_button(action: base.as_str(), fields: pick_fields(p.id, BACKLOG_TARGET, Some(FORM_POST)), small: true, "Unplace")
                         }
                     )
                 )
@@ -169,7 +169,7 @@ async fn screen(page: &BoardPage<Matrix, usize>, lead: &str, folded: bool) -> Re
 /// What the board's script posts: a quadrant's target word, or `left` for the unplaced list.
 fn place(task: &mut Task, target: &str) -> std::result::Result<Option<Priority>, String> {
     let chosen = match target {
-        "left" => None,
+        BACKLOG_TARGET => None,
         _ => Some(
             QUADRANTS
                 .iter()

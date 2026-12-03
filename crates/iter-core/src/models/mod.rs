@@ -32,7 +32,8 @@ pub use settings::Settings;
 pub use tag::is_hex_color;
 pub use tag::{IMPORTANT_TAG, Priority, Tag, URGENT_TAG};
 pub use task::{
-    Duration, ListFilter, MOMENT_FMT, START_TIME_FMT, Task, TaskEdit, TaskStatus, end_text,
+    DEFAULT_DURATION, Duration, ListFilter, MOMENT_FMT, START_TIME_FMT, Task, TaskEdit, TaskStatus,
+    end_text,
 };
 pub use task::{
     duration_error, duration_example, duration_hint, parse_start_time, start_time_error,

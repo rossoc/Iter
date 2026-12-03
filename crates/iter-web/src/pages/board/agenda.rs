@@ -13,7 +13,7 @@ use crate::{
 use chrono::{NaiveDate, NaiveDateTime, Timelike};
 use iter_core::{
     db::Table,
-    front::day::{Day, hour_label, hour_target, neighbours, split},
+    front::day::{Day, HOURS, hour_label, hour_target, neighbours, split},
     reporting::{fmt_date, parse_day},
 };
 
@@ -116,7 +116,7 @@ async fn screen(
     let date = fmt_date(day);
     let heading = day.format("%A %-d %B %Y").to_string();
     let style = colors.style();
-    let labels: Vec<String> = (0..24).map(hour_label).collect();
+    let labels: Vec<String> = (0..HOURS).map(hour_label).collect();
     let (before, after) = neighbours(day);
     let step = move |to: NaiveDate, what: &str| DayLink {
         href: with_side(day_url(id, to, pick), folded),

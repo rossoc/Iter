@@ -204,6 +204,9 @@ mod datetime_opt {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Duration(pub i64);
 
+/// The duration a task gets when it is scheduled without one.
+pub const DEFAULT_DURATION: Duration = Duration(60);
+
 /// The longest duration `hh:mm` accepts: a year of hours.
 const MAX_HOURS: i64 = 24 * 366;
 

@@ -225,10 +225,7 @@ pub fn wiki_action_url(project_id: i64, action: WikiAction) -> String {
 }
 
 pub fn task_step_url(id: i64, step: &str) -> String {
-    page_url(
-        &task_url(id),
-        &[(TAB, Some("agent")), ("step", Some(step))],
-    )
+    page_url(&task_url(id), &[(TAB, Some("agent")), ("step", Some(step))])
 }
 
 pub fn plan_step_url(id: i64, step: &str) -> String {
