@@ -55,7 +55,6 @@ impl Target {
         let wiki = scope::wiki(db, &spec)?;
         let notes_dir = wiki.levels[0].dir.clone();
         let permissions = crate::agent::permissions::for_instruction(
-            &crate::config::config().agent.allowed_tools,
             &project,
             "ingest",
             &crate::agent::instruction::layers_of(db, &project)?,
