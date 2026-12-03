@@ -256,6 +256,30 @@ mod tests {
         assert_eq!(labels(&out.hours[9]), ["early", "tie-1", "tie-2", "late"]);
     }
 
+    /// Task 152 R2: a done card handed to the split shows only in its hour of the day shown: a
+    /// done card of an earlier day is not overdue, an unscheduled one waits on no list.
+    /// Fails today: the split sends them to Overdue and the lists like open ones.
+    #[test]
+    fn a_done_card_shows_only_in_its_hour() {
+        let done = |label: &str, start: Option<&str>| {
+            let mut c = card(label, start, true);
+            c.task.status = TaskStatus::Done;
+            c
+        };
+        let out = split(
+            vec![
+                done("today", Some("2026-09-29 10:00")),
+                done("before", Some("2026-09-20 09:00")),
+                done("waiting", None),
+            ],
+            day(),
+            day(),
+        );
+        assert_eq!(labels(&out.hours[10]), ["today"]);
+        assert!(out.overdue.is_empty(), "a done card is never overdue");
+        assert_eq!(out.unscheduled(), 0, "a done card waits on no list");
+    }
+
     #[test]
     fn an_hour_is_labelled_and_targeted() {
         assert_eq!(hour_label(9), "09:00");

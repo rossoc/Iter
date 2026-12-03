@@ -1856,3 +1856,164 @@ fn the_unfinished_cards_query_uses_the_partial_index() {
         assert!(plan.contains(&index), "{sql}\nplans:\n{plan}");
     }
 }
+
+/// Task 152: the `done_at` of task `id`, read straight from its column.
+fn done_at(db: &Db, id: i64) -> Option<String> {
+    db.conn
+        .query_row(
+            "SELECT done_at FROM tasks WHERE id = ?1",
+            params![id],
+            |row| row.get(0),
+        )
+        .expect("tasks has a done_at column")
+}
+
+/// Task 152 R1: `tasks.done_at` (`%Y-%m-%d %H:%M`, local) is set when a task becomes done by any
+/// path (a saved task, a raw SQL update, an insert as done), kept when a done task is saved again
+/// (it is not a `Task` column the generic update overwrites), cleared when it leaves done.
+/// Fails today: there is no `done_at` column.
+#[test]
+fn a_task_records_when_it_became_done() {
+    use crate::models::START_TIME_FMT;
+    let db = db();
+    let project = insert_project(&db, "p");
+    let id = insert_task(&db, project, "t");
+    assert_eq!(done_at(&db, id), None, "an open task has no done_at");
+
+    let mut task = db.get::<Task>(id).expect("reads").expect("the task");
+    task.status = TaskStatus::Done;
+    db.save_task(Some(id), &task, &[]).expect("saves");
+    let stamped = done_at(&db, id).expect("set when the task became done");
+    let at = chrono::NaiveDateTime::parse_from_str(&stamped, START_TIME_FMT)
+        .unwrap_or_else(|e| panic!("done_at {stamped:?} is not {START_TIME_FMT}: {e}"));
+    let now = chrono::Local::now().naive_local();
+    assert!(
+        (now - at).num_minutes().abs() <= 1,
+        "done_at {stamped} is local now ({now})"
+    );
+
+    // saved again as done (renamed): the first completion time stays
+    db.conn
+        .execute(
+            "UPDATE tasks SET done_at = '2026-01-02 03:04' WHERE id = ?1",
+            params![id],
+        )
+        .expect("pins done_at");
+    task.name = "renamed".into();
+    db.save_task(Some(id), &task, &[]).expect("saves");
+    assert_eq!(done_at(&db, id).as_deref(), Some("2026-01-02 03:04"));
+
+    // back to work: cleared
+    task.status = TaskStatus::Wip;
+    db.save_task(Some(id), &task, &[]).expect("saves");
+    assert_eq!(done_at(&db, id), None, "a reopened task has no done_at");
+
+    // any path: a plain SQL update (sync, an agent) sets it too
+    db.conn
+        .execute(
+            "UPDATE tasks SET status = 'done' WHERE id = ?1",
+            params![id],
+        )
+        .expect("updates");
+    assert!(done_at(&db, id).is_some(), "set by a raw status update");
+
+    // inserted as done: set
+    let born_done = db
+        .insert(&Task {
+            status: TaskStatus::Done,
+            ..fixtures::task(project, "born done")
+        })
+        .expect("inserts");
+    assert!(done_at(&db, born_done).is_some(), "set on an insert as done");
+}
+
+/// Task 152 R1: the migration dates the tasks already done by their last session's end (to the
+/// minute); a done task with no session, and an open one, keep no `done_at`.
+/// Fails today: there is no `done_at` column.
+#[test]
+fn migrating_dates_done_tasks_by_their_last_session() {
+    use crate::fixtures::add_session;
+    let db = db();
+    let project = insert_project(&db, "p");
+    let done = |name: &str| {
+        db.insert(&Task {
+            status: TaskStatus::Done,
+            ..fixtures::task(project, name)
+        })
+        .expect("inserts")
+    };
+    let (worked, never) = (done("worked"), done("never worked"));
+    let open = insert_task(&db, project, "open");
+    add_session(&db, worked, dt("2026-09-29 09:00"), Some(dt("2026-09-29 10:00")));
+    add_session(&db, worked, dt("2026-09-29 11:00"), Some(dt("2026-09-29 11:45")));
+    add_session(&db, open, dt("2026-09-29 09:00"), Some(dt("2026-09-29 10:00")));
+    // as on a database from before the column: nothing recorded
+    db.conn
+        .execute("UPDATE tasks SET done_at = NULL", [])
+        .expect("clears");
+    remigrate(&db).expect("migrates");
+    assert_eq!(done_at(&db, worked).as_deref(), Some("2026-09-29 11:45"));
+    assert_eq!(done_at(&db, never), None);
+    assert_eq!(done_at(&db, open), None);
+}
+
+/// Task 152 R2: the agenda's hours read the done tasks scheduled on the day (folded side), while
+/// the side's counts, the matrix's placed cards and its Unplaced count still leave done tasks out.
+/// Fails today: `cards_on_day` filters done tasks.
+#[test]
+fn the_day_keeps_its_done_cards_and_the_lists_leave_them_out() {
+    let db = db();
+    let work = board_world(&db);
+    let today = day("2026-09-29");
+    let counts = (
+        db.count_unscheduled(work, today, today).expect("count"),
+        db.count_unplaced(work).expect("count"),
+        db.cards_placed(work).expect("cards").len(),
+    );
+    let p = db
+        .projects_in::<Board>(work)
+        .expect("roster")
+        .into_iter()
+        .find(|p| p.name == "p")
+        .expect("project p")
+        .id();
+    for (name, start) in [
+        ("done today", Some("2026-09-29 10:00")),
+        ("done before", Some("2026-09-20 09:00")),
+        ("done unscheduled", None),
+    ] {
+        let id = db
+            .insert(&Task {
+                status: TaskStatus::Done,
+                matrix_placed: true,
+                start_time: start.map(dt),
+                ..fixtures::task(p, name)
+            })
+            .expect("task");
+        db.set_priority(
+            id,
+            Priority {
+                urgent: true,
+                important: true,
+            },
+        )
+        .expect("flags");
+    }
+    let mut names: Vec<String> = db
+        .cards_on_day(work, today)
+        .expect("cards")
+        .into_iter()
+        .map(|c| c.task.name)
+        .collect();
+    names.sort();
+    assert_eq!(names, ["c", "done today"]);
+    assert_eq!(
+        (
+            db.count_unscheduled(work, today, today).expect("count"),
+            db.count_unplaced(work).expect("count"),
+            db.cards_placed(work).expect("cards").len(),
+        ),
+        counts,
+        "done tasks stay out of the side lists and the matrix"
+    );
+}
