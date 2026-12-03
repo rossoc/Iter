@@ -67,9 +67,9 @@
 .voice-button{position:relative;z-index:2;pointer-events:auto;display:flex;align-items:center;justify-content:center;box-sizing:border-box;
   width:var(--voice-size);height:var(--voice-size);touch-action:none;user-select:none;-webkit-user-select:none;-webkit-user-drag:none;
   transition:background var(--fast) var(--ease-out),border-color var(--fast) var(--ease-out),color var(--fast) var(--ease-out)}
-/* a button of iter's wherever it is (task 403, R2): in the bar like Filter and Search, and the
-   same in the chat's field, at Q's pie and on the chat page: .button's border, fill and corner,
-   a muted icon. Hovered (R5) the border and the icon turn accent over .button:hover's tint
+/* a button of iter's (task 403, R2): in the bar like Filter and Search, and the same at Q's pie:
+   .button's border, fill and corner, a muted icon (in the field it drops the border and the fill,
+   below). Hovered (R5) the border and the icon turn accent over .button:hover's tint
    (never an accent fill), focused or with the pie open the accent too; the keyboard's focus
    draws task 320's line on its own border. */
 .voice-button{border:1px solid var(--control-line);border-radius:var(--r-md);background:var(--bg-2);color:var(--muted);
@@ -77,6 +77,14 @@
 .voice-button:is(:hover,:focus-visible,[aria-expanded="true"]){color:var(--accent);border-color:var(--accent)}
 .voice-button:hover{background:var(--bg-3)}
 .voice-button:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+/* in the field (the open chat, the early restore, the chat page) the button is part of the field,
+   like the New project path field's folder button (task 446, R1): only the field's box draws a
+   border; the button has none and no fill, its icon muted. Hovered or focused the icon turns
+   accent over a faint tint, still with no border; the keyboard's focus keeps its 2px line. No
+   border either under forced colours (border:0 beats the forced block's ButtonText one). */
+.voice:is([data-open],[data-page]) .voice-button,.voice-open .voice:not([inert],[data-page]) .voice-button{border:0;background:transparent}
+.voice:is([data-open],[data-page]) .voice-button:is(:hover,:focus-visible),
+.voice-open .voice:not([inert],[data-page]) .voice-button:is(:hover,:focus-visible){background:var(--bg-3);color:var(--accent)}
 /* the hit area: a finger's --touch on a coarse pointer (below) */
 .voice-button::before{content:"";position:absolute;inset:-4px;border-radius:50%}
 .voice-button .i{stroke-width:2.25;-webkit-user-drag:none}
