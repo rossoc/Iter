@@ -2,7 +2,12 @@
 
 use chrono::NaiveDateTime;
 use iter_core::{app::App, db::Db, error::IterError, secret::KeyStore};
-use std::{ops::Deref, path::PathBuf, sync::Mutex};
+use std::{
+    ops::Deref,
+    os::unix::fs::MetadataExt,
+    path::{Path, PathBuf},
+    sync::Mutex,
+};
 use topcoat::{Result, context::Cx, router::path_param};
 
 // The `{id}` of every route with one: a number, else a 400.
@@ -16,17 +21,28 @@ pub fn path_id(cx: &Cx) -> Result<i64> {
 /// connection goes back to the idle ones when it is dropped. An iter error, so a form's save
 /// (which answers one) can open it too.
 pub fn app() -> iter_core::error::Result<KeptApp> {
-    let mut kept = kept_db()?;
-    let db = kept.db.take().expect("held until dropped");
-    Ok(KeptApp {
-        app: Some(App::over(db, now())),
-        path: std::mem::take(&mut kept.path),
-    })
+    Ok(kept_db()?.map(|db| App::over(db, now())))
 }
 
-/// The connections no request holds, with the file each is over: opened and migrated once, so
-/// their `prepare_cached` statements serve request after request (task 171).
-static IDLE: Mutex<Vec<(PathBuf, Db)>> = Mutex::new(Vec::new());
+/// What a database file is on disk (device, inode): a file removed and made again, or another
+/// renamed over it, at the same path is another one.
+type FileId = (u64, u64);
+
+/// The identity of the file at `path` now; `None` when there is none.
+fn file_id(path: &Path) -> Option<FileId> {
+    std::fs::metadata(path).ok().map(|m| (m.dev(), m.ino()))
+}
+
+/// A connection no request holds, with the file it is over.
+struct Idle {
+    path: PathBuf,
+    id: FileId,
+    db: Db,
+}
+
+/// The connections no request holds: opened and migrated once, so their `prepare_cached`
+/// statements serve request after request (task 171).
+static IDLE: Mutex<Vec<Idle>> = Mutex::new(Vec::new());
 
 /// More idle connections than this (requests that ran at once) are closed when given back.
 const MOST_IDLE: usize = 8;
@@ -39,72 +55,112 @@ pub fn fresh_db() -> Result<KeptDb> {
 
 fn kept_db() -> iter_core::error::Result<KeptDb> {
     let path = iter_core::config::load()?.db_path()?;
-    let idle = IDLE.lock().ok().and_then(|mut idle| {
-        let at = idle.iter().rposition(|(file, _)| *file == path)?;
-        Some(idle.swap_remove(at).1)
-    });
-    // a file removed since (a scratch database made again) is opened anew
-    let db = match idle {
-        Some(db) if path.exists() => db,
-        _ => Db::open(&path).map_err(|source| IterError::OpenDb {
-            path: path.clone(),
-            source: Box::new(source),
-        })?,
+    // one stat a request: an idle connection serves only the file now at the path (task 453)
+    let id = file_id(&path);
+    let (idle, stale) = take_idle(&path, id);
+    // closed before a new connection opens: closing one over the old file deletes `<path>-wal`
+    // by name, which must not be the new file's journal yet
+    drop(stale);
+    let (db, id) = match idle {
+        Some(db) => (db, id),
+        None => {
+            let db = Db::open(&path).map_err(|source| IterError::OpenDb {
+                path: path.clone(),
+                source: Box::new(source),
+            })?;
+            (db, file_id(&path))
+        }
     };
-    Ok(KeptDb { db: Some(db), path })
+    Ok(Kept {
+        held: Some(db),
+        path,
+        id,
+    })
 }
 
-/// Puts `db` (over the file `path`) with the idle connections, unless there are enough.
-fn give_back(path: PathBuf, db: Db) {
+/// An idle connection over the file `id` at `path`, taken out of the idle ones, and the idle
+/// connections over a file the path no longer names (removed or replaced since), taken out to
+/// be closed.
+fn take_idle(path: &Path, id: Option<FileId>) -> (Option<Db>, Vec<Idle>) {
+    let Ok(mut idle) = IDLE.lock() else {
+        return (None, Vec::new());
+    };
+    let stale: Vec<Idle> = idle
+        .extract_if(.., |i| i.path == path && Some(i.id) != id)
+        .collect();
+    let at = idle.iter().rposition(|i| i.path == path);
+    (at.map(|at| idle.swap_remove(at).db), stale)
+}
+
+/// Puts `kept` with the idle connections, unless there are enough.
+fn give_back(kept: Idle) {
     if let Ok(mut idle) = IDLE.lock()
         && idle.len() < MOST_IDLE
     {
-        idle.push((path, db));
+        idle.push(kept);
     }
 }
 
-/// A connection held by one request; it derefs to [`Db`] and goes back to the idle ones when
-/// dropped.
-pub struct KeptDb {
-    db: Option<Db>,
+/// What a kept connection can be held as: the connection itself, or an app over it.
+pub trait OverDb {
+    /// The connection, to give back.
+    fn into_db(self) -> Db;
+}
+
+impl OverDb for Db {
+    fn into_db(self) -> Db {
+        self
+    }
+}
+
+impl OverDb for App {
+    fn into_db(self) -> Db {
+        self.db
+    }
+}
+
+/// A connection held by one request, as a `T` ([`Db`] or an [`App`] over it); it derefs to the
+/// `T` and its connection goes back to the idle ones when dropped.
+pub struct Kept<T: OverDb> {
+    held: Option<T>,
     path: PathBuf,
+    /// The file the connection opened; `None` (not given back) when it could not be read.
+    id: Option<FileId>,
 }
 
-impl Deref for KeptDb {
-    type Target = Db;
+/// A kept connection: what [`fresh_db`] gives.
+pub type KeptDb = Kept<Db>;
 
-    fn deref(&self) -> &Db {
-        self.db.as_ref().expect("held until dropped")
-    }
-}
+/// An [`App`] over a kept connection: what [`app`] gives.
+pub type KeptApp = Kept<App>;
 
-impl Drop for KeptDb {
-    fn drop(&mut self) {
-        if let Some(db) = self.db.take() {
-            give_back(std::mem::take(&mut self.path), db);
+impl<T: OverDb> Kept<T> {
+    /// The same connection, held as what `f` makes of it.
+    fn map<U: OverDb>(mut self, f: impl FnOnce(T) -> U) -> Kept<U> {
+        Kept {
+            held: self.held.take().map(f),
+            path: std::mem::take(&mut self.path),
+            id: self.id,
         }
     }
 }
 
-/// An [`App`] over a kept connection, held by one request; it derefs to the app and gives its
-/// connection back when dropped.
-pub struct KeptApp {
-    app: Option<App>,
-    path: PathBuf,
-}
+impl<T: OverDb> Deref for Kept<T> {
+    type Target = T;
 
-impl Deref for KeptApp {
-    type Target = App;
-
-    fn deref(&self) -> &App {
-        self.app.as_ref().expect("held until dropped")
+    fn deref(&self) -> &T {
+        self.held.as_ref().expect("held until dropped")
     }
 }
 
-impl Drop for KeptApp {
+impl<T: OverDb> Drop for Kept<T> {
     fn drop(&mut self) {
-        if let Some(app) = self.app.take() {
-            give_back(std::mem::take(&mut self.path), app.db);
+        if let (Some(held), Some(id)) = (self.held.take(), self.id) {
+            give_back(Idle {
+                path: std::mem::take(&mut self.path),
+                id,
+                db: held.into_db(),
+            });
         }
     }
 }
