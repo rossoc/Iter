@@ -603,9 +603,15 @@ Built:
   `Stop` its `last_assistant_message`; a `Notification` the pending tool call read from the
   transcript (a menu's questions and options, the command a permission is for), never over
   a recorded question. `iter session last` prints it; `iter session say <task> -m <text>`
-  pastes the answer bracketed into the `claude` window and presses Enter, only for a
-  question, only while claude runs in that pane (never into its shell), once (the marker
-  is removed). A dialog is not answered by voice: the agent reads it and offers `iter
+  sends to the claude in that session whenever it idles at its input, waiting or not
+  (task 412): the text is pasted bracketed into the `claude` window and Enter pressed,
+  checking claude took it (Enter once more if not), and the marker is removed. `-m` is
+  optional: without it a prompt pasted there but left unsent is sent. A message is refused
+  while an unsent paste fills the box, and any say is refused while a dialog is open (the
+  user answers it in the session) or when claude no longer runs there and the task's
+  worktree is gone. A window back at its shell (a reboot), or missing, while the worktree
+  lives gets `claude --continue` and the resume prompt first, the message after it (task
+  444). A dialog is not answered by voice: the agent reads it and offers `iter
   session open`, which switches to the session inside tmux or opens an Alacritty window on
   it (else prints the attach command). A trial showed an interactive transcript does not
   yet hold the reply when `Stop` runs, so the transcript is read for it only when the
