@@ -162,7 +162,7 @@ async fn screen(values: &Values, #[default] error: Option<&FormError>) -> Result
         .unwrap_or_default();
     let statuses = crate::parts::task_fields::status_options();
     Ok(view! {
-        frame(
+        site_frame(
             title: &["Settings"],
             error: error,
             current: SETTINGS,

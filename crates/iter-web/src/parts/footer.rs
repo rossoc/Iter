@@ -1,4 +1,5 @@
-//! The footer of every page (`ui/site_footer.rs`); one that cannot be built is left out, never breaking a page.
+//! The data of the footer of every page (the view is `ui/site_footer.rs`; `site_frame` adds it);
+//! one that cannot be built is left out, never breaking a page.
 
 use crate::prelude::*;
 use iter_core::{

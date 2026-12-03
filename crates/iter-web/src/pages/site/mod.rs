@@ -7,7 +7,6 @@ pub mod document;
 pub mod error_page;
 pub mod folder_picker;
 pub mod folders;
-pub mod footer;
 pub mod live;
 pub mod projects;
 pub mod search_index;

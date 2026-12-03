@@ -1,6 +1,9 @@
 //! The skeleton of every edit and create page: frame, header, form with error box, Name and Description, Save / Cancel.
 
-use crate::{parts::form_groups::*, prelude::*};
+use crate::{
+    parts::{form_groups::*, site_frame::site_frame},
+    prelude::*,
+};
 
 fn heading(kind: &str, subject: &str, creating: bool) -> (String, [String; 2]) {
     if creating {
@@ -25,7 +28,7 @@ async fn titled(
 ) -> Result<impl View> {
     let parts = [head, subject];
     Ok(view! {
-        frame(title: &parts, error: error, current: current, (child))
+        site_frame(title: &parts, error: error, current: current, (child))
     })
 }
 

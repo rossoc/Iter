@@ -1,7 +1,6 @@
 //! The frame: the document of every page (head, top bar, centered main pane, footer).
 
 use super::{all::*, kit::*};
-use crate::pages::site::footer::site_footer_for;
 
 /// The main nav `(label, href, icon)`; hrefs equal `url::PROJECTS`/`BOARDS`/`SETTINGS` (tested
 /// in `url.rs`). The brand links to `/`, the chat.
@@ -28,7 +27,7 @@ pub(super) fn document_title(parts: &[&str], error: bool) -> String {
 }
 
 /// The whole document of a page: doctype, `<html lang>`, the `<head>` (charset, viewport,
-/// favicon, stylesheet and the `<title>`), the body and the site footer. The frame writes it, not
+/// favicon, stylesheet and the `<title>`), the body and `footer`, written last in it. The frame writes it, not
 /// a topcoat layout: topcoat 0.9 has no head slot and a layout renders before the page knows its
 /// title, so a layout could only put the title in the body (a11y F7, task 440).
 /// `title` parts feed [`document_title`]. `error` is the
@@ -38,8 +37,9 @@ pub(super) fn document_title(parts: &[&str], error: bool) -> String {
 /// (`modal.rs`): the rest becomes `inert` and `modal.js` is loaded for Esc and the focus trap.
 /// `<main>` is a live region (`data-live`): `live.js` swaps it for a fresh copy of the page when
 /// the data behind it changes (`GET /live`). The AI button (`voice.rs`) sits outside it, with the
-/// bottom chat unless `chat_page` (the chat, `/` and `/chat/{day}`, is the chat itself). The chat
-/// page has no footer either: its composer is the page's end (tasks 351, 358).
+/// bottom chat unless `chat_page` (the chat, `/` and `/chat/{day}`, is the chat itself).
+/// `footer` is a slot: the site footer reads the database, which no `ui` component does, so the
+/// pages pass it through `parts::site_frame` (none on the chat page, tasks 351, 358).
 #[component]
 pub async fn frame(
     title: &[&str],
@@ -48,6 +48,7 @@ pub async fn frame(
     #[default] current: &str,
     #[default] dialog: Option<Child<'_>>,
     #[default] chat_page: bool,
+    #[default] footer: Option<Child<'_>>,
     child: Child<'_>,
 ) -> Result<impl View> {
     let covered = dialog.is_some();
@@ -93,7 +94,9 @@ pub async fn frame(
                 <script src="/modal.js" defer=""></script>
             }
         </div>
-        if !chat_page { site_footer_for() }
+        if let Some(footer) = footer {
+            (footer)
+        }
         </body>
         </html>
     })

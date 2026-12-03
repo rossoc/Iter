@@ -61,7 +61,7 @@ pub(super) async fn list_page(cx: &Cx) -> Result<impl View> {
 #[component]
 async fn list_screen(uses: &[Use]) -> Result<impl View> {
     Ok(view! {
-        frame(title: &["Agents"], current: "/agents",
+        site_frame(title: &["Agents"], current: "/agents",
             page_header(title: "Agents")
             data_table(caption: "Agents of every task, the latest first", columns: &["Agent", "Task", "Status"],
                 class: "tasks agents", empty: uses.is_empty().then_some("No agents yet."),
@@ -299,7 +299,7 @@ async fn detail_screen(a: &Loaded, part: Part, raw: bool) -> Result<impl View> {
     ];
     let parts = [a.task.as_str(), "Agent"];
     Ok(view! {
-        frame(title: &parts, current: "/agents",
+        site_frame(title: &parts, current: "/agents",
             page_header(title: &title, kicker: Kicker::Crumbs(&crumbs))
             tabs(label: "Sections", items: &items)
             info_columns(

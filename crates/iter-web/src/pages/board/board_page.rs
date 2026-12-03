@@ -78,7 +78,7 @@ pub async fn board_screen(
     child: Child<'_>,
 ) -> Result<impl View> {
     Ok(view! {
-        frame(
+        site_frame(
             title: title,
             said: said,
             current: BOARDS,

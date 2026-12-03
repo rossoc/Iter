@@ -3,7 +3,7 @@
 
 use super::chat_day_url;
 use crate::pages::voice::transcripts;
-use crate::prelude::*;
+use crate::{parts::site_frame::site_frame, prelude::*};
 use chrono::NaiveDate;
 use iter_core::voice::transcript::{day, days};
 use std::path::Path;
@@ -96,7 +96,7 @@ impl Chat {
 async fn chat_screen(page: &Chat) -> Result<impl View> {
     let title = [page.title.as_str()];
     Ok(view! {
-        frame(
+        site_frame(
             title: &title,
             chat_page: true,
             chat_view(

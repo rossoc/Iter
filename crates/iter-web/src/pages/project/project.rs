@@ -126,7 +126,7 @@ pub async fn screen(
     let dialog = task_create.map(|create| Child::new(view! { task_modal(create: create) }));
     let refused = task_create.and_then(|c| c.error.as_ref());
     Ok(view! {
-        frame(
+        site_frame(
             title: &parts,
             error: refused,
             dialog: dialog,

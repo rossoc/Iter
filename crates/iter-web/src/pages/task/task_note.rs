@@ -134,7 +134,7 @@ async fn file_screen(page: &FilePage) -> Result<impl View> {
     };
     let here = task_file_url(*task_id, *kind, name);
     Ok(view! {
-        frame(
+        site_frame(
             title: &parts,
             error: error.as_ref(),
             page_header(title: title, kicker: Kicker::Crumbs(crumbs))
