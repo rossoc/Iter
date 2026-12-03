@@ -1093,28 +1093,11 @@ mod tests {
     /// HOME and config, no TMUX) so its stderr can be read. Fails today: SessionAlreadyExists.
     #[test]
     fn session_new_resumes_a_session_the_reboot_killed() {
-        const CHILD: &str = "ITER_TEST_444_RESUMED_CHILD";
-        if std::env::var_os(CHILD).is_none() {
-            let home = fixtures::scratch("session-resume-home");
-            std::fs::create_dir_all(home.join("config")).unwrap();
-            let module = module_path!().split_once("::").map_or("", |(_, m)| m);
-            let test = format!("{module}::session_new_resumes_a_session_the_reboot_killed");
-            let out = std::process::Command::new(std::env::current_exe().unwrap())
-                .args([test.as_str(), "--exact", "--nocapture", "--test-threads=1"])
-                .env(CHILD, "1")
-                .env("HOME", &home)
-                .env("XDG_CONFIG_HOME", home.join("config"))
-                .env("TMUX_TMPDIR", &home)
-                .env_remove("TMUX")
-                .output()
-                .expect("the test binary runs");
-            let _ = std::fs::remove_dir_all(&home);
-            let stdout = String::from_utf8_lossy(&out.stdout);
-            let stderr = String::from_utf8_lossy(&out.stderr);
-            assert!(
-                out.status.success() && stdout.contains("1 passed"),
-                "the child failed:\n--- stdout\n{stdout}\n--- stderr\n{stderr}"
-            );
+        if let Some(stderr) = fixtures::scratch_config_stderr(
+            module_path!(),
+            "session_new_resumes_a_session_the_reboot_killed",
+            None,
+        ) {
             let note = stderr
                 .lines()
                 .find(|l| l.starts_with("note: resuming 'web/login'"))
@@ -1885,100 +1868,6 @@ mod tests {
         (a, worktree)
     }
 
-    /// R1, R5 of task 449: the claude window runs only a shell and the worktree lives. `say -m`
-    /// replaces the shell with `claude --continue` in the worktree (`respawn-pane -k -c`, the
-    /// command #444's resumed windows run), then pastes ONE prompt, the `resume` instruction and
-    /// the message after it, and sends it with Enter; the marker goes. In a scratch config (the
-    /// default windows: the command is `claude`). Fails today: refused, "claude no longer runs".
-    #[test]
-    fn session_say_resumes_claude_in_a_shell_window() {
-        if fixtures::in_scratch_config(
-            module_path!(),
-            "session_say_resumes_claude_in_a_shell_window",
-            None,
-        ) {
-            return;
-        }
-        let (a, worktree) = restored("say-449-resume", "zsh", true);
-        let message = "Ship the fix.";
-        let out = session_say(
-            &a.app,
-            &TmuxClient::new(&a.runner, false),
-            Some("app/Fix it"),
-            Some(message),
-        );
-        let calls = a.runner.calls();
-        let out = out.unwrap_or_else(|e| panic!("{e}: {calls:?}"));
-        assert!(out.to_lowercase().contains("resum"), "{out:?}");
-
-        let target = iter_core::tmux::window_target(&a.session, "claude");
-        let respawn = format!("tmux respawn-pane -k -t {target} -c {worktree} claude --continue");
-        let respawned = calls
-            .iter()
-            .position(|c| *c == respawn)
-            .unwrap_or_else(|| panic!("{respawn}: {calls:?}"));
-        let sets = positions(&calls, "tmux set-buffer");
-        assert_eq!(sets.len(), 1, "one prompt: {calls:?}");
-        let set = &calls[sets[0]];
-        assert!(
-            respawned < sets[0],
-            "claude starts before the paste: {calls:?}"
-        );
-        let resume = set
-            .find("restarted")
-            .unwrap_or_else(|| panic!("the resume instruction: {set}"));
-        assert!(set.contains("Fix it"), "rendered for the task: {set}");
-        assert!(
-            set.ends_with(&format!("\n\n{message}")) && resume < set.len() - message.len(),
-            "the message after the resume instruction, a blank line between: {set}"
-        );
-        let pasted = positions(&calls, "tmux paste-buffer");
-        assert_eq!(pasted.len(), 1, "{calls:?}");
-        assert!(
-            calls[pasted[0]].ends_with(&format!("-t {target}")),
-            "{calls:?}"
-        );
-        assert_eq!(
-            typed(&calls).last().map(|c| c.as_str()),
-            Some(format!("tmux send-keys -t {target} Enter").as_str()),
-            "sent with Enter: {calls:?}"
-        );
-        assert!(!a.dir.awaiting_path().exists(), "the marker is cleared");
-        let _ = std::fs::remove_dir_all(&worktree);
-    }
-
-    /// R1 of task 449: without -m, the resumed claude gets the `resume` instruction alone, sent;
-    /// not "nothing to send". Fails today: refused, "claude no longer runs".
-    #[test]
-    fn session_say_without_a_message_resumes_with_resume_alone() {
-        if fixtures::in_scratch_config(
-            module_path!(),
-            "session_say_without_a_message_resumes_with_resume_alone",
-            None,
-        ) {
-            return;
-        }
-        let (a, worktree) = restored("say-449-bare", "zsh", true);
-        let out = session_say(
-            &a.app,
-            &TmuxClient::new(&a.runner, false),
-            Some("app/Fix it"),
-            None,
-        );
-        let calls = a.runner.calls();
-        out.unwrap_or_else(|e| panic!("{e}: {calls:?}"));
-        assert_eq!(positions(&calls, "tmux respawn-pane").len(), 1, "{calls:?}");
-        let sets = positions(&calls, "tmux set-buffer");
-        assert_eq!(sets.len(), 1, "{calls:?}");
-        assert!(calls[sets[0]].contains("restarted"), "{}", calls[sets[0]]);
-        assert!(
-            typed(&calls).last().is_some_and(|c| c.ends_with("Enter")),
-            "sent with Enter: {calls:?}"
-        );
-        assert!(!a.dir.awaiting_path().exists(), "the marker is cleared");
-        let _ = std::fs::remove_dir_all(&worktree);
-    }
-
     /// R2 of task 449: a window that runs claude is sent to as before, though the worktree
     /// lives: no respawn, and the buffer holds the message alone (no resume instruction).
     #[test]
@@ -2007,169 +1896,235 @@ mod tests {
         let _ = std::fs::remove_dir_all(&worktree);
     }
 
-    /// R3 of task 449: a shell in the claude window and the worktree gone: refused as before,
-    /// nothing respawned nor typed, still waiting. (Guard: passes today.)
-    #[test]
-    fn session_say_to_a_shell_with_its_worktree_gone_is_refused() {
-        let (a, _) = restored("say-449-gone", "zsh", false);
-        let e = session_say(
-            &a.app,
-            &TmuxClient::new(&a.runner, false),
-            Some("app/Fix it"),
-            Some("Ship the fix."),
-        )
-        .unwrap_err();
-        assert!(one_line(&e).contains("claude no longer runs"), "{e}");
-        let calls = a.runner.calls();
-        assert!(
-            positions(&calls, "tmux respawn-pane").is_empty(),
-            "{calls:?}"
-        );
-        assert!(typed(&calls).is_empty(), "{calls:?}");
-        assert!(a.dir.is_awaiting());
+    /// The two ways `say` finds the claude window of a restored session it resumes: running
+    /// only a shell (task 449) or not there at all (task 452). `pane` is what [`restored`]
+    /// makes it run; `start` the one tmux call that brings `claude --continue` back in the
+    /// worktree (`{target}`, `{session}`, `{worktree}` filled in), `never` the call that must
+    /// not come; `how` the start of what `say` prints; `refusal` what it says when the
+    /// worktree is gone.
+    struct Comeback {
+        name: &'static str,
+        pane: &'static str,
+        start: &'static str,
+        never: &'static str,
+        how: &'static str,
+        refusal: &'static str,
     }
 
-    // ---- task 452: a restored session with no claude window at all ----
+    const COMEBACKS: [Comeback; 2] = [
+        Comeback {
+            name: "shell",
+            pane: "zsh",
+            start: "tmux respawn-pane -k -t {target} -c {worktree} claude --continue",
+            never: "tmux new-window",
+            how: "resumed claude in '{target}'",
+            refusal: "claude no longer runs in '{target}': the text would run in its shell, so nothing was sent",
+        },
+        Comeback {
+            name: "missing",
+            pane: "",
+            start: "tmux new-window -t ={session}: -n claude -c {worktree} claude --continue",
+            never: "tmux respawn-pane",
+            how: "created the missing window '{target}' and resumed claude there",
+            refusal: "'{session}' has no claude window ('{target}') and its worktree is gone, so claude cannot be resumed there: nothing was sent",
+        },
+    ];
 
-    /// R1 of task 452: the session lives but has NO claude window (`iter internal restore`
-    /// recreated it bare) and the worktree lives. `say -m x` opens the window with `new-window
-    /// -t =<session>: -n claude -c <worktree> claude --continue`, no respawn-pane, then pastes
-    /// ONE prompt, the `resume` instruction and x after a blank line, into that window and sends
-    /// it with Enter; the output says it created the window. Fails today: `respawn-pane` on the
-    /// missing window, tmux's "can't find window" (#451).
+    impl Comeback {
+        fn fill(&self, text: &str, a: &Arranged, worktree: &str) -> String {
+            text.replace(
+                "{target}",
+                &iter_core::tmux::window_target(&a.session, "claude"),
+            )
+            .replace("{session}", &a.session)
+            .replace("{worktree}", worktree)
+        }
+    }
+
+    /// R1, R5 of task 449 and R1 of task 452: the claude window runs only a shell, or is not
+    /// there, and the worktree lives. `say -m` brings `claude --continue` back in the worktree
+    /// (`respawn-pane -k -c` into the shell, `new-window` for a missing window: one call, never
+    /// the other), then pastes ONE prompt, the `resume` instruction and the message after a
+    /// blank line, into that window and sends it with Enter; the marker goes. What it prints
+    /// names how claude came back (a missing window is "created"). In a scratch config (the
+    /// default windows: the command is `claude`).
     #[test]
-    fn session_say_creates_a_missing_claude_window() {
+    fn session_say_resumes_a_restored_claude_window() {
         if fixtures::in_scratch_config(
             module_path!(),
-            "session_say_creates_a_missing_claude_window",
+            "session_say_resumes_a_restored_claude_window",
             None,
         ) {
             return;
         }
-        let (a, worktree) = restored("say-452-missing", "", true);
-        let message = "Ship the fix.";
-        let out = session_say(
-            &a.app,
-            &TmuxClient::new(&a.runner, false),
-            Some("app/Fix it"),
-            Some(message),
-        );
-        let calls = a.runner.calls();
-        let out = out.unwrap_or_else(|e| panic!("{e}: {calls:?}"));
-        assert!(
-            out.contains("created"),
-            "says the window was created: {out:?}"
-        );
-        assert!(out.to_lowercase().contains("resum"), "{out:?}");
+        for case in &COMEBACKS {
+            let name = case.name;
+            let (a, worktree) = restored(&format!("say-resume-{name}"), case.pane, true);
+            let message = "Ship the fix.";
+            let out = session_say(
+                &a.app,
+                &TmuxClient::new(&a.runner, false),
+                Some("app/Fix it"),
+                Some(message),
+            );
+            let calls = a.runner.calls();
+            let out = out.unwrap_or_else(|e| panic!("{name}: {e}: {calls:?}"));
+            assert_eq!(
+                out,
+                format!(
+                    "{} (claude --continue) and sent it the resume prompt and the message for {}",
+                    case.fill(case.how, &a, &worktree),
+                    a.label
+                ),
+                "{name}"
+            );
+            assert!(out.to_lowercase().contains("resum"), "{name}: {out:?}");
+            assert_eq!(
+                out.contains("created"),
+                name == "missing",
+                "{name}: {out:?}"
+            );
 
-        let new_window = format!(
-            "tmux new-window -t ={}: -n claude -c {worktree} claude --continue",
-            a.session
-        );
-        let created = calls
-            .iter()
-            .position(|c| *c == new_window)
-            .unwrap_or_else(|| panic!("{new_window}: {calls:?}"));
-        assert_eq!(positions(&calls, "tmux new-window").len(), 1, "{calls:?}");
-        assert!(
-            positions(&calls, "tmux respawn-pane").is_empty(),
-            "no respawn of a window that is not there: {calls:?}"
-        );
-        let sets = positions(&calls, "tmux set-buffer");
-        assert_eq!(sets.len(), 1, "one prompt: {calls:?}");
-        assert!(
-            created < sets[0],
-            "claude starts before the paste: {calls:?}"
-        );
-        let set = &calls[sets[0]];
-        let resume = set
-            .find("restarted")
-            .unwrap_or_else(|| panic!("the resume instruction: {set}"));
-        assert!(set.contains("Fix it"), "rendered for the task: {set}");
-        assert!(
-            set.ends_with(&format!("\n\n{message}")) && resume < set.len() - message.len(),
-            "the message after the resume instruction, a blank line between: {set}"
-        );
-        let target = iter_core::tmux::window_target(&a.session, "claude");
-        let pasted = positions(&calls, "tmux paste-buffer");
-        assert_eq!(pasted.len(), 1, "{calls:?}");
-        assert!(
-            calls[pasted[0]].ends_with(&format!("-t {target}")),
-            "{calls:?}"
-        );
-        assert_eq!(
-            typed(&calls).last().map(|c| c.as_str()),
-            Some(format!("tmux send-keys -t {target} Enter").as_str()),
-            "sent with Enter: {calls:?}"
-        );
-        assert!(!a.dir.awaiting_path().exists(), "the marker is cleared");
-        let _ = std::fs::remove_dir_all(&worktree);
+            let start = case.fill(case.start, &a, &worktree);
+            let started = calls
+                .iter()
+                .position(|c| *c == start)
+                .unwrap_or_else(|| panic!("{name}: {start}: {calls:?}"));
+            let kind = case.start.split(" -").next().unwrap();
+            assert_eq!(positions(&calls, kind).len(), 1, "{name}: {calls:?}");
+            assert!(
+                positions(&calls, case.never).is_empty(),
+                "{name}: no {}: {calls:?}",
+                case.never
+            );
+            let sets = positions(&calls, "tmux set-buffer");
+            assert_eq!(sets.len(), 1, "{name}: one prompt: {calls:?}");
+            assert!(
+                started < sets[0],
+                "{name}: claude starts before the paste: {calls:?}"
+            );
+            let set = &calls[sets[0]];
+            let resume = set
+                .find("restarted")
+                .unwrap_or_else(|| panic!("{name}: the resume instruction: {set}"));
+            assert!(
+                set.contains("Fix it"),
+                "{name}: rendered for the task: {set}"
+            );
+            assert!(
+                set.ends_with(&format!("\n\n{message}")) && resume < set.len() - message.len(),
+                "{name}: the message after the resume instruction, a blank line between: {set}"
+            );
+            let target = iter_core::tmux::window_target(&a.session, "claude");
+            let pasted = positions(&calls, "tmux paste-buffer");
+            assert_eq!(pasted.len(), 1, "{name}: {calls:?}");
+            assert!(
+                calls[pasted[0]].ends_with(&format!("-t {target}")),
+                "{name}: {calls:?}"
+            );
+            assert_eq!(
+                typed(&calls).last().map(|c| c.as_str()),
+                Some(format!("tmux send-keys -t {target} Enter").as_str()),
+                "{name}: sent with Enter: {calls:?}"
+            );
+            assert!(
+                !a.dir.awaiting_path().exists(),
+                "{name}: the marker is cleared"
+            );
+            let _ = std::fs::remove_dir_all(&worktree);
+        }
     }
 
-    /// R2 of task 452: without -m, the created window's claude gets the `resume` instruction
-    /// alone, sent. Fails today: `respawn-pane` on the missing window fails.
+    /// R1 of task 449, R2 of task 452: without -m, the claude brought back in a shell or a
+    /// missing window gets the `resume` instruction alone, sent; not "nothing to send".
     #[test]
-    fn session_say_without_a_message_creates_the_window_with_resume_alone() {
+    fn session_say_without_a_message_resumes_with_resume_alone() {
         if fixtures::in_scratch_config(
             module_path!(),
-            "session_say_without_a_message_creates_the_window_with_resume_alone",
+            "session_say_without_a_message_resumes_with_resume_alone",
             None,
         ) {
             return;
         }
-        let (a, worktree) = restored("say-452-bare", "", true);
-        let out = session_say(
-            &a.app,
-            &TmuxClient::new(&a.runner, false),
-            Some("app/Fix it"),
-            None,
-        );
-        let calls = a.runner.calls();
-        out.unwrap_or_else(|e| panic!("{e}: {calls:?}"));
-        assert_eq!(positions(&calls, "tmux new-window").len(), 1, "{calls:?}");
-        assert!(
-            positions(&calls, "tmux respawn-pane").is_empty(),
-            "{calls:?}"
-        );
-        let sets = positions(&calls, "tmux set-buffer");
-        assert_eq!(sets.len(), 1, "{calls:?}");
-        let set = &calls[sets[0]];
-        assert!(set.contains("restarted"), "{set}");
-        assert!(
-            !set.contains("\n\nShip"),
-            "no message was given, none is added: {set}"
-        );
-        assert!(
-            typed(&calls).last().is_some_and(|c| c.ends_with("Enter")),
-            "sent with Enter: {calls:?}"
-        );
-        assert!(!a.dir.awaiting_path().exists(), "the marker is cleared");
-        let _ = std::fs::remove_dir_all(&worktree);
+        for case in &COMEBACKS {
+            let name = case.name;
+            let (a, worktree) = restored(&format!("say-bare-{name}"), case.pane, true);
+            let out = session_say(
+                &a.app,
+                &TmuxClient::new(&a.runner, false),
+                Some("app/Fix it"),
+                None,
+            );
+            let calls = a.runner.calls();
+            let out = out.unwrap_or_else(|e| panic!("{name}: {e}: {calls:?}"));
+            assert_eq!(
+                out,
+                format!(
+                    "{} (claude --continue) and sent it the resume prompt for {}",
+                    case.fill(case.how, &a, &worktree),
+                    a.label
+                ),
+                "{name}"
+            );
+            let start = case.fill(case.start, &a, &worktree);
+            assert_eq!(
+                calls.iter().filter(|c| **c == start).count(),
+                1,
+                "{name}: {start}: {calls:?}"
+            );
+            assert!(
+                positions(&calls, case.never).is_empty(),
+                "{name}: {calls:?}"
+            );
+            let sets = positions(&calls, "tmux set-buffer");
+            assert_eq!(sets.len(), 1, "{name}: {calls:?}");
+            let set = &calls[sets[0]];
+            assert!(set.contains("restarted"), "{name}: {set}");
+            assert!(
+                !set.contains("\n\nShip"),
+                "{name}: no message was given, none is added: {set}"
+            );
+            assert!(
+                typed(&calls).last().is_some_and(|c| c.ends_with("Enter")),
+                "{name}: sent with Enter: {calls:?}"
+            );
+            assert!(
+                !a.dir.awaiting_path().exists(),
+                "{name}: the marker is cleared"
+            );
+            let _ = std::fs::remove_dir_all(&worktree);
+        }
     }
 
-    /// R3 of task 452 (closes #451): no claude window and the worktree gone: refused with a
-    /// message that names the missing window, not tmux's raw "can't find window"; nothing
-    /// created, respawned nor typed; still waiting. Fails today: refused as "claude no longer
-    /// runs in ...", which reads as if a window were there.
+    /// R3 of task 449, R3 of task 452 (closes #451): a shell in the claude window, or no
+    /// claude window, and the worktree gone: refused with the case's own wording (a missing
+    /// window is named as missing, never tmux's raw "can't find window"); nothing created,
+    /// respawned nor typed; still waiting.
     #[test]
-    fn session_say_to_a_missing_window_with_its_worktree_gone_is_refused() {
-        let (a, _) = restored("say-452-gone", "", false);
-        let e = session_say(
-            &a.app,
-            &TmuxClient::new(&a.runner, false),
-            Some("app/Fix it"),
-            Some("Ship the fix."),
-        )
-        .unwrap_err();
-        let said = one_line(&e);
-        assert!(said.contains("no claude window"), "{said}");
-        assert!(!said.contains("can't find window"), "{said}");
-        let calls = a.runner.calls();
-        for kind in ["tmux new-window", "tmux respawn-pane"] {
-            assert!(positions(&calls, kind).is_empty(), "{kind}: {calls:?}");
+    fn session_say_to_a_restored_window_with_its_worktree_gone_is_refused() {
+        for case in &COMEBACKS {
+            let name = case.name;
+            let (a, worktree) = restored(&format!("say-gone-{name}"), case.pane, false);
+            let e = session_say(
+                &a.app,
+                &TmuxClient::new(&a.runner, false),
+                Some("app/Fix it"),
+                Some("Ship the fix."),
+            )
+            .unwrap_err();
+            let said = one_line(&e);
+            assert_eq!(said, case.fill(case.refusal, &a, &worktree), "{name}");
+            assert!(!said.contains("can't find window"), "{name}: {said}");
+            let calls = a.runner.calls();
+            for kind in ["tmux new-window", "tmux respawn-pane"] {
+                assert!(
+                    positions(&calls, kind).is_empty(),
+                    "{name}: {kind}: {calls:?}"
+                );
+            }
+            assert!(typed(&calls).is_empty(), "{name}: {calls:?}");
+            assert!(a.dir.is_awaiting(), "{name}");
         }
-        assert!(typed(&calls).is_empty(), "{calls:?}");
-        assert!(a.dir.is_awaiting());
     }
 
     // ---- round 5 addition, decision 8: `iter session open` puts the session in front of the user ----
