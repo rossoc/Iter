@@ -2,8 +2,8 @@
 //! allows, the [`Verdict`] of a task scheduled or done in a period, and the period's
 //! [`Summary`]. The rows are read by `Db::retro_rows`.
 
-use crate::models::TaskStatus;
-pub use crate::models::retro::{Grace, PERIOD_DAYS, Period, Row, parse_done_at};
+pub use crate::models::retro::{Grace, Period, Row};
+use crate::models::{Duration, TaskStatus};
 use chrono::NaiveDateTime;
 
 /// What became of a task the period scheduled or saw done.
@@ -42,11 +42,9 @@ impl Verdict {
         }
     }
 
+    /// Its place in [`Verdict::ALL`], which lists the verdicts in declaration order.
     fn index(self) -> usize {
-        Verdict::ALL
-            .iter()
-            .position(|v| *v == self)
-            .expect("listed")
+        self as usize
     }
 }
 
@@ -68,23 +66,13 @@ pub fn verdict(
     }
 }
 
-/// Minutes as "2h 10m", "1h", "35m".
-pub fn hours_minutes(minutes: i64) -> String {
-    let (h, m) = (minutes / 60, minutes % 60);
-    match (h, m) {
-        (0, m) => format!("{m}m"),
-        (h, 0) => format!("{h}h"),
-        (h, m) => format!("{h}h {m}m"),
-    }
-}
-
-/// How far `done_at` is from the scheduled `end`: "2h 10m late", "35m early".
+/// How far `done_at` is from the scheduled `end`, in `hh:mm`: "02:10 late", "00:35 early".
 pub fn offset(end: NaiveDateTime, done_at: NaiveDateTime) -> String {
     let minutes = (done_at - end).num_minutes();
     match minutes {
         0 => "At the end".to_string(),
-        m if m > 0 => format!("{} late", hours_minutes(m)),
-        m => format!("{} early", hours_minutes(-m)),
+        m if m > 0 => format!("{} late", Duration(m)),
+        m => format!("{} early", Duration(-m)),
     }
 }
 
@@ -128,18 +116,5 @@ impl Summary {
 
     pub fn count(&self, verdict: Verdict) -> usize {
         self.counts[verdict.index()]
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn minutes_read_as_hours_and_minutes() {
-        assert_eq!(hours_minutes(0), "0m");
-        assert_eq!(hours_minutes(35), "35m");
-        assert_eq!(hours_minutes(60), "1h");
-        assert_eq!(hours_minutes(130), "2h 10m");
     }
 }

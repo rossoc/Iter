@@ -2,12 +2,12 @@
 //! period scheduled beside what was done, judged by the board's grace, with the period's comment.
 
 use crate::{load::board_of, parts::all::*, prelude::*};
-use chrono::NaiveDateTime;
+use chrono::{Datelike, NaiveDateTime};
 use iter_core::{
     db::Table,
     front::retro::{Summary, Verdict},
     models::{
-        Board, Duration, end_text,
+        Board, Duration, MOMENT_FMT, end_text,
         retro::{Grace, Period, Row},
     },
     reporting::fmt_date,
@@ -15,9 +15,6 @@ use iter_core::{
 use serde::Deserialize;
 
 const PERIOD_TITLE: &str = "period-title";
-
-/// How a moment of the period is shown: the day and the time.
-const MOMENT_FMT: &str = "%a %-d %b, %H:%M";
 
 #[query_params(error = bad_request)]
 struct RetroQuery {
@@ -62,7 +59,7 @@ pub(super) async fn save_comment(cx: &Cx, Form(form): Form<CommentForm>) -> Resu
 /// "21 Sep – 4 Oct 2026" (the year once when both ends share it).
 fn period_heading(period: Period) -> String {
     let (start, last) = (period.start, period.last_day());
-    let first = match start.format("%Y").to_string() == last.format("%Y").to_string() {
+    let first = match start.year() == last.year() {
         true => start.format("%-d %b").to_string(),
         false => start.format("%-d %b %Y").to_string(),
     };

@@ -53,35 +53,25 @@ impl CardCtx<'_> {
             task,
             priority,
         } = card;
-        if task.status == TaskStatus::Done {
-            return CardView {
-                id: task.id(),
-                href: task_url(task.id()),
-                title,
-                time: String::new(),
-                edge: Edge::of(*priority),
-                status: Some(TaskState::Done),
-                action: None,
-                picked: false,
-                done: true,
-            };
-        }
+        let done = task.status == TaskStatus::Done;
+        let status = match done {
+            true => TaskState::Done,
+            false => self
+                .states
+                .get(&task.id())
+                .copied()
+                .unwrap_or(task.status.into()),
+        };
         CardView {
             id: task.id(),
             href: task_url(task.id()),
             title,
             time: String::new(),
             edge: Edge::of(*priority),
-            status: Some(
-                self.states
-                    .get(&task.id())
-                    .copied()
-                    .unwrap_or(task.status.into()),
-            )
-            .filter(|s| *s != TaskState::Queue),
-            action: Some(CardAction { label, href }),
-            picked: self.picked == Some(task.id()),
-            done: false,
+            status: Some(status).filter(|s| *s != TaskState::Queue),
+            action: (!done).then_some(CardAction { label, href }),
+            picked: !done && self.picked == Some(task.id()),
+            done,
         }
     }
 }
