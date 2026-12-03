@@ -267,6 +267,117 @@ mod tests {
         assert_eq!(card_links(&page("&pick=1")), picking);
     }
 
+    /// Task 152 R2-R4: a done task scheduled on the day stays in its hour, folded side or not, as
+    /// history: a `tcard-done` card saying Done in words, its title linking to the task, with no
+    /// `data-task` (not dragged) and no action link (not picked); an open card keeps both. A done
+    /// task of another day or unscheduled is on no list, and a pick of a done task is no pick.
+    /// Runs in a scratch config. Fails today: the agenda reads unfinished tasks only.
+    #[test]
+    fn a_done_card_stays_in_its_hour_as_history() {
+        use crate::testutil::{Html, board_with_a_project, db, isolated_in, ok};
+        use iter_core::{
+            fixtures,
+            models::{Task, TaskStatus},
+        };
+        let name = "a_done_card_stays_in_its_hour_as_history";
+        if isolated_in(module_path!(), name, None) {
+            return;
+        }
+        let (board, project) = board_with_a_project("Week", "app", None);
+        let db = db();
+        let add = |name: &str, status: TaskStatus, start: Option<&str>| {
+            db.insert(&Task {
+                status,
+                start_time: start.map(fixtures::dt),
+                ..fixtures::task(project, name)
+            })
+            .expect("task")
+        };
+        let open = add("open at nine", TaskStatus::Queue, Some("2026-09-29 09:00"));
+        let done = add(
+            "finished at ten",
+            TaskStatus::Done,
+            Some("2026-09-29 10:00"),
+        );
+        add(
+            "finished before",
+            TaskStatus::Done,
+            Some("2026-09-20 09:00"),
+        );
+        add("finished unscheduled", TaskStatus::Done, None);
+        let card = |page: &str, id: i64| -> (String, String) {
+            let html = Html(page);
+            let want = format!("card-{id}");
+            let (at, tag) = html
+                .tags("article")
+                .into_iter()
+                .find(|(_, tag)| Html::attr(tag, "id") == Some(want.as_str()))
+                .unwrap_or_else(|| panic!("no card {want} on the page"));
+            (tag.to_string(), html.element(at, "article").to_string())
+        };
+        for query in ["", "&side=off"] {
+            let page = ok(&format!("/board/{board}?date=2026-09-29{query}"));
+            let (tag, body) = card(&page, done);
+            let class = Html::attr(&tag, "class").unwrap_or_default();
+            assert!(
+                class.split(' ').any(|c| c == "tcard-done"),
+                "{query}: {tag}"
+            );
+            assert!(
+                Html::attr(&tag, "data-task").is_none(),
+                "{query}: not draggable: {tag}"
+            );
+            assert!(
+                body.contains("class=\"status done\""),
+                "{query}: says done: {body}"
+            );
+            assert!(
+                body.contains(&format!("href=\"/task/{done}\"")),
+                "{query}: {body}"
+            );
+            assert!(!body.contains("tcard-act"), "{query}: no action: {body}");
+            assert!(
+                !page.contains(&format!("pick={done}")),
+                "{query}: never offered to pick"
+            );
+            // in its hour: after the 10:00 label, before the 11:00 one
+            let at = page.find(&format!("id=\"card-{done}\"")).expect("the card");
+            let ten = page.find(">10:00<").expect("the 10:00 row");
+            let eleven = page.find(">11:00<").expect("the 11:00 row");
+            assert!(
+                ten < at && at < eleven,
+                "{query}: the done card is in its hour"
+            );
+            for gone in ["finished before", "finished unscheduled"] {
+                assert!(!page.contains(gone), "{query}: {gone} is on no list");
+            }
+            let (tag, body) = card(&page, open);
+            let class = Html::attr(&tag, "class").unwrap_or_default();
+            assert!(
+                !class.split(' ').any(|c| c == "tcard-done"),
+                "{query}: {tag}"
+            );
+            assert!(Html::attr(&tag, "data-task").is_some(), "{query}: {tag}");
+            assert!(body.contains("tcard-act"), "{query}: {body}");
+        }
+        // unfolded, the side lists leave it out
+        let page = ok(&format!("/board/{board}?date=2026-09-29"));
+        let html = Html(&page);
+        let lists = html
+            .tags("aside")
+            .into_iter()
+            .find(|(_, tag)| Html::attr(tag, "id") == Some(NOT_SCHEDULED))
+            .map(|(at, _)| html.element(at, "aside"))
+            .expect("the side lists");
+        assert!(!lists.contains("finished at ten"), "{lists}");
+        // a pick of a done task is no pick
+        let picking = ok(&format!("/board/{board}?date=2026-09-29&pick={done}"));
+        assert!(
+            !picking.contains("Choose an hour."),
+            "a done task is never picked"
+        );
+    }
+
     #[test]
     fn leaving_the_mode_and_a_move_land_on_the_card() {
         assert_eq!(links(2, day()).cancel(7), "/board/2?date=2026-09-29#card-7");
