@@ -5,8 +5,11 @@ use crate::{load::board_of, parts::all::*, prelude::*};
 use chrono::NaiveDateTime;
 use iter_core::{
     db::Table,
-    front::retro::{Grace, Period, Row, Summary, Verdict},
-    models::{Board, Duration, end_text},
+    front::retro::{Summary, Verdict},
+    models::{
+        Board, Duration, end_text,
+        retro::{Grace, Period, Row},
+    },
     reporting::fmt_date,
 };
 use serde::Deserialize;

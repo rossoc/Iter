@@ -8,6 +8,7 @@ mod board;
 mod organization;
 mod project;
 mod push;
+pub mod retro;
 mod session;
 mod session_config;
 mod settings;

@@ -8,7 +8,7 @@ use crate::{
     parts::all::*,
     prelude::*,
 };
-use iter_core::{db::Table, front::retro::Grace, models::Board};
+use iter_core::{db::Table, models::{Board, retro::Grace}};
 
 /// What the grace changes, under its select (task 152).
 const GRACE_HINT: &str =

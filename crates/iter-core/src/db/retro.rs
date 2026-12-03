@@ -2,7 +2,7 @@
 //! in it, and one comment per board and period.
 
 use super::*;
-use crate::front::retro::{Period, Row, parse_done_at};
+use crate::models::retro::{Period, Row, parse_done_at};
 use chrono::NaiveDateTime;
 
 impl Db {

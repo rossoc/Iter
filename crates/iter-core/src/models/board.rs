@@ -1,6 +1,6 @@
 //! [`Board`], a calendar of projects, and [`Card`], a task as a board shows it.
 
-use crate::front::retro::Grace;
+use crate::models::retro::Grace;
 use crate::models::{Priority, Project, ProjectGroup, Task};
 use iter_macros::{MarkdownBody, Table};
 use serde::{Deserialize, Serialize};

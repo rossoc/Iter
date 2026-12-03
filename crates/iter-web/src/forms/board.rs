@@ -5,7 +5,7 @@ use crate::{forms::edit::EditForm, prelude::*};
 use iter_core::{
     db::Db,
     error::Result,
-    front::retro::Grace,
+    models::retro::Grace,
     models::{Board, Named},
 };
 
