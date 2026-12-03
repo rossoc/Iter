@@ -56,7 +56,10 @@ fn echo_of_what_iter_says_is_echo() {
             "You have two tasks waiting... The first one fixes the build.",
             REPLY,
         ),
-        ("the second writes the docs, which one should I start", REPLY),
+        (
+            "the second writes the docs, which one should I start",
+            REPLY,
+        ),
         ("  Which one should I start?  ", REPLY),
         // one word whisper got wrong in a long echo ("bild" for "build") is not the user
         (
