@@ -28,7 +28,9 @@ main:has(.chat){max-width:none;padding:0}
 .chat-days a[aria-current] .chat-count{color:var(--accent)}
 .chat-quiet{margin:0;padding:0 10px;font-size:var(--t-small);color:var(--muted)}
 
-/* the day: 351's page in a reading column; its band reaches 16px out of it (voice.css) */
+/* the day: 351's page in a reading column; the field spans it, the messages --voice-wide in from
+   its edges (task 510, voice.css); at 900px and below the column's 16px padding keeps the field
+   16px from the window */
 .chat-day{grid-area:day;width:100%;max-width:var(--chat-col);margin:0 auto;padding:32px var(--chat-col-pad) 0}
 .chat-title{margin:0;font-size:var(--t-title);font-weight:650;letter-spacing:-.02em}
 /* a session begins with its time alone (no rules at its sides), the anchor a tick jumps to */

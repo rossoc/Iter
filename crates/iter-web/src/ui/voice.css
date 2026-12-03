@@ -30,7 +30,7 @@
   --voice-inset:calc((var(--voice-line) - var(--voice-button)) / 2);--voice-text:calc(var(--voice-line) - 2px);
   --voice-room:calc(var(--voice-inset) + var(--voice-button));--voice-gutter:22px;--voice-wide:16px}
 .voice{position:fixed;top:10px;right:20px;z-index:10;width:var(--voice-size);height:var(--voice-size);--voice-size:var(--voice-button);
-  --chat-w:min(46rem,calc(100% - 24px));--chat-pad:20px;pointer-events:none}
+  --chat-w:min(48rem,calc(100% - 24px));pointer-events:none}
 .voice[data-place="cursor"],.voice-open .voice[data-place="cursor"]{--voice-size:48px}
 .voice:is([data-open],[data-place="cursor"],[data-page="voice"]),.voice-open .voice:not([inert],[data-page]){z-index:45}
 .voice[inert]{z-index:10}
@@ -48,7 +48,7 @@
 .voice-slot[data-open],.voice-open .voice-slot,:root:has([data-voice-page]) .voice-slot{display:none}
 .voice-slot .voice-button{position:relative}
 /* the open chat takes the button into the composer's field, at its bottom right (task 403, R1):
-   the field's box ends where the user's messages do (the list's 22px inside the chat) and sits
+   the field's box ends --voice-gutter inside the chat, past the user's messages, and sits
    14px above the window's bottom; the button is --voice-inset in from both, so its centre is the
    one-line field's. Fixed lengths only: it never moves
    with the chat's content (R53), and keeps the field's bottom right as the text grows upward; the
@@ -157,9 +157,9 @@
 
 /* the chat's two tools at its left: close, then maximize (to the chat, /). voice.js sets their top
    level with the user's latest message (its row, left of the bubble), or the list's top while
-   expanded; this is the place before it does. They look like the site's .button (its border),
+   expanded; this is the place before it does. They start where the messages do (the list's inset). They look like the site's .button (its border),
    frosted, and turn accent on hover and focus, so they show on any background. */
-.voice-tools{position:absolute;z-index:1;top:8px;left:var(--chat-pad);display:flex;gap:4px}
+.voice-tools{position:absolute;z-index:1;top:8px;left:calc(var(--voice-gutter) + var(--voice-wide));display:flex;gap:4px}
 .voice-tool{display:flex;align-items:center;justify-content:center;width:30px;height:30px;padding:0;
   border:1px solid var(--control-line);border-radius:50%;
   background:color-mix(in srgb,var(--bg-2) 88%,transparent);
@@ -170,7 +170,9 @@
 .voice-tool[hidden]{display:none}
 .voice-chat button,.voice-tool{pointer-events:auto}
 
-.voice-list{display:grid;align-content:safe end;gap:10px;flex:1 1 auto;min-height:0;margin:0;padding:8px var(--voice-gutter) 0;list-style:none;
+/* the messages' column: the field's place in the chat (--voice-gutter) and its reach past them
+   (--voice-wide) each side, so the field under them is the chat's widest part (task 510, R4) */
+.voice-list{display:grid;align-content:safe end;gap:10px;flex:1 1 auto;min-height:0;margin:0;padding:8px calc(var(--voice-gutter) + var(--voice-wide)) 0;list-style:none;
   overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;isolation:isolate}
 .voice-bubble{position:relative;max-width:85%;padding:8px 12px;border-radius:var(--r-md);font-size:var(--t-body);line-height:1.45;
   white-space:pre-line;overflow-wrap:anywhere;pointer-events:auto;
@@ -194,8 +196,8 @@
    holds the composer and the button's place (the button is #voice's, fixed in its field): no line,
    no fill, only a blur, so the page shows through it and the messages passing behind wash out
    (R18, task 358), unsaturated so a dark page stays neutral behind it (R33). It hugs the field
-   (task 446, R2): it reaches 6px above it and 6px out of each side (set in from the list's 22px
-   gutter), its top fading in over 2px and its sides over those 6px, all of it outside the input
+   (task 446, R2): it reaches 6px above it and 6px out of each side (set in from the field's
+   --voice-gutter), its top fading in over 2px and its sides over those 6px, all of it outside the input
    (R63); under the field it runs down to the window's bottom. Its blurred area is rounded like
    the field (task 504): each corner the field's var(--r-lg) plus its 6px. The list's last item keeps room for
    the band (the list's 10px gap, the field's line and the composer's 14px under it) below it, so the
@@ -214,8 +216,8 @@
 .voice-compose[data-mic]{border-color:transparent;background:none;backdrop-filter:none;-webkit-backdrop-filter:none;cursor:default}
 /* the one composer: the field's box (task 403, R1), one border, one frosted fill and one corner
    round the text and, at its right end, the AI button (#voice's, fixed over the box's bottom
-   right, --voice-inset in). The box starts where the agent's messages do and ends where the user's do (the
-   list's 22px each side); its right padding keeps the text clear of the button (the inset and
+   right, --voice-inset in). The box is --voice-gutter in from the chat's sides, --voice-wide
+   past where the agent's messages start and the user's end (task 510, R4); its right padding keeps the text clear of the button (the inset and
    the button's 32px), so a long line wraps before it. A page input's (task 510, R1): one line is
    a .control's (the border, 8 + the body's line + 8), the corners var(--r-lg), the text 12px in at
    body size; the
@@ -253,10 +255,10 @@
 main:has(.voice-page){padding-bottom:0}
 .voice-log{flex:1 0 auto;margin:16px 0 0;overflow:visible}
 .voice-log > li{scroll-margin-bottom:124px}
-/* one column: the messages and the composer span main's, the user's ending at the field's
-   right edge, the agent's starting at its left; the log's 4px under its last message and the
-   band's 6px over the field make the list's 10px gap (R31) */
-.voice-page .voice-log{padding-left:0;padding-right:0;padding-bottom:4px}
+/* the composer spans main's column, the messages a narrower one inside it: they start and end
+   --voice-wide in from the field's edges, so the field is the widest part (task 510, R4); the
+   log's 4px under its last message and the band's 6px over the field make the list's 10px gap (R31) */
+.voice-page .voice-log{padding-left:var(--voice-wide);padding-right:var(--voice-wide);padding-bottom:4px}
 .voice-page .voice-bubble{max-width:min(85%,40rem)}
 /* the page's composer is its band (R56): it sticks to the window's bottom, the log scrolling
    under it, washed out; it hugs the field (task 446, R2): 6px above it and 6px out of the column
@@ -285,8 +287,10 @@ main:has(.voice-page){padding-bottom:0}
   .voice{right:12px}
   .voice-slot{margin-left:0}
 }
+/* a phone: the chat nearly the window's width, the field 16px from each side (4 + 12; task 510,
+   R5), the messages --voice-wide further in */
 @media (max-width:600px){
-  .voice{--chat-w:calc(100% - 8px);--chat-pad:12px}
+  .voice{--chat-w:calc(100% - 8px);--voice-gutter:12px}
   .voice-bubble{max-width:92%}
 }
 
