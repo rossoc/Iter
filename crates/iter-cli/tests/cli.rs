@@ -1935,3 +1935,78 @@ fn done_through_a_buffer_bridges_the_notes() {
         );
     }
 }
+
+// ---- task 456: a run keeps the permissions it began with ----
+
+/// R1 of task 456: `iter task solve --wait` stores on the run the lists its harness starts with
+/// (the config's `agent.allowed_tools`, the project's commands as `Bash(<cmd> *)`, then what the
+/// instruction denies), and the harness (a fake `claude` first on `PATH`, writing down its
+/// arguments) is given those same lists. Fails today: the record has no `permissions`.
+#[test]
+fn a_run_stores_the_permissions_its_harness_began_with() {
+    let home = Home::new(
+        "t456-begin",
+        Some("agent:\n  allowed_tools:\n    - \"Bash(iter note *)\"\n"),
+    );
+    let db = home.db();
+    let mut project = db
+        .list::<Project>()
+        .expect("projects")
+        .into_iter()
+        .find(|p| p.name == "app")
+        .expect("the project");
+    project.agent_commands = vec!["cargo test".into()];
+    db.update(project.id.expect("stored"), &project)
+        .expect("the project updates");
+    instruction(
+        &home.notes,
+        "t-perm",
+        "---\ndescription: Reviews\npermission:\n  webfetch: deny\n---\n\nReview {{task.name}}.\n",
+    );
+    std::fs::create_dir_all(home.root.join("code")).expect("the project's code folder");
+    let bin = home.root.join("bin");
+    std::fs::create_dir_all(&bin).expect("a bin folder");
+    let fake = recorder(&home, "claude");
+    std::fs::rename(&fake, bin.join("claude")).expect("a fake claude");
+
+    let out = home
+        .command(&[
+            "task",
+            "solve",
+            "app/Fix it",
+            "-i",
+            "t-perm",
+            "-y",
+            "--wait",
+        ])
+        .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
+        .output()
+        .expect("the iter binary runs");
+    ok(&out, "iter task solve --wait");
+    let given = std::fs::read_to_string(home.root.join("claude.ran")).expect("claude ran");
+    let given: Vec<&str> = given.lines().collect();
+    let after = |flag: &str| -> Vec<String> {
+        given
+            .iter()
+            .skip_while(|a| **a != flag)
+            .skip(1)
+            .take_while(|a| !a.starts_with("--"))
+            .map(|a| a.to_string())
+            .collect()
+    };
+    let allowed = vec!["Bash(iter note *)".to_string(), "Bash(cargo test *)".into()];
+    let disallowed = vec!["WebFetch".to_string()];
+    assert_eq!(
+        (after("--allowedTools"), after("--disallowedTools")),
+        (allowed.clone(), disallowed.clone()),
+        "the harness's lists: {given:?}"
+    );
+
+    let dir = iter_core::agent::taskdir::TaskDir::new(task_folder(&home, 1));
+    assert_eq!(
+        fixtures::stored_permissions(&dir, 1),
+        Some((allowed, disallowed)),
+        "the run's record: {}",
+        std::fs::read_to_string(dir.run_path(1)).unwrap_or_default()
+    );
+}
