@@ -4,7 +4,7 @@ use crate::prelude::*;
 use iter_core::{
     db::{Db, Table},
     error::Result,
-    models::{Card, TaskState, is_hex_color},
+    models::{Card, TaskState, TaskStatus, is_hex_color},
 };
 use std::collections::HashMap;
 
@@ -45,12 +45,27 @@ pub struct CardCtx<'s> {
 }
 
 impl CardCtx<'_> {
+    /// A done card (task 152: the agenda keeps it in its hour) is history: it says Done
+    /// whatever runs on its task now, and has no action.
     pub fn view<'a>(&self, card: &'a Card, label: &'static str, href: String) -> CardView<'a> {
         let Card {
             label: title,
             task,
             priority,
         } = card;
+        if task.status == TaskStatus::Done {
+            return CardView {
+                id: task.id(),
+                href: task_url(task.id()),
+                title,
+                time: String::new(),
+                edge: Edge::of(*priority),
+                status: Some(TaskState::Done),
+                action: None,
+                picked: false,
+                done: true,
+            };
+        }
         CardView {
             id: task.id(),
             href: task_url(task.id()),
@@ -66,6 +81,7 @@ impl CardCtx<'_> {
             .filter(|s| *s != TaskState::Queue),
             action: Some(CardAction { label, href }),
             picked: self.picked == Some(task.id()),
+            done: false,
         }
     }
 }

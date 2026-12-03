@@ -37,3 +37,13 @@
   .tcard{transition:box-shadow var(--fast) var(--ease-out),transform var(--fast) var(--ease-out)}
   .tcard:hover{transform:translateY(-1px);box-shadow:var(--shadow-lift)}
 }
+/* a done card is history (task 152): translucent, its surface and edge fade into the page, not its
+   words (the title stays --fg, the meta --muted, both on the page background as the hour labels
+   are), and it says Done in words; no lift, no grab: it is not moved */
+.tcard-done{background:transparent;box-shadow:none}
+.tcard-done::before{opacity:.35}
+.tcard-done .tcard-title{font-weight:450}
+.can-drag .tcard-done{cursor:auto}
+@media (prefers-reduced-motion:no-preference){
+  .tcard-done:hover{transform:none;box-shadow:none}
+}

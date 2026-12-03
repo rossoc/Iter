@@ -406,8 +406,19 @@ to the footer task (#160).
 lists, plus its fold; three ways to move a card (drag, the card's link, the
 pick bar). Shots: [board-agenda](04-shots/before/board-agenda.png),
 [pick-agenda](04-shots/before/pick-agenda.png).
-*Proposal:* **decided after #152** (done tasks stay on the agenda), which
-changes what the column and the hours hold. P10 already merges the names.
+*Proposal (task 152, proposed, not yet approved):* **a done task stays in
+its hour as history.** A task scheduled on the day and done keeps its card
+in that hour row: translucent (no surface, no shadow, its priority edge
+faded; the title and meta keep their colours, so the words keep their
+contrast), and it says **Done** in words with the status glyph, so it is
+told apart without colour or opacity. It has no move affordance: no drag
+(`data-task`), no "Move"/"Schedule" link, never picked (a `?pick=` of a done
+task shows no pick bar); its title still links to the task. A done task of
+another day, or unscheduled, is on no list: the side column, its counts and
+the matrix leave done tasks out. Everything else in density (the 24 rows,
+the side column and its fold, the three ways to move) is **open: ask
+before changing**. Shots after: not made (the shots harness seeds no done
+card yet).
 
 **P17. Exceptions.**
 *Proposal:* **a page may break a rule above only where this section lists

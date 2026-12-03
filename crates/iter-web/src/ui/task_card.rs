@@ -55,6 +55,8 @@ pub struct CardView<'a> {
     pub action: Option<CardAction<'a>>,
     /// The card being moved (pick mode): `aria-current`, and marked in words.
     pub picked: bool,
+    /// A done task kept as history (task 152): `tcard-done` (translucent), never dragged.
+    pub done: bool,
 }
 
 /// The card's id, the `#card-7` anchor that returns the keyboard to it after an action.
@@ -62,14 +64,15 @@ pub fn card_id(id: i64) -> String {
     format!("card-{id}")
 }
 
-/// `draggable` gives the card the `data-task` the script drags by.
+/// `draggable` gives the card the `data-task` the script drags by; a done card has none.
 #[component]
 pub async fn task_card(card: CardView<'_>, #[default] draggable: bool) -> Result<impl View> {
     let id = card_id(card.id);
     let title_id = format!("{id}-title");
+    let done = if card.done { " tcard-done" } else { "" };
     Ok(view! {
-        <article id=(id.as_str()) class=(format!("tcard {}", card.edge.modifier())) tabindex="-1" aria-labelledby=(title_id.as_str())
-            if draggable { data-task=(card.id.to_string()) }
+        <article id=(id.as_str()) class=(format!("tcard {}{done}", card.edge.modifier())) tabindex="-1" aria-labelledby=(title_id.as_str())
+            if draggable && !card.done { data-task=(card.id.to_string()) }
             if card.picked { aria-current="true" }>
             <a id=(title_id.as_str()) class="tcard-title" href=(card.href.as_str())>(card.title)</a>
             <div class="tcard-meta">

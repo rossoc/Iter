@@ -52,6 +52,7 @@ pub(super) async fn matrix_page(cx: &Cx) -> Result<impl View> {
         query.pick.as_deref(),
         query.moved.as_deref(),
         folded,
+        |db| db.cards_unfinished(id),
         |db| Ok((db.cards_placed(id)?, db.count_unplaced(id)?)),
         split,
     )?;

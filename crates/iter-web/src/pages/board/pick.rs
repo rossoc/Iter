@@ -4,7 +4,7 @@ use crate::prelude::*;
 use chrono::NaiveDateTime;
 use iter_core::{
     db::Table,
-    models::{Card, Priority},
+    models::{Card, Priority, TaskStatus},
 };
 
 pub struct Picked {
@@ -15,11 +15,12 @@ pub struct Picked {
     pub priority: Priority,
 }
 
+/// The card `wanted` names among `cards`; a done card is history, never picked (task 152).
 pub fn picked_in(cards: &[Card], wanted: Option<&str>) -> Option<Picked> {
     let wanted: i64 = wanted?.parse().ok()?;
     cards
         .iter()
-        .find(|c| c.task.id() == wanted)
+        .find(|c| c.task.id() == wanted && c.task.status != TaskStatus::Done)
         .map(|c| Picked {
             id: wanted,
             title: c.label.clone(),

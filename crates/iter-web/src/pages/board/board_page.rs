@@ -28,15 +28,17 @@ pub struct BoardPage<D, S> {
     pub side: Option<S>,
 }
 
-/// Unfinished cards of board `id`, by label (`by_label`) and split by `split`, which sorts each
-/// part by its own key, ties kept by label; a `pick`/`moved`
-/// task not on the board is ignored. With the side `folded` and nothing picked or moved (which
-/// may be a card of the side), only the main part's cards are read, the side counted: `lean`.
+/// The cards of board `id` that `full` reads (its unfinished ones, and on the agenda the day's
+/// done ones), by label (`by_label`) and split by `split`, which sorts each part by its own key,
+/// ties kept by label; a `pick`/`moved` task not on the board, or done, is ignored. With the
+/// side `folded` and nothing picked or moved (which may be a card of the side), only the main
+/// part's cards are read, the side counted: `lean`.
 pub fn load_board<D, S>(
     id: i64,
     pick: Option<&str>,
     moved: Option<&str>,
     folded: bool,
+    full: impl FnOnce(&Db) -> iter_core::error::Result<Vec<Card>>,
     lean: impl FnOnce(&Db) -> iter_core::error::Result<(Vec<Card>, S)>,
     split: impl FnOnce(Vec<Card>) -> D,
 ) -> topcoat::Result<BoardPage<D, S>> {
@@ -48,7 +50,7 @@ pub fn load_board<D, S>(
             let (cards, side) = lean(&db)?;
             (cards, Some(side))
         }
-        false => (db.cards_unfinished(id)?, None),
+        false => (full(&db)?, None),
     };
     let cards = by_label(cards);
     let states = states_of(&db, cards.iter().map(|c| &c.task))?;

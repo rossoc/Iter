@@ -39,12 +39,18 @@ pub(super) async fn show(cx: &Cx) -> Result<impl View> {
     let day = day_from(query.date.as_deref(), now.date());
     let folded = query.side.as_deref() == Some("off");
     let today = now.date();
-    // folded, the side lists are counts: only the day's cards are read
+    // folded, the side lists are counts: only the day's cards are read; either way the day's
+    // done cards stay in their hours (task 152)
     let page = load_board(
         id,
         query.pick.as_deref(),
         query.moved.as_deref(),
         folded,
+        |db| {
+            let mut cards = db.cards_unfinished(id)?;
+            cards.extend(db.cards_done_on_day(id, day)?);
+            Ok(cards)
+        },
         |db| {
             Ok((
                 db.cards_on_day(id, day)?,
