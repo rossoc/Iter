@@ -8,7 +8,7 @@
 
 use super::{
     shots_tests::{DAY, PERIOD, Store, seed},
-    testutil::{Answer, Html, board_with_a_project, db, get, isolated_in, org, post},
+    testutil::{Answer, Html, board_with_a_project, db, get, isolated_in, org, post, sources},
 };
 use iter_core::{
     agent::taskdir,
@@ -973,6 +973,167 @@ fn an_error_page_is_a_page_like_the_others() {
         }
         for problem in Html(&page.body).problems() {
             wrong.push(format!("{path}: {problem}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+// ---------------------------------------------------------------- task 454: one helper each
+
+/// `file:line: text` of every line of the `.rs` sources under `dir` holding `needle`, but in the
+/// files `allowed`.
+fn lines_with(dir: &str, needle: &str, allowed: &[&str]) -> Vec<String> {
+    sources(dir, "rs")
+        .into_iter()
+        .filter(|(name, _)| !allowed.contains(&name.as_str()))
+        .flat_map(|(name, text)| {
+            text.lines()
+                .enumerate()
+                .filter(|(_, line)| line.contains(needle))
+                .map(|(n, line)| format!("{name}:{}: {}", n + 1, line.trim()))
+                .collect::<Vec<_>>()
+        })
+        .collect()
+}
+
+/// Task 454 R3 (P3): one helper builds every trail and the line above the h1. The crumbs'
+/// markup is `ui/breadcrumb.rs`'s, no page writes an eyebrow, and the crumbs every trail shares
+/// (the nav pages that root it, a Notes or Instructions section) are made in `parts/crumbs.rs`,
+/// as `trail` and `boards_crumb` are, not by each page.
+#[test]
+fn every_trail_is_built_by_the_crumbs_helper() {
+    let mut wrong = Vec::new();
+    for markup in ["class=\"crumbs\"", "aria-label=\"Breadcrumb\""] {
+        wrong.extend(lines_with("", markup, &["ui/breadcrumb.rs"]));
+    }
+    for markup in ["class=\"eyebrow\"", "class=\"kicker\""] {
+        wrong.extend(lines_with("", markup, &[]));
+    }
+    for shared in ["Projects", "Boards", "Agents", "Instructions", "Notes"] {
+        wrong.extend(lines_with(
+            "",
+            &format!("Crumb::link(\"{shared}\""),
+            &["parts/crumbs.rs"],
+        ));
+    }
+    assert!(
+        wrong.is_empty(),
+        "crumbs made by hand, not by parts/crumbs.rs and ui/breadcrumb.rs:\n{}",
+        wrong.join("\n")
+    );
+}
+
+/// Task 454 R4 (P9): every empty or quiet line renders through `ui/empty_line.rs`; no page
+/// writes its `<p class="empty-line">` by hand.
+#[test]
+fn every_empty_line_renders_through_its_helper() {
+    let wrong = lines_with("", "class=\"empty-line", &["ui/empty_line.rs"]);
+    assert!(
+        wrong.is_empty(),
+        "empty lines written by hand, not by ui/empty_line.rs:\n{}",
+        wrong.join("\n")
+    );
+}
+
+/// The opening `<form ...>` tags of a source: `(line, tag)`.
+fn form_tags(text: &str) -> Vec<(usize, &str)> {
+    text.match_indices("<form")
+        .filter(|(at, _)| {
+            text[at + 5..]
+                .chars()
+                .next()
+                .is_some_and(|c| c.is_whitespace() || c == '>')
+        })
+        .map(|(at, _)| {
+            let end = text[at..].find('>').map_or(text.len(), |e| at + e + 1);
+            (text[..at].matches('\n').count() + 1, &text[at..end])
+        })
+        .collect()
+}
+
+#[test]
+fn the_form_scan_sees_what_it_checks() {
+    let text = "a\nview! { <form class=\"form\" method=\"post\"\n action=(x)>\n<formula>\
+        <form method=\"get\" action=(y)> }";
+    let tags = form_tags(text);
+    assert_eq!(tags.len(), 2, "{tags:?}");
+    assert_eq!(tags[0].0, 2);
+    assert!(tags[0].1.contains("method=\"post\"") && tags[0].1.ends_with('>'));
+    assert!(tags[1].1.contains("method=\"get\""));
+}
+
+/// Task 454 R5 (P14): a page's form that posts is a `form_shell` (or a `form_modal`, or one of
+/// `ui/button.rs`'s one-button forms), never its own `<form method="post">`, but for the share
+/// pop-up P17 lists (two submits that script shows one at a time). A GET form (a filter, a day
+/// pick, a period) is no form to fill in and is left alone.
+#[test]
+fn every_page_form_that_posts_is_a_form_shell() {
+    let allowed = ["pages/org/share_dialog.rs"];
+    let mut wrong = Vec::new();
+    for dir in ["pages", "parts"] {
+        for (name, text) in sources(dir, "rs") {
+            if allowed.contains(&name.as_str()) {
+                continue;
+            }
+            for (line, tag) in form_tags(&text) {
+                if tag.contains("method=\"post\"") {
+                    wrong.push(format!("{name}:{line}: {tag}"));
+                }
+            }
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "post forms built by hand, not by form_shell, form_modal or post_button:\n{}",
+        wrong.join("\n")
+    );
+}
+
+/// Task 454 R6: the tests task 179 added read the HTML and fetch pages with `testutil`'s
+/// helpers, not with copies of their own of what other test files also define (`ok`, `element`,
+/// `text`, `rules`).
+#[test]
+fn the_179_tests_use_testutils_helpers() {
+    let src = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut wrong = Vec::new();
+    for file in ["consistency_tests.rs", "shots_tests.rs"] {
+        let text = std::fs::read_to_string(src.join(file)).expect("the test file reads");
+        for helper in ["ok", "element", "text", "rules"] {
+            if [format!("fn {helper}("), format!("fn {helper}<")]
+                .iter()
+                .any(|def| text.contains(def.as_str()))
+            {
+                wrong.push(format!("{file} defines its own `{helper}`"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// Task 454 R7: the screenshot harness stays small, and keeps what makes it safe to run: it does
+/// nothing unless asked (`ITER_SHOTS`), runs on a scratch home, and starts Chrome on a scratch
+/// profile that never asks the macOS keychain.
+#[test]
+fn the_shots_harness_is_small_and_safe() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src/shots_tests.rs");
+    let text = std::fs::read_to_string(path).expect("shots_tests.rs reads");
+    let mut wrong = Vec::new();
+    let lines = text.lines().count();
+    if lines > 200 {
+        wrong.push(format!(
+            "shots_tests.rs is {lines} lines, wanted at most 200"
+        ));
+    }
+    for kept in [
+        "--use-mock-keychain",
+        "--password-store=basic",
+        "--user-data-dir=",
+        "--headless",
+        "\"ITER_SHOTS\"",
+        "isolated_",
+    ] {
+        if !text.contains(kept) {
+            wrong.push(format!("shots_tests.rs lost {kept}"));
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));

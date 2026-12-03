@@ -388,3 +388,36 @@ impl<'a> Html<'a> {
         out
     }
 }
+
+/// Every `.{ext}` file under `src/{dir}` (`""` for all of `src`), sorted: `(path under src, text)`,
+/// the test files (`*_tests.rs`, `testutil.rs`) left out. For the scans that hold the source to a
+/// rule (task 454).
+pub(crate) fn sources(dir: &str, ext: &str) -> Vec<(String, String)> {
+    fn walk(path: &Path, root: &Path, ext: &str, out: &mut Vec<(String, String)>) {
+        let mut entries: Vec<_> = std::fs::read_dir(path)
+            .unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+            .map(|e| e.expect("an entry").path())
+            .collect();
+        entries.sort();
+        for path in entries {
+            let name = path
+                .strip_prefix(root)
+                .expect("under src")
+                .to_string_lossy()
+                .replace('\\', "/");
+            if path.is_dir() {
+                walk(&path, root, ext, out);
+            } else if path.extension().is_some_and(|e| e == ext)
+                && !name.ends_with("_tests.rs")
+                && name != "testutil.rs"
+            {
+                let text = std::fs::read_to_string(&path).expect("the source reads");
+                out.push((name, text));
+            }
+        }
+    }
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut out = Vec::new();
+    walk(&root.join(dir), &root, ext, &mut out);
+    out
+}
