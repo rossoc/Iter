@@ -195,6 +195,83 @@ fn the_scan_sees_what_it_checks() {
     }
 }
 
+/// The `<head>` of a page, up to `</head>` (empty: none).
+fn head(body: &str) -> &str {
+    let (Some(start), Some(end)) = (body.find("<head>"), body.find("</head>")) else {
+        return "";
+    };
+    if start < end { &body[start..end] } else { "" }
+}
+
+/// The text of the `<title>` inside `head` (None: no title there).
+fn head_title(head: &str) -> Option<&str> {
+    let start = head.find("<title>")? + "<title>".len();
+    let end = start + head[start..].find("</title>")?;
+    Some(&head[start..end])
+}
+
+/// F7 (task 440), R2: with the title moved into `<head>`, the head keeps what the shell writes
+/// today (charset, viewport, favicon, stylesheet) and each title keeps its text: a page's ends with
+/// " - iter", the 404 is "Not found - iter", a refused edit starts "Error: ". The footer on/off per
+/// page is pinned elsewhere (chat_tests, voice_tests, consistency_tests B11).
+#[test]
+fn the_head_holds_the_title_and_the_shell_it_always_had() {
+    if isolated_in(
+        module_path!(),
+        "the_head_holds_the_title_and_the_shell_it_always_had",
+        None,
+    ) {
+        return;
+    }
+    let (org, _, _, _) = filled_world();
+    let mut wrong = Vec::new();
+    let settings = get("/settings");
+    assert_ok(&settings, "/settings");
+    let missing = get("/nope");
+    assert_eq!(missing.status, StatusCode::NOT_FOUND);
+    let edit = format!("/org/{org}/edit");
+    let form = get(&edit);
+    assert_ok(&form, &edit);
+    let refused = post(
+        &edit,
+        &Html(&form.body).filled_with(&edit, "name", "  "),
+        "navigate",
+        None,
+    );
+    assert_eq!(refused.status, StatusCode::OK, "{edit}: {}", refused.body);
+    let pages: [(&str, &str, fn(&str) -> bool); 3] = [
+        ("/settings", &settings.body, |t| {
+            t.ends_with(" - iter") && !t.starts_with("Error")
+        }),
+        ("/nope", &missing.body, |t| t == "Not found - iter"),
+        ("refused edit", &refused.body, |t| {
+            t.starts_with("Error: ") && t.ends_with(" - iter")
+        }),
+    ];
+    for (path, body, title_ok) in pages {
+        let head = head(body);
+        for wanted in [
+            "<meta charset=\"utf-8\">",
+            "name=\"viewport\"",
+            "<link rel=\"icon\" href=\"/favicon.ico\"",
+            "<link rel=\"stylesheet\" href=\"/style.css\">",
+        ] {
+            if !head.contains(wanted) {
+                wrong.push(format!("{path}: no {wanted} in <head>"));
+            }
+        }
+        match head_title(head) {
+            None => wrong.push(format!("{path}: no <title> in <head>")),
+            Some(t) if !title_ok(t) => wrong.push(format!("{path}: title {t:?}")),
+            Some(_) => {}
+        }
+        if !body.starts_with("<!DOCTYPE html>") {
+            wrong.push(format!("{path}: no doctype first"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 fn assert_ok(page: &Answer, what: &str) {
     assert_eq!(page.status, StatusCode::OK, "{what}: {}", page.body);
 }
