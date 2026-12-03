@@ -417,8 +417,11 @@ task shows no pick bar); its title still links to the task. A done task of
 another day, or unscheduled, is on no list: the side column, its counts and
 the matrix leave done tasks out. Everything else in density (the 24 rows,
 the side column and its fold, the three ways to move) is **open: ask
-before changing**. Shots after: not made (the shots harness seeds no done
-card yet).
+before changing**. Shots after (the seed has "Review the crash reports",
+done, in the 08:00 row): [board-agenda](04-shots/after/board-agenda.png),
+and the board's new Retrospective tab, where that task reads 20 minutes late
+but on time under the default grace (the end of the scheduled day):
+[board-retrospective](04-shots/after/board-retrospective.png).
 
 **P17. Exceptions.**
 *Proposal:* **a page may break a rule above only where this section lists

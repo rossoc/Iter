@@ -654,7 +654,8 @@ fn at(text: &str) -> chrono::NaiveDateTime {
 
 /// An organization with two projects (one on the board), a project of no organization, a
 /// board, an empty board, and tasks in every place the board has: scheduled, overdue,
-/// important, urgent, neither, placed in the matrix, done; sessions in the report's period.
+/// important, urgent, neither, placed in the matrix, done (one in the shown day's 08:00 hour, done
+/// 20 minutes late); sessions in the report's period.
 pub(crate) fn seed(home: &Path) -> Store {
     let db = db();
     let org = db
@@ -723,6 +724,29 @@ pub(crate) fn seed(home: &Path) -> Store {
         |t| t.status = TaskStatus::Done,
         &[IMPORTANT_TAG],
     );
+    // task 152: a task done on the shown day stays in its hour, and the retrospective has a
+    // dated completion (fixed, not the trigger's now, so two runs draw the same pages)
+    let reviewed = task(
+        app,
+        "Review the crash reports",
+        |t| {
+            t.status = TaskStatus::Done;
+            t.start_time = Some(at(&format!("{DAY} 08:00")));
+            t.duration = Some(Duration(60));
+        },
+        &[URGENT_TAG],
+    );
+    rusqlite::Connection::open(
+        iter_core::config::config()
+            .db_path()
+            .expect("a scratch database path"),
+    )
+    .expect("opens")
+    .execute(
+        "UPDATE tasks SET done_at = ?1 WHERE id = ?2",
+        rusqlite::params![format!("{DAY} 09:20"), reviewed],
+    )
+    .expect("dated");
     task(
         loose,
         "Update the shell prompt",

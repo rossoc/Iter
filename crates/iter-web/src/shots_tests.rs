@@ -33,6 +33,7 @@ instructions /instructions
 settings /settings
 board-agenda /board/{board}?date={DAY}
 board-matrix /board/{board}/matrix
+board-retrospective /board/{board}/retrospective?from={DAY}
 board-info /board/{board}/info
 board-settings /board/{board}/edit
 board-empty /board/{empty_board}?date={DAY}
