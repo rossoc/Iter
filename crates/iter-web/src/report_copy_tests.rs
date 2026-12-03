@@ -3,7 +3,11 @@
 //! `pages/org/org.js`, run under node against `tests/org_js/harness.js` (skipped, and says so,
 //! when `node` is not installed).
 
-use super::testutil::{get, isolated_in};
+use super::testutil::{DAY, Html, PERIOD, db, get, isolated_in, ok, seed, text};
+use crate::pages::org::{
+    org_report::{self, share_text},
+    share_dialog::ShareFormat,
+};
 use iter_core::{
     config::config,
     db::Db,
@@ -83,6 +87,75 @@ fn the_status_copy_is_built_from_the_rows() {
 #[test]
 fn the_worklog_copy_is_the_form_text() {
     scenario("the_worklog_copy_is_the_form_text");
+}
+
+/// The status list `org.js` `statusList` reads from a rendered report: per `section.proj` its
+/// `h2` then `:`, per `article.task` in it `- ` its `h3`, `: ` and its `.status-word`.
+fn status_list_of(page: &str) -> String {
+    let html = Html(page);
+    let first_with = |block: &str, name: &str, marker: &str| -> String {
+        let inner = Html(block);
+        inner
+            .tags(name)
+            .into_iter()
+            .find(|(_, tag)| tag.contains(marker))
+            .map(|(at, _)| text(inner.element(at, name)))
+            .unwrap_or_else(|| panic!("no <{name}> {marker} in {block}"))
+    };
+    let mut lines = Vec::new();
+    for (at, tag) in html.tags("section") {
+        if Html::attr(tag, "class") != Some("proj") {
+            continue;
+        }
+        let project = html.element(at, "section");
+        lines.push(format!("{}:", first_with(project, "h2", "")));
+        let inner = Html(project);
+        for (at, tag) in inner.tags("article") {
+            if Html::attr(tag, "class") != Some("task") {
+                continue;
+            }
+            let task = inner.element(at, "article");
+            lines.push(format!(
+                "- {}: {}",
+                first_with(task, "h3", ""),
+                first_with(task, "span", r#"class="status-word""#)
+            ));
+        }
+    }
+    lines.join("\n")
+}
+
+/// Task 453 R7: the real Report tab (the seeded store), read with the selectors `org.js`
+/// `statusList` uses, gives the text `share_text(Status)` writes, so a markup change in
+/// `org_report.rs` that the Copy no longer reads fails here. Pins today's markup: passes today.
+#[test]
+fn the_rendered_report_reads_as_the_status_list() {
+    let name = "the_rendered_report_reads_as_the_status_list";
+    if isolated_in(module_path!(), name, None) {
+        return;
+    }
+    let now = dt(&format!("{DAY} 12:00"));
+    crate::cx::set_now(now);
+    let home = PathBuf::from(std::env::var_os("HOME").expect("the scratch home"));
+    let store = seed(&home);
+    let page = ok(&format!("/org/{}?tab=report&{PERIOD}", store.org));
+    let read = status_list_of(&page);
+
+    let db = db();
+    let projects = db
+        .projects_in::<Organization>(store.org)
+        .expect("the org's projects");
+    let (from, to) = PERIOD
+        .split_once('&')
+        .map(|(f, t)| (&f["from=".len()..], &t["to=".len()..]))
+        .expect("from and to");
+    let report = org_report::load(&db, &projects, Some(from), Some(to), now).expect("the report");
+    let written = share_text(&report, ShareFormat::Status);
+    assert!(
+        written.lines().count() > 1,
+        "the seeded report has tasks: {written}"
+    );
+    assert_eq!(read, written, "the rendered report reads otherwise");
 }
 
 /// R5: the Report tab with the Share pop-up open holds the status list in no attribute: the

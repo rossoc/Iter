@@ -185,4 +185,152 @@ mod tests {
             "a connection of its own is not marked"
         );
     }
+
+    /// The idle connections now: what the R2 test bounds.
+    fn idle_count() -> usize {
+        IDLE.lock().expect("the idle list locks").len()
+    }
+
+    /// Task 453 R1: `app()` takes and gives back the same kept connections as `fresh_db()`: an
+    /// `app()` after an `app()` gets its connection, and so does a `fresh_db()` after it (one
+    /// idle list). Characterisation: passes today.
+    #[test]
+    fn an_app_reuses_a_kept_connection() {
+        let name = "an_app_reuses_a_kept_connection";
+        if crate::testutil::isolated_in(module_path!(), name, None) {
+            return;
+        }
+        {
+            let first = app().expect("opens");
+            first.db.mark_connection();
+        }
+        {
+            let second = app().expect("opens");
+            assert!(
+                second.db.connection_marked(),
+                "the second app() opened its own connection"
+            );
+        }
+        let db = fresh_db().expect("opens");
+        assert!(
+            db.connection_marked(),
+            "fresh_db() after app() opened its own connection"
+        );
+    }
+
+    /// Task 453 R2: more requests than `MOST_IDLE` holding a connection at once each hold their
+    /// own (the one idle connection goes to exactly one of them); given back, at most
+    /// `MOST_IDLE` stay idle and the next request reuses one. Characterisation: passes today.
+    #[test]
+    fn many_requests_at_once_each_hold_their_own_connection() {
+        let name = "many_requests_at_once_each_hold_their_own_connection";
+        if crate::testutil::isolated_in(module_path!(), name, None) {
+            return;
+        }
+        // one marked connection idle before the rush
+        fresh_db().expect("opens").mark_connection();
+        assert_eq!(idle_count(), 1, "the first connection went back");
+
+        const AT_ONCE: usize = 2 * MOST_IDLE;
+        let held = std::sync::Barrier::new(AT_ONCE);
+        let checked = std::sync::Barrier::new(AT_ONCE);
+        let marked: usize = std::thread::scope(|s| {
+            let threads: Vec<_> = (0..AT_ONCE)
+                .map(|_| {
+                    s.spawn(|| {
+                        let db = fresh_db().expect("opens");
+                        held.wait(); // every request holds a connection now
+                        let was = db.connection_marked();
+                        checked.wait(); // every request has looked before any marks
+                        db.mark_connection();
+                        usize::from(was)
+                    })
+                })
+                .collect();
+            threads
+                .into_iter()
+                .map(|t| t.join().expect("the request ran"))
+                .sum()
+        });
+        assert_eq!(
+            marked, 1,
+            "the one idle connection was held by {marked} requests at once"
+        );
+        let idle = idle_count();
+        assert!(
+            idle <= MOST_IDLE,
+            "{idle} idle connections, more than {MOST_IDLE}"
+        );
+        assert!(idle > 0, "no connection was kept");
+        assert!(
+            fresh_db().expect("opens").connection_marked(),
+            "the next request opened its own instead of reusing one"
+        );
+    }
+
+    /// An organization named `name` in `db`.
+    fn org_named(db: &Db, name: &str) {
+        db.insert(&iter_core::models::Organization {
+            name: name.into(),
+            ..iter_core::models::Organization::template(&iter_core::models::Settings::default())
+        })
+        .expect("the organization inserts");
+    }
+
+    /// The names of the organizations of the request's database.
+    fn org_names() -> Vec<String> {
+        let db = fresh_db().expect("opens");
+        db.list::<iter_core::models::Organization>()
+            .expect("the organizations read")
+            .into_iter()
+            .map(|o| o.name)
+            .collect()
+    }
+
+    /// The files `path` + each of `suffixes`, removed (`""`: the database file itself).
+    fn remove_files(path: &std::path::Path, suffixes: &[&str]) {
+        for suffix in suffixes {
+            let mut file = path.as_os_str().to_owned();
+            file.push(suffix);
+            let _ = std::fs::remove_file(file);
+        }
+    }
+
+    /// Task 453 R3: a database file replaced at the same path between two requests (removed and
+    /// made again; another file renamed over it) is read anew by the next request, never through
+    /// the idle connection to the old file. Fails today: only a missing file is caught
+    /// (`path.exists()`), so the next request reads the old, unlinked file.
+    #[test]
+    fn a_database_replaced_at_the_same_path_is_read_anew() {
+        let name = "a_database_replaced_at_the_same_path_is_read_anew";
+        if crate::testutil::isolated_in(module_path!(), name, None) {
+            return;
+        }
+        let path = iter_core::config::config()
+            .db_path()
+            .expect("a scratch database path");
+        org_named(&fresh_db().expect("opens"), "first");
+        assert_eq!(org_names(), ["first"], "the first file's row");
+
+        // removed and made again
+        remove_files(&path, &["", "-wal", "-shm"]);
+        org_named(&Db::open(&path).expect("opens"), "remade");
+        assert_eq!(
+            org_names(),
+            ["remade"],
+            "a file removed and made again was read through the old connection"
+        );
+
+        // another file renamed over it
+        let other = path.with_file_name("other.db");
+        org_named(&Db::open(&other).expect("opens"), "renamed");
+        // the old file's journal goes with it, as a whole database copied in would
+        remove_files(&path, &["-wal", "-shm"]);
+        std::fs::rename(&other, &path).expect("renames over the database");
+        assert_eq!(
+            org_names(),
+            ["renamed"],
+            "a file renamed over the database was read through the old connection"
+        );
+    }
 }
