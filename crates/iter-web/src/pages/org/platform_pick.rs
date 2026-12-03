@@ -8,7 +8,7 @@ use iter_core::{
     models::Organization,
     platform::{JsonWebhook, PlatformItem},
     push,
-    secret::{self, Keychain},
+    secret,
 };
 use serde::Deserialize;
 
@@ -25,7 +25,7 @@ pub fn open(org: &Organization) -> Option<JsonWebhook> {
     if url.is_empty() {
         return None;
     }
-    let key = secret::resolve_env(&Keychain, &org.name).ok()?;
+    let key = secret::resolve_env(crate::cx::keys(), &org.name).ok()?;
     Some(JsonWebhook::new(url, key).ok()?.with_timeout(WAIT_SECONDS))
 }
 
