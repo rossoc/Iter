@@ -33,10 +33,17 @@ impl Day {
 /// Splits `cards` in one pass, then sorts each list stably by its own key, ties kept in the
 /// order given (a board gives its cards by label, `board_page::load_board`): an hour by start,
 /// urgent first; the waiting lists urgent first, then in progress (`rank`); `overdue` by
-/// `rank`, then the oldest. A later day is dropped.
+/// `rank`, then the oldest. A later day is dropped. A done card is history (task 152): it shows
+/// in its hour of `day` and nowhere else, neither overdue nor waiting.
 pub fn split(cards: Vec<Card>, day: NaiveDate, today: NaiveDate) -> Day {
     let mut out = Day::default();
     for card in cards {
+        if card.task.status == TaskStatus::Done {
+            if let Some(start) = card.task.start_time.filter(|s| s.date() == day) {
+                out.hours[start.hour() as usize].push(card);
+            }
+            continue;
+        }
         match card.task.start_time {
             None if card.priority.important => out.important.push(card),
             None if card.priority.urgent => out.other.push(card),

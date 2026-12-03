@@ -50,16 +50,24 @@ impl Db {
         self.with_their_priorities(tasks)
     }
 
-    /// The unfinished cards of board `id` scheduled on `day` (what the agenda's hours show when its
-    /// side is folded to counts, [`Self::count_unscheduled`]), unordered.
+    /// The cards of board `id` scheduled on `day`, done ones included (task 152: the agenda's
+    /// hours keep them as history): what the hours show when its side is folded to counts,
+    /// [`Self::count_unscheduled`]. Unordered.
     pub fn cards_on_day(&self, board_id: i64, day: NaiveDate) -> Result<Vec<Card>> {
+        self.cards_on_day_where(board_id, day, "")
+    }
+
+    /// The done cards of board `id` scheduled on `day`: what the agenda adds to
+    /// [`Self::cards_unfinished`] when it reads its whole board. Unordered.
+    pub fn cards_done_on_day(&self, board_id: i64, day: NaiveDate) -> Result<Vec<Card>> {
+        self.cards_on_day_where(board_id, day, " AND t.status = 'done'")
+    }
+
+    fn cards_on_day_where(&self, board_id: i64, day: NaiveDate, more: &str) -> Result<Vec<Card>> {
         let (lower, upper) = range_bounds(Some(day), day);
         let tasks = self.tasks_of_where::<Board>(
             board_id,
-            &format!(
-                "{} AND t.start_time >= ?2 AND t.start_time < ?3",
-                and_unfinished("t.", true)
-            ),
+            &format!(" AND t.start_time >= ?2 AND t.start_time < ?3{more}"),
             [Value::Text(lower), Value::Text(upper)],
         )?;
         self.with_their_priorities(tasks)

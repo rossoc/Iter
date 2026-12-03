@@ -110,7 +110,45 @@ impl Db {
         // `projects.agent_commands`, declared in `add_missing_columns`
         Step::new(Self::add_missing_columns),
         Step::new(Self::index_unfinished_tasks),
+        Step::new(Self::record_done_at),
     ];
+
+    /// `tasks.done_at` (`%Y-%m-%d %H:%M`, local): when a task last became done (task 152). Kept by
+    /// triggers, so every path (CLI, MCP, web, sync, a raw `UPDATE`) records it; it is not a
+    /// [`Task`] column, so a generic update never overwrites it. The tasks already done are dated
+    /// by the end of their last session, if any. Idempotent: a task rebuild drops the column and
+    /// its triggers, and a later run puts them back.
+    pub(super) fn record_done_at(&self) -> Result<()> {
+        if !self.column_exists("tasks", "done_at")? {
+            self.conn
+                .execute_batch("ALTER TABLE tasks ADD COLUMN done_at TEXT;")?;
+        }
+        self.conn.execute_batch(
+            "CREATE TRIGGER IF NOT EXISTS tasks_done_at_insert
+                AFTER INSERT ON tasks
+                WHEN NEW.status = 'done' AND NEW.done_at IS NULL
+             BEGIN
+                UPDATE tasks SET done_at = strftime('%Y-%m-%d %H:%M', 'now', 'localtime')
+                WHERE id = NEW.id;
+             END;
+             CREATE TRIGGER IF NOT EXISTS tasks_done_at_update
+                AFTER UPDATE OF status ON tasks
+                WHEN NEW.status IS NOT OLD.status
+             BEGIN
+                UPDATE tasks SET done_at = CASE NEW.status
+                    WHEN 'done' THEN strftime('%Y-%m-%d %H:%M', 'now', 'localtime')
+                    ELSE NULL END
+                WHERE id = NEW.id;
+             END;
+             UPDATE tasks SET done_at = (
+                    SELECT substr(MAX(COALESCE(s.end, s.start)), 1, 16) FROM sessions s
+                    WHERE s.task_id = tasks.id)
+                WHERE status = 'done' AND done_at IS NULL;
+             CREATE INDEX IF NOT EXISTS idx_tasks_start ON tasks(start_time);
+             CREATE INDEX IF NOT EXISTS idx_tasks_done_at ON tasks(done_at);",
+        )?;
+        Ok(())
+    }
 
     /// A partial index of the unfinished tasks by project: a board reads only those, and done
     /// tasks pile up (task 171).
