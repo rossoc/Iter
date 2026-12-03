@@ -614,7 +614,12 @@ fn the_voice_design_page_says_iter_listen_is_built() {
         !header.contains("a way to answer an awaiting session"),
         "design/06's header names answering an awaiting session as missing; iter session say does it"
     );
-    for stale in ["off by default", "with only the user's words"] {
+    for stale in [
+        "off by default",
+        "with only the user's words",
+        "only for a question",
+        "never into its shell",
+    ] {
         assert!(
             !page.contains(stale),
             "design/06 still says {stale:?}, which the code no longer does"
