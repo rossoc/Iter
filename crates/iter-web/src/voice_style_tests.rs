@@ -2592,36 +2592,51 @@ fn the_band_is_rounded_like_the_field() {
     report(wrong);
 }
 
-/// Task 446, R4: the field is a reply box's: `:root` declares `--voice-line:56px` and
-/// `--voice-inset:12px`; one line of the field is 56px with its border, in the bottom chat and on
-/// the chat page, in every window; its box is rounded `var(--r-lg)`; the text starts 16px in from
-/// the box's inner left edge (the box's and the textarea's left padding) at `var(--t-body)` (the
-/// placeholder too: no `::placeholder` rule sizes it apart); the 32px button sits 12px in from the
-/// box's bottom and right edges, so centred on the line. Mic mode's state word fills the same line.
-/// Fails today: 40px, 4px, `var(--r-md)`, 14px (bottom chat) and 12px (page) of text padding.
+/// The height of a one-line `.control` of the pages' forms (control.css on the body's font,
+/// base.css), border included, and how far its text starts in from its border: what task 510
+/// holds the chat's field to.
+fn page_input(css: &Sheet, w: Window) -> (f64, f64) {
+    let control = path("html body div.page main#main form input.control#name[type=text]");
+    let body = path("html body");
+    let line = one_line(css, &body, w)
+        + css.side_px(&control, "padding", 0, w)
+        + css.side_px(&control, "padding", 2, w)
+        + 2.0 * border_px(css, &control, w);
+    (line, css.side_px(&control, "padding", 3, w))
+}
+
+/// Task 510, R1 and R2 (after task 446, R4): the field is a page input: one line of it, border
+/// included, is a one-line `.control`'s height ([`page_input`], about 41px), in the bottom chat
+/// and on the chat page, in every window; mic mode's state word fills the same line; its box is
+/// rounded `var(--r-lg)`; the text starts as far in from the box's border as a `.control`'s
+/// (12px: the box's and the textarea's left padding) at `var(--t-body)` (the placeholder too: no
+/// `::placeholder` rule sizes it apart). R2: the 32px button stays inside the line, centred on it:
+/// `(line - 32) / 2` in from the box's bottom and right edges, and `:root`'s `--voice-inset` is
+/// that inset. Fails today: a 56px line (task 446's reply box), 16px of text padding, the button
+/// 12px in.
 #[test]
-fn the_field_is_a_reply_box() {
+fn the_field_is_a_page_input() {
     let mut wrong = Vec::new();
     let root = path("html");
     for w in WINDOWS {
         let css = Sheet::at(&ALL, w);
-        for (name, want) in [("--voice-line", "56px"), ("--voice-inset", "12px")] {
-            let got = css.get(&root, &[name]);
-            check!(
-                wrong,
-                got.as_deref() == Some(want),
-                "{}: :root {name} is {got:?}, not {want}",
-                w.name()
-            );
-        }
+        let (want, start) = page_input(&css, w);
+        let inset = (want - 32.0) / 2.0;
+        let got = css.len(&root, Some("var(--voice-inset)"), w.width);
+        check!(
+            wrong,
+            (got - inset).abs() <= 0.5,
+            "{}: :root --voice-inset is {got}px, not ({want} - 32) / 2 = {inset}px",
+            w.name()
+        );
         for page in [false, true] {
             let (c, mic) = (Composer::of(page, false), Composer::of(page, true));
             let at = format!("{}, {}", w.name(), c.what);
             let g = geometry(&css, &c, w);
             check!(
                 wrong,
-                (g.line - 56.0).abs() <= 0.5,
-                "{at}: one line of the field is {}px, not 56px",
+                (g.line - want).abs() <= 0.5,
+                "{at}: one line of the field is {}px, a page input's {want}px",
                 g.line
             );
             let r = css.get(&c.field, &["border-radius"]);
@@ -2632,8 +2647,8 @@ fn the_field_is_a_reply_box() {
                 + css.side_px(&c.text, "padding", 3, w);
             check!(
                 wrong,
-                (pad - 16.0).abs() <= 0.5,
-                "{at}: the text starts {pad}px in from the box's border, not 16px"
+                (pad - start).abs() <= 0.5,
+                "{at}: the text starts {pad}px in from the box's border, a page input's {start}px"
             );
             let size = (1..=c.text.len()).rev().find_map(|k| {
                 let chain = &c.text[..k];
@@ -2649,8 +2664,8 @@ fn the_field_is_a_reply_box() {
             let [right, bottom, width, height] = g.button;
             check!(
                 wrong,
-                (right - g.right - 12.0).abs() <= 0.5 && (bottom - g.bottom - 12.0).abs() <= 0.5,
-                "{at}: the button is {}px in from the right, {}px up from the bottom, not 12px",
+                (right - g.right - inset).abs() <= 0.5 && (bottom - g.bottom - inset).abs() <= 0.5,
+                "{at}: the button is {}px in from the right, {}px up from the bottom, not {inset}px",
                 right - g.right,
                 bottom - g.bottom
             );
@@ -2673,8 +2688,8 @@ fn the_field_is_a_reply_box() {
                 };
             check!(
                 wrong,
-                (tall - 56.0).abs() <= 0.5,
-                "{at}, mic mode: the state word's line is {tall}px, not 56px"
+                (tall - want).abs() <= 0.5,
+                "{at}, mic mode: the state word's line is {tall}px, a page input's {want}px"
             );
         }
     }
