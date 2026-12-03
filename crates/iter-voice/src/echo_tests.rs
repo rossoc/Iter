@@ -13,199 +13,175 @@
 //! - `pub fn is_echo(heard: &str, spoken: &[String]) -> bool`
 //! - `pub const ECHO_TAIL: Duration` (1 s): how long after iter stops talking speech is still
 //!   taken for its echo (the room's reverb, `say` ending after the poll counted it).
+//!
+//! Each case is a row `(heard, reply)`: `reply` is what iter says, cut into sentences as the loop
+//! holds it ([`sentences`]); "" is nothing spoken.
 
 use crate::echo::{ECHO_TAIL, is_echo};
+use crate::mouth::sentences;
 use std::time::Duration;
 
-/// A reply as the loop holds it: its sentences.
-fn spoken(sentences: &[&str]) -> Vec<String> {
-    sentences.iter().map(|s| s.to_string()).collect()
-}
+/// A reply of three sentences, one of them long.
+const REPLY: &str = "You have two tasks waiting. The first one fixes the build, the second writes \
+     the docs. Which one should I start?";
 
-fn reply() -> Vec<String> {
-    spoken(&[
-        "You have two tasks waiting.",
-        "The first one fixes the build, the second writes the docs.",
-        "Which one should I start?",
-    ])
-}
+/// The reply of the recorded tests (`listen_tests`, through `say` and whisper).
+pub(crate) const RECORDED_REPLY: &str = "You have two tasks waiting. The first one fixes the \
+     build. The second one writes the docs. Which one should I start?";
+
+/// The reply of the user's screenshot and of the live check (task 442), four sentences: about
+/// 8 s of the fake mouth.
+pub(crate) const BROWSER_REPLY: &str = "Correct, I have no access to your browser. I cannot open \
+     web pages for you. I can look at your tasks and projects. Ask me about one of those.";
 
 #[test]
 fn the_echo_tail_is_one_second() {
     assert_eq!(ECHO_TAIL, Duration::from_secs(1));
 }
 
-/// The sentence being spoken, heard back exactly, is echo.
+/// Heard words that are only the echo of the reply.
 #[test]
-fn the_exact_sentence_is_echo() {
-    assert!(is_echo("You have two tasks waiting.", &reply()));
-    assert!(is_echo(
-        "The first one fixes the build, the second writes the docs.",
-        &reply()
-    ));
-}
-
-/// whisper's text differs from `say`'s in case and punctuation, and a turn spans sentences:
-/// still echo.
-#[test]
-fn whisper_variants_of_the_spoken_words_are_echo() {
-    for heard in [
-        "you have two tasks waiting",
-        "YOU HAVE TWO TASKS WAITING!",
-        "You have two tasks waiting... The first one fixes the build.",
-        "the second writes the docs, which one should I start",
-        "  Which one should I start?  ",
+fn echo_of_what_iter_says_is_echo() {
+    for (heard, reply) in [
+        // the sentence being spoken, heard back exactly
+        ("You have two tasks waiting.", REPLY),
+        (
+            "The first one fixes the build, the second writes the docs.",
+            REPLY,
+        ),
+        // whisper's text differs from `say`'s in case and punctuation, and a turn spans sentences
+        ("you have two tasks waiting", REPLY),
+        ("YOU HAVE TWO TASKS WAITING!", REPLY),
+        (
+            "You have two tasks waiting... The first one fixes the build.",
+            REPLY,
+        ),
+        ("the second writes the docs, which one should I start", REPLY),
+        ("  Which one should I start?  ", REPLY),
+        // one word whisper got wrong in a long echo ("bild" for "build") is not the user
+        (
+            "The first one fixes the bild, the second writes the docs.",
+            REPLY,
+        ),
+        // nothing heard (whisper's VAD found no words, or only punctuation): no reason to
+        // interrupt, with or without anything spoken
+        ("", REPLY),
+        ("   ", REPLY),
+        ("...", REPLY),
+        ("", ""),
+        // an announcement names a task as `<project>/<task>`; `say` reads its slash and hyphens
+        // as breaks and whisper writes the words apart
+        (
+            "Iter fix the build is waiting for you.",
+            "iter/fix-the-build is waiting for you.",
+        ),
+        // a stop word iter says itself, heard back, is no foreign word
+        (
+            "please wait the build is still running",
+            "Please wait, the build is still running.",
+        ),
+        // Task 442, R3e, the other side: every window whisper wrote of the pure echo, live and
+        // recorded (cut mid-reply, unfinished), stays echo, and so does one misheard word inside
+        // an echo: widening the barge-in rule must not stop iter on its own voice. A foreign word
+        // last in the window is echo whatever it is (check run 11, live: "I cannot open webp-"
+        // stopped iter on its own voice): iter must never stop itself, a missed stop can be said
+        // again; so the recorded stop read as "is" at the window's end is echo too.
+        ("Correct, I have no access to your browser.", BROWSER_REPLY),
+        ("Correct, I have no axe to your browser.", BROWSER_REPLY),
+        ("I cannot open webp-", BROWSER_REPLY),
+        ("Correct, I have no axe", BROWSER_REPLY),
+        ("You have two tasks waiting.", RECORDED_REPLY),
+        (
+            "have two tasks waiting. The first one fixes the build.",
+            RECORDED_REPLY,
+        ),
+        ("The second one.", RECORDED_REPLY),
+        (
+            "The second one writes the docs. Which one should I--",
+            RECORDED_REPLY,
+        ),
+        (
+            "one writes the docs. Which one should I start?",
+            RECORDED_REPLY,
+        ),
+        (
+            "You have two tasks waiting. The first one is...",
+            RECORDED_REPLY,
+        ),
     ] {
-        assert!(is_echo(heard, &reply()), "{heard:?} is echo of the reply");
+        assert!(
+            is_echo(heard, &sentences(reply)),
+            "{heard:?} is not echo of {reply:?}"
+        );
     }
 }
 
-/// One word whisper got wrong in a long echo ("bild" for "build") is not enough to be the user.
+/// Heard words that are the user, said over iter or alone.
 #[test]
-fn one_misheard_word_in_a_long_echo_is_still_echo() {
-    assert!(is_echo(
-        "The first one fixes the bild, the second writes the docs.",
-        &reply()
-    ));
-}
-
-/// "stop" alone, not a word iter says, is the user: one foreign word of one is not under half.
-#[test]
-fn stop_alone_is_not_echo() {
-    assert!(!is_echo("stop", &reply()));
-    assert!(!is_echo("Stop.", &reply()));
-}
-
-/// Two foreign words are the user even inside a long echo (they speak over iter, the mic hears
-/// both).
-#[test]
-fn two_foreign_words_in_a_long_echo_are_not_echo() {
-    assert!(!is_echo(
-        "The first one fixes the build, wait no, the second writes the docs.",
-        &reply()
-    ));
-}
-
-/// Mostly foreign words are not echo, even with some of iter's words among them.
-#[test]
-fn other_words_are_not_echo() {
-    assert!(!is_echo("Open the calendar instead.", &reply()));
-    assert!(!is_echo("No, open the calendar.", &reply()));
-}
-
-/// Nothing heard (whisper's VAD found no words, or only punctuation) is echo: it is no reason to
-/// interrupt.
-#[test]
-fn nothing_heard_is_echo() {
-    assert!(is_echo("", &reply()));
-    assert!(is_echo("   ", &reply()));
-    assert!(is_echo("...", &reply()));
-}
-
-/// With nothing spoken every word is foreign.
-#[test]
-fn with_nothing_spoken_words_are_not_echo() {
-    assert!(!is_echo("You have two tasks waiting.", &[]));
-    assert!(is_echo("", &[]));
-}
-
-/// An announcement names a task as `<project>/<task>`; `say` reads its slash and hyphens as
-/// breaks and whisper writes the words apart: still echo.
-#[test]
-fn an_announced_label_heard_as_separate_words_is_echo() {
-    let announcement = spoken(&["iter/fix-the-build is waiting for you."]);
-    assert!(is_echo(
-        "Iter fix the build is waiting for you.",
-        &announcement
-    ));
-}
-
-/// Task 442, R3 (#418): "stop" merged by whisper into a long echo (one foreign word in nine) is
-/// not echo, so it stops iter; so is each stop word. Fails today: one foreign word under half is
-/// echo, and the stop is dropped.
-#[test]
-fn a_stop_word_in_a_long_echo_is_not_echo() {
-    assert!(!is_echo(
-        "The first one fixes the build, stop, the second writes the docs.",
-        &reply()
-    ));
-    for word in ["stop", "Wait", "hold", "pause", "quiet", "enough", "iter"] {
-        let heard = format!("The first one fixes the build, {word}. The second writes the docs.");
-        assert!(!is_echo(&heard, &reply()), "{heard:?} is echo");
-    }
-}
-
-/// A stop word iter says itself, heard back, is still echo: it is no foreign word.
-#[test]
-fn a_stop_word_iter_says_is_echo() {
-    let announcement = spoken(&["Please wait, the build is still running."]);
-    assert!(is_echo(
-        "please wait the build is still running",
-        &announcement
-    ));
-}
-
-/// The reply of the live check (task 442) as the loop holds it.
-fn browser_reply() -> Vec<String> {
-    spoken(&[
-        "Correct, I have no access to your browser.",
-        "I cannot open web pages for you.",
-        "I can look at your tasks and projects.",
-        "Ask me about one of those.",
-    ])
-}
-
-/// The reply of the recorded tests (`listen_tests::RECORDED_REPLY`).
-fn recorded_reply() -> Vec<String> {
-    spoken(&[
-        "You have two tasks waiting.",
-        "The first one fixes the build.",
-        "The second one writes the docs.",
-        "Which one should I start?",
-    ])
-}
-
-/// Task 442, R3e: whisper's real readings of a "Stop." said over iter's reply, merged into the
-/// echo as one foreign word: live (Daniel's "Stop." over the browser reply: "so", "still",
-/// "Store"). Each is the user stopping iter, not echo. Fails today: one foreign word in a long
-/// echo is echo. (The recorded "is" at the end of the window is echo by choice: see the pure echo
-/// table.)
-#[test]
-fn whispers_misreads_of_a_stop_over_the_reply_are_not_echo() {
-    for heard in [
-        "Correct, so I have no",
-        "still correct I have",
-        "still correct I have no access to your",
-        "- Store. - Correct. I have no access to your browser.",
+fn the_users_words_are_not_echo() {
+    for (heard, reply) in [
+        // "stop" alone, not a word iter says: one foreign word of one is not under half
+        ("stop", REPLY),
+        ("Stop.", REPLY),
+        // two foreign words even inside a long echo (they speak over iter, the mic hears both)
+        (
+            "The first one fixes the build, wait no, the second writes the docs.",
+            REPLY,
+        ),
+        // mostly foreign words, even with some of iter's words among them
+        ("Open the calendar instead.", REPLY),
+        ("No, open the calendar.", REPLY),
+        // with nothing spoken every word is foreign
+        ("You have two tasks waiting.", ""),
+        // Task 442, R3 (#418): "stop" merged by whisper into a long echo (one foreign word in
+        // nine) stops iter; so does each stop word
+        (
+            "The first one fixes the build, stop, the second writes the docs.",
+            REPLY,
+        ),
+        (
+            "The first one fixes the build, stop. The second writes the docs.",
+            REPLY,
+        ),
+        (
+            "The first one fixes the build, Wait. The second writes the docs.",
+            REPLY,
+        ),
+        (
+            "The first one fixes the build, hold. The second writes the docs.",
+            REPLY,
+        ),
+        (
+            "The first one fixes the build, pause. The second writes the docs.",
+            REPLY,
+        ),
+        (
+            "The first one fixes the build, quiet. The second writes the docs.",
+            REPLY,
+        ),
+        (
+            "The first one fixes the build, enough. The second writes the docs.",
+            REPLY,
+        ),
+        (
+            "The first one fixes the build, iter. The second writes the docs.",
+            REPLY,
+        ),
+        // Task 442, R3e: whisper's real readings of a "Stop." said over iter's reply, merged into
+        // the echo as one foreign word: live (Daniel's "Stop." over the browser reply: "so",
+        // "still", "Store"). Each is the user stopping iter. (The recorded "is" at the end of the
+        // window is echo by choice: see the echo table.)
+        ("Correct, so I have no", BROWSER_REPLY),
+        ("still correct I have", BROWSER_REPLY),
+        ("still correct I have no access to your", BROWSER_REPLY),
+        (
+            "- Store. - Correct. I have no access to your browser.",
+            BROWSER_REPLY,
+        ),
     ] {
-        assert!(!is_echo(heard, &browser_reply()), "{heard:?} is echo");
-    }
-}
-
-/// Task 442, R3e, the other side: every window whisper wrote of the pure echo, live and
-/// recorded (cut mid-reply, unfinished), stays echo, and so does one misheard word inside an
-/// echo: widening the barge-in rule must not stop iter on its own voice. Passes today (guard).
-/// A foreign word last in the window is echo whatever it is (check run 11, live: "I cannot open
-/// webp-" stopped iter on its own voice): iter must never stop itself, a missed stop can be said
-/// again; so the recorded stop read as "is" at the window's end is echo too.
-#[test]
-fn whispers_windows_of_the_pure_echo_stay_echo() {
-    for heard in [
-        "Correct, I have no access to your browser.",
-        "Correct, I have no axe to your browser.",
-        "I cannot open webp-",
-        "Correct, I have no axe",
-    ] {
-        assert!(is_echo(heard, &browser_reply()), "{heard:?} is not echo");
-    }
-    for heard in [
-        "You have two tasks waiting.",
-        "have two tasks waiting. The first one fixes the build.",
-        "The second one.",
-        "The second one writes the docs. Which one should I--",
-        "one writes the docs. Which one should I start?",
-        "You have two tasks waiting. The first one is...",
-    ] {
-        assert!(is_echo(heard, &recorded_reply()), "{heard:?} is not echo");
+        assert!(
+            !is_echo(heard, &sentences(reply)),
+            "{heard:?} is echo of {reply:?}"
+        );
     }
 }

@@ -15,6 +15,7 @@
 //! give an item every 0.1 s (decision 1), and so do the scripts here.
 
 use crate::awaiting::Announcer;
+use crate::echo_tests::{BROWSER_REPLY, RECORDED_REPLY};
 use crate::listen::{
     CLOSE_AFTER, HEARD_AFTER, Heard, POLL_EVERY, PROJECTS_QUESTION, Parts, THROWN_AWAY, Watch,
     heard_in_part, run, with_inbox,
@@ -2239,7 +2240,6 @@ fn the_talking_flag_covers_the_reply_and_its_tail() {
     assert!(out.flag(11_000), "not talking at the reply's last sentence");
     assert!(out.flag(12_200), "not talking in the tail");
     assert!(!out.flag(13_000), "still talking 1.5 s after the reply");
-    assert_eq!(crate::echo::ECHO_TAIL, Duration::from_secs(1));
 }
 
 /// R1/R3 for an announcement: speech and echo words over "app/fix-it is waiting for you." do
@@ -2495,9 +2495,6 @@ fn said_by_voice(dir: &Path, name: &str, voice: Option<&str>, text: &str) -> Vec
     crate::audio::read_wav(&std::fs::read(&file).expect("the WAV")).expect("a WAV")
 }
 
-const RECORDED_REPLY: &str = "You have two tasks waiting. The first one fixes the build. \
-     The second one writes the docs. Which one should I start?";
-
 /// Runs the loop with a typed FIRST at 0 s, a fake brain whose reply is [`RECORDED_REPLY`]
 /// (spoken from about 2 s to 10 s by the fake mouth), and the real ears with whisper over
 /// `heard` played at 2.5 s (at half the level `say` wrote it, as a mic hears a speaker), with the
@@ -2712,10 +2709,6 @@ fn recorded_stop_over_the_reply_interrupts() {
 // The ears cut the audio heard while iter talks (and its tail) out of every turn and draft; while
 // iter talks their `Words` only decide a barge-in. These tests run the loop over the real ears
 // (fake transcribers) and a fake microphone that hears the fake mouth's voice while it plays.
-
-/// The reply of the user's screenshot (task 442), four sentences: about 8 s of the fake mouth.
-const BROWSER_REPLY: &str = "Correct, I have no access to your browser. I cannot open web pages \
-     for you. I can look at your tasks and projects. Ask me about one of those.";
 
 /// The speakers as a fake microphone hears them, 0.1 s at a time for `seconds`: a loud tone (0.3)
 /// while `playing` (the fake mouth's voice), else the room (a 0.001 hush).
