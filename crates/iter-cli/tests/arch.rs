@@ -555,8 +555,9 @@ fn the_mcp_crate_exports_serve_and_its_context() {
     );
 }
 
-/// Every design page `design/NN-*.md` is linked from the index `design/README.md`, so a new
-/// page cannot be written and left out of the table (task 344 forgot 06, task 349).
+/// Every design page `design/NN-*.md` has its row in the index table of `design/README.md`,
+/// so a new page cannot be written and left out of the table (task 344 forgot 06, task 349);
+/// the row's NN, en dash, cells, order and alignment are right too (task 405).
 #[test]
 fn every_design_page_is_linked_from_the_design_index() {
     let dir = root().join("design");
@@ -578,13 +579,11 @@ fn every_design_page_is_linked_from_the_design_index() {
         pages.iter().any(|p| p.starts_with("01-")),
         "the design pages were not found: {pages:?}"
     );
-    let missing: Vec<&String> = pages
-        .iter()
-        .filter(|p| !index.contains(&format!("]({p})")))
-        .collect();
+    let problems = design_index_problems(&index, &pages);
     assert!(
-        missing.is_empty(),
-        "design/README.md links no row for {missing:?}"
+        problems.is_empty(),
+        "design/README.md, the index table:\n{}",
+        problems.join("\n")
     );
 }
 
@@ -592,14 +591,124 @@ fn every_design_page_is_linked_from_the_design_index() {
 /// (`NN-name.md`), one line each naming the page or line and what is wrong; empty when the
 /// table has one aligned row `[NN – Title](NN-name.md) | what it covers` per page, in order.
 ///
-/// Stub (s1, #405): it only checks that each page is linked somewhere, which is what the
-/// test did before; s2 makes it read the table.
+/// The table is the first block of lines starting with `|`: a header, a separator, then the
+/// rows. A link anywhere else does not count. Widths and pipe columns are counted in chars,
+/// so the en dash is one column (task 405).
 fn design_index_problems(index: &str, pages: &[String]) -> Vec<String> {
-    pages
-        .iter()
-        .filter(|p| !index.contains(&format!("]({p})")))
-        .map(|p| format!("{p}: no row in the design index"))
-        .collect()
+    let lines: Vec<(usize, &str)> = index
+        .lines()
+        .enumerate()
+        .skip_while(|(_, l)| !l.starts_with('|'))
+        .take_while(|(_, l)| l.starts_with('|'))
+        .map(|(i, l)| (i + 1, l))
+        .collect();
+    let mut problems = Vec::new();
+    let pipes = |line: &str| -> Vec<usize> {
+        line.chars()
+            .enumerate()
+            .filter(|(_, c)| *c == '|')
+            .map(|(i, _)| i)
+            .collect()
+    };
+    let cells = |line: &str| -> Vec<String> {
+        let inner = line
+            .trim_end()
+            .trim_start_matches('|')
+            .trim_end_matches('|');
+        inner.split('|').map(|c| c.trim().to_string()).collect()
+    };
+    if let Some(&(_, header)) = lines.first() {
+        let (width, columns) = (header.chars().count(), pipes(header));
+        for &(n, line) in &lines[1..] {
+            if line.chars().count() != width || pipes(line) != columns {
+                problems.push(format!(
+                    "line {n}: not aligned with the table header (width {}, pipes at {:?}; \
+                     the header has width {width}, pipes at {columns:?})",
+                    line.chars().count(),
+                    pipes(line)
+                ));
+            }
+        }
+    }
+    if let Some(&(n, separator)) = lines.get(1) {
+        let inner = separator.trim_end_matches('|').trim_start_matches('|');
+        let good = inner.split('|').all(|cell| {
+            let dashes = cell.strip_prefix(' ').and_then(|c| c.strip_suffix(' '));
+            dashes.is_some_and(|d| !d.is_empty() && d.chars().all(|c| c == '-'))
+        });
+        if !good {
+            problems.push(format!(
+                "line {n}: the separator is not `| --- |` cells (only dashes, one space \
+                 each side): {separator:?}"
+            ));
+        }
+    }
+    let mut listed: Vec<String> = Vec::new();
+    for &(n, line) in lines.iter().skip(2) {
+        let row = cells(line);
+        let [link, what] = row.as_slice() else {
+            problems.push(format!(
+                "line {n}: a row has {} cells, not 2: {line:?}",
+                row.len()
+            ));
+            continue;
+        };
+        let parsed = link
+            .strip_prefix('[')
+            .and_then(|l| l.strip_suffix(')'))
+            .and_then(|l| l.split_once("]("));
+        let Some((text, file)) = parsed else {
+            problems.push(format!(
+                "line {n}: the first cell is not a link `[NN – Title](NN-name.md)`: {link:?}"
+            ));
+            continue;
+        };
+        if !pages.iter().any(|p| p == file) {
+            problems.push(format!(
+                "{file}: a row in the design index (line {n}) for no such page"
+            ));
+        }
+        if listed.iter().any(|l| l == file) {
+            problems.push(format!(
+                "{file}: duplicate row in the design index (line {n})"
+            ));
+        } else {
+            listed.push(file.to_string());
+        }
+        let (nn, rest) = text.split_at(text.char_indices().nth(2).map_or(text.len(), |(i, _)| i));
+        if file.get(..2) != Some(nn) {
+            problems.push(format!(
+                "{file}: the link text says NN {nn:?} (line {n}), the file is {:?}",
+                file.get(..2).unwrap_or(file)
+            ));
+        }
+        match rest.strip_prefix(" –") {
+            None => problems.push(format!(
+                "{file}: no en dash ` – ` after the NN in the link text {text:?} (line {n})"
+            )),
+            Some(title) if title.trim().is_empty() => {
+                problems.push(format!("{file}: empty title in the link text (line {n})"))
+            }
+            Some(_) => {}
+        }
+        if what.is_empty() {
+            problems.push(format!(
+                "{file}: empty description, what it covers (line {n})"
+            ));
+        }
+    }
+    let known: Vec<&String> = listed.iter().filter(|l| pages.contains(l)).collect();
+    if known.windows(2).any(|w| w[0] > w[1]) {
+        problems.push(format!(
+            "the design index rows are out of order (they must follow NN): {known:?}"
+        ));
+    }
+    for page in pages {
+        if !listed.contains(page) {
+            problems.push(format!("{page}: no row in the design index table"));
+        }
+    }
+    problems
 }
 
 /// A small design index that is right: three pages, one aligned row each, in order, with a
@@ -636,7 +745,8 @@ fn design_index_problems_finds_each_broken_row() {
     let rows22 = format!("{row2}{row2}");
     let rows3_4 = format!("{row3}| [04 – Delta](04-delta.md) | Fourth page    |\n");
     // (case, each (from, to) replaced once in DESIGN_INDEX, the words one problem must hold)
-    let cases: &[(&str, &[(&str, &str)], &[&str])] = &[
+    type Case<'a> = (&'a str, &'a [(&'a str, &'a str)], &'a [&'a str]);
+    let cases: &[Case] = &[
         (
             "link only in prose above the table",
             &[(row2, ""), ("Intro text.", "See [02 – Beta](02-beta.md).")],
