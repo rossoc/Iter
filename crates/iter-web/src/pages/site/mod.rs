@@ -1,4 +1,4 @@
-//! Site-wide pages: the document shell, projects, settings, search, daily notes, the folder chooser and the live version stream.
+//! Site-wide pages: the favicon and board script, projects, settings, search, daily notes, the folder chooser and the live version stream.
 
 use crate::prelude::*;
 
