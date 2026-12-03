@@ -164,7 +164,7 @@ pub async fn screen(
             .map(|c| Child::new(view! { compose_modal(task_id: task.id(), c: c) }))
     };
     Ok(view! {
-        frame(
+        site_frame(
             title: &parts,
             dialog: dialog,
             page_header(title: &task.name, kicker: Kicker::Crumbs(&crumbs))

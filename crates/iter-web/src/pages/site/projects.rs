@@ -35,7 +35,7 @@ async fn org_card(org: Option<&Organization>, projects: &[Project]) -> Result<im
 async fn overview(orgs: &[(Organization, Vec<Project>)], loose: &[Project]) -> Result<impl View> {
     let empty = orgs.is_empty() && loose.is_empty();
     Ok(view! {
-        frame(
+        site_frame(
             title: &["Projects"],
             current: PROJECTS,
             page_header(title: "Projects")

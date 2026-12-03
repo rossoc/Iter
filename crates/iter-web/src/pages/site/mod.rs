@@ -1,4 +1,4 @@
-//! Site-wide pages: the document shell, projects, settings, search, daily notes, the folder chooser and the live version stream.
+//! Site-wide pages: the favicon and board script, projects, settings, search, daily notes, the folder chooser and the live version stream.
 
 use crate::prelude::*;
 
@@ -7,7 +7,6 @@ pub mod document;
 pub mod error_page;
 pub mod folder_picker;
 pub mod folders;
-pub mod footer;
 pub mod live;
 pub mod projects;
 pub mod search_index;

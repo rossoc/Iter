@@ -29,7 +29,7 @@ async fn board_card(board: &Board, projects: &[Project]) -> Result<impl View> {
 #[component]
 async fn boards_view(boards: &[(Board, Vec<Project>)]) -> Result<impl View> {
     Ok(view! {
-        frame(
+        site_frame(
             title: &["Boards"],
             current: BOARDS,
             page_header(title: "Boards")

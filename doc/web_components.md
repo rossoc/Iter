@@ -26,9 +26,9 @@ turn models into display rows; `crates/iter-web/src/ui/` has the components they
 ## Components
 
 Page chrome
-- `frame(title, error, current, dialog, child)`: top bar, skip link, main pane.
+- `frame(title, error, said, current, dialog, chat_page, footer, child)`: the whole document (head with the title, body, then the `footer` slot), skip link, top bar, main pane. Pages call `parts::site_frame` (same parameters but `footer`), which fills the slot with the site footer unless `chat_page`; it is `frame`'s only caller.
   `dialog` is a pop-up: bar and main become `inert`. Used by every page.
-- `site_footer(FooterData)`: wordmark and second menu; data from `pages/site/footer.rs`.
+- `site_footer(FooterData)`: wordmark and second menu; data from `parts/footer.rs`; `parts::site_frame` puts it in `frame`'s footer slot.
 - `page_header` (kicker, title, actions) and `lede`; `breadcrumb(&[Crumb])`
   (`Crumb::link`, `label`, `here`: `aria-current` sits on the tab if the page
   has tabs, else the last crumb); `tabs(label, &[Tab])` with a sliding underline.
