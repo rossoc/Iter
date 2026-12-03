@@ -1,6 +1,7 @@
-//! The frame: the top bar and the centered main pane.
+//! The frame: the document of every page (head, top bar, centered main pane, footer).
 
 use super::{all::*, kit::*};
+use crate::pages::site::footer::site_footer_for;
 
 /// The main nav `(label, href, icon)`; hrefs equal `url::PROJECTS`/`BOARDS`/`SETTINGS` (tested
 /// in `url.rs`). The brand links to `/`, the chat.
@@ -26,15 +27,19 @@ pub(super) fn document_title(parts: &[&str], error: bool) -> String {
     title
 }
 
-/// `title` parts feed [`document_title`]. The `<title>` is written first in the
-/// body because the layout renders before the page knows its title. `error` is the
+/// The whole document of a page: doctype, `<html lang>`, the `<head>` (charset, viewport,
+/// favicon, stylesheet and the `<title>`), the body and the site footer. The frame writes it, not
+/// a topcoat layout: topcoat 0.9 has no head slot and a layout renders before the page knows its
+/// title, so a layout could only put the title in the body (a11y F7, task 440).
+/// `title` parts feed [`document_title`]. `error` is the
 /// form's refusal: it prefixes the title and is raised as a toast too (`toast.rs`).
 /// `said` is a success the page hands to the toasts (a board move): no banner in the page.
 /// `current` is the nav `href` that gets `aria-current`. `dialog` is a pop-up
 /// (`modal.rs`): the rest becomes `inert` and `modal.js` is loaded for Esc and the focus trap.
 /// `<main>` is a live region (`data-live`): `live.js` swaps it for a fresh copy of the page when
 /// the data behind it changes (`GET /live`). The AI button (`voice.rs`) sits outside it, with the
-/// bottom chat unless `chat_page` (the `/voice` page is the chat itself).
+/// bottom chat unless `chat_page` (the chat, `/` and `/chat/{day}`, is the chat itself). The chat
+/// page has no footer either: its composer is the page's end (tasks 351, 358).
 #[component]
 pub async fn frame(
     title: &[&str],
@@ -47,7 +52,16 @@ pub async fn frame(
 ) -> Result<impl View> {
     let covered = dialog.is_some();
     Ok(view! {
-        <title>(document_title(title, error.is_some()))</title>
+        <!DOCTYPE html>
+        <html lang="en">
+        <head>
+            <meta charset="utf-8">
+            <meta name="viewport" content="width=device-width, initial-scale=1">
+            <link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48">
+            <link rel="stylesheet" href="/style.css">
+            <title>(document_title(title, error.is_some()))</title>
+        </head>
+        <body>
         <script src="/search.js"></script>
         <script src="/voice_early.js"></script>
         <script src="/combobox.js" defer=""></script>
@@ -79,6 +93,9 @@ pub async fn frame(
                 <script src="/modal.js" defer=""></script>
             }
         </div>
+        if !chat_page { site_footer_for() }
+        </body>
+        </html>
     })
 }
 
