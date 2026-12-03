@@ -226,12 +226,11 @@ pub mod fake {
             // the space an empty last argument leaves goes; a newline ending an argument (a
             // pasted prompt) is the argument's own and stays
             let line = line.trim_end_matches(' ').to_string();
-            let ok = !self.failing.borrow().iter().any(|p| line.starts_with(p))
-                && !self
-                    .failing_while
-                    .borrow()
-                    .iter()
-                    .any(|(p, when)| line.starts_with(p.as_str()) && when(&self.calls.borrow()));
+            let ok =
+                !self.failing.borrow().iter().any(|p| line.starts_with(p))
+                    && !self.failing_while.borrow().iter().any(|(p, when)| {
+                        line.starts_with(p.as_str()) && when(&self.calls.borrow())
+                    });
             let shown = match dir {
                 Some(dir) => format!("[{dir}] {line}"),
                 None => line.clone(),

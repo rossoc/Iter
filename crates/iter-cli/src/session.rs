@@ -1860,8 +1860,7 @@ mod tests {
         let missing = pane.is_empty();
         let started = move |calls: &[String]| {
             calls.iter().any(|c| {
-                c.starts_with("tmux new-window")
-                    || (!missing && c.starts_with("tmux respawn-pane"))
+                c.starts_with("tmux new-window") || (!missing && c.starts_with("tmux respawn-pane"))
             })
         };
         if missing {
