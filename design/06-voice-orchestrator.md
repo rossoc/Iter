@@ -524,8 +524,9 @@ What iter needs for this design, each worded as a task that `iter task new
 ## What was built, what is still a follow-up
 
 Task 344 built a smaller cut of item 7, inside the workspace: `iter listen`, the crate
-`iter-voice` behind the cargo feature `voice` of `iter-cli` (off by default; README,
-"Talking to iter").
+`iter-voice` behind the cargo feature `voice` of `iter-cli` (README, "Talking to iter").
+`voice` is a default feature since task 351: a plain build compiles whisper.cpp (it needs
+cmake); `--no-default-features --features web,mcp` leaves it out.
 
 Built:
 
@@ -537,8 +538,11 @@ Built:
   large-v3-turbo of section 3: the user's values were the smaller model and less memory.
   Both models are fetched with `curl` into `<config dir>/models/` on the first run.
 - **Transcripts.** Each turn is appended to `<config dir>/transcripts/YYYY-MM-DD/HHMM.md`
-  (`transcripts_dir` in iter.yaml), with only the user's words; one file per conversation
-  (`HHMM-2.md` for a second one in the same minute).
+  (`transcripts_dir` in iter.yaml); one file per conversation (`HHMM-2.md` for a second one
+  in the same minute). Since task 347 it holds both sides, `- HH:MM:SS text` for the user and
+  `- HH:MM:SS **iter:** text` for the agent, and the voice agent's session id as a comment
+  under the heading (`<!-- session: <id> -->`); announcements and the closing question stay
+  out. Files written before then (the user's lines only) read the same way.
 - **Brain.** Option (b) of section 5 without MCP: one `claude -p` session per conversation
   (`haiku` by default), resumed turn after turn, running iter's own commands through
   its Bash tool under an allow list (reads, `iter task new --name`, `iter session new`,
@@ -606,6 +610,14 @@ Built:
   it (else prints the attach command). A trial showed an interactive transcript does not
   yet hold the reply when `Stop` runs, so the transcript is read for it only when the
   field is missing, and only past the last prompt.
+- **The web** (task 351). `iter serve` shows an AI button in the navbar, a bottom chat and
+  a `/voice` page on the same conversation as `iter listen`, through files in the
+  transcripts folder: `listen.pid` says a listen runs (one at a time), a turn typed while it
+  runs goes to `inbox/` and joins the loop, `listen.paused` pauses it. With no listen
+  running the server asks the same voice agent itself, resuming the latest conversation
+  when it has a session and its last line is under 10 minutes old. So the brain, the
+  transcripts and the closing ingest live in `iter_core::voice`, which has no whisper in it;
+  `iter-voice` keeps the ears, the mouth and the loop.
 - **Closing.** Ctrl-C or 10 minutes of silence closes a conversation, and its transcript
   is ingested (`iter wiki ingest --transcript`) into the wiki of each project the agent
   names when asked at close (one more turn in the same session, kept out of the
@@ -614,8 +626,13 @@ Built:
   a microphone test. A word match over the
   transcript was dropped: a project named after a common word got every conversation.
 
+Item 2 was built apart from the voice loop: `iter mcp` serves iter's tools over stdio to
+an agent that manages tasks, but the voice agent still runs the CLI through its Bash tool.
+Item 4 is half met: iter's writes publish on a bus (`iter_core::bus`) that `iter mcp`'s
+`watch` waits on, with no `iter events` command, and `iter listen` still polls every 10 s.
+
 Still follow-ups: items 1 (measure the larger stack; the check of task 344 measures
-small.en only), 2 (`iter mcp`), 4 (`iter events`: push instead of the poll), 5, 6 (the `define` run on a stronger
+small.en only), 4 for the voice loop (wait on the bus instead of the poll), 5, 6 (the `define` run on a stronger
 model before the task exists: today the agent offers the `plan` instruction after creating
 it) and 8. Also: KittenTTS or any neural voice, a long-lived stream-json agent instead of
 one `claude` process per turn (lower latency, and a reply spoken while it is written),
