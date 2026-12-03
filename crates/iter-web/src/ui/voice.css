@@ -187,15 +187,17 @@
 /* the band (R56): the bottom of the message area, over the list's end, which runs under it. It
    holds the composer and the button's place (the button is #voice's, fixed in its field): no line,
    no fill, only a blur, so the page shows through it and the messages passing behind wash out
-   (R18, task 358), unsaturated so a dark page stays neutral behind it (R33); its top fades in over 2px and its sides over 16px, all of it above the input
-   (R63: 10px of room over it). The list's last item keeps room for the band (the list's 10px gap,
-   the 56px line and the composer's 14px under it) below it, so the newest message sits on the band as on a
-   message, the list's 10px gap above the field (R20). */
-.voice-dock{position:absolute;left:0;right:0;bottom:0;z-index:1;padding:10px 0 0;border:0;box-shadow:none;
+   (R18, task 358), unsaturated so a dark page stays neutral behind it (R33). It hugs the field
+   (task 446, R2): it reaches 6px above it and 6px out of each side (set in from the list's 22px
+   gutter), its top fading in over 2px and its sides over those 6px, all of it outside the input
+   (R63); under the field it runs down to the window's bottom. The list's last item keeps room for
+   the band (the list's 10px gap, the 56px line and the composer's 14px under it) below it, so the
+   newest message sits on the band as on a message, the list's 10px gap above the field (R20). */
+.voice-dock{position:absolute;left:calc(var(--voice-gutter) - 6px);right:calc(var(--voice-gutter) - 6px);bottom:0;z-index:1;padding:6px 0 0;border:0;box-shadow:none;
   background:transparent;
   backdrop-filter:blur(32px);-webkit-backdrop-filter:blur(32px);
-  -webkit-mask-image:linear-gradient(transparent,#000 2px),linear-gradient(90deg,transparent,#000 16px,#000 calc(100% - 16px),transparent);
-  mask-image:linear-gradient(transparent,#000 2px),linear-gradient(90deg,transparent,#000 16px,#000 calc(100% - 16px),transparent);
+  -webkit-mask-image:linear-gradient(transparent,#000 2px),linear-gradient(90deg,transparent,#000 6px,#000 calc(100% - 6px),transparent);
+  mask-image:linear-gradient(transparent,#000 2px),linear-gradient(90deg,transparent,#000 6px,#000 calc(100% - 6px),transparent);
   -webkit-mask-composite:source-in;mask-composite:intersect;pointer-events:none}
 .voice-core .voice-list > :last-child{margin-bottom:calc(10px + var(--voice-line) + 14px)}
 /* mic mode (task 403, R6; voice.js marks the form data-mic and hides the textarea): the state
@@ -211,7 +213,7 @@
    56px (the border, 16 + 22 + 16), the corners var(--r-lg), the text 16px in at body size; the
    box grows upward with the text, the button staying at its bottom right. The keyboard's focus
    draws task 320's line on the box's border, not the textarea's. */
-.voice-compose{position:relative;isolation:isolate;display:flex;align-items:flex-end;margin:0 var(--voice-gutter) 14px;padding:0 var(--voice-room) 0 0;
+.voice-compose{position:relative;isolation:isolate;display:flex;align-items:flex-end;margin:0 6px 14px;padding:0 var(--voice-room) 0 0;
   border:1px solid var(--control-line);border-radius:var(--r-lg);background:color-mix(in srgb,var(--bg-2) 88%,transparent);
   backdrop-filter:saturate(1.4) blur(32px);-webkit-backdrop-filter:saturate(1.4) blur(32px);pointer-events:auto}
 .voice-compose[hidden]{display:none}
@@ -242,16 +244,18 @@
 /* the page ends at its composer: no padding of <main> under it */
 main:has(.voice-page){padding-bottom:0}
 .voice-log{flex:1 0 auto;margin:16px 0 0;overflow:visible}
-.voice-log > li{scroll-margin-bottom:112px}
+.voice-log > li{scroll-margin-bottom:124px}
 /* one column: the messages and the composer span main's, the user's ending at the field's
-   right edge, the agent's starting at its left */
-.voice-page .voice-log{padding-left:0;padding-right:0;padding-bottom:0}
+   right edge, the agent's starting at its left; the log's 4px under its last message and the
+   band's 6px over the field make the list's 10px gap (R31) */
+.voice-page .voice-log{padding-left:0;padding-right:0;padding-bottom:4px}
 .voice-page .voice-bubble{max-width:min(85%,40rem)}
 /* the page's composer is its band (R56): it sticks to the window's bottom, the log scrolling
-   under it, washed out; it reaches 16px out of the column each side, where its sides fade, so the
-   field keeps its edges: the field spans the column, the AI button inside it (task 403, R1) */
-.voice-page-send{position:sticky;bottom:0;display:flex;align-items:flex-end;gap:8px;padding:0 16px 16px 0}
-.voice-page .voice-dock{position:sticky;left:auto;right:auto;margin:0 -16px;padding-top:10px;padding-left:16px;pointer-events:auto}
+   under it, washed out; it hugs the field (task 446, R2): 6px above it and 6px out of the column
+   each side, where its sides fade, so the field keeps its edges, and 16px under it to the
+   window's bottom: the field spans the column, the AI button inside it (task 403, R1) */
+.voice-page-send{position:sticky;bottom:0;display:flex;align-items:flex-end;gap:8px}
+.voice-page .voice-dock{position:sticky;left:auto;right:auto;margin:0 -6px;padding:6px 6px 16px;pointer-events:auto}
 .voice-page-send > :first-child{flex:1;margin:0}
 /* the field's box (the textarea's div.field) is the field (task 403, R1): one border, fill and
    corner round the text and the AI button at its bottom right (#voice's, 12px in), its right
