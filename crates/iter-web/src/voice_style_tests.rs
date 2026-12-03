@@ -140,10 +140,11 @@ const WIDE: Window = window(1280.0, false);
 const PHONE: Window = window(390.0, false);
 const TOUCH: Window = window(390.0, true);
 /// The windows the geometry is measured in (task 403, R8): desktop, a phone and the narrowest
-/// phone, each with a fine and a coarse pointer.
-const WINDOWS: [Window; 6] = [
+/// phone, each with a fine and a coarse pointer; task 510 adds a ~420px phone.
+const WINDOWS: [Window; 7] = [
     WIDE,
     window(1280.0, true),
+    window(420.0, false),
     PHONE,
     TOUCH,
     window(320.0, false),
@@ -2079,12 +2080,15 @@ fn the_chats_tools_sit_top_left_like_buttons() {
     report(wrong);
 }
 
-/// R50, adapted by task 403 R1: the bottom chat and the chat page are one column: the field's box
-/// starts where the agent's bubbles do and ends where the user's do (within 1px), in every window.
-/// The chat's tools never cover the user's latest bubble, whose row they share: the widest it gets
-/// (its `max-width` of the list's content) leaves their room and one more gap.
+/// Task 510, R4 (was R50 and task 403 R1's one column): the field is wider than the messages: in
+/// every window, in the bottom chat and on the chat page, the field's box reaches at least 16px
+/// past the message column on each side: its left edge 16px or more left of where the agent's
+/// bubbles start, its right edge 16px or more right of where the user's bubbles end. Fails today:
+/// the field's edges are the list's (0px past). The chat's tools never cover the user's latest
+/// bubble, whose row they share: the widest it gets (its `max-width` of the list's content) leaves
+/// their room and one more gap.
 #[test]
-fn the_chat_is_one_column() {
+fn the_field_is_wider_than_the_messages() {
     let mut wrong = Vec::new();
     for w in WINDOWS {
         let css = Sheet::at(&ALL, w);
@@ -2093,17 +2097,17 @@ fn the_chat_is_one_column() {
             let at = format!("{}, {}", w.name(), c.what);
             check!(
                 wrong,
-                (g.user_right - g.right).abs() <= 1.0,
-                "{at}: the user's bubbles end {}px from the right, the field {}px",
+                g.user_right - g.right >= 16.0 - 0.5,
+                "{at}: the user's bubbles end {}px from the right, the field only {}px",
                 g.user_right,
                 g.right
             );
             check!(
                 wrong,
-                (g.left - g.agent_left).abs() <= 1.0,
-                "{at}: the field starts {}px from the left, the agent's bubbles {}px",
-                g.left,
-                g.agent_left
+                g.agent_left - g.left >= 16.0 - 0.5,
+                "{at}: the agent's bubbles start {}px from the left, the field only {}px",
+                g.agent_left,
+                g.left
             );
         }
         let c = Composer::of(false, false);
@@ -2129,6 +2133,57 @@ fn the_chat_is_one_column() {
             "{}: the tools reach {reach}px into the chat, a long user bubble starts at {bubble_left}px",
             w.name()
         );
+    }
+    report(wrong);
+}
+
+/// Task 510, R5: the field never leaves the window: on a phone (600px or less) the bottom chat's
+/// field is 16px from each side of the window, and on the chat page (900px or less, where the day
+/// column is the page's) the field is 16px from each side too; wider windows keep it centred (the
+/// bottom chat in the window, the chat page's in the day's cell between the days and the ticks).
+/// In every window and an 800px one. Fails today: 26px (4px of `--chat-w` and the list's 22px
+/// gutter) in the bottom chat; the page holds already and must keep it once the field widens.
+#[test]
+fn the_field_keeps_a_16px_gutter() {
+    let mut wrong = Vec::new();
+    for w in WINDOWS.into_iter().chain([window(800.0, false)]) {
+        let css = Sheet::at(&ALL, w);
+        for c in [Composer::of(false, false), Composer::of(true, false)] {
+            let g = geometry(&css, &c, w);
+            let at = format!("{}, {}", w.name(), c.what);
+            let narrow = w.width <= if c.page { 900.0 } else { 600.0 };
+            if narrow {
+                for (side, got) in [("left", g.left), ("right", g.right)] {
+                    check!(
+                        wrong,
+                        (got - 16.0).abs() <= 0.5,
+                        "{at}: the field is {got}px from the window's {side}, not 16px"
+                    );
+                }
+                continue;
+            }
+            let (before, after) = if c.page {
+                let var =
+                    |n: &str| css.len(&c.outside[..1], Some(format!("var({n})").as_str()), w.width);
+                (var("--chat-days-w"), var("--chat-index-w"))
+            } else {
+                (0.0, 0.0)
+            };
+            check!(
+                wrong,
+                ((g.left - before) - (g.right - after)).abs() <= 0.5,
+                "{at}: the field is {}px from its cell's left, {}px from its right",
+                g.left - before,
+                g.right - after
+            );
+            check!(
+                wrong,
+                g.left >= 16.0 - 0.5 && g.right >= 16.0 - 0.5,
+                "{at}: the field is {}px from the window's left, {}px from its right",
+                g.left,
+                g.right
+            );
+        }
     }
     report(wrong);
 }
@@ -2193,12 +2248,16 @@ fn the_ai_button_sits_in_the_fields_box() {
 /// the space between two messages (the list's row gap, within 2px): in the bottom chat (the list
 /// runs under the band to the core's bottom, its last item keeping room) and, R31, on the chat page
 /// (the log in the flow, the form stuck under it), where the field box's own row gap above the
-/// textarea counts unless its head is out of the flow. At 1280px.
+/// textarea counts unless its head is out of the flow. Task 510, R3: in every window, the list's
+/// room following the field's line.
 #[test]
 fn the_last_message_sits_on_the_field_as_on_a_message() {
-    let (w, mut wrong) = (WIDE, Vec::new());
-    let css = Sheet::at(&ALL, w);
-    for c in [Composer::of(false, false), Composer::of(true, false)] {
+    let mut wrong = Vec::new();
+    for (w, c) in WINDOWS
+        .into_iter()
+        .flat_map(|w| [Composer::of(false, false), Composer::of(true, false)].map(|c| (w, c)))
+    {
+        let css = Sheet::at(&ALL, w);
         let last = c.last();
         let room = css.side_px(&last, "margin", 2, w);
         let gap = css.get(&c.list, &["row-gap", "gap"]).unwrap_or_default();
@@ -2241,7 +2300,8 @@ fn the_last_message_sits_on_the_field_as_on_a_message() {
         check!(
             wrong,
             (space - gap).abs() <= 2.0,
-            "{}: {space}px from the last message to the field, {gap}px between two messages",
+            "{}, {}: {space}px from the last message to the field, {gap}px between two messages",
+            w.name(),
             c.what
         );
     }
@@ -2597,36 +2657,51 @@ fn the_band_is_rounded_like_the_field() {
     report(wrong);
 }
 
-/// Task 446, R4: the field is a reply box's: `:root` declares `--voice-line:56px` and
-/// `--voice-inset:12px`; one line of the field is 56px with its border, in the bottom chat and on
-/// the chat page, in every window; its box is rounded `var(--r-lg)`; the text starts 16px in from
-/// the box's inner left edge (the box's and the textarea's left padding) at `var(--t-body)` (the
-/// placeholder too: no `::placeholder` rule sizes it apart); the 32px button sits 12px in from the
-/// box's bottom and right edges, so centred on the line. Mic mode's state word fills the same line.
-/// Fails today: 40px, 4px, `var(--r-md)`, 14px (bottom chat) and 12px (page) of text padding.
+/// The height of a one-line `.control` of the pages' forms (control.css on the body's font,
+/// base.css), border included, and how far its text starts in from its border: what task 510
+/// holds the chat's field to.
+fn page_input(css: &Sheet, w: Window) -> (f64, f64) {
+    let control = path("html body div.page main#main form input.control#name[type=text]");
+    let body = path("html body");
+    let line = one_line(css, &body, w)
+        + css.side_px(&control, "padding", 0, w)
+        + css.side_px(&control, "padding", 2, w)
+        + 2.0 * border_px(css, &control, w);
+    (line, css.side_px(&control, "padding", 3, w))
+}
+
+/// Task 510, R1 and R2 (after task 446, R4): the field is a page input: one line of it, border
+/// included, is a one-line `.control`'s height ([`page_input`], about 41px), in the bottom chat
+/// and on the chat page, in every window; mic mode's state word fills the same line; its box is
+/// rounded `var(--r-lg)`; the text starts as far in from the box's border as a `.control`'s
+/// (12px: the box's and the textarea's left padding) at `var(--t-body)` (the placeholder too: no
+/// `::placeholder` rule sizes it apart). R2: the 32px button stays inside the line, centred on it:
+/// `(line - 32) / 2` in from the box's bottom and right edges, and `:root`'s `--voice-inset` is
+/// that inset. Fails today: a 56px line (task 446's reply box), 16px of text padding, the button
+/// 12px in.
 #[test]
-fn the_field_is_a_reply_box() {
+fn the_field_is_a_page_input() {
     let mut wrong = Vec::new();
     let root = path("html");
     for w in WINDOWS {
         let css = Sheet::at(&ALL, w);
-        for (name, want) in [("--voice-line", "56px"), ("--voice-inset", "12px")] {
-            let got = css.get(&root, &[name]);
-            check!(
-                wrong,
-                got.as_deref() == Some(want),
-                "{}: :root {name} is {got:?}, not {want}",
-                w.name()
-            );
-        }
+        let (want, start) = page_input(&css, w);
+        let inset = (want - 32.0) / 2.0;
+        let got = css.len(&root, Some("var(--voice-inset)"), w.width);
+        check!(
+            wrong,
+            (got - inset).abs() <= 0.5,
+            "{}: :root --voice-inset is {got}px, not ({want} - 32) / 2 = {inset}px",
+            w.name()
+        );
         for page in [false, true] {
             let (c, mic) = (Composer::of(page, false), Composer::of(page, true));
             let at = format!("{}, {}", w.name(), c.what);
             let g = geometry(&css, &c, w);
             check!(
                 wrong,
-                (g.line - 56.0).abs() <= 0.5,
-                "{at}: one line of the field is {}px, not 56px",
+                (g.line - want).abs() <= 0.5,
+                "{at}: one line of the field is {}px, a page input's {want}px",
                 g.line
             );
             let r = css.get(&c.field, &["border-radius"]);
@@ -2637,8 +2712,8 @@ fn the_field_is_a_reply_box() {
                 + css.side_px(&c.text, "padding", 3, w);
             check!(
                 wrong,
-                (pad - 16.0).abs() <= 0.5,
-                "{at}: the text starts {pad}px in from the box's border, not 16px"
+                (pad - start).abs() <= 0.5,
+                "{at}: the text starts {pad}px in from the box's border, a page input's {start}px"
             );
             let size = (1..=c.text.len()).rev().find_map(|k| {
                 let chain = &c.text[..k];
@@ -2654,8 +2729,8 @@ fn the_field_is_a_reply_box() {
             let [right, bottom, width, height] = g.button;
             check!(
                 wrong,
-                (right - g.right - 12.0).abs() <= 0.5 && (bottom - g.bottom - 12.0).abs() <= 0.5,
-                "{at}: the button is {}px in from the right, {}px up from the bottom, not 12px",
+                (right - g.right - inset).abs() <= 0.5 && (bottom - g.bottom - inset).abs() <= 0.5,
+                "{at}: the button is {}px in from the right, {}px up from the bottom, not {inset}px",
                 right - g.right,
                 bottom - g.bottom
             );
@@ -2678,8 +2753,8 @@ fn the_field_is_a_reply_box() {
                 };
             check!(
                 wrong,
-                (tall - 56.0).abs() <= 0.5,
-                "{at}, mic mode: the state word's line is {tall}px, not 56px"
+                (tall - want).abs() <= 0.5,
+                "{at}, mic mode: the state word's line is {tall}px, a page input's {want}px"
             );
         }
     }
