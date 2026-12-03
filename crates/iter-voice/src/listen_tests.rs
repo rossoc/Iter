@@ -2322,6 +2322,49 @@ fn the_tail_after_a_stopped_reply_is_short() {
     );
 }
 
+/// Task 460 (simplify 442), characterization: only a barge-in shortens the tail. An
+/// announcement that ends by itself (spoken from 0 s, one sentence of 2 s) and a reply stopped by
+/// a pause (spoken from 3.5 s, paused at 6 s) keep the whole [`ECHO_TAIL`]: the flag is still up
+/// 0.9 s after iter stopped and down 1.2 s after.
+///
+/// [`ECHO_TAIL`]: crate::echo::ECHO_TAIL
+#[test]
+fn a_talk_ended_without_a_barge_in_keeps_the_whole_tail() {
+    let dir = scratch("echo-announce-ends");
+    let out = go(
+        &dir,
+        script(vec![], 6000),
+        Run::default().brain(None).watch(&[&["app/fix-it"]]),
+    );
+    assert_eq!(out.mouth.spoken.len(), 1, "{:?}", out.mouth.spoken);
+    assert!(out.mouth.stops.is_empty(), "{:?}", out.mouth.stops);
+    assert!(out.flag(2900), "not talking 0.9 s after the announcement");
+    assert!(
+        !out.flag(3200),
+        "still talking 1.2 s after the announcement"
+    );
+
+    let dir = scratch("echo-pause-tail");
+    let run = run_paused(
+        &dir,
+        script(vec![(1500, turn(0, FIRST))], 10_000),
+        Some(FakeBrain::default()),
+        &[(6000, true)],
+        None,
+    );
+    let stops: Vec<i64> = run
+        .out
+        .mouth
+        .stops
+        .iter()
+        .map(|s| s.0 - t0())
+        .map(|d| d.num_milliseconds())
+        .collect();
+    assert_eq!(stops, [6000], "the pause did not stop the reply at 6 s");
+    assert!(run.out.flag(6900), "not talking 0.9 s after the pause");
+    assert!(!run.out.flag(7200), "still talking 1.2 s after the pause");
+}
+
 /// What iter said is kept across a new talk that begins while an earlier talk's echo turn is
 /// still open: the announcement ends at 2 s, the typed turn waiting for it is sent, speech begins
 /// in the tail (2.5 s: an echo turn, the thinking brain is not cancelled), the reply starts at
