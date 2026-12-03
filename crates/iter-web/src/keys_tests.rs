@@ -10,7 +10,12 @@ use iter_core::secret::{KeyStore, Secret};
 #[test]
 fn the_org_key_hint_reads_the_test_key_store() {
     let name = "the_org_key_hint_reads_the_test_key_store";
-    if isolated_with(module_path!(), name, None, &[(iter_core::secret::ENV_KEY, "")]) {
+    if isolated_with(
+        module_path!(),
+        name,
+        None,
+        &[(iter_core::secret::ENV_KEY, "")],
+    ) {
         return;
     }
     // the store is one per process, shared by its threads: a name no other test uses

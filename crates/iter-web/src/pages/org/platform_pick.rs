@@ -7,8 +7,7 @@ use crate::{
 use iter_core::{
     models::Organization,
     platform::{JsonWebhook, PlatformItem},
-    push,
-    secret,
+    push, secret,
 };
 use serde::Deserialize;
 
