@@ -978,9 +978,22 @@ fn geometry(css: &Sheet, c: &Composer, w: Window) -> Geo {
     let pinned: f64 = (n + 1..=c.outside.len())
         .map(|k| css.px(&c.outside[..k], &["bottom"], w))
         .sum();
+    // how far the absolute boxes after the section are set in from its sides (task 446, R2: the
+    // band may be set in by `left`/`right` rather than reach the list's whole width)
+    let offset = |p: &str| -> f64 {
+        (n + 1..=c.outside.len())
+            .filter(|&k| {
+                matches!(
+                    css.get(&c.outside[..k], &["position"]).as_deref(),
+                    Some("absolute" | "fixed")
+                )
+            })
+            .map(|k| css.px(&c.outside[..k], &[p], w))
+            .sum()
+    };
     let f = &c.field;
-    right += inset(&c.outside, 1) + side(f, "margin", 1);
-    left += inset(&c.outside, 3) + side(f, "margin", 3);
+    right += inset(&c.outside, 1) + offset("right") + side(f, "margin", 1);
+    left += inset(&c.outside, 3) + offset("left") + side(f, "margin", 3);
     bottom += inset(&c.outside, 2) + pinned + side(f, "margin", 2);
     let border = border_px(css, f, w);
     let line =
@@ -1289,14 +1302,16 @@ fn the_button_is_pinned_in_each_place() {
     report(wrong);
 }
 
-/// R42, task 403 R2: the AI button is one of iter's buttons wherever it is (at rest in the bar, in
-/// the open chat, on the chat page, at Q's pie, in the early restore): `.button`'s background,
-/// border and corner (at rest Search's corner too, never a circle), a muted icon, no accent fill.
-/// Task 403, R5: hovered its colour and border turn accent over `.button:hover`'s fill, and the
-/// keyboard's focus draws a 2px accent line on its own border. R26, R42: at rest it is as tall as
-/// Search and never smaller than the site's mark, with a hit area of 32px or more and a finger's
-/// `--touch` on a coarse pointer; at Q's pie it is 48px, its size transitioned with motion; in the
-/// open chat and on the chat page it is about 32px, to fit the field's 40px line.
+/// R42, task 403 R2: the AI button is one of iter's buttons at rest in the bar and at Q's pie:
+/// `.button`'s background, border and corner (at rest Search's corner too, never a circle), a muted
+/// icon, no accent fill. Task 403, R5: hovered there its colour and border turn accent over
+/// `.button:hover`'s fill. In the field (the open chat, the chat page, the early restore) task
+/// 446's R1 holds instead ([`the_button_in_the_field_has_no_border_or_fill`]): `.button`'s corner,
+/// a muted icon, no accent fill. Everywhere but at Q's pie the keyboard's focus draws a 2px accent
+/// line on its edge. R26, R42: at rest it is as tall as Search and never smaller than the site's
+/// mark, with a hit area of 32px or more and a finger's `--touch` on a coarse pointer; at Q's pie
+/// it is 48px, its size transitioned with motion; in the open chat and on the chat page it is
+/// about 32px, centred on the field's line.
 #[test]
 fn the_button_is_one_of_iters_buttons() {
     let css = Sheet::at(&ALL, WIDE);
@@ -1312,7 +1327,13 @@ fn the_button_is_one_of_iters_buttons() {
         ("in the early restore", EARLY),
     ] {
         let b = button(place, "");
-        for ps in [&BG[..], &["border"], &["border-radius"]] {
+        let in_field = [OPEN, PAGE, EARLY].contains(&place);
+        let kept: &[&[&str]] = if in_field {
+            &[&["border-radius"]]
+        } else {
+            &[&BG[..], &["border"], &["border-radius"]]
+        };
+        for ps in kept {
             let (got, want) = (css.get(&b, ps), css.get(&plain, ps));
             let ok = got == want;
             check!(wrong, ok, "{what}: {ps:?} {got:?}, not .button's {want:?}");
@@ -1332,19 +1353,21 @@ fn the_button_is_one_of_iters_buttons() {
         );
         let ok = colour.as_deref() == Some("var(--accent)");
         check!(wrong, ok, "{what}, hovered: colour {colour:?}");
-        check!(
-            wrong,
-            border
-                .as_deref()
-                .is_some_and(|b| b.contains("var(--accent)")),
-            "{what}, hovered: border {border:?}"
-        );
-        let (fill, want) = (css.get(&h, &BG), css.get(&hovered, &BG));
-        check!(
-            wrong,
-            fill == want,
-            "{what}, hovered: background {fill:?}, not .button:hover's {want:?}"
-        );
+        if !in_field {
+            check!(
+                wrong,
+                border
+                    .as_deref()
+                    .is_some_and(|b| b.contains("var(--accent)")),
+                "{what}, hovered: border {border:?}"
+            );
+            let (fill, want) = (css.get(&h, &BG), css.get(&hovered, &BG));
+            check!(
+                wrong,
+                fill == want,
+                "{what}, hovered: background {fill:?}, not .button:hover's {want:?}"
+            );
+        }
         if place != CURSOR && place != EARLY {
             let f = button(place, ":focus-visible:focus");
             let o = css.get(&f, &["outline"]).unwrap_or_default();
@@ -2303,8 +2326,9 @@ fn in_mic_mode_the_state_reads_as_a_status() {
 /// fades in through a mask over 24px or less; the list's last item keeps the band's height below
 /// it and the list no bottom margin. Task 358, R18: in the bottom chat and on the chat page the
 /// band shows the page through, blurred (a fill of 40% colour at most, of `--bg`; a blur of 20px or
-/// more); R19: its top fades within 6px. R63: its mask is opaque 8px or more above the input, at
-/// 1280px and 390px. Task 358, R33: in dark mode its blur saturates nothing.
+/// more); R19: its top fades within 6px. R63, as task 446's R2 thins the band to 6px over the
+/// field: its mask is opaque by where the input starts (it was 8px above it), at 1280px and 390px.
+/// Task 358, R33: in dark mode its blur saturates nothing.
 #[test]
 fn the_band_is_a_blur_over_the_lists_end() {
     let mut wrong = Vec::new();
@@ -2351,7 +2375,7 @@ fn the_band_is_a_blur_over_the_lists_end() {
                 );
                 check!(
                     wrong,
-                    opaque.is_some_and(|o| o <= input - 8.0 + 0.5),
+                    opaque.is_some_and(|o| o <= input + 0.5),
                     "{at}: {p} is opaque at {opaque:?}px, the input starts {input}px down"
                 );
             }
@@ -2396,6 +2420,228 @@ fn the_band_is_a_blur_over_the_lists_end() {
                 saturations(&f).iter().all(|s| *s <= 1.0),
                 "{}, dark: {p} `{f}` saturates the page",
                 c.what
+            );
+        }
+    }
+    report(wrong);
+}
+
+/// Task 446, R1: while the AI button sits in the field (the open bottom chat, the early
+/// `.voice-open`, the chat page) it draws no border and paints no fill of its own, like the folder
+/// button of the New project path field: only the field's box draws a border. Its icon is muted;
+/// hovered or focused it turns accent over a faint `var(--bg-3)` tint, still with no border; the
+/// keyboard's focus keeps a 2px accent outline. Under forced colours the button in the field gets
+/// no `ButtonText` border, and its focus still draws an outline. Fails today: `.voice-button` has
+/// `.button`'s 1px `--control-line` border and `--bg-2` fill everywhere, an accent border hovered.
+#[test]
+fn the_button_in_the_field_has_no_border_or_fill() {
+    let mut wrong = Vec::new();
+    let forced_css: Vec<String> = ALL
+        .iter()
+        .map(|p| {
+            keep_media(&uncommented(&source(p)), |q| {
+                applies(q, WIDE) || q.contains("forced-colors:active")
+            })
+        })
+        .collect();
+    let forced = Sheet::of(&forced_css.join("\n"));
+    for w in [WIDE, TOUCH] {
+        let css = Sheet::at(&ALL, w);
+        for (what, place) in [
+            ("in the open chat", OPEN),
+            ("in the early restore", EARLY),
+            ("on the chat page", PAGE),
+        ] {
+            let at = format!("{}, {what}", w.name());
+            let b = button(place, "");
+            let ok = !draws_border(&css, &b, w);
+            let border = css.get(&b, &["border", "border-color"]);
+            check!(wrong, ok, "{at}: the button draws a border: {border:?}");
+            let ok = !paints(&css, &b);
+            check!(wrong, ok, "{at}: the button paints {:?}", css.get(&b, &BG));
+            let colour = css.get(&b, &["color"]);
+            let ok = colour.as_deref() == Some("var(--muted)");
+            check!(wrong, ok, "{at}: its icon is {colour:?}, not muted");
+            for state in [":hover", ":focus-visible:focus"] {
+                let h = button(place, state);
+                let colour = css.get(&h, &["color"]);
+                let ok = colour.as_deref() == Some("var(--accent)");
+                check!(wrong, ok, "{at}, {state}: its icon is {colour:?}");
+                let fill = css.get(&h, &BG);
+                let ok = fill.as_deref() == Some("var(--bg-3)");
+                check!(wrong, ok, "{at}, {state}: its fill is {fill:?}, not var(--bg-3)");
+                let ok = !draws_border(&css, &h, w);
+                let border = css.get(&h, &["border", "border-color"]);
+                check!(wrong, ok, "{at}, {state}: it draws a border: {border:?}");
+            }
+            let f = button(place, ":focus-visible:focus");
+            let o = css.get(&f, &["outline"]).unwrap_or_default();
+            let ok = o.contains("2px") && o.contains("solid") && o.contains("var(--accent)");
+            check!(wrong, ok, "{at}, focused: outline {o}");
+        }
+    }
+    for (what, place) in [
+        ("in the open chat", OPEN),
+        ("in the early restore", EARLY),
+        ("on the chat page", PAGE),
+    ] {
+        let b = button(place, "");
+        let border = forced.get(&b, &["border", "border-color"]);
+        check!(
+            wrong,
+            !border.as_deref().is_some_and(|v| v.contains("ButtonText")),
+            "forced colours, {what}: the button's border is {border:?}"
+        );
+        let o = forced
+            .get(&button(place, ":focus-visible:focus"), &["outline"])
+            .unwrap_or_default();
+        check!(
+            wrong,
+            o.contains("2px") && o.contains("solid"),
+            "forced colours, {what}, focused: outline `{o}`"
+        );
+    }
+    report(wrong);
+}
+
+/// Task 446, R2: the frosted band hugs the field: it reaches 6px above the field and 6px out of
+/// each side of it (its padding and the field's margin; today 10px above and the list's 22px gutter
+/// or the page's 16px out), and its mask fades within those 6px (no length over 6px). Under the
+/// field it still runs down to the window's bottom: the field stays 14px above it in the bottom
+/// chat, 16px on the chat page. In every window (task 403, R8).
+#[test]
+fn the_band_hugs_the_field() {
+    let mut wrong = Vec::new();
+    for w in WINDOWS {
+        let css = Sheet::at(&ALL, w);
+        for c in [Composer::of(false, false), Composer::of(true, false)] {
+            let (band, at) = (&c.outside, format!("{}, {}'s band", w.name(), c.what));
+            let out = |s: usize| {
+                css.side_px(band, "padding", s, w) + css.side_px(&c.field, "margin", s, w)
+            };
+            for (side, name) in [(0, "above"), (1, "right of"), (3, "left of")] {
+                let o = out(side);
+                check!(
+                    wrong,
+                    (o - 6.0).abs() <= 0.5,
+                    "{at}: reaches {o}px {name} the field, not 6px"
+                );
+            }
+            for p in MASKS {
+                let mask = css.get(band, &[p]).unwrap_or_default();
+                let long: Vec<f64> = lengths_in(&mask).into_iter().filter(|l| *l > 6.0).collect();
+                check!(
+                    wrong,
+                    long.is_empty(),
+                    "{at}: {p} `{mask}` fades over {long:?}px, more than 6px"
+                );
+            }
+            let g = geometry(&css, &c, w);
+            let want = if c.page { 16.0 } else { 14.0 };
+            check!(
+                wrong,
+                (g.bottom - want).abs() <= 0.5,
+                "{at}: the field sits {}px above the window's bottom, not {want}px",
+                g.bottom
+            );
+        }
+    }
+    report(wrong);
+}
+
+/// Task 446, R4: the field is a reply box's: `:root` declares `--voice-line:56px` and
+/// `--voice-inset:12px`; one line of the field is 56px with its border, in the bottom chat and on
+/// the chat page, in every window; its box is rounded `var(--r-lg)`; the text starts 16px in from
+/// the box's inner left edge (the box's and the textarea's left padding) at `var(--t-body)` (the
+/// placeholder too: no `::placeholder` rule sizes it apart); the 32px button sits 12px in from the
+/// box's bottom and right edges, so centred on the line. Mic mode's state word fills the same line.
+/// Fails today: 40px, 4px, `var(--r-md)`, 14px (bottom chat) and 12px (page) of text padding.
+#[test]
+fn the_field_is_a_reply_box() {
+    let mut wrong = Vec::new();
+    let root = path("html");
+    for w in WINDOWS {
+        let css = Sheet::at(&ALL, w);
+        for (name, want) in [("--voice-line", "56px"), ("--voice-inset", "12px")] {
+            let got = css.get(&root, &[name]);
+            check!(
+                wrong,
+                got.as_deref() == Some(want),
+                "{}: :root {name} is {got:?}, not {want}",
+                w.name()
+            );
+        }
+        for page in [false, true] {
+            let (c, mic) = (Composer::of(page, false), Composer::of(page, true));
+            let at = format!("{}, {}", w.name(), c.what);
+            let g = geometry(&css, &c, w);
+            check!(
+                wrong,
+                (g.line - 56.0).abs() <= 0.5,
+                "{at}: one line of the field is {}px, not 56px",
+                g.line
+            );
+            let r = css.get(&c.field, &["border-radius"]);
+            let ok = r.as_deref() == Some("var(--r-lg)");
+            check!(wrong, ok, "{at}: the field's box is rounded {r:?}");
+            let pad = css.side_px(&c.field, "padding", 3, w)
+                + border_px(&css, &c.text, w)
+                + css.side_px(&c.text, "padding", 3, w);
+            check!(
+                wrong,
+                (pad - 16.0).abs() <= 0.5,
+                "{at}: the text starts {pad}px in from the box's border, not 16px"
+            );
+            let size = (1..=c.text.len()).rev().find_map(|k| {
+                let chain = &c.text[..k];
+                css.get(chain, &["font-size"]).or_else(|| {
+                    css.get(chain, &["font"])
+                        .filter(|f| f != "inherit")
+                        .and_then(|f| f.split_whitespace().next().map(String::from))
+                        .map(|f| f.split('/').next().unwrap_or_default().to_string())
+                })
+            });
+            let ok = size.as_deref() == Some("var(--t-body)");
+            check!(wrong, ok, "{at}: the text is {size:?}, not var(--t-body)");
+            let [right, bottom, width, height] = g.button;
+            check!(
+                wrong,
+                (right - g.right - 12.0).abs() <= 0.5 && (bottom - g.bottom - 12.0).abs() <= 0.5,
+                "{at}: the button is {}px in from the right, {}px up from the bottom, not 12px",
+                right - g.right,
+                bottom - g.bottom
+            );
+            check!(
+                wrong,
+                (width - 32.0).abs() <= 0.5 && (height - 32.0).abs() <= 0.5,
+                "{at}: the button is {width} x {height}px"
+            );
+            let mut word = if page {
+                mic.outside.clone()
+            } else {
+                mic.field.clone()
+            };
+            word.push(El::of("span.voice-state[data-voice-state][aria-live]"));
+            let tall = css.px(&word, &["min-height"], w)
+                + if page {
+                    0.0
+                } else {
+                    2.0 * border_px(&css, &mic.field, w)
+                };
+            check!(
+                wrong,
+                (tall - 56.0).abs() <= 0.5,
+                "{at}, mic mode: the state word's line is {tall}px, not 56px"
+            );
+        }
+    }
+    for sheet in [VOICE, CHAT, "ui/control.css", "ui/field.css", "base.css"] {
+        for r in Sheet::raw(&[sheet]).rules_where(|s| s.contains("placeholder")) {
+            check!(
+                wrong,
+                value(&r.decls, "font-size").is_none() && value(&r.decls, "font").is_none(),
+                "{sheet} `{}` sizes the placeholder apart",
+                r.selector
             );
         }
     }
@@ -2555,13 +2801,14 @@ fn motion_waits_for_no_preference() {
     report(wrong);
 }
 
-/// R21 (task 358): one rounding: Search, the fields (`.control`, the composers' fields), the days
-/// of the sidebar and the bubbles (both sides, both places, every corner: no tail) are rounded
-/// `var(--r-md)`, the AI button too off the bar (task 403, R2); round things stay round (the pie's
-/// dots, the chat's tools: `50%`) and the counts pills (`var(--r-pill)`). At 1280px and 390px.
+/// R21 (task 358): one rounding: Search, the fields (`.control`), the days of the sidebar and the
+/// bubbles (both sides, both places, every corner: no tail) are rounded `var(--r-md)`, the AI
+/// button too off the bar (task 403, R2); the composers' field boxes are `var(--r-lg)`, a reply
+/// box's larger corner (task 446, R4); round things stay round (the pie's dots, the chat's tools:
+/// `50%`) and the counts pills (`var(--r-pill)`). At 1280px and 390px.
 #[test]
 fn one_rounding_everywhere() {
-    let (md, pill, round) = ("var(--r-md)", "var(--r-pill)", "50%");
+    let (md, lg, pill, round) = ("var(--r-md)", "var(--r-lg)", "var(--r-pill)", "50%");
     let mut wrong = Vec::new();
     for w in [WIDE, PHONE] {
         let css = Sheet::at(&ALL, w);
@@ -2579,8 +2826,8 @@ fn one_rounding_everywhere() {
                 path("html body form input.control"),
                 md,
             ),
-            ("the bottom chat's field".into(), bottom.text.clone(), md),
-            ("the chat page's field".into(), page.text.clone(), md),
+            ("the bottom chat's field".into(), bottom.field.clone(), lg),
+            ("the chat page's field".into(), page.field.clone(), lg),
             ("a day of the sidebar".into(), path(&days), md),
             (
                 "a day's count".into(),
@@ -2746,13 +2993,23 @@ fn no_rule_is_left_for_retired_parts() {
 
 /// Task 423, R4: the field's and the button's geometry is declared once, as custom properties that
 /// voice.css and chat.css use: no rule of the composer's field, its box or the state word (naming
-/// `.voice-compose`, `.voice-page-send` or `.voice-state`) states the text's 38px, the button's
-/// room (36px) or the state word's (44px) as a literal length, and the AI button is placed in the
-/// field (`.voice[data-open]`, `.voice[data-page]`) through them: its `right` uses `var()` and no
-/// side of its place states the 4px inset. Fails before task 423's develop run.
+/// `.voice-compose`, `.voice-page-send` or `.voice-state`) states the text's height
+/// (`--voice-text`), the button's room (`--voice-room`) or the line (`--voice-line`) as a literal
+/// length, and the AI button is placed in the field (`.voice[data-open]`, `.voice[data-page]`)
+/// through them: its `right` uses `var()` and no side of its place states the inset
+/// (`--voice-inset`). The values are read from `:root` (task 423's 38, 36, 40 and 4px; task 446's
+/// 54, 44, 56 and 12px).
 #[test]
 fn the_field_geometry_is_declared_once() {
     let mut wrong = Vec::new();
+    let (css, root) = (Sheet::at(&ALL, WIDE), path("html"));
+    let token = |n: &str| css.len(&root, Some(format!("var({n})").as_str()), WIDE.width);
+    let literal = [
+        token("--voice-text"),
+        token("--voice-room"),
+        token("--voice-line"),
+    ];
+    let inset = token("--voice-inset");
     for sheet in [VOICE, CHAT] {
         for r in &Sheet::raw(&[sheet]).0 {
             let s = &r.selector;
@@ -2767,14 +3024,14 @@ fn the_field_geometry_is_declared_once() {
                 let px = lengths_in(v);
                 for l in px
                     .iter()
-                    .filter(|l| field && [36.0, 38.0, 44.0].contains(*l))
+                    .filter(|l| field && literal.contains(*l))
                 {
                     wrong.push(format!("{sheet} `{s}` {n}:{v}: {l}px is literal"));
                 }
                 check!(
                     wrong,
-                    !(place && POSITION[..4].contains(&n) && px.contains(&4.0)),
-                    "{sheet} `{s}` {n}:{v}: the 4px inset is literal"
+                    !(place && POSITION[..4].contains(&n) && px.contains(&inset)),
+                    "{sheet} `{s}` {n}:{v}: the {inset}px inset is literal"
                 );
                 check!(
                     wrong,
