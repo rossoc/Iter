@@ -303,6 +303,7 @@ fn queued_run(n: u32) -> RunRecord {
         worktree: None,
         pid: None,
         subagent: false,
+        permissions: None,
     }
 }
 

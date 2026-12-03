@@ -2,7 +2,8 @@
 //! agent's page shows what that run may and may not do: iter.yaml's `agent.allowed_tools`, the
 //! project's `agent_commands` (`Bash(<cmd> *)`) and its instruction's `permission`, labelled
 //! "Allowed" and "Denied", each entry `mono`. A subagent run says the session's own permissions
-//! apply instead.
+//! apply instead. Task 456: the lists are the ones stored on the run when it began, not today's;
+//! a run without them says why.
 //!
 //! Like `task_state_tests`, each test runs again in a child process whose config folder and
 //! database are a scratch folder. The instruction is put in that config folder, the layer every
@@ -32,8 +33,20 @@ fn add_project(db: &Db) -> i64 {
     .expect("project inserts")
 }
 
-/// A finished run `n` of `instruction` on a new task of `project`: the task's id.
-fn add_run(db: &Db, project: i64, instruction: &str, subagent: bool) -> i64 {
+/// A finished run 1 of `instruction` on a new task of `project`: the task's id and its folder.
+fn add_run(db: &Db, project: i64, instruction: &str, subagent: bool) -> (i64, taskdir::TaskDir) {
+    add_run_as(
+        db,
+        project,
+        RunRecord {
+            subagent,
+            ..fixtures::run(1, instruction)
+        },
+    )
+}
+
+/// `run` on a new task of `project`: the task's id and its folder.
+fn add_run_as(db: &Db, project: i64, run: RunRecord) -> (i64, taskdir::TaskDir) {
     let task = db
         .insert(&fixtures::task(project, "Fix it"))
         .expect("task inserts");
@@ -41,12 +54,8 @@ fn add_run(db: &Db, project: i64, instruction: &str, subagent: bool) -> i64 {
     let owner: Project = db.get(project).expect("reads").expect("the project");
     let dir = taskdir::of(db, &owner, &stored).expect("the task folder");
     dir.ensure().expect("the folder is made");
-    dir.write_run(&RunRecord {
-        subagent,
-        ..fixtures::run(1, instruction)
-    })
-    .expect("the run is written");
-    task
+    dir.write_run(&run).expect("the run is written");
+    (task, dir)
 }
 
 /// Instruction `name` in the config folder, denying `webfetch`.
@@ -91,7 +100,12 @@ fn an_agent_page_shows_what_the_run_may_and_may_not_run() {
     let db = db();
     let project = add_project(&db);
     put_instruction("review");
-    let task = add_run(&db, project, "review", false);
+    let (task, dir) = add_run(&db, project, "review", false);
+    // what it began with, stored on the run (task 456): the config's list, then the commands
+    let mut allowed: Vec<String> = config().agent.allowed_tools.clone();
+    allowed.extend(["Bash(cargo test *)".into(), "Bash(npm run build *)".into()]);
+    let allowed: Vec<&str> = allowed.iter().map(String::as_str).collect();
+    fixtures::store_permissions(&dir, 1, &allowed, &["WebFetch"]);
     let page = ok(&format!("/agent/{task}/1"));
     assert!(
         page.contains("Allowed") && page.contains("Denied"),
@@ -126,10 +140,84 @@ fn a_subagent_page_says_the_session_decides() {
     }
     let db = db();
     let project = add_project(&db);
-    let task = add_run(&db, project, "develop", true);
+    let (task, _) = add_run(&db, project, "develop", true);
     let page = ok(&format!("/agent/{task}/1"));
     assert!(page.contains("own permissions apply"), "{page}");
     assert!(mono(&page, "Bash(cargo test *)").is_none(), "{page}");
+}
+
+/// R3 of task 456: the page shows the lists the run began with, stored on the run, not what the
+/// config, the project and the instruction give today. Fails today: the page recomputes them.
+#[test]
+fn an_agent_page_shows_the_lists_the_run_began_with() {
+    if isolated_in(
+        module_path!(),
+        "an_agent_page_shows_the_lists_the_run_began_with",
+        None,
+    ) {
+        return;
+    }
+    let db = db();
+    let project = add_project(&db);
+    put_instruction("review");
+    let (task, dir) = add_run(&db, project, "review", false);
+    fixtures::store_permissions(&dir, 1, &["Bash(make old *)"], &["Edit"]);
+    let page = ok(&format!("/agent/{task}/1"));
+    for entry in ["Bash(make old *)", "Edit"] {
+        assert!(mono(&page, entry).is_some(), "{entry} was stored: {page}");
+    }
+    for entry in ["Bash(cargo test *)", "Bash(git commit *)", "WebFetch"] {
+        assert!(mono(&page, entry).is_none(), "{entry} is today's: {page}");
+    }
+}
+
+/// R4 of task 456: a run with no stored lists shows a note instead of lists: one that began before
+/// iter stored them was not recorded; a queued one gets them when it begins. Fails today: both
+/// show today's lists.
+#[test]
+fn a_run_without_stored_lists_says_why() {
+    if isolated_in(module_path!(), "a_run_without_stored_lists_says_why", None) {
+        return;
+    }
+    let db = db();
+    let project = add_project(&db);
+    let (old, _) = add_run(&db, project, "develop", false);
+    let page = ok(&format!("/agent/{old}/1"));
+    assert!(page.contains("Not recorded for this run."), "{page}");
+    assert!(
+        !page.contains("Allowed") && !page.contains("Denied"),
+        "{page}"
+    );
+    assert!(mono(&page, "Bash(cargo test *)").is_none(), "{page}");
+
+    let (queued, _) = add_run_as(
+        &db,
+        project,
+        RunRecord {
+            status: iter_core::agent::run::Status::Queued,
+            ended: None,
+            exit_code: None,
+            ..fixtures::run(1, "develop")
+        },
+    );
+    let page = ok(&format!("/agent/{queued}/1?tab=prompt"));
+    assert!(page.contains("Decided when the run begins."), "{page}");
+    assert!(mono(&page, "Bash(cargo test *)").is_none(), "{page}");
+}
+
+/// R5 of task 456: the run page reads the lists from the run, never the instruction layers or the
+/// config, so a layer that cannot be read cannot fail it. Asserted on the code: the only way
+/// `layers_for_task` fails (the organizations lookup) fails the task's folder first, which the
+/// page needs anyway, so no page-level failure is reachable. Fails today: `load` calls both.
+#[test]
+fn the_run_page_does_not_work_out_the_lists() {
+    let source = include_str!("pages/agent/agents.rs");
+    for call in ["layers_for_task", "for_instruction"] {
+        assert!(
+            !source.contains(call),
+            "the run page still calls `{call}` to show the lists"
+        );
+    }
 }
 
 /// R1: the project page shows its agents' commands, each a mono value; none set, no row.

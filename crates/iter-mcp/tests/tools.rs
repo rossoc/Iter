@@ -119,6 +119,7 @@ fn working_run(n: u32) -> RunRecord {
         worktree: None,
         pid: Some(std::process::id()),
         subagent: false,
+        permissions: None,
     }
 }
 

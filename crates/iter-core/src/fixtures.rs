@@ -64,7 +64,51 @@ pub fn run(n: u32, instruction: &str) -> RunRecord {
         worktree: None,
         pid: None,
         subagent: false,
+        permissions: None,
     }
+}
+
+/// The lists stored as `permissions: {allowed, disallowed}` in run `n`'s yaml, read raw; none
+/// when the record has no such key (task 456).
+pub fn stored_permissions(
+    dir: &crate::agent::taskdir::TaskDir,
+    n: u32,
+) -> Option<(Vec<String>, Vec<String>)> {
+    let text = std::fs::read_to_string(dir.run_path(n)).expect("the run's yaml");
+    let yaml: serde_yaml::Value = serde_yaml::from_str(&text).expect("the yaml parses");
+    let p = yaml.get("permissions")?;
+    let list = |key: &str| -> Vec<String> {
+        p.get(key)
+            .and_then(|l| l.as_sequence())
+            .map(|l| {
+                l.iter()
+                    .filter_map(|e| e.as_str().map(String::from))
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    Some((list("allowed"), list("disallowed")))
+}
+
+/// Writes `permissions` with `allowed` and `disallowed` into run `n`'s yaml, as a run that began
+/// stores them (`permissions: {allowed: [...], disallowed: [...]}`, task 456).
+pub fn store_permissions(
+    dir: &crate::agent::taskdir::TaskDir,
+    n: u32,
+    allowed: &[&str],
+    disallowed: &[&str],
+) {
+    let path = dir.run_path(n);
+    let text = std::fs::read_to_string(&path).expect("the run's yaml");
+    let mut yaml: serde_yaml::Value = serde_yaml::from_str(&text).expect("the yaml parses");
+    let list = |l: &[&str]| serde_yaml::Value::Sequence(l.iter().map(|&e| e.into()).collect());
+    let mut p = serde_yaml::Mapping::new();
+    p.insert("allowed".into(), list(allowed));
+    p.insert("disallowed".into(), list(disallowed));
+    yaml.as_mapping_mut()
+        .expect("a run record is a mapping")
+        .insert("permissions".into(), p.into());
+    std::fs::write(&path, serde_yaml::to_string(&yaml).expect("yaml")).expect("written back");
 }
 
 pub fn session(task_id: i64, start: NaiveDateTime, end: Option<NaiveDateTime>) -> Session {

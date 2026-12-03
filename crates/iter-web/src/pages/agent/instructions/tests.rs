@@ -36,6 +36,7 @@ fn the_list_counts_the_runs_each_instruction_was_given() {
             worktree: None,
             pid: None,
             subagent: false,
+            permissions: None,
         },
     };
     let uses = vec![run(3, "fix"), run(2, "fix"), run(1, "plan")];
@@ -80,6 +81,7 @@ fn usage_is_found_in_the_runs_of_the_tasks() {
         worktree: None,
         pid: None,
         subagent: false,
+        permissions: None,
     };
     dir.write_run(&run).unwrap();
     run.n = 2;

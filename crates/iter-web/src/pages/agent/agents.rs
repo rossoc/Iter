@@ -9,12 +9,7 @@ use crate::{
     parts::all::*,
     prelude::*,
 };
-use iter_core::agent::{
-    instruction::layers_for_task,
-    permissions::{Permissions, for_instruction},
-    run::RunRecord,
-    taskdir,
-};
+use iter_core::agent::{run::RunRecord, taskdir};
 
 path_param!(n: u32, error = bad_request);
 
@@ -80,9 +75,6 @@ struct Loaded {
     prompt: String,
     log: String,
     cut: bool,
-    /// What the run may and may not do, worked out now (the config, the project and the
-    /// instruction as they are); none for a subagent, which iter did not start.
-    permissions: Option<Permissions>,
 }
 
 fn load(id: i64, n: u32) -> Result<Loaded> {
@@ -91,14 +83,6 @@ fn load(id: i64, n: u32) -> Result<Loaded> {
     let dir = taskdir::of(&db, &project, &task)?;
     let run = dir.read_run(n)?.ok_or_not_found()?;
     let (log, cut) = tail(&dir.read_log(n).unwrap_or_default());
-    let permissions = match run.subagent {
-        true => None,
-        false => Some(for_instruction(
-            &project,
-            &run.instruction,
-            &layers_for_task(&db, &project, &task)?,
-        )),
-    };
     Ok(Loaded {
         task_id: id,
         task: task.label(&project).to_string(),
@@ -106,7 +90,6 @@ fn load(id: i64, n: u32) -> Result<Loaded> {
         run,
         log,
         cut,
-        permissions,
     })
 }
 
@@ -174,18 +157,26 @@ async fn facts(a: &Loaded) -> Result<impl View> {
                     <dt>"Branch"</dt><dd class="mono">(branch.as_str())</dd>
                 }
             </dl>
-            permissions_part(permissions: a.permissions.as_ref())
+            permissions_part(run: run)
             actions(task_id: a.task_id, run: run)
         </aside>
     })
 }
 
-/// What the agent may run (folded: the list is long) and what it may not (open); a subagent's
-/// session decides for it.
+/// What the agent was given to run (folded: the list is long) and refused (open), as stored on
+/// the run when it began, never worked out again; a subagent's session decides for it, and a run
+/// without stored lists says why.
 #[component]
-async fn permissions_part(permissions: Option<&Permissions>) -> Result<impl View> {
+async fn permissions_part(run: &RunRecord) -> Result<impl View> {
+    let missing = if run.subagent {
+        "A subagent: the session's own permissions apply."
+    } else if run.is_queued() {
+        "Decided when the run begins."
+    } else {
+        "Not recorded for this run."
+    };
     Ok(view! {
-        if let Some(p) = permissions {
+        if let Some(p) = &run.permissions {
             if !p.allowed.is_empty() {
                 <details class="tools">
                     <summary class="label">"Allowed " count_badge(n: p.allowed.len(), noun: "tools")</summary>
@@ -199,7 +190,7 @@ async fn permissions_part(permissions: Option<&Permissions>) -> Result<impl View
                 </details>
             }
         } else {
-            <p class="tools-note">"A subagent: the session's own permissions apply."</p>
+            <p class="tools-note">(missing)</p>
         }
     })
 }
@@ -359,6 +350,7 @@ mod tests {
             worktree: None,
             pid: None,
             subagent: false,
+            permissions: None,
         };
         assert_eq!(heading(&run), "#3 Develop");
         run.instruction = "review".into();

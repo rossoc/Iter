@@ -206,6 +206,10 @@ pub struct RunRecord {
     /// process, the session closes the run (`iter task runs --close`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub subagent: bool,
+    /// The tools the harness was given and refused when the run began; none for a queued run, a
+    /// subagent, and a run begun before iter stored them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub permissions: Option<Permissions>,
 }
 
 /// A run record as stored, older ones included: those named their instruction by `kind`
@@ -237,6 +241,8 @@ struct StoredRun {
     pid: Option<u32>,
     #[serde(default)]
     subagent: bool,
+    #[serde(default)]
+    permissions: Option<Permissions>,
 }
 
 impl TryFrom<StoredRun> for RunRecord {
@@ -269,6 +275,7 @@ impl TryFrom<StoredRun> for RunRecord {
             worktree: s.worktree,
             pid: s.pid,
             subagent: s.subagent,
+            permissions: s.permissions,
         })
     }
 }
@@ -594,6 +601,7 @@ mod tests {
             worktree: None,
             pid: Some(42),
             subagent: false,
+            permissions: None,
         }
     }
 
@@ -632,6 +640,36 @@ mod tests {
         assert_eq!(d.next_run(), 3);
         assert_eq!(d.runs(), vec![first, run(2)]);
         assert_eq!(d.read_run(9).unwrap(), None);
+    }
+
+    /// R1 of task 456: a run's stored lists survive a read and a write (the detached worker reads
+    /// the record and writes it back); a record without them still reads and writes none.
+    /// Fails today: `RunRecord` has no `permissions`, so writing the record back drops them.
+    #[test]
+    fn stored_permissions_survive_a_read_and_a_write_and_old_records_have_none() {
+        let d = dir("permissions");
+        d.write_run(&run(1)).unwrap();
+        crate::fixtures::store_permissions(&d, 1, &["Bash(make old *)"], &["WebFetch"]);
+        let read = d
+            .read_run(1)
+            .unwrap()
+            .expect("a record with permissions reads");
+        d.write_run(&read).unwrap();
+        assert_eq!(
+            crate::fixtures::stored_permissions(&d, 1),
+            Some((vec!["Bash(make old *)".into()], vec!["WebFetch".into()])),
+            "{}",
+            std::fs::read_to_string(d.run_path(1)).unwrap()
+        );
+
+        d.write_run(&run(2)).unwrap();
+        let old = d.read_run(2).unwrap().expect("an old record reads");
+        d.write_run(&old).unwrap();
+        assert_eq!(
+            crate::fixtures::stored_permissions(&d, 2),
+            None,
+            "none written for an old run"
+        );
     }
 
     fn ps(rows: &[&str]) -> crate::process::fake::FakeRunner {

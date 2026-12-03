@@ -12,11 +12,13 @@
 
 use crate::agent::instruction::{Front, Layers, find};
 use crate::models::Project;
+use serde::{Deserialize, Serialize};
 use serde_yaml::Value;
 
 /// The tools a run is given (`--allowedTools`) and refused (`--disallowedTools`), in order,
-/// without repeats.
-#[derive(Clone, Debug, Default, PartialEq)]
+/// without repeats. A run that began stores them (`RunRecord::permissions`), so what it was
+/// given is what its page shows.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Permissions {
     pub allowed: Vec<String>,
     pub disallowed: Vec<String>,

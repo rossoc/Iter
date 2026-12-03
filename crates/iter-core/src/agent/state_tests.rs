@@ -35,6 +35,7 @@ fn run(n: u32, status: Status, subagent: bool) -> RunRecord {
         worktree: None,
         pid: (!subagent).then(std::process::id),
         subagent,
+        permissions: None,
     }
 }
 

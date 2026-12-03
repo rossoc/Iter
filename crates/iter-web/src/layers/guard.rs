@@ -258,30 +258,41 @@ mod router_tests {
         assert_eq!(header(&h, "referrer-policy"), Some("same-origin"));
     }
 
+    /// A POST the guard lets through gets this route's own answer: the id does not parse, so the
+    /// handler refuses (400) before it reads or writes anything. Never `/folders/pick`, which
+    /// would open the system's folder chooser if a request were ever accepted (task 437).
+    const NO_EFFECT: &str = "/org/abc/edit";
+
+    /// What a browser tab sends for a same-origin form POST under `same-origin`.
+    const FROM_A_TAB: [(&str, &str); 5] = [
+        ("host", "127.0.0.1:3000"),
+        ("origin", "http://127.0.0.1:3000"),
+        ("sec-fetch-site", "same-origin"),
+        ("sec-fetch-dest", "document"),
+        ("content-type", "application/x-www-form-urlencoded"),
+    ];
+
+    /// The tab's request, sent from a frame: refused before the route's own 400.
     #[test]
     fn a_framed_post_is_forbidden_before_its_handler_runs() {
-        let host = ("host", "127.0.0.1:3000");
-        let (status, _) = send(
-            Method::POST,
-            "/folders/pick",
-            &[host, ("sec-fetch-dest", "iframe")],
-        );
-        assert_eq!(status, StatusCode::FORBIDDEN);
+        let mut headers = FROM_A_TAB;
+        headers[3] = ("sec-fetch-dest", "iframe");
+        let answer = crate::testutil::send(Method::POST, NO_EFFECT, &headers, "name=x");
+        assert_eq!(answer.status, StatusCode::FORBIDDEN, "{}", answer.body);
     }
 
-    /// What a browser tab sends for a same-origin form POST under `same-origin` is served.
+    /// The same request from a tab passes the guard and gets the route's own answer (pinned).
+    /// Isolated: past the guard, the flash layer reads the config.
     #[test]
     fn a_same_origin_post_from_a_tab_is_not_forbidden() {
-        let (status, _) = send(
-            Method::POST,
-            "/folders/pick",
-            &[
-                ("host", "127.0.0.1:3000"),
-                ("origin", "http://127.0.0.1:3000"),
-                ("sec-fetch-site", "same-origin"),
-                ("sec-fetch-dest", "document"),
-            ],
-        );
-        assert_ne!(status, StatusCode::FORBIDDEN);
+        if crate::testutil::isolated_in(
+            module_path!(),
+            "a_same_origin_post_from_a_tab_is_not_forbidden",
+            None,
+        ) {
+            return;
+        }
+        let answer = crate::testutil::send(Method::POST, NO_EFFECT, &FROM_A_TAB, "name=x");
+        assert_eq!(answer.status, StatusCode::BAD_REQUEST, "{}", answer.body);
     }
 }
