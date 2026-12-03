@@ -169,8 +169,15 @@ const CHILD: &str = "ITER_SCRATCH_CONFIG_CHILD";
 /// `None`), asserts it passed and returns `true`: the caller returns. In the child: `false`, the
 /// caller runs its body. The user's own config and database are never read.
 pub fn in_scratch_config(module: &str, name: &str, yaml: Option<&str>) -> bool {
+    scratch_config_stderr(module, name, yaml).is_some()
+}
+
+/// [`in_scratch_config`] for a test that reads what its body wrote on stderr (a note, say). In
+/// the parent: runs the child, asserts it passed and gives back its stderr; the caller asserts
+/// on it and returns. In the child: `None`, the caller runs its body.
+pub fn scratch_config_stderr(module: &str, name: &str, yaml: Option<&str>) -> Option<String> {
     if std::env::var_os(CHILD).is_some() {
-        return false;
+        return None;
     }
     let home = scratch(&format!("cfg-{}", name.replace("::", "-")));
     let config_home = home.join("config");
@@ -199,7 +206,7 @@ pub fn in_scratch_config(module: &str, name: &str, yaml: Option<&str>) -> bool {
         out.status.success() && stdout.contains("1 passed"),
         "{test} in a scratch config folder failed:\n--- stdout\n{stdout}\n--- stderr\n{stderr}"
     );
-    true
+    Some(stderr.into_owned())
 }
 
 /// A scratch git repository on `main` with one empty commit. Panics where `git` is missing: a test
