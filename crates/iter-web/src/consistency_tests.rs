@@ -274,7 +274,7 @@ fn the_first_tab_is_the_work_and_info_sits_before_settings() {
         ),
         (
             format!("/board/{}", s.board),
-            vec!["Agenda", "Matrix", "Info", "Settings"],
+            vec!["Agenda", "Matrix", "Retrospective", "Info", "Settings"],
             "Agenda",
         ),
         (

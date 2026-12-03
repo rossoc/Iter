@@ -57,6 +57,8 @@ mod quad_head_style_tests;
 #[cfg(test)]
 mod report_copy_tests;
 #[cfg(test)]
+mod retro_tests;
+#[cfg(test)]
 mod script_tests;
 #[cfg(test)]
 mod serve_tests;

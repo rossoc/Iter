@@ -251,6 +251,7 @@ fn hostile_text_is_escaped_on_every_page() {
         format!("/board/{board}/matrix"),
         format!("/board/{board}/edit"),
         format!("/board/{board}/info"),
+        format!("/board/{board}/retrospective"),
     ];
     for path in &pages {
         let page = get(path);

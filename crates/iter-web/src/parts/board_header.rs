@@ -74,11 +74,13 @@ mod tests {
         );
     }
 
+    /// Task 152 R6: Retrospective sits between Matrix and Info.
     #[test]
-    fn a_board_has_four_tabs_and_settings_is_the_last() {
+    fn a_board_has_five_tabs_and_settings_is_the_last() {
         let items = board_tabs(2, BoardSection::Matrix);
-        assert_eq!(items.len(), 4);
-        assert_eq!(items[3].href(), "/board/2/edit");
+        assert_eq!(items.len(), 5);
+        assert_eq!(items[2].href(), "/board/2/retrospective");
+        assert_eq!(items[4].href(), "/board/2/edit");
         assert_eq!(items.iter().filter(|t| t.is_current()).count(), 1);
         assert_eq!(BoardSection::Matrix.label(), "Matrix");
     }

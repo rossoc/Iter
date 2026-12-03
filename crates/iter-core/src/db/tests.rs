@@ -1924,7 +1924,10 @@ fn a_task_records_when_it_became_done() {
             ..fixtures::task(project, "born done")
         })
         .expect("inserts");
-    assert!(done_at(&db, born_done).is_some(), "set on an insert as done");
+    assert!(
+        done_at(&db, born_done).is_some(),
+        "set on an insert as done"
+    );
 }
 
 /// Task 152 R1: the migration dates the tasks already done by their last session's end (to the
@@ -1944,9 +1947,24 @@ fn migrating_dates_done_tasks_by_their_last_session() {
     };
     let (worked, never) = (done("worked"), done("never worked"));
     let open = insert_task(&db, project, "open");
-    add_session(&db, worked, dt("2026-09-29 09:00"), Some(dt("2026-09-29 10:00")));
-    add_session(&db, worked, dt("2026-09-29 11:00"), Some(dt("2026-09-29 11:45")));
-    add_session(&db, open, dt("2026-09-29 09:00"), Some(dt("2026-09-29 10:00")));
+    add_session(
+        &db,
+        worked,
+        dt("2026-09-29 09:00"),
+        Some(dt("2026-09-29 10:00")),
+    );
+    add_session(
+        &db,
+        worked,
+        dt("2026-09-29 11:00"),
+        Some(dt("2026-09-29 11:45")),
+    );
+    add_session(
+        &db,
+        open,
+        dt("2026-09-29 09:00"),
+        Some(dt("2026-09-29 10:00")),
+    );
     // as on a database from before the column: nothing recorded
     db.conn
         .execute("UPDATE tasks SET done_at = NULL", [])
