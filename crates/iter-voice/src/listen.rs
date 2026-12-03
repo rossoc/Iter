@@ -438,20 +438,22 @@ impl State {
         }
         let barged = std::mem::take(&mut self.barged);
         let stopped = self.stopped.take();
-        let cut = match self.take_flight() {
+        let flown = match self.take_flight() {
             Flight::Interrupted(cut) => Some(cut),
             _ => None,
-        }
-        .or(stopped);
+        };
         if text.is_empty() {
             if barged {
                 // the user's words stopped iter and they said nothing more (task 442, R4): iter
                 // stays stopped, and the next turn says what was cut
-                self.stopped = cut;
+                self.stopped = flown.or(stopped);
                 return Ok(());
             }
+            // a lone "stop" stays (R4a): a cough after it neither takes its cut nor says the
+            // reply again; the next turn with words carries its note
+            self.stopped = stopped;
             // a sound with no words loses nothing: go on from where it cut
-            match cut {
+            match flown {
                 Some(Cut::Cancelled { message }) => self.ask(message, parts)?,
                 Some(Cut::Thrown { sentences }) => self.speak(sentences, at, parts),
                 Some(Cut::Heard { unheard, .. }) => self.speak(unheard, at, parts),
@@ -462,7 +464,7 @@ impl State {
         if parts.brain.is_none() {
             return Ok(());
         }
-        let note = match cut {
+        let note = match flown.or(stopped) {
             Some(Cut::Cancelled { .. } | Cut::Thrown { .. }) => Some(THROWN_AWAY.to_string()),
             Some(Cut::Heard { heard, unheard }) => Some(heard_in_part(&heard, &unheard)),
             None => None,
@@ -616,6 +618,10 @@ pub fn run(heard: impl IntoIterator<Item = Heard>, mut parts: Parts) -> crate::R
             .is_some_and(|c| at - c.last >= close_after)
         {
             close(conversation.take(), &mut parts);
+            // the next conversation is a fresh agent session (R4b): a lone stop's note and the
+            // words never answered belong to the one that closed
+            state.stopped = None;
+            state.pending.clear();
             // the close said `ingesting`: the next show says what the loop does again
             shown = None;
         }
