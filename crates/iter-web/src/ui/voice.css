@@ -146,8 +146,16 @@
 /* the core holds the messages, then (over their bottom, R56) the band with the composer; it is
    at least the band's height */
 .voice-core{position:relative;display:flex;flex-direction:column;flex:1 1 auto;min-height:calc(var(--voice-line) + 20px);padding:0}
-.voice-chat[data-expanded] .voice-list{pointer-events:auto;
-  -webkit-mask-image:linear-gradient(transparent,#000 3rem);mask-image:linear-gradient(transparent,#000 3rem)}
+/* expanded, the history washes out at its top as it does behind the band (R18): a frosted strip
+   over the list's top 3rem, its blur strongest just under its edge and gone by 3rem, its edge
+   fading in over 2px like the band's. Not a mask on the list (task 446, R3): a mask, a filter or
+   an opacity on an ancestor of the bubbles would be their backdrop root, so their blur would see
+   only the list and the page would show sharp through them. After the list in the core, under the
+   tools (z-index 1); it takes no pointer. */
+.voice-chat[data-expanded] .voice-list{pointer-events:auto}
+.voice-chat[data-expanded] .voice-core::after{content:"";position:absolute;top:0;left:0;right:0;height:3rem;pointer-events:none;
+  background:none;backdrop-filter:blur(32px);-webkit-backdrop-filter:blur(32px);
+  -webkit-mask-image:linear-gradient(transparent,#000 2px,transparent 3rem);mask-image:linear-gradient(transparent,#000 2px,transparent 3rem)}
 
 /* the chat's two tools at its left: close, then maximize (to the chat, /). voice.js sets their top
    level with the user's latest message (its row, left of the bubble), or the list's top while
