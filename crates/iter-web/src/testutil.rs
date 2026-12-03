@@ -515,3 +515,166 @@ pub(crate) fn sources(dir: &str, ext: &str) -> Vec<(String, String)> {
     walk(&root.join(dir), &root, ext, &mut out);
     out
 }
+
+// ---------------------------------------------------------------- the seeded store
+
+use iter_core::models::{
+    Board, Duration, IMPORTANT_TAG, Organization, Project, Session, Settings, Tag, Task,
+    TaskStatus, URGENT_TAG,
+};
+
+/// The day the agenda shows and the report's period: fixed, so two runs draw the same pages.
+pub(crate) const DAY: &str = "2026-12-02";
+pub(crate) const PERIOD: &str = "from=2026-11-01&to=2026-12-31";
+
+/// The ids of the seeded rows the pages are about (the screenshots and `consistency_tests`).
+pub(crate) struct Store {
+    pub(crate) org: i64,
+    pub(crate) app: i64,
+    pub(crate) loose: i64,
+    pub(crate) board: i64,
+    pub(crate) empty_board: i64,
+    pub(crate) task: i64,
+    pub(crate) unplaced: i64,
+}
+
+fn tag_ids(names: &[&str]) -> Vec<i64> {
+    let tags: Vec<Tag> = db().list().expect("tags");
+    names
+        .iter()
+        .map(|name| {
+            tags.iter()
+                .find(|t| t.name == *name)
+                .and_then(|t| t.id)
+                .unwrap_or_else(|| panic!("the seeded tag {name}"))
+        })
+        .collect()
+}
+
+/// A task of `project` named `name`, changed by `edit`, tagged `tags`: its id.
+fn add_task(
+    db: &iter_core::db::Db,
+    project: i64,
+    name: &str,
+    edit: fn(&mut Task),
+    tags: &[&str],
+) -> i64 {
+    let mut row = Task {
+        description: format!("{name}: what is to be done, in a sentence or two."),
+        ..iter_core::fixtures::task(project, name)
+    };
+    edit(&mut row);
+    let id = db.insert(&row).expect("task inserts");
+    if !tags.is_empty() {
+        db.set_task_tags(id, &tag_ids(tags)).expect("tagged");
+    }
+    id
+}
+
+fn at(text: &str) -> chrono::NaiveDateTime {
+    iter_core::fixtures::dt(text)
+}
+
+/// An organization with two projects (one on the board), a project of no organization, a
+/// board, an empty board, and tasks in every place the board has: scheduled, overdue,
+/// important, urgent, neither, placed in the matrix, done; sessions in the report's period.
+pub(crate) fn seed(home: &Path) -> Store {
+    let db = db();
+    let org = db
+        .insert(&Organization {
+            name: "Acme".into(),
+            description: "The client work: the app and its website.".into(),
+            ..Organization::template(&Settings::default())
+        })
+        .expect("org inserts");
+    let board = db
+        .insert(&iter_core::fixtures::board("Week"))
+        .expect("board inserts");
+    let empty_board = db
+        .insert(&Board {
+            name: "Later".into(),
+            ..Board::template()
+        })
+        .expect("board inserts");
+    let project = |name: &str, org: Option<i64>, board: Option<i64>, description: &str| {
+        db.insert(&Project {
+            organization_id: org,
+            board_id: board,
+            description: description.into(),
+            base_path: home.join("src").join(name).display().to_string(),
+            ..iter_core::fixtures::project(name)
+        })
+        .expect("project inserts")
+    };
+    let app = project("app", Some(org), Some(board), "The mobile app.");
+    project("website", Some(org), None, "The marketing site.");
+    let loose = project("dotfiles", None, Some(board), "My own configuration.");
+
+    let task = |project: i64, name: &str, edit: fn(&mut Task), tags: &[&str]| {
+        add_task(&db, project, name, edit, tags)
+    };
+    let both = [URGENT_TAG, IMPORTANT_TAG];
+    let main = task(
+        app,
+        "Fix the login screen",
+        |t| {
+            t.status = TaskStatus::Wip;
+            t.matrix_placed = true;
+            t.start_time = Some(at(&format!("{DAY} 10:00")));
+            t.duration = Some(Duration(90));
+            t.github_issue = Some(42);
+        },
+        &both,
+    );
+    task(
+        app,
+        "Plan the release",
+        |t| t.start_time = Some(at("2026-11-20 09:00")),
+        &[IMPORTANT_TAG],
+    );
+    task(
+        app,
+        "Write the onboarding copy",
+        |t| t.matrix_placed = true,
+        &[IMPORTANT_TAG],
+    );
+    let unplaced = task(app, "Answer the support mail", |_| {}, &[URGENT_TAG]);
+    task(app, "Tidy the icons", |_| {}, &[]);
+    task(
+        app,
+        "Ship 1.2",
+        |t| t.status = TaskStatus::Done,
+        &[IMPORTANT_TAG],
+    );
+    task(
+        loose,
+        "Update the shell prompt",
+        |t| {
+            t.start_time = Some(at(&format!("{DAY} 15:00")));
+            t.duration = Some(Duration(30));
+        },
+        &[],
+    );
+    for (start, end) in [
+        ("2026-12-01 09:00", "2026-12-01 11:30"),
+        ("2026-11-28 14:00", "2026-11-28 15:15"),
+    ] {
+        db.insert(&Session {
+            id: None,
+            task_id: main,
+            start: at(start),
+            end: Some(at(end)),
+            message: Some("Worked on the form's errors.".into()),
+        })
+        .expect("session inserts");
+    }
+    Store {
+        org,
+        app,
+        loose,
+        board,
+        empty_board,
+        task: main,
+        unplaced,
+    }
+}

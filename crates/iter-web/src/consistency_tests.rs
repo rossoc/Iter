@@ -4,14 +4,11 @@
 //!
 //! Like every router test, a test runs again in a child process whose config folder, `$HOME` and
 //! database are a scratch folder (`testutil::isolated_in`) and seeds the store the screenshots
-//! use (`shots_tests::seed`). The HTML is read with a plain string scan.
+//! use (`testutil::seed`). The HTML is read with a plain string scan.
 
-use super::{
-    shots_tests::{DAY, PERIOD, Store, seed},
-    testutil::{
-        Answer, Html, board_with_a_project, db, get, isolated_in, ok, org, post, rules, sources,
-        text,
-    },
+use super::testutil::{
+    Answer, DAY, Html, PERIOD, Store, board_with_a_project, db, get, isolated_in, ok, org, post,
+    rules, seed, sources, text,
 };
 use iter_core::{
     agent::taskdir,
