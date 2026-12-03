@@ -143,7 +143,7 @@ async fn screen(
         board.name.as_str(),
     ];
     let grace = board.retro_grace;
-    let summary = summary_text(&Summary::of(rows, grace, now));
+    let summary = summary_text(&Summary::of(rows, period, grace, now));
     let cells: Vec<(&Row, Cells)> = rows.iter().map(|r| (r, Cells::of(r, grace, now))).collect();
     let this = Period::of(now.date());
     let (previous, next) = (period.previous(), period.next());
@@ -189,7 +189,7 @@ async fn screen(
                     )
                 }
             )
-            form_shell(action: board_retro_url(id, None), error: None, submit_label: "Save comment",
+            form_shell(action: board_retro_url(id, None), error: None, submit_label: "Save comment", all_optional: true,
                 <input type="hidden" name="from" value=(start.as_str())>
                 textarea(name: "comment", label: "Comment", value: comment, hint: "What went well and what to change. Saved empty, it is removed.")
             )

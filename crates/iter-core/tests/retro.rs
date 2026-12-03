@@ -311,7 +311,7 @@ fn a_row_records_the_time_worked_in_the_period() {
     assert_eq!(recorded(s.planned_open), 20);
     assert_eq!(recorded(s.unplanned_done), 0);
 
-    let summary = Summary::of(&rows, Grace::Day, now);
+    let summary = Summary::of(&rows, Period::of(day("2026-09-29")), Grace::Day, now);
     assert_eq!(summary.count(Verdict::OnTime), 1);
     assert_eq!(summary.count(Verdict::Pending), 1);
     assert_eq!(summary.count(Verdict::Late), 1);
@@ -319,6 +319,27 @@ fn a_row_records_the_time_worked_in_the_period() {
     assert_eq!(summary.count(Verdict::NotDone), 0);
     assert_eq!(summary.planned, 60 + 30 + 90);
     assert_eq!(summary.recorded, 105 + 20);
+}
+
+/// R20: the summary's planned time is what the period scheduled: a task scheduled in the
+/// period before and done in this one is a row, but its duration is not this period's plan.
+#[test]
+fn the_planned_time_counts_only_what_the_period_scheduled() {
+    let (db, raw) = scratch_db("retro-planned");
+    let s = sample(&db, &raw);
+    let period = Period::of(day("2026-10-05"));
+    let now = dt("2026-12-03 12:00");
+    let rows = db.retro_rows(s.board, period, now).expect("rows");
+    let names: Vec<&str> = rows.iter().map(|r| r.task.name.as_str()).collect();
+    assert!(
+        names.contains(&"later done") && names.contains(&"next period"),
+        "{names:?}"
+    );
+    let summary = Summary::of(&rows, period, Grace::Day, now);
+    assert_eq!(
+        summary.planned, 60,
+        "only \"next period\" was scheduled in it"
+    );
 }
 
 // ---------------------------------------------------------------- R9, R11 storage

@@ -1,4 +1,5 @@
-//! A POST form: error box, "* Required" note, the controls, then submit and the way out.
+//! A POST form: error box, "* Required" note (none when every field is optional), the controls,
+//! then submit and the way out.
 //! A page's form ends with a Cancel link; a pop-up's has none, its ✕ (and Esc, the backdrop)
 //! closes it (design/04 P1).
 
@@ -24,7 +25,8 @@ async fn form_actions(cancel: Option<&str>, submit_label: &str) -> Result<impl V
 }
 
 /// `cancel` is where a page's Cancel goes (None in a pop-up); `error` the last refusal; `lead`
-/// comes before the error box (a hidden default submit button, see `project_new::project_modal`).
+/// comes before the error box (a hidden default submit button, see `project_new::project_modal`);
+/// `all_optional` leaves out the "* Required" note, for a form with no required field.
 #[component]
 pub async fn form_shell(
     #[into] action: String,
@@ -32,6 +34,7 @@ pub async fn form_shell(
     #[default] cancel: Option<&str>,
     #[default("Save")] submit_label: &str,
     #[default] lead: Option<Child<'_>>,
+    #[default] all_optional: bool,
     child: Child<'_>,
 ) -> Result<impl View> {
     Ok(view! {
@@ -40,7 +43,9 @@ pub async fn form_shell(
                 (lead)
             }
             error_box(error: error)
-            required_note()
+            if !all_optional {
+                required_note()
+            }
             (child)
             form_actions(cancel: cancel, submit_label: submit_label)
         </form>

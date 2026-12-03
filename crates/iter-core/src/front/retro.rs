@@ -107,16 +107,20 @@ impl Row {
 #[derive(Debug, Clone, Default)]
 pub struct Summary {
     counts: [usize; Verdict::ALL.len()],
+    /// The minutes the period scheduled: a row scheduled in an earlier period and done in this
+    /// one is not counted (its earlier period planned it).
     pub planned: i64,
     pub recorded: i64,
 }
 
 impl Summary {
-    pub fn of(rows: &[Row], grace: Grace, now: NaiveDateTime) -> Summary {
+    pub fn of(rows: &[Row], period: Period, grace: Grace, now: NaiveDateTime) -> Summary {
         let mut out = Summary::default();
         for row in rows {
             out.counts[row.verdict(grace, now).index()] += 1;
-            out.planned += row.planned();
+            if row.task.start_time.is_some_and(|s| period.holds(s.date())) {
+                out.planned += row.planned();
+            }
             out.recorded += row.recorded;
         }
         out

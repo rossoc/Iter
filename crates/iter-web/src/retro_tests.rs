@@ -176,6 +176,8 @@ fn a_retrospective_comment_round_trips_and_empty_deletes() {
     );
     let page = ok(&back);
     assert!(page.contains("Too many meetings."), "the comment is shown");
+    // R20: the comment is optional, so the form says nothing is required
+    assert!(!page.contains("required-note"), "no \"* Required\" note");
     // another period has no comment
     assert!(!ok(&retro_path(w.board, "2026-10-05")).contains("Too many meetings."));
 
