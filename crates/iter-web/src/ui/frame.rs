@@ -69,6 +69,7 @@ pub async fn frame(
         <script src="/path_pick.js" defer=""></script>
         <script src="/notice.js" defer=""></script>
         <script src="/live.js" defer=""></script>
+        <script src="/sticky.js" defer=""></script>
         <div class="page">
             <a class="skip" href="#main" if covered { inert="" }>"Skip to content"</a>
             <header class="bar" if covered { inert="" }>

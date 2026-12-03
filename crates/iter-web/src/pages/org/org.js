@@ -16,13 +16,14 @@
       if (!typing && ready(e.target.value)) go();
     });
     // Over the calendar icon a click picks the whole date, so the whole date
-    // lights up (.whole, ui/control.css). The icon is the last 14px before the right
-    // padding and border; 8px of its left margin count too.
+    // lights up (.whole, ui/control.css). The icon is the last --cal-w before the right
+    // padding and border; its --cal-gap left margin counts too.
     form.querySelectorAll("input[type=date]").forEach(function (input) {
       input.addEventListener("mousemove", function (e) {
         var r = input.getBoundingClientRect(), cs = getComputedStyle(input);
         var edge = r.right - parseFloat(cs.paddingRight) - parseFloat(cs.borderRightWidth);
-        input.classList.toggle("whole", e.clientX >= edge - 14 - 8 && e.clientX <= edge);
+        var icon = parseFloat(cs.getPropertyValue("--cal-w")) + parseFloat(cs.getPropertyValue("--cal-gap"));
+        input.classList.toggle("whole", e.clientX >= edge - icon && e.clientX <= edge);
       });
       input.addEventListener("mouseleave", function () { input.classList.remove("whole"); });
     });

@@ -60,7 +60,9 @@ th{text-align:left;border-bottom:1px solid var(--line)}
 code{font:.85em var(--mono);color:var(--fg);background:var(--bg-3);padding:1px 6px;border-radius:var(--r-sm)}
 
 /* On html because scroll-padding-top is set there. --bar-h: top bar; --sticky-h: what a
-   page keeps sticky under it (0 when narrow or short); --stick-top: a sticky aside's top. */
+   page keeps sticky under it (0 when narrow or short); --stick-top: a sticky aside's top.
+   --sticky-head-h and --pickbar-h are measured by ui/sticky.js (a ResizeObserver sets them on
+   <html>); the 76px and 164px here are only the fallback without script. */
 html{--bar-h:52px;--sticky-head-h:76px;--pickbar-h:164px;--sticky-h:0px;--stick-top:calc(var(--bar-h) + 24px);
   scroll-padding-top:calc(var(--bar-h) + var(--sticky-h) + 16px)}
 html:has(.sticky-head){--sticky-h:var(--sticky-head-h)}

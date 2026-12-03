@@ -160,6 +160,7 @@ static COMBOBOX_JS: Asset = Asset::js(include_str!("combobox.js"));
 static PATH_PICK_JS: Asset = Asset::js(include_str!("path_pick.js"));
 static TOAST_JS: Asset = Asset::js(include_str!("toast.js"));
 static LIVE_JS: Asset = Asset::js(include_str!("live.js"));
+static STICKY_JS: Asset = Asset::js(include_str!("sticky.js"));
 static VOICE_JS: Asset = Asset::js(include_str!("voice.js"));
 static CHAT_JS: Asset = Asset::js(include_str!("chat.js"));
 static VOICE_EARLY_JS: Asset = Asset::js(include_str!("voice_early.js"));
@@ -177,6 +178,7 @@ pub fn register(builder: RouterBuilder) -> RouterBuilder {
             ("/path_pick.js", &PATH_PICK_JS),
             ("/toast.js", &TOAST_JS),
             ("/live.js", &LIVE_JS),
+            ("/sticky.js", &STICKY_JS),
             ("/voice.js", &VOICE_JS),
             ("/chat.js", &CHAT_JS),
             ("/voice_early.js", &VOICE_EARLY_JS),
