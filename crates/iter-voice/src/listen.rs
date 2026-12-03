@@ -421,7 +421,17 @@ impl State {
     /// the user speaking over it, and interrupt; from then on the turn is the user's. The words
     /// themselves are never written nor sent (task 442): the ears keep only what follows the stop.
     fn words(&mut self, at: NaiveDateTime, text: &str, parts: &mut Parts) {
-        if self.echo_turn && !is_echo(text, &self.said) {
+        let echo = is_echo(text, &self.said);
+        if std::env::var_os("ITER_LISTEN_TIMING").is_some() {
+            // task 442: why a stop said over iter stops it late, or not at all
+            let verdict = match (self.echo_turn, echo) {
+                (false, _) => "ignored: no echo turn open",
+                (true, true) => "echo",
+                (true, false) => "the user: iter stops",
+            };
+            eprintln!("(words over iter {text:?}: {verdict})");
+        }
+        if self.echo_turn && !echo {
             self.echo_turn = false;
             self.barged = true;
             self.interrupt(at, parts);
