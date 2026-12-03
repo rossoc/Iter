@@ -546,10 +546,11 @@ fn live_worktree(app: &App, task: &Task) -> Result<Option<String>> {
 }
 
 /// The note `iter internal restore` prints for the tmux session `session` of `task` when its
-/// claude window runs only its shell and its worktree lives (task 449): which pane, and the
-/// `iter session say` that resumes claude there. Nothing is typed: a restore never starts
-/// claude in many sessions at once without the user asking.
-pub(crate) fn restored_shell_note(
+/// worktree lives and its claude window runs only its shell (task 449) or is missing (task 452:
+/// restore started the session again bare): which window, and the `iter session say` that
+/// resumes claude there. Nothing is typed: a restore never starts claude in many sessions at
+/// once without the user asking.
+pub(crate) fn restored_note(
     app: &App,
     tmux: &dyn Multiplexer,
     project: &Project,
@@ -560,19 +561,22 @@ pub(crate) fn restored_shell_note(
         return Ok(None);
     };
     let target = iter_core::tmux::window_target(session, &window.name);
-    // none: no such window (or no tmux), nothing to say
-    let shell = tmux
-        .pane_command(&target)
-        .is_some_and(|c| !program_runs(Some(&c)));
-    if !shell || live_worktree(app, task)?.is_none() {
+    // the caller saw the session live, so no answer is no such window
+    let current = tmux.pane_command(&target);
+    if program_runs(current.as_deref()) || live_worktree(app, task)?.is_none() {
         return Ok(None);
     }
-    let label = task.label(project).to_string();
+    let say = format!(
+        "iter session say {}",
+        iter_core::process::shell_word(&task.label(project).to_string())
+    );
     let command = resumed_command(window.command.as_deref().unwrap_or("claude"));
-    Ok(Some(format!(
-        "note: claude is not running in '{target}': `iter session say {}` resumes it ({command})",
-        iter_core::process::shell_word(&label)
-    )))
+    Ok(Some(match current {
+        Some(_) => format!(
+            "note: claude is not running in '{target}': `{say}` resumes it ({command})"
+        ),
+        None => format!("note: '{session}' has no claude window: `{say}` creates it ({command})"),
+    }))
 }
 
 /// A claude window tmux-resurrect restored as a shell (task 449), or missing from a session
