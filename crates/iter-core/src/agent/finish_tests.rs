@@ -393,6 +393,7 @@ fn a_plain_keep_is_done_while_a_run_works_and_a_pick_is_refused() {
         // this test process: alive while the test runs
         pid: Some(std::process::id()),
         subagent: false,
+        permissions: None,
     })
     .expect("the working run");
     let head = w.main_head();

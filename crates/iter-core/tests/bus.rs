@@ -103,6 +103,7 @@ fn record(n: u32, status: Status) -> RunRecord {
         worktree: None,
         pid: None,
         subagent: false,
+        permissions: None,
     }
 }
 

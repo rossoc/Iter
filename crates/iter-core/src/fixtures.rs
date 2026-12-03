@@ -64,6 +64,7 @@ pub fn run(n: u32, instruction: &str) -> RunRecord {
         worktree: None,
         pid: None,
         subagent: false,
+        permissions: None,
     }
 }
 

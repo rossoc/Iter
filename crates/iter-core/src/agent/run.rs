@@ -206,6 +206,10 @@ pub struct RunRecord {
     /// process, the session closes the run (`iter task runs --close`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub subagent: bool,
+    /// The tools the harness was given and refused when the run began; none for a queued run, a
+    /// subagent, and a run begun before iter stored them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub permissions: Option<Permissions>,
 }
 
 /// A run record as stored, older ones included: those named their instruction by `kind`
@@ -237,6 +241,8 @@ struct StoredRun {
     pid: Option<u32>,
     #[serde(default)]
     subagent: bool,
+    #[serde(default)]
+    permissions: Option<Permissions>,
 }
 
 impl TryFrom<StoredRun> for RunRecord {
@@ -269,6 +275,7 @@ impl TryFrom<StoredRun> for RunRecord {
             worktree: s.worktree,
             pid: s.pid,
             subagent: s.subagent,
+            permissions: s.permissions,
         })
     }
 }
@@ -594,6 +601,7 @@ mod tests {
             worktree: None,
             pid: Some(42),
             subagent: false,
+            permissions: None,
         }
     }
 

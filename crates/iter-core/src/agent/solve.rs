@@ -4,6 +4,7 @@
 use super::ingest_job::{Auto, Trigger, auto};
 use crate::agent::exec;
 use crate::agent::instruction::Instruction;
+use crate::agent::permissions::Permissions;
 use crate::agent::run::{Harness, Invocation, RunRecord, Status};
 use crate::agent::task_prompt::{fill, instruction_for, locate};
 use crate::agent::taskdir::TaskDir;
@@ -143,6 +144,7 @@ pub fn create(
         worktree: None,
         pid: None,
         subagent: false,
+        permissions: None,
     };
     let written = crate::files::write_private(&dir.run_prompt_path(n), text)
         .map_err(IterError::from)
@@ -256,6 +258,12 @@ pub fn begin(app: &App, name: &str, n: u32, launch: &Launch) -> Result<()> {
         mut run,
     } = prepare(app, name, n, say)?;
     run.pid = wait.then(std::process::id);
+    // the lists the harness begins with are worked out once and kept on the run, so its page
+    // shows what it was given, not what today's config would give
+    match permissions_for(&app.db, &project, &task, &run) {
+        Ok(permissions) => run.permissions = Some(permissions),
+        Err(e) => return Err(fail(&dir, run, e)),
+    }
     // whatever goes wrong from here on is recorded, not left `running`
     let launched = (|| -> Result<()> {
         dir.write_run(&run)?;
@@ -361,9 +369,26 @@ fn agent_dir(dir: &TaskDir) -> std::path::PathBuf {
     dir.sketches_dir()
 }
 
-/// The program and arguments that start the harness of `run`: what [`launch`] runs. The agent may
-/// run the config's `agent.allowed_tools` and the project's commands, as the run's instruction's
-/// `permission` widens or narrows them ([`crate::agent::permissions`]).
+/// What a run of `run`'s instruction may run today: the config's `agent.allowed_tools` and the
+/// project's commands, as the instruction's `permission` widens or narrows them
+/// ([`crate::agent::permissions`]).
+fn permissions_for(
+    db: &crate::db::Db,
+    project: &Project,
+    task: &Task,
+    run: &RunRecord,
+) -> Result<Permissions> {
+    let layers = crate::agent::instruction::layers_for_task(db, project, task)?;
+    Ok(crate::agent::permissions::for_instruction(
+        project,
+        &run.instruction,
+        &layers,
+    ))
+}
+
+/// The program and arguments that start the harness of `run`: what [`launch`] runs. The agent is
+/// given the lists stored on the run when it began; a run without them gets today's
+/// ([`permissions_for`]).
 pub fn harness_command(
     db: &crate::db::Db,
     project: &Project,
@@ -372,9 +397,10 @@ pub fn harness_command(
     run: &RunRecord,
     extra: &[String],
 ) -> Result<(&'static str, Vec<String>)> {
-    let layers = crate::agent::instruction::layers_for_task(db, project, task)?;
-    let permissions =
-        crate::agent::permissions::for_instruction(project, &run.instruction, &layers);
+    let permissions = match &run.permissions {
+        Some(stored) => stored.clone(),
+        None => permissions_for(db, project, task, run)?,
+    };
     let writable = agent_dir(dir);
     Ok(run.agent.command(&Invocation {
         model: &run.model,

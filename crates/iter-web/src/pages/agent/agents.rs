@@ -359,6 +359,7 @@ mod tests {
             worktree: None,
             pid: None,
             subagent: false,
+            permissions: None,
         };
         assert_eq!(heading(&run), "#3 Develop");
         run.instruction = "review".into();

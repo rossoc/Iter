@@ -640,6 +640,7 @@ fn start_subagent_run(home: &Home, id: i64) {
             worktree: None,
             pid: None,
             subagent: true,
+            permissions: None,
         })
         .expect("the run is written");
 }
