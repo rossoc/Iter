@@ -2431,9 +2431,18 @@ fn models_dir() -> PathBuf {
 
 /// `text` said by macOS `say` into a mono 16 kHz WAV, read back as samples.
 fn said_by_say(dir: &Path, name: &str, text: &str) -> Vec<f32> {
+    said_by_voice(dir, name, None, text)
+}
+
+/// [`said_by_say`] in `say`'s `voice` (`-v`) when given, as a second person would say it.
+fn said_by_voice(dir: &Path, name: &str, voice: Option<&str>, text: &str) -> Vec<f32> {
     std::fs::create_dir_all(dir).expect("scratch folder");
     let file = dir.join(format!("{name}.wav"));
-    let status = std::process::Command::new("say")
+    let mut say = std::process::Command::new("say");
+    if let Some(voice) = voice {
+        say.args(["-v", voice]);
+    }
+    let status = say
         .args(["-r", "190", "-o"])
         .arg(&file)
         .args(["--data-format=LEI16@16000", text])
@@ -2479,7 +2488,15 @@ fn run_recorded(dir: &Path, heard: Vec<f32>) -> Outcome {
         move |_| chunks.next(),
         Box::new(move |turn: &[f32]| whisper.transcribe(turn)),
         None,
-        Run::default(),
+        // whisper's real words over the reply, for choosing the barge-in rule (task 442, R3d)
+        Run::default().observe(|h| {
+            if let Heard::Words { at, text } = h {
+                eprintln!(
+                    "(words at {:.1} s: {text:?})",
+                    (*at - t0()).num_milliseconds() as f64 / 1000.0
+                );
+            }
+        }),
     )
 }
 
@@ -2574,6 +2591,50 @@ fn recorded_other_words_interrupt() {
         messages[1].to_lowercase().contains("calendar"),
         "{:?}",
         messages[1]
+    );
+}
+
+/// Task 442, R3d (#418): a second voice (`say -v Daniel`) saying "Stop." mid-sentence, 2 s into
+/// the reply's recorded echo and mixed into it at the same level, as the live mic heard it.
+/// Through the real ears and whisper it stops the reply within about 2.5 s (fed at 2.5 s, the
+/// stop at 4.5 s), iter stays stopped, and nothing is written or sent as the user's (the stop was
+/// said over iter: it cuts, never becomes text). The Words whisper heard are printed. Fails today
+/// (seen live): whisper merges the stop into the echo as "so", "still" or "Store", one foreign
+/// word in a long echo, and the reply goes on.
+#[test]
+#[ignore]
+fn recorded_stop_over_the_reply_interrupts() {
+    let rate = crate::audio::SAMPLE_RATE as usize;
+    let dir = scratch("echo-recorded-stop");
+    let mut mixed = said_by_say(&dir.join("audio"), "reply", RECORDED_REPLY);
+    let stop = said_by_voice(&dir.join("audio"), "stop", Some("Daniel"), "Stop.");
+    let from = 2 * rate;
+    if mixed.len() < from + stop.len() {
+        mixed.resize(from + stop.len(), 0.0);
+    }
+    for (i, s) in stop.iter().enumerate() {
+        mixed[from + i] = (mixed[from + i] + s).clamp(-1.0, 1.0);
+    }
+    let out = run_recorded(&dir.join("transcripts"), mixed);
+    let stopped = out.mouth.stops.first().map(|s| s.0);
+    assert!(
+        stopped.is_some_and(|at| at >= ms(4500) && at <= ms(7000)),
+        "the stop said over the reply did not stop it in time: {:?}\n{}",
+        out.mouth.stops,
+        out.printed
+    );
+    assert_eq!(
+        out.mouth.spoken.len(),
+        1,
+        "the reply was said again: {:?}",
+        out.mouth.spoken
+    );
+    assert_eq!(out.brain.messages(), [FIRST], "{}", out.printed);
+    assert_eq!(
+        turn_lines(&out.closed[0]),
+        ["- 14:05:00 List my tasks."],
+        "{}",
+        out.printed
     );
 }
 
