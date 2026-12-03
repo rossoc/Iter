@@ -21,6 +21,8 @@ mod chat_js_tests;
 mod chat_tests;
 #[cfg(test)]
 mod consistency_tests;
+#[cfg(test)]
+mod constants_tests;
 mod cx;
 #[cfg(test)]
 mod date_tests;

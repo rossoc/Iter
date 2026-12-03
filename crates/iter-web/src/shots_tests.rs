@@ -16,7 +16,7 @@ const SHOTS: &str = "ITER_SHOTS";
 pub(super) const CHROME: &str = "ITER_SHOTS_CHROME";
 const THEME: &str = "ITER_SHOTS_THEME";
 /// A fresh profile (`--user-data-dir`) must never ask the macOS keychain for Chrome Safe Storage.
-const FLAGS: &str = "--headless=new --use-mock-keychain --password-store=basic --disable-gpu \
+pub(super) const FLAGS: &str = "--headless=new --use-mock-keychain --password-store=basic --disable-gpu \
     --hide-scrollbars --no-first-run --no-default-browser-check --force-prefers-reduced-motion \
     --window-size=1280,900";
 pub(super) const DEFAULT_CHROME: &str =
