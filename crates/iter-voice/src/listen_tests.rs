@@ -2472,13 +2472,9 @@ fn models_dir() -> PathBuf {
     PathBuf::from(std::env::var_os("HOME").expect("HOME")).join(".config/iter/models")
 }
 
-/// `text` said by macOS `say` into a mono 16 kHz WAV, read back as samples.
-fn said_by_say(dir: &Path, name: &str, text: &str) -> Vec<f32> {
-    said_by_voice(dir, name, None, text)
-}
-
-/// [`said_by_say`] in `say`'s `voice` (`-v`) when given, as a second person would say it.
-fn said_by_voice(dir: &Path, name: &str, voice: Option<&str>, text: &str) -> Vec<f32> {
+/// `text` said by macOS `say` into a mono 16 kHz WAV, read back as samples; in `say`'s `voice`
+/// (`-v`) when given, as a second person would say it.
+fn said_by(dir: &Path, name: &str, voice: Option<&str>, text: &str) -> Vec<f32> {
     std::fs::create_dir_all(dir).expect("scratch folder");
     let file = dir.join(format!("{name}.wav"));
     let mut say = std::process::Command::new("say");
@@ -2495,18 +2491,19 @@ fn said_by_voice(dir: &Path, name: &str, voice: Option<&str>, text: &str) -> Vec
     crate::audio::read_wav(&std::fs::read(&file).expect("the WAV")).expect("a WAV")
 }
 
-/// Runs the loop with a typed FIRST at 0 s, a fake brain whose reply is [`RECORDED_REPLY`]
-/// (spoken from about 2 s to 10 s by the fake mouth), and the real ears with whisper over
-/// `heard` played at 2.5 s (at half the level `say` wrote it, as a mic hears a speaker), with the
-/// `talking` flag shared between the loop and the ears.
-fn run_recorded(dir: &Path, heard: Vec<f32>) -> Outcome {
-    // never cut: the echo test wants all of it heard, the other words are the user's
-    run_recorded_over(dir, Vec::new(), heard)
+/// `voice` starting `at_ms` into a recording, at `level` times the level it was written at.
+fn placed(at_ms: usize, voice: &[f32], level: f32) -> Vec<f32> {
+    let mut audio = vec![0.0f32; at_ms * crate::audio::SAMPLE_RATE as usize / 1000];
+    audio.extend(voice.iter().map(|s| s * level));
+    audio
 }
 
-/// [`run_recorded`] with iter's own voice `echo` and another voice `other` both played from
-/// 2.5 s, mixed. The echo is cut once the fake mouth is stopped, as the real `say` is killed
-/// (round 4): only `other` goes on.
+/// Runs the loop with a typed FIRST at 0 s, a fake brain whose reply is [`RECORDED_REPLY`]
+/// (spoken from about 2 s to 10 s by the fake mouth), and the real ears with whisper over
+/// iter's own voice `echo` and another voice `other`, both played from 2.5 s (at half the level
+/// `say` wrote them, as a mic hears a speaker) and mixed, with the `talking` flag shared between
+/// the loop and the ears. The echo is cut once the fake mouth is stopped, as the real `say` is
+/// killed (round 4): only `other` goes on.
 fn run_recorded_over(dir: &Path, echo: Vec<f32>, other: Vec<f32>) -> Outcome {
     use crate::audio::SAMPLE_RATE;
     use crate::ears::Whisper;
@@ -2525,8 +2522,7 @@ fn run_recorded_over(dir: &Path, echo: Vec<f32>, other: Vec<f32>) -> Outcome {
     .expect("the models in ~/.config/iter/models");
     let total = rate * 5 / 2 + len + rate * 8;
     let track = |voice: Vec<f32>| {
-        let mut audio = vec![0.0f32; rate * 5 / 2];
-        audio.extend(voice.iter().map(|s| s * 0.5));
+        let mut audio = placed(2500, &voice, 0.5);
         audio.resize(total, 0.0);
         audio
     };
@@ -2619,8 +2615,9 @@ fn run_on_ears(
 #[ignore]
 fn recorded_echo_of_the_reply_does_not_interrupt() {
     let dir = scratch("echo-recorded");
-    let echo = said_by_say(&dir.join("audio"), "reply", RECORDED_REPLY);
-    let out = run_recorded(&dir.join("transcripts"), echo);
+    let echo = said_by(&dir.join("audio"), "reply", None, RECORDED_REPLY);
+    // as `other`, never cut: the test wants all of it heard
+    let out = run_recorded_over(&dir.join("transcripts"), Vec::new(), echo);
     assert!(
         out.mouth.stops.is_empty(),
         "iter's own voice stopped it: {:?}\n{}",
@@ -2642,12 +2639,14 @@ fn recorded_echo_of_the_reply_does_not_interrupt() {
 #[ignore]
 fn recorded_other_words_interrupt() {
     let dir = scratch("echo-recorded-other");
-    let other = said_by_say(
+    let other = said_by(
         &dir.join("audio"),
         "other",
+        None,
         "Wait, cancel that, and open my calendar for tomorrow morning instead.",
     );
-    let out = run_recorded(&dir.join("transcripts"), other);
+    // the other words are the user's: never cut
+    let out = run_recorded_over(&dir.join("transcripts"), Vec::new(), other);
     let stop = out.mouth.stops.first().map(|s| s.0);
     assert!(
         stop.is_some_and(|at| at >= ms(2500) && at <= ms(9000)),
@@ -2675,13 +2674,10 @@ fn recorded_other_words_interrupt() {
 #[test]
 #[ignore]
 fn recorded_stop_over_the_reply_interrupts() {
-    let rate = crate::audio::SAMPLE_RATE as usize;
     let dir = scratch("echo-recorded-stop");
-    let echo = said_by_say(&dir.join("audio"), "reply", RECORDED_REPLY);
-    let stop = said_by_voice(&dir.join("audio"), "stop", Some("Daniel"), "Stop.");
-    let mut other = vec![0.0f32; 2 * rate];
-    other.extend(stop);
-    let out = run_recorded_over(&dir.join("transcripts"), echo, other);
+    let echo = said_by(&dir.join("audio"), "reply", None, RECORDED_REPLY);
+    let stop = said_by(&dir.join("audio"), "stop", Some("Daniel"), "Stop.");
+    let out = run_recorded_over(&dir.join("transcripts"), echo, placed(2000, &stop, 1.0));
     let stopped = out.mouth.stops.first().map(|s| s.0);
     assert!(
         stopped.is_some_and(|at| at >= ms(4500) && at <= ms(7000)),
