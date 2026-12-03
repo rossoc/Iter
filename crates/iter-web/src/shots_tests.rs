@@ -22,8 +22,7 @@ const FLAGS: &str = "--headless=new --use-mock-keychain --password-store=basic -
 pub(super) const DEFAULT_CHROME: &str =
     "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 
-/// Every page section 3 of design/04 shows: file name, path (`{org}`... the seeded rows, `{DAY}`
-/// and `{PERIOD}` the fixed ones), and the status when not 200.
+/// Every page design/04 section 3 shows: name, path (`{...}` filled in by [`pages`]), non-200 status.
 const PAGES: &str = "
 home /
 projects /projects
@@ -102,8 +101,8 @@ pub(super) fn dark(css: &str) -> String {
         .replace("@media (prefers-color-scheme: dark)", "@media all")
 }
 
-/// The page as a file next to `style.css` in the scratch home; the server's other assets (scripts, favicon) are
-/// left out, so a shot shows the page as it is before any script runs.
+/// The page as a file next to `style.css` in the scratch home; the server's other assets (scripts,
+/// favicon) are left out, so a shot shows the page before any script runs.
 pub(super) fn local(html: &str) -> String {
     html.replace("href=\"/style.css\"", "href=\"style.css\"")
 }

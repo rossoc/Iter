@@ -718,14 +718,14 @@ pub(crate) fn seed(home: &Path) -> Store {
     );
     let unplaced = task(app, "Answer the support mail", |_| {}, &[URGENT_TAG]);
     task(app, "Tidy the icons", |_| {}, &[]);
-    task(
+    let shipped = task(
         app,
         "Ship 1.2",
         |t| t.status = TaskStatus::Done,
         &[IMPORTANT_TAG],
     );
-    // task 152: a task done on the shown day stays in its hour, and the retrospective has a
-    // dated completion (fixed, not the trigger's now, so two runs draw the same pages)
+    // task 152: a task done on the shown day stays in its hour, and the retrospective has dated
+    // completions (fixed, not the trigger's now, so two runs draw the same pages)
     let reviewed = task(
         app,
         "Review the crash reports",
@@ -736,17 +736,22 @@ pub(crate) fn seed(home: &Path) -> Store {
         },
         &[URGENT_TAG],
     );
-    rusqlite::Connection::open(
+    let raw = rusqlite::Connection::open(
         iter_core::config::config()
             .db_path()
             .expect("a scratch database path"),
     )
-    .expect("opens")
-    .execute(
-        "UPDATE tasks SET done_at = ?1 WHERE id = ?2",
-        rusqlite::params![format!("{DAY} 09:20"), reviewed],
-    )
-    .expect("dated");
+    .expect("opens");
+    for (done_at, id) in [
+        (format!("{DAY} 09:20"), reviewed),
+        ("2026-12-01 16:40".to_string(), shipped),
+    ] {
+        raw.execute(
+            "UPDATE tasks SET done_at = ?1 WHERE id = ?2",
+            rusqlite::params![done_at, id],
+        )
+        .expect("dated");
+    }
     task(
         loose,
         "Update the shell prompt",
