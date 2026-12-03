@@ -73,7 +73,8 @@ pub trait Multiplexer {
     /// pressed after it.
     fn paste_buffer(&self, name: &str, target: &str) -> Result<()>;
 
-    /// What the pane `target` runs now (`#{pane_current_command}`); none when it cannot be asked.
+    /// What the window `target`'s first pane runs now (`#{pane_current_command}`); none when it
+    /// cannot be asked, a missing window included.
     fn pane_command(&self, target: &str) -> Option<String>;
 
     /// Presses Enter in the pane `target`, once: submits what was pasted there.
@@ -299,13 +300,17 @@ impl Multiplexer for TmuxClient<'_> {
     }
 
     fn pane_command(&self, target: &str) -> Option<String> {
-        self.output_trimmed(&[
-            "display-message",
-            "-p",
-            "-t",
-            target,
-            "#{pane_current_command}",
-        ])
+        // `list-panes`, not `display-message`: tmux 3.7b answers the latter for a missing
+        // window with another pane of the session, so a missing claude window looked like a
+        // shell one; `list-panes` fails on it. The window's first pane answers.
+        let panes =
+            self.output_trimmed(&["list-panes", "-t", target, "-F", "#{pane_current_command}"])?;
+        panes
+            .lines()
+            .next()
+            .map(str::trim)
+            .filter(|line| !line.is_empty())
+            .map(str::to_string)
     }
 
     fn press_enter(&self, target: &str) -> Result<()> {
