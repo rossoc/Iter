@@ -37,6 +37,8 @@ mod http_tests;
 mod input_tests;
 #[cfg(test)]
 mod js_contract_tests;
+#[cfg(test)]
+mod keys_tests;
 mod layers;
 #[cfg(test)]
 mod live_js_tests;

@@ -1,7 +1,7 @@
 //! What a handler takes from the request and the process: the `{id}` of the path, the app (database and clock).
 
 use chrono::NaiveDateTime;
-use iter_core::{app::App, db::Db, error::IterError};
+use iter_core::{app::App, db::Db, error::IterError, secret::KeyStore};
 use std::{ops::Deref, path::PathBuf, sync::Mutex};
 use topcoat::{Result, context::Cx, router::path_param};
 
@@ -107,6 +107,21 @@ impl Drop for KeptApp {
             give_back(std::mem::take(&mut self.path), app.db);
         }
     }
+}
+
+/// Where the org pages keep and read an organization's API key: the macOS keychain in `iter
+/// serve`; in tests, one in-memory store per process (its threads share it, so tests use names
+/// of their own), so no web test ever runs `security` against the user's keychain (task 445).
+#[cfg(not(test))]
+pub fn keys() -> &'static (impl KeyStore + Sync) {
+    &iter_core::secret::Keychain
+}
+
+#[cfg(test)]
+pub fn keys() -> &'static (impl KeyStore + Sync) {
+    static KEYS: std::sync::LazyLock<iter_core::secret::fake::MemoryKeys> =
+        std::sync::LazyLock::new(Default::default);
+    &*KEYS
 }
 
 /// The local wall time, without a zone. In tests, the time `set_now` gave, if any.

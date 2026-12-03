@@ -128,9 +128,19 @@ fn spawn_error(source: std::io::Error) -> IterError {
     }
 }
 
+/// The `security` tool, the only way iter reaches the keychain. A test build (`cfg(test)` or the
+/// feature `test-support`) panics here instead: a keychain prompt during a test run once forced a
+/// reboot (task 445), so tests use `fake::MemoryKeys` and never the user's login keychain.
+fn security() -> Command {
+    #[cfg(any(test, feature = "test-support"))]
+    panic!("a test reached the real keychain: use secret::fake::MemoryKeys instead");
+    #[cfg(not(any(test, feature = "test-support")))]
+    Command::new("security")
+}
+
 impl Keychain {
     fn session(&self, command: &str) -> Result<bool> {
-        let mut child = Command::new("security")
+        let mut child = security()
             .arg("-i")
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
@@ -157,7 +167,7 @@ fn quotable(value: &str) -> Result<&str> {
 
 impl KeyStore for Keychain {
     fn get(&self, organization: &str) -> Result<Option<Secret>> {
-        let out = Command::new("security")
+        let out = security()
             .args([
                 "find-generic-password",
                 "-s",
@@ -199,22 +209,29 @@ impl KeyStore for Keychain {
 #[cfg(any(test, feature = "test-support"))]
 pub mod fake {
     use super::*;
-    use std::cell::RefCell;
     use std::collections::HashMap;
+    use std::sync::{Mutex, MutexGuard};
 
+    /// Keys in memory. `Sync`, so a process-wide static can hold one (the web's test store).
     #[derive(Default)]
-    pub struct MemoryKeys(pub RefCell<HashMap<String, Secret>>);
+    pub struct MemoryKeys(Mutex<HashMap<String, Secret>>);
+
+    impl MemoryKeys {
+        fn keys(&self) -> MutexGuard<'_, HashMap<String, Secret>> {
+            self.0.lock().unwrap_or_else(|e| e.into_inner())
+        }
+    }
 
     impl KeyStore for MemoryKeys {
         fn get(&self, organization: &str) -> Result<Option<Secret>> {
-            Ok(self.0.borrow().get(organization).cloned())
+            Ok(self.keys().get(organization).cloned())
         }
         fn set(&self, organization: &str, key: &Secret) -> Result<()> {
-            self.0.borrow_mut().insert(organization.into(), key.clone());
+            self.keys().insert(organization.into(), key.clone());
             Ok(())
         }
         fn delete(&self, organization: &str) -> Result<()> {
-            self.0.borrow_mut().remove(organization);
+            self.keys().remove(organization);
             Ok(())
         }
     }
@@ -272,6 +289,14 @@ mod tests {
         assert_eq!(format!("{key:?}"), "Secret(***)");
         assert_eq!(format!("{key}"), "***");
         assert_eq!(key.redact("bad token s3cr3t-token!"), "bad token ***!");
+    }
+
+    /// A test build must never run `security` against the user's login keychain: a keychain
+    /// prompt during a test run once forced a reboot (task 445). Its Keychain panics instead.
+    #[test]
+    #[should_panic(expected = "real keychain")]
+    fn a_test_build_never_reaches_the_real_keychain() {
+        let _ = Keychain.get("iter-test-org-that-does-not-exist");
     }
 
     #[test]

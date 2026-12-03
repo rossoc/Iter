@@ -10,6 +10,10 @@ Those SQLite calls block (up to 5 s of `busy_timeout` when the CLI holds the wri
 
 The layers, outermost first: `blocking::off_the_workers`, `guard::security_headers`, `guard::local_only`, `flash::flash`, `errors::error_pages` (all in `layers/`). Each page folder exposes a `routes` function that `lib.rs::router` folds into the builder.
 
+## The API key store
+
+An organization's platform key is read, moved on rename and used for a push only through `cx::keys()`: the macOS keychain in `iter serve`, a process-wide in-memory store (`secret::fake::MemoryKeys`) in the web's tests. No other web file names the keychain (a source-scan test holds that), and a test build of iter-core panics with "a test reached the real keychain" rather than run `security`, so no test run can raise a keychain prompt (task 445). `ITER_PLATFORM_KEY`, when set, still comes first.
+
 ## Route map
 
 | Area | Routes | Module |

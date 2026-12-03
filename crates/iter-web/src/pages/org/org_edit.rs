@@ -55,7 +55,7 @@ pub async fn screen(
     );
     let key_hint = format!(
         "Where hours are pushed to. API key: {}. The key is never shown here; set or clear it with `iter org key {}`.",
-        if iter_core::secret::is_set(&iter_core::secret::Keychain, &stored.name) {
+        if iter_core::secret::is_set(crate::cx::keys(), &stored.name) {
             "set"
         } else {
             "not set"

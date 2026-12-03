@@ -66,7 +66,7 @@ impl EditForm for OrgForm {
         db.save_group(id, org, &self.projects)?;
         // the API key is kept under the name: it moves with a rename
         if let Some(old) = old {
-            iter_core::secret::rename_for(&old.name, &org.name)?;
+            iter_core::secret::rename_key(crate::cx::keys(), &old.name, &org.name)?;
         }
         Ok(())
     }
