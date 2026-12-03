@@ -224,6 +224,37 @@ fn styles(html: &str) -> Vec<&str> {
         .collect()
 }
 
+/// Page `path` answers 200, shows the hostile text escaped, keeps raw HTML and script links out,
+/// and builds no `style=` from a colour that is not `#rrggbb`.
+fn assert_escaped(path: &str) {
+    let page = get(path);
+    assert_eq!(page.status, StatusCode::OK, "{path}: {}", page.body);
+    let markup = outside_attribute_values(&page.body);
+    assert!(
+        page.body.contains("&lt;img"),
+        "{path}: the name is shown, escaped"
+    );
+    assert!(
+        !markup.contains("<img src=x"),
+        "{path}: a raw <img> outside an attribute"
+    );
+    assert!(
+        !page.body.contains("onerror=1>\""),
+        "{path}: a raw quote after the name breaks out of an attribute"
+    );
+    assert!(!markup.contains("<script>alert"), "{path}: a raw <script>");
+    assert!(
+        !page.body.contains("href=\"javascript:"),
+        "{path}: a javascript: link"
+    );
+    for style in styles(&page.body) {
+        assert!(
+            !style.contains("url(x)") && !style.contains(BAD_COLOR),
+            "{path}: a tag colour that is not #rrggbb reached style=\"{style}\""
+        );
+    }
+}
+
 /// R2: every page that shows the hostile rows escapes them, keeps the description's raw HTML and
 /// script link out, and builds no chip `style=` from a colour that is not `#rrggbb`.
 #[test]
@@ -253,32 +284,7 @@ fn hostile_text_is_escaped_on_every_page() {
         format!("/board/{board}/info"),
     ];
     for path in &pages {
-        let page = get(path);
-        assert_eq!(page.status, StatusCode::OK, "{path}: {}", page.body);
-        let markup = outside_attribute_values(&page.body);
-        assert!(
-            page.body.contains("&lt;img"),
-            "{path}: the name is shown, escaped"
-        );
-        assert!(
-            !markup.contains("<img src=x"),
-            "{path}: a raw <img> outside an attribute"
-        );
-        assert!(
-            !page.body.contains("onerror=1>\""),
-            "{path}: a raw quote after the name breaks out of an attribute"
-        );
-        assert!(!markup.contains("<script>alert"), "{path}: a raw <script>");
-        assert!(
-            !page.body.contains("href=\"javascript:"),
-            "{path}: a javascript: link"
-        );
-        for style in styles(&page.body) {
-            assert!(
-                !style.contains("url(x)") && !style.contains(BAD_COLOR),
-                "{path}: a tag colour that is not #rrggbb reached style=\"{style}\""
-            );
-        }
+        assert_escaped(path);
     }
 
     // the style check above passes on a page with no chip at all: the task page draws the
@@ -304,6 +310,105 @@ fn hostile_text_is_escaped_on_every_page() {
         !open.contains("style="),
         "a colour that is not #rrggbb gives the chip no style: {chip}"
     );
+}
+
+/// The day of the hostile daily notes and chat transcript.
+const HOSTILE_DAY: &str = "2026-12-01";
+
+/// [`hostile_world`] with what the agent, instruction, note and chat pages show, each holding
+/// [`HOSTILE`] and [`HOSTILE_PROSE`]: run 1 of instruction `hostile` (its report and prompt) on
+/// the task, that instruction (description and body), a note and a sketch of the task, a daily
+/// note of the org and of the project, and a chat transcript of [`HOSTILE_DAY`]. All in the
+/// scratch config folder: (org, project, task).
+fn hostile_files() -> (i64, i64, i64) {
+    use iter_core::agent::taskdir;
+    let (org, project, task, _) = hostile_world();
+    let db = db();
+    let config = iter_core::config::config_dir().expect("the scratch config folder");
+    let write = |path: &std::path::Path, text: &str| {
+        std::fs::create_dir_all(path.parent().expect("a folder")).expect("its folder");
+        std::fs::write(path, text).expect("written");
+    };
+    // daily notes: the org's and the project's own folders
+    let org_notes = config.join("org-notes");
+    let project_notes = config.join("project-notes");
+    let mut o: Organization = db.get(org).expect("reads").expect("the org");
+    o.notes_path = org_notes.display().to_string();
+    db.update(org, &o).expect("org updates");
+    let mut p: Project = db.get(project).expect("reads").expect("the project");
+    p.notes_path = project_notes.display().to_string();
+    db.update(project, &p).expect("project updates");
+    let note = format!("title: '{HOSTILE}'\n---\n\n{HOSTILE}\n\n{HOSTILE_PROSE}\n");
+    for dir in [&org_notes, &project_notes] {
+        write(&dir.join(format!("{HOSTILE_DAY}.md")), &note);
+    }
+    // the task's folder (found after the notes paths, which it may follow)
+    let t: Task = db.get(task).expect("reads").expect("the task");
+    let dir = taskdir::of(&db, &p, &t).expect("the task folder");
+    dir.ensure().expect("the folder is made");
+    let text = format!("# {HOSTILE}\n\n{HOSTILE_PROSE}\n");
+    write(&dir.notes_dir().join("hostile.md"), &text);
+    write(&dir.sketches_dir().join("hostile.md"), &text);
+    dir.write_run(&fixtures::run(1, "hostile"))
+        .expect("the run is written");
+    write(&dir.run_log_path(1), &text);
+    write(&dir.run_prompt_path(1), &text);
+    write(
+        &config.join("instructions").join("hostile.md"),
+        &format!("---\ndescription: '{HOSTILE}'\n---\n\n{HOSTILE}\n\n{HOSTILE_PROSE}\n"),
+    );
+    // a chat transcript: a line said, a line answered
+    let transcripts = iter_core::config::config()
+        .transcripts_dir()
+        .expect("a transcripts folder");
+    write(
+        &transcripts.join(HOSTILE_DAY).join("0900.md"),
+        &format!(
+            "# {HOSTILE_DAY} 09:00\n\n- 09:00:00 {HOSTILE}\n- 09:00:03 **iter:** {HOSTILE} <script>alert(1)</script> [x](javascript:alert(1))\n"
+        ),
+    );
+    (org, project, task)
+}
+
+/// R3 (task 437): the agent, instruction, note and chat pages escape what they show of a run, an
+/// instruction, a note or a transcript, as [`hostile_text_is_escaped_on_every_page`] checks the
+/// others.
+#[test]
+fn hostile_text_is_escaped_on_the_agent_instruction_note_and_chat_pages() {
+    if isolated_in(
+        module_path!(),
+        "hostile_text_is_escaped_on_the_agent_instruction_note_and_chat_pages",
+        None,
+    ) {
+        return;
+    }
+    let (org, project, task) = hostile_files();
+    let day = HOSTILE_DAY;
+    for path in [
+        "/agents".to_string(),
+        format!("/agent/{task}/1"),
+        format!("/agent/{task}/1?tab=prompt"),
+        format!("/agent/{task}/1?tab=output&raw=1"),
+        format!("/task/{task}?tab=agent"),
+        "/instructions".into(),
+        "/instruction/hostile".into(),
+        "/instruction/hostile?tab=agents".into(),
+        "/instruction/hostile?tab=settings".into(),
+        format!("/task/{task}/notes/hostile"),
+        format!("/task/{task}/notes/hostile?tab=edit"),
+        format!("/task/{task}/sketches/hostile"),
+        format!("/task/{task}?tab=notes"),
+        format!("/org/{org}/notes/{day}"),
+        format!("/org/{org}/notes/{day}?tab=edit"),
+        format!("/org/{org}?tab=notes"),
+        format!("/project/{project}/notes/{day}"),
+        format!("/project/{project}/notes/{day}?tab=edit"),
+        format!("/project/{project}?tab=notes"),
+        "/".into(),
+        format!("/chat/{day}"),
+    ] {
+        assert_escaped(&path);
+    }
 }
 
 /// R4: the matrix and agenda drops refuse a missing task and a task of another board (404) and a
