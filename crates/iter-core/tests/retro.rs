@@ -96,13 +96,15 @@ fn the_verdict_holds_on_the_grace_boundaries() {
         assert_eq!(done(grace, last_on_time), Verdict::OnTime, "{grace:?}");
         assert_eq!(done(grace, first_late), Verdict::Late, "{grace:?}");
     }
-    let open = |grace, now: &str| verdict(end, None, grace, dt(now));
-    assert_eq!(open(Grace::Exact, "2026-09-29 10:00"), Verdict::Pending);
-    assert_eq!(open(Grace::Exact, "2026-09-29 10:01"), Verdict::NotDone);
-    assert_eq!(open(Grace::Hour, "2026-09-29 11:00"), Verdict::Pending);
-    assert_eq!(open(Grace::Hour, "2026-09-29 11:01"), Verdict::NotDone);
-    assert_eq!(open(Grace::Day, "2026-09-29 23:59"), Verdict::Pending);
-    assert_eq!(open(Grace::Day, "2026-09-30 00:00"), Verdict::NotDone);
+    for (grace, last_pending, first_not_done) in [
+        (Grace::Exact, "2026-09-29 10:00", "2026-09-29 10:01"),
+        (Grace::Hour, "2026-09-29 11:00", "2026-09-29 11:01"),
+        (Grace::Day, "2026-09-29 23:59", "2026-09-30 00:00"),
+    ] {
+        let open = |now: &str| verdict(end, None, grace, dt(now));
+        assert_eq!(open(last_pending), Verdict::Pending, "{grace:?}");
+        assert_eq!(open(first_not_done), Verdict::NotDone, "{grace:?}");
+    }
     assert_eq!(
         verdict(None, Some(dt("2026-09-29 10:00")), Grace::Day, now),
         Verdict::Unplanned
@@ -144,26 +146,6 @@ fn the_verdicts_are_listed_in_declaration_order() {
 
 // ---------------------------------------------------------------- R8, R10 rows
 
-/// A database in a scratch file, and a second connection to it that writes what no API does
-/// (a `done_at` at a chosen time).
-fn scratch_db(tag: &str) -> (Db, rusqlite::Connection) {
-    iter_core::config::load_defaults();
-    let dir = fixtures::scratch(tag);
-    std::fs::create_dir_all(&dir).expect("a scratch folder");
-    let path = dir.join("iter.db");
-    let db = Db::open(&path).expect("opens");
-    let raw = rusqlite::Connection::open(&path).expect("opens again");
-    (db, raw)
-}
-
-fn set_done_at(raw: &rusqlite::Connection, id: i64, at: &str) {
-    raw.execute(
-        "UPDATE tasks SET done_at = ?2 WHERE id = ?1",
-        rusqlite::params![id, at],
-    )
-    .expect("sets done_at");
-}
-
 struct Sample {
     board: i64,
     planned_done: i64,
@@ -176,7 +158,7 @@ struct Sample {
 /// 2026-10-05: `planned done` (Tue 29 09:00 for 1h, done 11:10), `planned open` (Wed 30 14:00 for
 /// 30m), `unplanned done` (done Thu 1 Oct 08:00); `later done` scheduled in the period but done
 /// after it; `next period` and `previous period` outside it; `elsewhere` on another board.
-fn sample(db: &Db, raw: &rusqlite::Connection) -> Sample {
+fn sample(db: &Db) -> Sample {
     let board = db.insert(&fixtures::board("work")).expect("board");
     let app = db
         .insert(&Project {
@@ -185,64 +167,64 @@ fn sample(db: &Db, raw: &rusqlite::Connection) -> Sample {
         })
         .expect("project");
     let off = db.insert(&fixtures::project("off")).expect("project");
-    let add = |project: i64, name: &str, status, start: Option<&str>, minutes: Option<i64>| {
-        db.insert(&Task {
-            status,
-            start_time: start.map(dt),
-            duration: minutes.map(Duration),
-            ..fixtures::task(project, name)
+    // (project, name, scheduled start, minutes, done at); "" or 0: none; done when it has a
+    // done_at
+    let tasks = [
+        (
+            app,
+            "planned done",
+            "2026-09-29 09:00",
+            60,
+            "2026-09-29 11:10",
+        ),
+        (app, "planned open", "2026-09-30 14:00", 30, ""),
+        (app, "unplanned done", "", 0, "2026-10-01 08:00"),
+        (
+            app,
+            "later done",
+            "2026-10-04 16:00",
+            90,
+            "2026-10-06 09:00",
+        ),
+        (
+            app,
+            "next period",
+            "2026-10-05 09:00",
+            60,
+            "2026-10-05 10:00",
+        ),
+        (
+            app,
+            "previous period",
+            "2026-09-20 09:00",
+            60,
+            "2026-09-20 23:59",
+        ),
+        (off, "elsewhere", "2026-09-29 09:00", 60, "2026-09-29 10:00"),
+    ];
+    let ids: Vec<i64> = tasks
+        .into_iter()
+        .map(|(project, name, start, minutes, done_at)| {
+            let id = db
+                .insert(&Task {
+                    status: match done_at {
+                        "" => TaskStatus::Queue,
+                        _ => TaskStatus::Done,
+                    },
+                    start_time: (!start.is_empty()).then(|| dt(start)),
+                    duration: (minutes > 0).then_some(Duration(minutes)),
+                    ..fixtures::task(project, name)
+                })
+                .expect("task");
+            if !done_at.is_empty() {
+                db.set_done_at(id, done_at);
+            }
+            id
         })
-        .expect("task")
+        .collect();
+    let [planned_done, planned_open, unplanned_done, later_done, ..] = ids[..] else {
+        unreachable!("seven tasks")
     };
-    let planned_done = add(
-        app,
-        "planned done",
-        TaskStatus::Done,
-        Some("2026-09-29 09:00"),
-        Some(60),
-    );
-    set_done_at(raw, planned_done, "2026-09-29 11:10");
-    let planned_open = add(
-        app,
-        "planned open",
-        TaskStatus::Queue,
-        Some("2026-09-30 14:00"),
-        Some(30),
-    );
-    let unplanned_done = add(app, "unplanned done", TaskStatus::Done, None, None);
-    set_done_at(raw, unplanned_done, "2026-10-01 08:00");
-    let later_done = add(
-        app,
-        "later done",
-        TaskStatus::Done,
-        Some("2026-10-04 16:00"),
-        Some(90),
-    );
-    set_done_at(raw, later_done, "2026-10-06 09:00");
-    let next = add(
-        app,
-        "next period",
-        TaskStatus::Done,
-        Some("2026-10-05 09:00"),
-        Some(60),
-    );
-    set_done_at(raw, next, "2026-10-05 10:00");
-    let previous = add(
-        app,
-        "previous period",
-        TaskStatus::Done,
-        Some("2026-09-20 09:00"),
-        Some(60),
-    );
-    set_done_at(raw, previous, "2026-09-20 23:59");
-    let elsewhere = add(
-        off,
-        "elsewhere",
-        TaskStatus::Done,
-        Some("2026-09-29 09:00"),
-        Some(60),
-    );
-    set_done_at(raw, elsewhere, "2026-09-29 10:00");
     Sample {
         board,
         planned_done,
@@ -257,8 +239,8 @@ fn sample(db: &Db, raw: &rusqlite::Connection) -> Sample {
 /// period or another board is left out. Each row has its completion time.
 #[test]
 fn a_period_lists_what_was_scheduled_or_done_in_it() {
-    let (db, raw) = scratch_db("retro-rows");
-    let s = sample(&db, &raw);
+    let db = fixtures::db();
+    let s = sample(&db);
     let now = dt("2026-12-03 12:00");
     let rows = db
         .retro_rows(s.board, Period::of(day("2026-09-29")), now)
@@ -295,8 +277,8 @@ fn a_period_lists_what_was_scheduled_or_done_in_it() {
 /// adds the planned and recorded minutes.
 #[test]
 fn a_row_records_the_time_worked_in_the_period() {
-    let (db, raw) = scratch_db("retro-recorded");
-    let s = sample(&db, &raw);
+    let db = fixtures::db();
+    let s = sample(&db);
     // 30 minutes before the period's start, 30 after it: 30 count
     add_session(
         &db,
@@ -340,8 +322,8 @@ fn a_row_records_the_time_worked_in_the_period() {
 /// period before and done in this one is a row, but its duration is not this period's plan.
 #[test]
 fn the_planned_time_counts_only_what_the_period_scheduled() {
-    let (db, raw) = scratch_db("retro-planned");
-    let s = sample(&db, &raw);
+    let db = fixtures::db();
+    let s = sample(&db);
     let period = Period::of(day("2026-10-05"));
     let now = dt("2026-12-03 12:00");
     let rows = db.retro_rows(s.board, period, now).expect("rows");
@@ -363,7 +345,7 @@ fn the_planned_time_counts_only_what_the_period_scheduled() {
 /// again, deleted when saved empty, and gone with its board.
 #[test]
 fn a_board_keeps_its_grace_and_a_comment_per_period() {
-    let (db, raw) = scratch_db("retro-comment");
+    let db = fixtures::db();
     let board = db.insert(&fixtures::board("work")).expect("board");
     let mut stored: Board = db.get(board).expect("reads").expect("the board");
     assert_eq!(stored.retro_grace, Grace::Day);
@@ -385,12 +367,15 @@ fn a_board_keeps_its_grace_and_a_comment_per_period() {
         Some("Too many meetings, again.")
     );
     db.save_retro_comment(board, second, "  ").expect("saves");
-    assert_eq!(db.retro_comment(board, second).expect("reads"), None);
-    let rows = |raw: &rusqlite::Connection| -> i64 {
-        raw.query_row("SELECT COUNT(*) FROM retrospectives", [], |r| r.get(0))
-            .expect("counts")
-    };
-    assert_eq!(rows(&raw), 1, "an empty comment deletes its row");
+    assert_eq!(
+        db.retro_comment(board, second).expect("reads"),
+        None,
+        "an empty comment deletes its row"
+    );
     db.delete::<Board>(board).expect("deletes");
-    assert_eq!(rows(&raw), 0, "a board's comments go with it");
+    assert_eq!(
+        db.retro_comment(board, first).expect("reads"),
+        None,
+        "a board's comments go with it"
+    );
 }

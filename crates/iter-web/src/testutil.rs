@@ -736,22 +736,8 @@ pub(crate) fn seed(home: &Path) -> Store {
         },
         &[URGENT_TAG],
     );
-    let raw = rusqlite::Connection::open(
-        iter_core::config::config()
-            .db_path()
-            .expect("a scratch database path"),
-    )
-    .expect("opens");
-    for (done_at, id) in [
-        (format!("{DAY} 09:20"), reviewed),
-        ("2026-12-01 16:40".to_string(), shipped),
-    ] {
-        raw.execute(
-            "UPDATE tasks SET done_at = ?1 WHERE id = ?2",
-            rusqlite::params![done_at, id],
-        )
-        .expect("dated");
-    }
+    db.set_done_at(reviewed, &format!("{DAY} 09:20"));
+    db.set_done_at(shipped, "2026-12-01 16:40");
     task(
         loose,
         "Update the shell prompt",

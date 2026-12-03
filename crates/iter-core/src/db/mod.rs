@@ -457,6 +457,17 @@ impl Db {
             .expect("the tag table drops");
     }
 
+    /// Test support: dates task `id`'s completion at `at` (`START_TIME_FMT`), which only the
+    /// triggers write otherwise, and with the clock's now (task 152).
+    pub fn set_done_at(&self, id: i64, at: &str) {
+        self.conn
+            .execute(
+                "UPDATE tasks SET done_at = ?2 WHERE id = ?1",
+                params![id, at],
+            )
+            .expect("done_at is set");
+    }
+
     /// Test support: marks this connection with a `TEMP` table, which no other connection sees,
     /// even to the same file; [`Self::connection_marked`] then tells whether a `Db` is this
     /// connection again (task 171 R13).
