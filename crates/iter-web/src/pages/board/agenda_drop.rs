@@ -8,13 +8,19 @@ use crate::{
     prelude::*,
 };
 use iter_core::{
-    models::{Duration, Task, parse_start_time, start_time_error},
+    models::{Duration, Task, TaskStatus, parse_start_time, start_time_error},
     reporting::parse_day,
 };
 use topcoat::router::content::Json;
 
-/// A task with no duration gets an hour, so it has a length on the agenda.
+const DONE_STAYS: &str = "A done task stays in the hour it was planned for.";
+
+/// A task with no duration gets an hour, so it has a length on the agenda. A done task is
+/// history (task 152): its hour is when it was planned, and it is not moved.
 fn schedule(task: &mut Task, target: &str) -> std::result::Result<(), String> {
+    if task.status == TaskStatus::Done {
+        return Err(DONE_STAYS.to_string());
+    }
     let target = target.trim();
     if target.is_empty() {
         task.start_time = None;
@@ -83,6 +89,18 @@ mod tests {
         schedule(&mut t, "").expect("empty target unschedules");
         assert_eq!(t.start_time, None);
         assert!(schedule(&mut t, "later").is_err());
+    }
+
+    /// Task 152 R16: a done task is neither moved nor unscheduled.
+    #[test]
+    fn a_done_task_is_not_moved() {
+        let mut t = task();
+        t.status = TaskStatus::Done;
+        t.start_time = parse_start_time("2026-09-28 09:00");
+        for target in ["2026-09-29 10:00", ""] {
+            assert_eq!(schedule(&mut t, target), Err(DONE_STAYS.to_string()));
+            assert_eq!(t.start_time, parse_start_time("2026-09-28 09:00"));
+        }
     }
 
     /// Task 174 R6: a drop on a slot that does not parse says the shared start-time error, with
