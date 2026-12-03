@@ -53,15 +53,15 @@ pub fn is_echo(heard: &str, spoken: &[String]) -> bool {
 /// Task 442, R3e: whether the one foreign word `heard[i]` (the words around it are all iter's)
 /// came between iter's words rather than in place of one. whisper reads a "stop" said over iter
 /// as a short word of its own, put between two words iter said one after the other ("Correct, so
-/// I have"), before the first word of the talk ("still correct I have") or after the last word
-/// of its window ("The first one is..."). A mishearing of iter's own voice takes a word's place
-/// instead ("no axe to your" for "no access to your"), and so does a word cut at the end of
-/// whisper's window, part of the spoken word that follows ("fix" of "fixes"). A foreign word
-/// first in the window after the talk's start may be the end of a cut word, and one whose
+/// I have") or before the first word of the talk ("still correct I have"). A mishearing of iter's
+/// own voice takes a word's place instead ("no axe to your" for "no access to your"). A foreign
+/// word first in the window after the talk's start may be the end of a cut word, and one whose
 /// neighbours are not iter's words in a row or one apart (whisper dropped words around it): both
-/// are taken for echo, so iter goes on.
+/// are taken for echo, so iter goes on. A foreign word LAST in the window is always echo: the
+/// window ends mid-speech every second, and whisper reads the cut word there as anything
+/// ("webp-" of "web pages", "axe" of "access"); iter must never stop itself, and a missed stop
+/// can be said again (seen live in the check of run 11).
 fn inserted(heard: &[String], i: usize, spoken: &[String]) -> bool {
-    let word = heard[i].as_str();
     let at =
         |w: &String| -> Vec<usize> { (0..spoken.len()).filter(|&j| spoken[j] == *w).collect() };
     match (i.checked_sub(1).map(|p| &heard[p]), heard.get(i + 1)) {
@@ -69,9 +69,7 @@ fn inserted(heard: &[String], i: usize, spoken: &[String]) -> bool {
             .into_iter()
             .any(|j| spoken.get(j + 1) == Some(after)),
         (None, Some(after)) => at(after).contains(&0),
-        (Some(before), None) => !at(before)
-            .into_iter()
-            .any(|j| spoken.get(j + 1).is_some_and(|next| next.contains(word))),
+        (Some(_), None) => false,
         (None, None) => true,
     }
 }

@@ -2460,13 +2460,22 @@ const RECORDED_REPLY: &str = "You have two tasks waiting. The first one fixes th
 /// `heard` played at 2.5 s (at half the level `say` wrote it, as a mic hears a speaker), with the
 /// `talking` flag shared between the loop and the ears.
 fn run_recorded(dir: &Path, heard: Vec<f32>) -> Outcome {
+    // never cut: the echo test wants all of it heard, the other words are the user's
+    run_recorded_over(dir, Vec::new(), heard)
+}
+
+/// [`run_recorded`] with iter's own voice `echo` and another voice `other` both played from
+/// 2.5 s, mixed. The echo is cut once the fake mouth is stopped, as the real `say` is killed
+/// (round 4): only `other` goes on.
+fn run_recorded_over(dir: &Path, echo: Vec<f32>, other: Vec<f32>) -> Outcome {
     use crate::audio::SAMPLE_RATE;
     use crate::ears::Whisper;
     let rate = SAMPLE_RATE as usize;
+    let len = echo.len().max(other.len());
     assert!(
-        heard.len() <= 7 * rate,
+        len <= 7 * rate,
         "the recording ({} s) must end within the fake reply",
-        heard.len() / rate
+        len / rate
     );
     let models = models_dir();
     let mut whisper = Whisper::load(
@@ -2474,22 +2483,43 @@ fn run_recorded(dir: &Path, heard: Vec<f32>) -> Outcome {
         &models.join(crate::models::VAD.file),
     )
     .expect("the models in ~/.config/iter/models");
-    let mut audio = vec![0.0f32; rate * 5 / 2];
-    audio.extend(heard.iter().map(|s| s * 0.5));
-    audio.extend(vec![0.0f32; rate * 8]);
-    let mut chunks = audio
-        .chunks(rate / 10)
-        .map(<[f32]>::to_vec)
-        .collect::<Vec<_>>()
-        .into_iter();
+    let total = rate * 5 / 2 + len + rate * 8;
+    let track = |voice: Vec<f32>| {
+        let mut audio = vec![0.0f32; rate * 5 / 2];
+        audio.extend(voice.iter().map(|s| s * 0.5));
+        audio.resize(total, 0.0);
+        audio
+    };
+    let (echo, other) = (track(echo), track(other));
+    let run = Run::default();
+    let playing = run.playing.clone();
+    let mut played = false;
+    let mut at = 0;
+    let next = move |_| {
+        if at >= total {
+            return None;
+        }
+        played |= playing.get();
+        // the fake mouth stopped (or done): `say` is killed, its voice ends
+        let cut = played && !playing.get();
+        let end = (at + rate / 10).min(total);
+        let chunk = (at..end)
+            .map(|i| {
+                let echo = if cut { 0.0 } else { echo[i] };
+                (echo + other[i]).clamp(-1.0, 1.0)
+            })
+            .collect();
+        at = end;
+        Some(chunk)
+    };
     run_on_ears(
         dir,
         RECORDED_REPLY,
-        move |_| chunks.next(),
+        next,
         Box::new(move |turn: &[f32]| whisper.transcribe(turn)),
         None,
         // whisper's real words over the reply, for choosing the barge-in rule (task 442, R3d)
-        Run::default().observe(|h| {
+        run.observe(|h| {
             if let Heard::Words { at, text } = h {
                 eprintln!(
                     "(words at {:.1} s: {text:?})",
@@ -2598,7 +2628,8 @@ fn recorded_other_words_interrupt() {
 /// the reply's recorded echo and mixed into it at the same level, as the live mic heard it.
 /// Through the real ears and whisper it stops the reply within about 2.5 s (fed at 2.5 s, the
 /// stop at 4.5 s), iter stays stopped, and nothing is written or sent as the user's (the stop was
-/// said over iter: it cuts, never becomes text). The Words whisper heard are printed. Fails today
+/// said over iter: it cuts, never becomes text). The reply's echo ends when the fake mouth is
+/// stopped, as the killed `say` does (round 4). The Words whisper heard are printed. Fails today
 /// (seen live): whisper merges the stop into the echo as "so", "still" or "Store", one foreign
 /// word in a long echo, and the reply goes on.
 #[test]
@@ -2606,16 +2637,11 @@ fn recorded_other_words_interrupt() {
 fn recorded_stop_over_the_reply_interrupts() {
     let rate = crate::audio::SAMPLE_RATE as usize;
     let dir = scratch("echo-recorded-stop");
-    let mut mixed = said_by_say(&dir.join("audio"), "reply", RECORDED_REPLY);
+    let echo = said_by_say(&dir.join("audio"), "reply", RECORDED_REPLY);
     let stop = said_by_voice(&dir.join("audio"), "stop", Some("Daniel"), "Stop.");
-    let from = 2 * rate;
-    if mixed.len() < from + stop.len() {
-        mixed.resize(from + stop.len(), 0.0);
-    }
-    for (i, s) in stop.iter().enumerate() {
-        mixed[from + i] = (mixed[from + i] + s).clamp(-1.0, 1.0);
-    }
-    let out = run_recorded(&dir.join("transcripts"), mixed);
+    let mut other = vec![0.0f32; 2 * rate];
+    other.extend(stop);
+    let out = run_recorded_over(&dir.join("transcripts"), echo, other);
     let stopped = out.mouth.stops.first().map(|s| s.0);
     assert!(
         stopped.is_some_and(|at| at >= ms(4500) && at <= ms(7000)),
@@ -2826,13 +2852,18 @@ fn live_run(
 }
 
 /// R7 (a): a whole reply spoken by `say` through the speakers and heard by the microphone gives
-/// no text: nothing written but FIRST, nothing printed as `you:`, nothing sent. (A false
-/// barge-in, if any, is printed for the check to measure.)
+/// no text: nothing written but FIRST, nothing printed as `you:`, nothing sent; and iter never
+/// stops itself on its own voice (check run 11 saw it stop on "I cannot open webp-").
 #[test]
 #[ignore]
 fn live_a_reply_through_the_speakers_becomes_no_text() {
     let dir = scratch("live-echo");
-    let (out, _) = live_run(&dir, 20, None);
+    let (out, mouth) = live_run(&dir, 20, None);
+    assert!(
+        mouth.stops.is_empty(),
+        "iter stopped itself on its own voice at {:?} s",
+        mouth.stops
+    );
     assert_eq!(out.brain.messages(), [FIRST], "{}", out.printed);
     assert_eq!(
         turn_lines(&out.closed[0]).len(),

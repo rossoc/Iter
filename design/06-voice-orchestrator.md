@@ -570,12 +570,14 @@ Built:
   said by iter is never echo, so "stop" merged into the echo stops the reply. On real speakers
   whisper rarely writes "stop" over iter's voice: it reads it as one short foreign word ("so",
   "still", "Store", "is"). So the one foreign word's place decides: put between two words iter
-  said in a row, before the talk's first word or after the window's last word (and no cut of the
-  next spoken word), it is the user; in place of a spoken word ("axe" for "access") it is echo.
-  Every `Words` while iter talks is judged, also those of a turn the gate opened just before
-  iter began. Risk: a misheard echo word whisper adds rather than swaps (a word split in two, a
-  noise read as a word at the window's end) stops iter falsely; it only stops it, never makes
-  text. After a barge-in
+  said in a row or before the talk's first word, it is the user; in place of a spoken word
+  ("axe" for "access") or last in whisper's window it is echo. The last word is never trusted:
+  the window ends mid-speech every second and whisper reads the cut word there as anything
+  ("webp-", seen live stopping iter on its own voice). iter must never stop itself; a missed stop
+  can be said again. Every `Words` while iter talks is judged, also those of a turn the gate
+  opened just before iter began. Risk left: a misheard echo word whisper adds between two of
+  iter's words stops it falsely; it only stops it, never makes text. Open: a stop said over the
+  reply is often missed (whisper merges it into the echo). After a barge-in
   the tail is `BARGE_TAIL` (0.3 s: `say` is killed at once) so the user's next words are kept;
   if they say nothing more, iter stays stopped and the next turn carries the note. The cost: a
   barge-in on a reply about a second later, and the words said over iter are lost (they only
