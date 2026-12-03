@@ -14,17 +14,17 @@
    .voice-open on <html> places it there from the first paint, voice_early.js). Scrolled back it
    takes half the page, its history fading out at the top. */
 /* the button is 32px: at rest as tall as Search beside it (search.css), centred in the bar; in
-   the open chat and on the chat page inside the field's 40px line, 4px in from its edges (task
-   403, R1); 48px at the Q pie's centre. Off the bar it stacks over the page and the toasts (40).
+   the open chat and on the chat page inside the field's 56px line, 12px in from its edges (task
+   403, R1; task 446, R4); 48px at the Q pie's centre. Off the bar it stacks over the page and the toasts (40).
    Under a pop-up it stays with the bar, below it. #voice's own box lets the pointer through: at
    rest it lies over the bar's slot, and the button there must get the click, the tap and the
    hover (R60); the button, the pie's dots and the chat's parts take it back. */
 /* the field's and the button's geometry, declared once for voice.css and chat.css (task 423): the
-   button's size, its inset in the field (the field's 1px border and 3px), the field's one line
-   (1 + 8 + 22 + 8 + 1), the text's min height inside the border, the field's right padding that
+   button's size, its inset in the field (the field's 1px border and 11px), the field's one line
+   (1 + 16 + 22 + 16 + 1: a reply box's, task 446, R4), the text's min height inside the border, the field's right padding that
    keeps the text clear of the button, and the list's side inset where the field's box starts and
    ends. On :root, as chat.css and the chat page's composer sit outside #voice. */
-:root{--voice-button:32px;--voice-inset:4px;--voice-line:40px;--voice-text:calc(var(--voice-line) - 2px);
+:root{--voice-button:32px;--voice-inset:12px;--voice-line:56px;--voice-text:calc(var(--voice-line) - 2px);
   --voice-room:calc(var(--voice-inset) + var(--voice-button));--voice-gutter:22px}
 .voice{position:fixed;top:10px;right:20px;z-index:10;width:var(--voice-size);height:var(--voice-size);--voice-size:var(--voice-button);
   --chat-w:min(46rem,calc(100% - 24px));--chat-pad:20px;pointer-events:none}
@@ -46,8 +46,8 @@
 .voice-slot .voice-button{position:relative}
 /* the open chat takes the button into the composer's field, at its bottom right (task 403, R1):
    the field's box ends where the user's messages do (the list's 22px inside the chat) and sits
-   14px above the window's bottom; the button is 4px in from both (the box's 1px border and 3px),
-   so its centre is the one-line field's (14 + 20 = 18 + 16). Fixed lengths only: it never moves
+   14px above the window's bottom; the button is 12px in from both (the box's 1px border and 11px),
+   so its centre is the one-line field's (14 + 28 = 26 + 16). Fixed lengths only: it never moves
    with the chat's content (R53), and keeps the field's bottom right as the text grows upward; the
    same under the early .voice-open */
 .voice[data-open],.voice-open .voice:not([inert],[data-page]){top:calc(100% - var(--voice-size) - 14px - var(--voice-inset));bottom:calc(14px + var(--voice-inset));
@@ -57,7 +57,7 @@
    it jumps there and back (data-jump), it does not slide */
 .voice[data-place="cursor"]{top:calc(var(--voice-y) - 24px);left:calc(var(--voice-x) - 24px);right:auto}
 /* the chat page: the button stays at the bottom right, inside the page's composer's field (the
-   band's 16px under the 40px field, the button 4px in: 20px up), the field ending at the page's
+   band's 16px under the 56px field, the button 12px in: 28px up), the field ending at the page's
    column's edge (main's, frame.css; chat.css's day column), where the user's messages end */
 .voice[data-page="voice"]{top:auto;bottom:calc(16px + var(--voice-inset));right:calc((100% - min(var(--main-w),100%)) / 2 + var(--main-pad) + var(--voice-inset))}
 /* under a pop-up (frame.rs makes #voice inert) the chat is not shown at all; voice.js keeps its
@@ -67,9 +67,9 @@
 .voice-button{position:relative;z-index:2;pointer-events:auto;display:flex;align-items:center;justify-content:center;box-sizing:border-box;
   width:var(--voice-size);height:var(--voice-size);touch-action:none;user-select:none;-webkit-user-select:none;-webkit-user-drag:none;
   transition:background var(--fast) var(--ease-out),border-color var(--fast) var(--ease-out),color var(--fast) var(--ease-out)}
-/* a button of iter's wherever it is (task 403, R2): in the bar like Filter and Search, and the
-   same in the chat's field, at Q's pie and on the chat page: .button's border, fill and corner,
-   a muted icon. Hovered (R5) the border and the icon turn accent over .button:hover's tint
+/* a button of iter's (task 403, R2): in the bar like Filter and Search, and the same at Q's pie:
+   .button's border, fill and corner, a muted icon (in the field it drops the border and the fill,
+   below). Hovered (R5) the border and the icon turn accent over .button:hover's tint
    (never an accent fill), focused or with the pie open the accent too; the keyboard's focus
    draws task 320's line on its own border. */
 .voice-button{border:1px solid var(--control-line);border-radius:var(--r-md);background:var(--bg-2);color:var(--muted);
@@ -77,6 +77,14 @@
 .voice-button:is(:hover,:focus-visible,[aria-expanded="true"]){color:var(--accent);border-color:var(--accent)}
 .voice-button:hover{background:var(--bg-3)}
 .voice-button:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+/* in the field (the open chat, the early restore, the chat page) the button is part of the field,
+   like the New project path field's folder button (task 446, R1): only the field's box draws a
+   border; the button has none and no fill, its icon muted. Hovered or focused the icon turns
+   accent over a faint tint, still with no border; the keyboard's focus keeps its 2px line. No
+   border either under forced colours (border:0 beats the forced block's ButtonText one). */
+.voice:is([data-open],[data-page]) .voice-button,.voice-open .voice:not([inert],[data-page]) .voice-button{border:0;background:transparent}
+.voice:is([data-open],[data-page]) .voice-button:is(:hover,:focus-visible),
+.voice-open .voice:not([inert],[data-page]) .voice-button:is(:hover,:focus-visible){background:var(--bg-3);color:var(--accent)}
 /* the hit area: a finger's --touch on a coarse pointer (below) */
 .voice-button::before{content:"";position:absolute;inset:-4px;border-radius:50%}
 .voice-button .i{stroke-width:2.25;-webkit-user-drag:none}
@@ -137,9 +145,17 @@
 .voice-chat[data-expanded]{height:50vh;height:50dvh;max-height:none}
 /* the core holds the messages, then (over their bottom, R56) the band with the composer; it is
    at least the band's height */
-.voice-core{position:relative;display:flex;flex-direction:column;flex:1 1 auto;min-height:64px;padding:0}
-.voice-chat[data-expanded] .voice-list{pointer-events:auto;
-  -webkit-mask-image:linear-gradient(transparent,#000 3rem);mask-image:linear-gradient(transparent,#000 3rem)}
+.voice-core{position:relative;display:flex;flex-direction:column;flex:1 1 auto;min-height:calc(var(--voice-line) + 20px);padding:0}
+/* expanded, the history washes out at its top as it does behind the band (R18): a frosted strip
+   over the list's top 3rem, its blur strongest just under its edge and gone by 3rem, its edge
+   fading in over 2px like the band's. Not a mask on the list (task 446, R3): a mask, a filter or
+   an opacity on an ancestor of the bubbles would be their backdrop root, so their blur would see
+   only the list and the page would show sharp through them. After the list in the core, under the
+   tools (z-index 1); it takes no pointer. */
+.voice-chat[data-expanded] .voice-list{pointer-events:auto}
+.voice-chat[data-expanded] .voice-core::after{content:"";position:absolute;top:0;left:0;right:0;height:3rem;pointer-events:none;
+  background:none;backdrop-filter:blur(32px);-webkit-backdrop-filter:blur(32px);
+  -webkit-mask-image:linear-gradient(transparent,#000 2px,transparent 3rem);mask-image:linear-gradient(transparent,#000 2px,transparent 3rem)}
 
 /* the chat's two tools at its left: close, then maximize (to the chat, /). voice.js sets their top
    level with the user's latest message (its row, left of the bubble), or the list's top while
@@ -179,17 +195,19 @@
 /* the band (R56): the bottom of the message area, over the list's end, which runs under it. It
    holds the composer and the button's place (the button is #voice's, fixed in its field): no line,
    no fill, only a blur, so the page shows through it and the messages passing behind wash out
-   (R18, task 358), unsaturated so a dark page stays neutral behind it (R33); its top fades in over 2px and its sides over 16px, all of it above the input
-   (R63: 10px of room over it). The list's last item keeps the band's height (10, the 40px line
-   and the composer's 14px under it) below it, so the newest message sits on the band as on a
-   message, the list's 10px gap above the field (R20). */
-.voice-dock{position:absolute;left:0;right:0;bottom:0;z-index:1;padding:10px 0 0;border:0;box-shadow:none;
+   (R18, task 358), unsaturated so a dark page stays neutral behind it (R33). It hugs the field
+   (task 446, R2): it reaches 6px above it and 6px out of each side (set in from the list's 22px
+   gutter), its top fading in over 2px and its sides over those 6px, all of it outside the input
+   (R63); under the field it runs down to the window's bottom. The list's last item keeps room for
+   the band (the list's 10px gap, the 56px line and the composer's 14px under it) below it, so the
+   newest message sits on the band as on a message, the list's 10px gap above the field (R20). */
+.voice-dock{position:absolute;left:calc(var(--voice-gutter) - 6px);right:calc(var(--voice-gutter) - 6px);bottom:0;z-index:1;padding:6px 0 0;border:0;box-shadow:none;
   background:transparent;
   backdrop-filter:blur(32px);-webkit-backdrop-filter:blur(32px);
-  -webkit-mask-image:linear-gradient(transparent,#000 2px),linear-gradient(90deg,transparent,#000 16px,#000 calc(100% - 16px),transparent);
-  mask-image:linear-gradient(transparent,#000 2px),linear-gradient(90deg,transparent,#000 16px,#000 calc(100% - 16px),transparent);
+  -webkit-mask-image:linear-gradient(transparent,#000 2px),linear-gradient(90deg,transparent,#000 6px,#000 calc(100% - 6px),transparent);
+  mask-image:linear-gradient(transparent,#000 2px),linear-gradient(90deg,transparent,#000 6px,#000 calc(100% - 6px),transparent);
   -webkit-mask-composite:source-in;mask-composite:intersect;pointer-events:none}
-.voice-core .voice-list > :last-child{margin-bottom:64px}
+.voice-core .voice-list > :last-child{margin-bottom:calc(10px + var(--voice-line) + 14px)}
 /* mic mode (task 403, R6; voice.js marks the form data-mic and hides the textarea): the state
    reads as a status, not as an input: the field's box draws no border (it keeps its width, so
    nothing moves), no fill, no frost, and has the default cursor. Before the box's own rule, which
@@ -197,23 +215,24 @@
 .voice-compose[data-mic]{border-color:transparent;background:none;backdrop-filter:none;-webkit-backdrop-filter:none;cursor:default}
 /* the one composer: the field's box (task 403, R1), one border, one frosted fill and one corner
    round the text and, at its right end, the AI button (#voice's, fixed over the box's bottom
-   right, 4px in). The box starts where the agent's messages do and ends where the user's do (the
-   list's 22px each side); its right padding keeps the text clear of the button (the 4px inset and
-   the button's 32px), so a long line wraps before it. One line is 40px (the border, 8 + 22 + 8);
-   the box grows upward with the text, the button staying at its bottom right. The keyboard's
-   focus draws task 320's line on the box's border, not the textarea's. */
-.voice-compose{position:relative;isolation:isolate;display:flex;align-items:flex-end;margin:0 var(--voice-gutter) 14px;padding:0 var(--voice-room) 0 0;
-  border:1px solid var(--control-line);border-radius:var(--r-md);background:color-mix(in srgb,var(--bg-2) 88%,transparent);
+   right, 12px in). The box starts where the agent's messages do and ends where the user's do (the
+   list's 22px each side); its right padding keeps the text clear of the button (the 12px inset and
+   the button's 32px), so a long line wraps before it. A reply box's (task 446, R4): one line is
+   56px (the border, 16 + 22 + 16), the corners var(--r-lg), the text 16px in at body size; the
+   box grows upward with the text, the button staying at its bottom right. The keyboard's focus
+   draws task 320's line on the box's border, not the textarea's. */
+.voice-compose{position:relative;isolation:isolate;display:flex;align-items:flex-end;margin:0 6px 14px;padding:0 var(--voice-room) 0 0;
+  border:1px solid var(--control-line);border-radius:var(--r-lg);background:color-mix(in srgb,var(--bg-2) 88%,transparent);
   backdrop-filter:saturate(1.4) blur(32px);-webkit-backdrop-filter:saturate(1.4) blur(32px);pointer-events:auto}
 .voice-compose[hidden]{display:none}
 .voice-compose:focus-within{outline:2px solid var(--accent);outline-offset:-2px}
-.voice-compose textarea{flex:1;min-width:0;min-height:var(--voice-text);max-height:8rem;padding:8px 8px 8px 14px;line-height:22px;
+.voice-compose textarea{flex:1;min-width:0;min-height:var(--voice-text);max-height:8rem;padding:16px 8px 16px 16px;font-size:var(--t-body);line-height:22px;
   border:0;border-radius:var(--r-md);background:transparent;resize:none;field-sizing:content}
 .voice-compose textarea:focus{outline:0}
 /* mic mode (task 358, R27; task 403, R6): the field gives its place to the agent's state in one
    word ("Listening…"), plain muted text in the box, with no input look: no border, no fill, the
    default cursor, nothing to focus; the AI button stays the row's one control */
-.voice-state{flex:1;display:flex;align-items:center;box-sizing:border-box;min-width:0;min-height:var(--voice-text);padding:8px 14px;
+.voice-state{flex:1;display:flex;align-items:center;box-sizing:border-box;min-width:0;min-height:var(--voice-text);padding:8px 16px;
   color:var(--muted);font-size:var(--t-body);line-height:22px;font-weight:550;cursor:default}
 .voice-state[hidden]{display:none}
 /* task 357: while the user speaks, their words heard so far take the word's place, in their own
@@ -233,26 +252,29 @@
 /* the page ends at its composer: no padding of <main> under it */
 main:has(.voice-page){padding-bottom:0}
 .voice-log{flex:1 0 auto;margin:16px 0 0;overflow:visible}
-.voice-log > li{scroll-margin-bottom:112px}
+.voice-log > li{scroll-margin-bottom:124px}
 /* one column: the messages and the composer span main's, the user's ending at the field's
-   right edge, the agent's starting at its left */
-.voice-page .voice-log{padding-left:0;padding-right:0;padding-bottom:0}
+   right edge, the agent's starting at its left; the log's 4px under its last message and the
+   band's 6px over the field make the list's 10px gap (R31) */
+.voice-page .voice-log{padding-left:0;padding-right:0;padding-bottom:4px}
 .voice-page .voice-bubble{max-width:min(85%,40rem)}
 /* the page's composer is its band (R56): it sticks to the window's bottom, the log scrolling
-   under it, washed out; it reaches 16px out of the column each side, where its sides fade, so the
-   field keeps its edges: the field spans the column, the AI button inside it (task 403, R1) */
-.voice-page-send{position:sticky;bottom:0;display:flex;align-items:flex-end;gap:8px;padding:0 16px 16px 0}
-.voice-page .voice-dock{position:sticky;left:auto;right:auto;margin:0 -16px;padding-top:10px;padding-left:16px;pointer-events:auto}
+   under it, washed out; it hugs the field (task 446, R2): 6px above it and 6px out of the column
+   each side, where its sides fade, so the field keeps its edges, and 16px under it to the
+   window's bottom: the field spans the column, the AI button inside it (task 403, R1) */
+.voice-page-send{position:sticky;bottom:0;display:flex;align-items:flex-end;gap:8px}
+.voice-page .voice-dock{position:sticky;left:auto;right:auto;margin:0 -6px;padding:6px 6px 16px;pointer-events:auto}
 .voice-page-send > :first-child{flex:1;margin:0}
 /* the field's box (the textarea's div.field) is the field (task 403, R1): one border, fill and
-   corner round the text and the AI button at its bottom right (#voice's, 4px in), its right
-   padding keeping the text clear of the button (4 + 32). It has no row gap above the textarea:
+   corner round the text and the AI button at its bottom right (#voice's, 12px in), its right
+   padding keeping the text clear of the button (12 + 32). It has no row gap above the textarea:
    its head is only the visually hidden label, so the last message sits on the field as on a
    message (R31, task 358). The keyboard's focus draws task 320's line on the box's border. */
-.voice-page-send .field{gap:0;padding-right:var(--voice-room);border:1px solid var(--control-line);border-radius:var(--r-md);background:var(--bg-2)}
+.voice-page-send .field{gap:0;padding-right:var(--voice-room);border:1px solid var(--control-line);border-radius:var(--r-lg);background:var(--bg-2)}
 .voice-page-send .field:focus-within{outline:2px solid var(--accent);outline-offset:-2px}
-/* one line is 40px with the box's border (8 + 22 + 8), the button's 32px centred on it */
-.voice-page-send textarea{min-height:var(--voice-text);max-height:12rem;line-height:22px;border:0;background:transparent;resize:none;field-sizing:content}
+/* one line is 56px with the box's border (16 + 22 + 16), the text 16px in at body size, the
+   button's 32px centred on it (task 446, R4) */
+.voice-page-send textarea{min-height:var(--voice-text);max-height:12rem;padding:16px 8px 16px 16px;font-size:var(--t-body);line-height:22px;border:0;background:transparent;resize:none;field-sizing:content}
 .voice-page-send textarea:focus{outline:0}
 /* mic mode: the state word takes the hidden field's place, as tall, its text clear of the button */
 .voice-page-send .voice-state{min-height:var(--voice-line);padding-right:calc(var(--voice-room) + 8px)}

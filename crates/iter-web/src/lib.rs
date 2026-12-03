@@ -81,6 +81,8 @@ mod toast_tests;
 mod ui;
 mod url;
 #[cfg(test)]
+mod voice_blur_tests;
+#[cfg(test)]
 mod voice_js_tests;
 #[cfg(test)]
 mod voice_style_tests;

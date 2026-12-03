@@ -3,8 +3,8 @@
 //! absolute): `ITER_SHOTS=design/04-shots/before cargo test -p iter-web shots_tests`.
 //! In a scratch `$HOME` and config (`testutil::isolated_in`) it seeds `testutil::seed`, renders
 //! each page through the router in process (no `iter serve`, no tmux), and shoots it with
-//! headless Chrome on a scratch profile at 1280x900, light (`ITER_SHOTS_THEME=dark`: dark).
-//! `ITER_SHOTS_CHROME` names another Chrome binary.
+//! headless Chrome on a scratch profile at 1280x900, light (`ITER_SHOTS_THEME=dark`: dark, task
+//! 448; anything else or unset: light). `ITER_SHOTS_CHROME` names another Chrome binary.
 
 use super::testutil::{DAY, PERIOD, Store, get, isolated_in, ok, seed, source};
 use std::{
@@ -13,14 +13,14 @@ use std::{
 };
 
 const SHOTS: &str = "ITER_SHOTS";
-const CHROME: &str = "ITER_SHOTS_CHROME";
-/// `dark` takes the shots in the dark theme (task 448); anything else, or unset, light.
+pub(super) const CHROME: &str = "ITER_SHOTS_CHROME";
 const THEME: &str = "ITER_SHOTS_THEME";
 /// A fresh profile (`--user-data-dir`) must never ask the macOS keychain for Chrome Safe Storage.
 const FLAGS: &str = "--headless=new --use-mock-keychain --password-store=basic --disable-gpu \
     --hide-scrollbars --no-first-run --no-default-browser-check --force-prefers-reduced-motion \
     --window-size=1280,900";
-const DEFAULT_CHROME: &str = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
+pub(super) const DEFAULT_CHROME: &str =
+    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 
 /// Every page section 3 of design/04 shows: file name, path (`{org}`... the seeded rows, `{DAY}`
 /// and `{PERIOD}` the fixed ones), and the status when not 200.
@@ -90,24 +90,24 @@ fn pages(s: &Store) -> Vec<(&'static str, String, u16)> {
 }
 
 /// The dark theme's media queries made to never match: light whatever the machine's setting.
-fn light(css: &str) -> String {
+pub(super) fn light(css: &str) -> String {
     css.replace("prefers-color-scheme:dark", "prefers-color-scheme:none")
         .replace("prefers-color-scheme: dark", "prefers-color-scheme:none")
 }
 
 /// Task 448: the dark theme's media queries made to always match (`@media all`).
-fn dark(css: &str) -> String {
+pub(super) fn dark(css: &str) -> String {
     css.replace("@media (prefers-color-scheme:dark)", "@media all")
         .replace("@media (prefers-color-scheme: dark)", "@media all")
 }
 
 /// The page as a file next to `style.css` in the scratch home; the server's other assets (scripts, favicon) are
 /// left out, so a shot shows the page as it is before any script runs.
-fn local(html: &str) -> String {
+pub(super) fn local(html: &str) -> String {
     html.replace("href=\"/style.css\"", "href=\"style.css\"")
 }
 
-fn shoot(chrome: &str, profile: &Path, html: &Path, png: &Path) -> Result<(), String> {
+pub(super) fn shoot(chrome: &str, profile: &Path, html: &Path, png: &Path) -> Result<(), String> {
     let out = Command::new(chrome)
         .args(FLAGS.split_whitespace())
         .arg(format!("--user-data-dir={}", profile.display()))
@@ -121,7 +121,7 @@ fn shoot(chrome: &str, profile: &Path, html: &Path, png: &Path) -> Result<(), St
         .ok_or_else(|| format!("{}: {why}", png.display()))
 }
 
-fn target(value: &std::ffi::OsStr) -> PathBuf {
+pub(super) fn target(value: &std::ffi::OsStr) -> PathBuf {
     Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../..")).join(value)
 }
 

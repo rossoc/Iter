@@ -730,41 +730,71 @@ mod tests {
         (app, runner, session, worktree.display().to_string())
     }
 
-    /// R4 of task 449: after a restore, a tracked session whose claude window runs only a shell
-    /// and whose worktree lives is named on stderr, with the `iter session say` that resumes it;
-    /// nothing is respawned nor typed in any session. A pane running claude, or a shell whose
-    /// worktree is gone, gets no note. Run again in a child of the test binary (scratch HOME and
-    /// config, no TMUX) so its stderr can be read; the child marks each case on stderr. Fails
-    /// today: restore prints no note.
+    /// R4 of task 449 and R4 of task 452, one table: after a restore, a tracked session whose
+    /// worktree lives and whose claude window runs only a shell ("shell"), or has NO claude
+    /// window (`list-panes` fails on it, `display-message` answers the fallback `zsh`), whether
+    /// it was so already ("missing") or restore itself just started it again bare
+    /// ("recreated": `has-session` fails until restore's `new-session`), is named on stderr
+    /// with the `iter session say` that resumes or creates it. A pane running claude
+    /// ("claude"), or a shell or missing window whose worktree is gone ("gone-shell",
+    /// "gone-missing"), gets no note. Restore creates no window and types nothing in any
+    /// session. Run again in a child of the test binary (scratch HOME and config, no TMUX) so
+    /// its stderr can be read; the child marks each case on stderr.
     #[test]
-    fn restore_names_a_session_whose_claude_window_is_a_shell() {
-        const CHILD: &str = "ITER_TEST_449_RESTORE_CHILD";
-        let cases = [
-            ("shell", "zsh", true),
-            ("claude", "claude", true),
-            ("gone", "zsh", false),
+    fn restore_names_a_session_whose_claude_window_must_come_back() {
+        // (case, pane, restore starts the session again, worktree lives, the note's pieces)
+        let cases: [(&str, &str, bool, bool, &[&str]); 6] = [
+            (
+                "shell",
+                "zsh",
+                false,
+                true,
+                &[
+                    "note: claude is not running in '",
+                    ":claude'",
+                    "Fix it",
+                    "`iter session say ",
+                    "resumes it",
+                    "claude --continue",
+                ],
+            ),
+            ("claude", "claude", false, true, &[]),
+            ("gone-shell", "zsh", false, false, &[]),
+            (
+                "missing",
+                "",
+                false,
+                true,
+                &[
+                    "note: '",
+                    "Fix it'",
+                    "has no claude window",
+                    "`iter session say ",
+                    "creates it",
+                    "claude --continue",
+                ],
+            ),
+            (
+                "recreated",
+                "",
+                true,
+                true,
+                &[
+                    "note: '",
+                    "Fix it'",
+                    "has no claude window",
+                    "`iter session say ",
+                    "creates it",
+                    "claude --continue",
+                ],
+            ),
+            ("gone-missing", "", false, false, &[]),
         ];
-        if std::env::var_os(CHILD).is_none() {
-            let home = fixtures::scratch("restore-449-home");
-            std::fs::create_dir_all(home.join("config")).unwrap();
-            let module = module_path!().split_once("::").map_or("", |(_, m)| m);
-            let test = format!("{module}::restore_names_a_session_whose_claude_window_is_a_shell");
-            let out = std::process::Command::new(std::env::current_exe().unwrap())
-                .args([test.as_str(), "--exact", "--nocapture", "--test-threads=1"])
-                .env(CHILD, "1")
-                .env("HOME", &home)
-                .env("XDG_CONFIG_HOME", home.join("config"))
-                .env("TMUX_TMPDIR", &home)
-                .env_remove("TMUX")
-                .output()
-                .expect("the test binary runs");
-            let _ = std::fs::remove_dir_all(&home);
-            let stdout = String::from_utf8_lossy(&out.stdout);
-            let stderr = String::from_utf8_lossy(&out.stderr);
-            assert!(
-                out.status.success() && stdout.contains("1 passed"),
-                "the child failed:\n--- stdout\n{stdout}\n--- stderr\n{stderr}"
-            );
+        if let Some(stderr) = fixtures::scratch_config_stderr(
+            module_path!(),
+            "restore_names_a_session_whose_claude_window_must_come_back",
+            None,
+        ) {
             let mut case = "";
             let mut noted: Vec<(&str, &str)> = Vec::new();
             for line in stderr.lines() {
@@ -774,119 +804,29 @@ mod tests {
                         .map(|c| c.0)
                         .find(|c| *c == name)
                         .unwrap_or_default();
-                } else if line.starts_with("note: claude is not running in '") {
-                    noted.push((case, line));
-                }
-            }
-            let names: Vec<&str> = noted.iter().map(|n| n.0).collect();
-            assert_eq!(names, ["shell"], "one note, for the shell:\n{stderr}");
-            let note = noted[0].1;
-            for piece in [
-                ":claude'",
-                "Fix it",
-                "`iter session say ",
-                "claude --continue",
-            ] {
-                assert!(note.contains(piece), "`{piece}` in {note}");
-            }
-            return;
-        }
-
-        for (name, pane, lives) in cases {
-            eprintln!("== case {name}");
-            let (app, runner, _, worktree) = restored(&format!("restore-449-{name}"), pane, lives);
-            restore_cmd(&app, &TmuxClient::new(&runner, false)).unwrap();
-            let calls = runner.calls();
-            for kind in [
-                "tmux respawn-pane",
-                "tmux send-keys",
-                "tmux set-buffer",
-                "tmux paste-buffer",
-            ] {
-                assert!(
-                    !calls.iter().any(|c| c.starts_with(kind)),
-                    "{name}: {kind}: {calls:?}"
-                );
-            }
-            let _ = std::fs::remove_dir_all(&worktree);
-        }
-    }
-
-    // ---- task 452: restore names the sessions that have no claude window at all ----
-
-    /// R4 of task 452: after a restore, a tracked session with NO claude window (`list-panes`
-    /// fails on it, `display-message` answers the fallback `zsh`) and a live worktree is named on stderr with the `iter session say`
-    /// that creates it, whether it was there already ("missing") or restore itself just started
-    /// it again bare ("recreated": `has-session` fails until restore's `new-session`); a gone
-    /// worktree ("gone") gets no note. Restore creates no window and types nothing. Run again
-    /// in a child of the test binary (scratch HOME and config, no TMUX) so its stderr can be
-    /// read; the child marks each case on stderr. Fails today: no note for either.
-    #[test]
-    fn restore_names_a_session_with_no_claude_window() {
-        const CHILD: &str = "ITER_TEST_452_RESTORE_CHILD";
-        let cases = [
-            ("missing", false, true),
-            ("recreated", true, true),
-            ("gone", false, false),
-        ];
-        if std::env::var_os(CHILD).is_none() {
-            let home = fixtures::scratch("restore-452-home");
-            std::fs::create_dir_all(home.join("config")).unwrap();
-            let module = module_path!().split_once("::").map_or("", |(_, m)| m);
-            let test = format!("{module}::restore_names_a_session_with_no_claude_window");
-            let out = std::process::Command::new(std::env::current_exe().unwrap())
-                .args([test.as_str(), "--exact", "--nocapture", "--test-threads=1"])
-                .env(CHILD, "1")
-                .env("HOME", &home)
-                .env("XDG_CONFIG_HOME", home.join("config"))
-                .env("TMUX_TMPDIR", &home)
-                .env_remove("TMUX")
-                .output()
-                .expect("the test binary runs");
-            let _ = std::fs::remove_dir_all(&home);
-            let stdout = String::from_utf8_lossy(&out.stdout);
-            let stderr = String::from_utf8_lossy(&out.stderr);
-            assert!(
-                out.status.success() && stdout.contains("1 passed"),
-                "the child failed:\n--- stdout\n{stdout}\n--- stderr\n{stderr}"
-            );
-            let mut case = "";
-            let mut noted: Vec<(&str, &str)> = Vec::new();
-            for line in stderr.lines() {
-                if let Some(name) = line.strip_prefix("== case ") {
-                    case = cases
-                        .iter()
-                        .map(|c| c.0)
-                        .find(|c| *c == name)
-                        .unwrap_or_default();
-                } else if line.starts_with("note: '") && line.contains("has no claude window") {
+                } else if line.starts_with("note: ") {
                     noted.push((case, line));
                 }
             }
             let names: Vec<&str> = noted.iter().map(|n| n.0).collect();
             assert_eq!(
                 names,
-                ["missing", "recreated"],
-                "one note each, none for the gone worktree:\n{stderr}"
+                ["shell", "missing", "recreated"],
+                "one note each for a shell or missing window whose worktree lives:\n{stderr}"
             );
-            for (_, note) in &noted {
-                for piece in [
-                    "Fix it'",
-                    "has no claude window",
-                    "`iter session say ",
-                    "creates it",
-                    "claude --continue",
-                ] {
-                    assert!(note.contains(piece), "`{piece}` in {note}");
+            for (name, note) in noted {
+                let pieces = cases.iter().find(|c| c.0 == name).unwrap().4;
+                for piece in pieces {
+                    assert!(note.contains(piece), "{name}: `{piece}` in {note}");
                 }
             }
             return;
         }
 
-        for (name, recreated, lives) in cases {
+        for (name, pane, recreated, lives, _) in cases {
             eprintln!("== case {name}");
             let (app, runner, session, worktree) =
-                restored(&format!("restore-452-{name}"), "", lives);
+                restored(&format!("restore-{name}"), pane, lives);
             let runner = std::rc::Rc::new(runner);
             if recreated {
                 // the session is gone until restore starts it again
