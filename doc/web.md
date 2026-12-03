@@ -61,7 +61,13 @@
 - Day on the left (heading with the date, previous / Today / next links, 24 hour slots, a now line on today; the day title opens a date picker); lists "Overdue" (open tasks that started before today, with their date; first, when there are any), then "Important, not scheduled" and "Not important, not scheduled" on the right, the column hideable with a toggle remembered in `localStorage`. Tasks starting after today are not shown.
 - Cards (shared with the matrix): title, colored priority edge (the flags are hidden text, no chips), no tags, duration or time; 15rem wide, several per hour row; status pill for work in progress; Schedule / Move link, hover-only on big screens. No underline on card text; `.tcard:focus{outline:none}` so the border shows after Cancel.
 - Drag a card to an hour or back to a list (`board.js` posts to `/board/{id}/schedule`); without a mouse, Schedule / Move opens a pick mode (`?pick=`) drawing a big dashed "Schedule here" slot per hour, plus Unschedule.
+- A done task scheduled on the day stays in its hour as history (task 152, design/04 P16): a translucent `tcard-done` card that says Done, with no drag, no Schedule / Move link and no pick; the side lists, their counts and the matrix leave done tasks out.
 - Plan and checks: `doc/web_board_agenda.md`.
+
+## `/board/{id}/retrospective` Board: retrospective (`?from=`, POST saves the comment)
+- Header as on the agenda, tab Retrospective between Matrix and Info (task 152).
+- A two-week period (14 days from a Monday, counted from Monday 2024-01-01; `from` snaps to its period, none or a bad one is this period) with previous / This period / next links; a summary line (count per verdict, planned and recorded time, the board's grace); a table of the board's tasks scheduled or done in the period: scheduled start–end or "Not scheduled", done at or "Not done", the offset from the scheduled end ("1h 10m late", "35m early"), the verdict (On time, Late, Not done, Pending, Unplanned; "Done, time unknown" for a task done before iter recorded when), planned and recorded time (sessions clipped to the period).
+- The verdict uses the board's grace, chosen on its Settings form: by the scheduled end, 15 minutes, 1 hour, or the end of the scheduled day (default). A comment per board and period (`retrospectives` table), saved by a `form_shell`; saved empty it is removed.
 
 ## `/board/{id}/matrix` Board: Eisenhower matrix
 - Header: breadcrumb `Boards`, board name, tabs Agenda / Matrix / Info / Settings.
@@ -75,7 +81,7 @@
 
 ## `/board/{id}/edit` Board edit (POST saves)
 - Breadcrumb `Boards / board / Edit`, title "Edit board".
-- Name (required), description, Projects checklist (fieldset; a project on another board reads "app (currently in work)" and ticking it moves it here; "No projects yet." when there are none); error box, focused, with the field it names marked invalid (duplicate name: "A board with this name already exists."); typed values and ticks kept after a refusal; Save / Cancel (both to the board's Info page). The board row and its projects are saved in one transaction (`Db::save_group`, also used by Org edit and the CLI).
+- Name (required), description, Projects checklist (fieldset; a project on another board reads "app (currently in work)" and ticking it moves it here; "No projects yet." when there are none); a "Retrospective grace" select (task 152: none, 15m, 1h, day; the board keeps its own when the field is absent); error box, focused, with the field it names marked invalid (duplicate name: "A board with this name already exists."); typed values and ticks kept after a refusal; Save / Cancel (both to the board's Info page). The board row and its projects are saved in one transaction (`Db::save_group`, also used by Org edit and the CLI).
 - Plan and checks: `doc/web_board_edit.md`.
 
 ## Messages

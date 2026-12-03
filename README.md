@@ -782,7 +782,12 @@ list on the left to unschedule it; several tasks can share an hour. The
 important and urgent, blue important, yellow urgent, gray neither -- with the
 tasks not yet placed on the left. Dropping a task on a quadrant sets its
 urgent/important flags to match; dropping it back on the left only takes it
-out of the matrix. Finished tasks aren't shown. The **Info** tab shows the
+out of the matrix. Finished tasks stay on the agenda in their hour, faded and
+marked Done, but leave the lists and the matrix. The **Retrospective** tab
+compares, per two-week period, what was scheduled with when it was done
+(on time, late, not done, unplanned), with the time recorded, and keeps a
+comment per period; the board's settings choose how late still counts as on
+time (by the end, 15 minutes, 1 hour, or the end of the day). The **Info** tab shows the
 board's description and projects; **Edit** changes its name and description
 and ticks which projects are on it (ticking one that's on another board moves
 it).
