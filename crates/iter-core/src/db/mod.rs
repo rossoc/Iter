@@ -19,9 +19,9 @@ use std::path::{Path, PathBuf};
 
 mod groups;
 mod migrate;
-mod retro;
 #[cfg(test)]
 mod rebuild_tests;
+mod retro;
 mod sessions;
 mod tasks;
 #[cfg(test)]

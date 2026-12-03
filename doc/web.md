@@ -53,11 +53,11 @@
 
 ## `/boards` Boards
 - Header: `h1` "Boards" (no line above it), a lede. One card per board (name linked to the board, first line of its description, its projects with their paths, "No projects yet." when none), in Home's card grid; with no boards, a hint to run `iter board new`.
-- The top bar's Boards link is highlighted on every board page. Shared for pages 9-12: `board_url` helpers (`url.rs`), the board header (crumb `Boards`) with the tabs Agenda / Matrix / Info / Settings (`parts/board_header.rs`, used by the agenda), `load::board_of`.
+- The top bar's Boards link is highlighted on every board page. Shared for pages 9-12: `board_url` helpers (`url.rs`), the board header (crumb `Boards`) with the tabs Agenda / Matrix / Retrospective / Info / Settings (`parts/board_header.rs`, used by the agenda), `load::board_of`.
 - Plan and checks: `doc/web_boards.md`.
 
 ## `/board/{id}` Board: agenda (`?date=`)
-- Header: breadcrumb `Boards`, board name, tabs Agenda / Matrix / Info / Settings.
+- Header: breadcrumb `Boards`, board name, tabs Agenda / Matrix / Retrospective / Info / Settings.
 - Day on the left (heading with the date, previous / Today / next links, 24 hour slots, a now line on today; the day title opens a date picker); lists "Overdue" (open tasks that started before today, with their date; first, when there are any), then "Important, not scheduled" and "Not important, not scheduled" on the right, the column hideable with a toggle remembered in `localStorage`. Tasks starting after today are not shown.
 - Cards (shared with the matrix): title, colored priority edge (the flags are hidden text, no chips), no tags, duration or time; 15rem wide, several per hour row; status pill for work in progress; Schedule / Move link, hover-only on big screens. No underline on card text; `.tcard:focus{outline:none}` so the border shows after Cancel.
 - Drag a card to an hour or back to a list (`board.js` posts to `/board/{id}/schedule`); without a mouse, Schedule / Move opens a pick mode (`?pick=`) drawing a big dashed "Schedule here" slot per hour, plus Unschedule.
@@ -70,7 +70,7 @@
 - The verdict uses the board's grace, chosen on its Settings form: by the scheduled end, 15 minutes, 1 hour, or the end of the scheduled day (default). A comment per board and period (`retrospectives` table), saved by a `form_shell`; saved empty it is removed.
 
 ## `/board/{id}/matrix` Board: Eisenhower matrix
-- Header: breadcrumb `Boards`, board name, tabs Agenda / Matrix / Info / Settings.
+- Header: breadcrumb `Boards`, board name, tabs Agenda / Matrix / Retrospective / Info / Settings.
 - Four numbered quadrants on the left (1 Important, urgent; 2 Important, not urgent; 3 Not important, urgent; 4 Not important, not urgent), each headed by its number, that label and its task count (a quiet label like the breadcrumb: the `<h2>` takes the shared `.label` recipe, small, uppercase, tracked and muted; the number in its circle and the count pill stay `--t-small` mono, task 448) and a top edge in the priority colors; "Unplaced" list on the right (below, with the skip link "Skip to unplaced tasks", when narrow). Cards as on the agenda (chips only in Unplaced).
 - Drag a card to a quadrant or back to Unplaced (`board.js` posts to `/board/{id}/matrix`, flags follow the quadrant); without a mouse, Place / Move opens a pick mode (`?pick=`) with "Place here" / "Move here" per quadrant (a placed task is moved, as on the agenda) and Unplace; a form post is answered with a redirect back to the card (`?moved=<task>`), and that page hands the toasts "Moved X to Important, not urgent" (drag too): a blue toast, no banner in the board. The agenda says the same ("Moved X to Tue 29 Sep, 10:00"). A failed drop is a red toast.
 - Plan and checks: `doc/web_board_matrix.md`.

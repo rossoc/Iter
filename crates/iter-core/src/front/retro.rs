@@ -2,8 +2,8 @@
 //! allows, the [`Verdict`] of a task scheduled or done in a period, and the period's
 //! [`Summary`]. The rows are read by `Db::retro_rows`.
 
-pub use crate::models::retro::{Grace, PERIOD_DAYS, Period, Row, parse_done_at};
 use crate::models::TaskStatus;
+pub use crate::models::retro::{Grace, PERIOD_DAYS, Period, Row, parse_done_at};
 use chrono::NaiveDateTime;
 
 /// What became of a task the period scheduled or saw done.
