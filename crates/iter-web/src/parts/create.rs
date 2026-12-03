@@ -41,7 +41,7 @@ impl Home {
         page_url(
             &self.page_url(),
             &[
-                ("new", Some("project")),
+                (NEW, Some(NEW_PROJECT)),
                 ("name", name.as_deref()),
                 ("base_path", base_path.as_deref()),
             ],
@@ -118,7 +118,7 @@ impl TaskHome {
     }
 
     pub fn open_url(self, q: Option<&str>) -> String {
-        page_url(&self.list_url(q), &[("new", Some("task"))])
+        page_url(&self.list_url(q), &[(NEW, Some(NEW_TASK))])
     }
 }
 
@@ -181,12 +181,12 @@ pub async fn task_modal(create: &TaskCreate) -> Result<impl View> {
     };
     Ok(view! {
         modal(id: "new-task-title", title: "New task", close: create.close(),
-            form_shell(action: NEW_TASK, error: error, submit_label: "Create task",
+            form_shell(action: NEW_TASK_URL, error: error, submit_label: "Create task",
                 if let Some(org) = &org {
                     <input type="hidden" name="org" value=(org.as_str())>
                 }
                 if let Some(q) = &create.q {
-                    <input type="hidden" name="q" value=(q.as_str())>
+                    <input type="hidden" name=(Q) value=(q.as_str())>
                 }
                 // the project is asked only when there is a choice
                 if create.projects.len() < 2 {

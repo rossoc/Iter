@@ -187,7 +187,7 @@ async fn screen(
                 }
             )
             form_shell(action: board_retro_url(id, None), error: None, submit_label: "Save comment", all_optional: true,
-                <input type="hidden" name="from" value=(start.as_str())>
+                <input type="hidden" name=(FROM) value=(start.as_str())>
                 textarea(name: "comment", label: "Comment", value: comment, hint: "What went well and what to change. Saved empty, it is removed.")
             )
         )

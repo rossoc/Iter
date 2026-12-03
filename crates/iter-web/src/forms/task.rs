@@ -59,7 +59,7 @@ impl TaskForm {
     pub const TAGS: &'static str = "tags";
     pub const MOVE_TO: &'static str = "move_to";
     pub const FINISH: &'static str = "finish";
-    pub const PICK: &'static str = "pick";
+    pub const PICK: &'static str = PICK;
 
     /// A refused submission is shown again as typed (also an issue number that doesn't parse).
     pub fn of(task: &Task, tags: &str) -> TaskForm {

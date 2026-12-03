@@ -188,10 +188,10 @@ async fn detail_screen(
     let base = scope.url(name);
     let items = [
         Tab::link("Info", base.clone()).marked(part == Part::Info),
-        Tab::link("Agents", page_url(&base, &[("tab", Some("agents"))]))
+        Tab::link("Agents", page_url(&base, &[(TAB, Some("agents"))]))
             .count(uses.len())
             .marked(part == Part::Agents),
-        Tab::link("Settings", page_url(&base, &[("tab", Some("settings"))]))
+        Tab::link("Settings", page_url(&base, &[(TAB, Some("settings"))]))
             .marked(part == Part::Settings),
     ];
     let heading = label_of(name);

@@ -4,7 +4,7 @@ use crate::{
     pages::board::{
         agenda_cards::{Cards, Fold, NOT_SCHEDULED, day_url, links, side},
         board_cards::{CLOCK_FMT, CardCtx},
-        board_page::{BoardPage, board_screen, load_board},
+        board_page::{BoardPage, BoardQuery, board_screen, load_board},
         pick::{Picked, moved_note, pick_fields},
     },
     parts::all::*,
@@ -19,14 +19,6 @@ use iter_core::{
 
 const DAY_TITLE: &str = "day-title";
 
-#[query_params(error = bad_request)]
-struct AgendaQuery {
-    date: Option<String>,
-    pick: Option<String>,
-    moved: Option<String>,
-    side: Option<String>,
-}
-
 fn day_from(date: Option<&str>, today: NaiveDate) -> NaiveDate {
     date.and_then(|d| parse_day(d).ok()).unwrap_or(today)
 }
@@ -34,10 +26,10 @@ fn day_from(date: Option<&str>, today: NaiveDate) -> NaiveDate {
 #[page("/board/{id}")]
 pub(super) async fn show(cx: &Cx) -> Result<impl View> {
     let id = path_id(cx)?;
-    let query = query_params::<AgendaQuery>(cx)?;
+    let query = query_params::<BoardQuery>(cx)?;
     let now = now();
     let day = day_from(query.date.as_deref(), now.date());
-    let folded = query.side.as_deref() == Some("off");
+    let folded = query.is_folded();
     let today = now.date();
     // folded, the side lists are counts: only the day's cards are read; either way the day's
     // done cards stay in their hours (task 152)
@@ -152,7 +144,7 @@ async fn screen(
                 if let Some(p) = picked {
                     pick_bar(verb: p.words().verb, title: &p.title, state: &state, prompt: "Choose an hour.", cancel: links(id, day).cancel(p.id),
                         if p.scheduled() {
-                            post_button(action: schedule.as_str(), fields: pick_fields(p.id, "", Some(("date", &date))), small: true, "Unschedule")
+                            post_button(action: schedule.as_str(), fields: pick_fields(p.id, "", Some((DATE, &date))), small: true, "Unschedule")
                         }
                     )
                 }
@@ -176,7 +168,7 @@ async fn screen(
                 for (h, cards) in split.hours.iter().enumerate() {
                     hour_slot(label: &labels[h], target: hour_target(day, h), now: now_line(now, day, h),
                         if let Some(p) = picked {
-                            pick_here(action: schedule.as_str(), fields: pick_fields(p.id, &hour_target(day, h), Some(("date", &date))), verb: p.words().action, at: &labels[h], slot: true)
+                            pick_here(action: schedule.as_str(), fields: pick_fields(p.id, &hour_target(day, h), Some((DATE, &date))), verb: p.words().action, at: &labels[h], slot: true)
                         }
                         for card in cards.iter() {
                             task_card(card: ctx.view(card), draggable: true)

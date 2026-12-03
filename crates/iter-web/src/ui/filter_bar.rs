@@ -28,11 +28,11 @@ pub async fn filter_bar(search: &Search) -> Result<impl View> {
     Ok(view! {
         <form class="filter" role="search" method="get" action=(search.action.as_str())>
             if !search.tab.is_empty() {
-                <input type="hidden" name="tab" value=(search.tab)>
+                <input type="hidden" name=(TAB) value=(search.tab)>
             }
             <label class="sr" for=(FILTER_ID)>(search.label)</label>
             <span class="filter-field">
-                <input class="control" type="search" id=(FILTER_ID) name="q" value=(search.q.as_str()) spellcheck="false" autocomplete="off" autocapitalize="off">
+                <input class="control" type="search" id=(FILTER_ID) name=(Q) value=(search.q.as_str()) spellcheck="false" autocomplete="off" autocapitalize="off">
                 <span class="filter-help">
                     // tabindex: Safari focuses a button on click only with one
                     <button class="filter-help-btn" type="button" tabindex="0" aria-describedby=(SYNTAX_ID)>

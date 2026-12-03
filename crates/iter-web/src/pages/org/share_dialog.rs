@@ -221,8 +221,8 @@ pub async fn share_modal(dialog: &ShareDialog) -> Result<impl View> {
         modal(id: "share-title", title: "Share this period", close: dialog.close.as_str(),
             <form class="form sharing" method="post" action=(dialog.action.as_str())
                 data-worklog=(dialog.worklog.as_str())>
-                <input type="hidden" name="from" value=(dialog.from.as_str())>
-                <input type="hidden" name="to" value=(dialog.to.as_str())>
+                <input type="hidden" name=(FROM) value=(dialog.from.as_str())>
+                <input type="hidden" name=(TO) value=(dialog.to.as_str())>
                 required_note()
                 <fieldset class="share-modes" hidden="">
                     <legend class="sr">"How to share"</legend>
@@ -286,8 +286,8 @@ pub async fn preview_modal(
                 </ul>
             }
             form_shell(action: format!("{base}/share"), error: None, submit_label: push,
-                <input type="hidden" name="from" value=(p.form.from.as_str())>
-                <input type="hidden" name="to" value=(p.form.to.as_str())>
+                <input type="hidden" name=(FROM) value=(p.form.from.as_str())>
+                <input type="hidden" name=(TO) value=(p.form.to.as_str())>
                 <input type="hidden" name="modality" value=(Modality::Push.as_str())>
                 <input type="hidden" name="format" value=(p.form.format.as_str())>
                 <input type="hidden" name="organization" value=(p.form.organization.as_str())>

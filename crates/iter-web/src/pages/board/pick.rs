@@ -52,7 +52,7 @@ impl PickLinks {
     pub fn pick(&self, task: i64) -> String {
         format!(
             "{}#{PICK_ANCHOR}",
-            page_url(&self.0, &[("pick", Some(&task.to_string()))])
+            page_url(&self.0, &[(PICK, Some(&task.to_string()))])
         )
     }
 
@@ -61,7 +61,7 @@ impl PickLinks {
     }
 
     pub fn moved(&self, task: i64) -> String {
-        PickLinks::new(page_url(&self.0, &[("moved", Some(&task.to_string()))])).cancel(task)
+        PickLinks::new(page_url(&self.0, &[(MOVED, Some(&task.to_string()))])).cancel(task)
     }
 }
 

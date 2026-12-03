@@ -3,7 +3,7 @@
 use crate::{
     pages::board::{
         board_cards::CardCtx,
-        board_page::{BoardPage, board_screen, load_board},
+        board_page::{BoardPage, BoardQuery, board_screen, load_board},
         drop::{Drop, back_or, drop_on},
         pick::{PickLinks, PickWords, Picked, moved_note, pick_fields},
     },
@@ -21,13 +21,6 @@ const NOT_PLACED: &str = "not-placed";
 
 const FORM_POST: (&str, &str) = ("form", "1");
 
-#[query_params(error = bad_request)]
-struct MatrixQuery {
-    pick: Option<String>,
-    moved: Option<String>,
-    side: Option<String>,
-}
-
 /// A pick form also sends the `form` marker: the answer is then a redirect to the moved card.
 #[route(POST "/board/{id}/matrix")]
 pub(super) async fn place_task(cx: &Cx, Form(drop): Form<Drop>) -> Result<Json<bool>> {
@@ -44,8 +37,8 @@ pub(super) async fn place_task(cx: &Cx, Form(drop): Form<Drop>) -> Result<Json<b
 #[page("/board/{id}/matrix")]
 pub(super) async fn matrix_page(cx: &Cx) -> Result<impl View> {
     let id = path_id(cx)?;
-    let query = query_params::<MatrixQuery>(cx)?;
-    let folded = query.side.as_deref() == Some("off");
+    let query = query_params::<BoardQuery>(cx)?;
+    let folded = query.is_folded();
     // folded, the backlog is a count: only the placed cards are read
     let page = load_board(
         id,

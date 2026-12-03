@@ -19,6 +19,39 @@ pub fn page_url(base: &str, params: &[(&str, Option<&str>)]) -> String {
     url
 }
 
+// The query parameters' names and the values the pages test, written once (task 176): the views'
+// fields, the URL builders below and the readers all name them from here.
+
+/// `?side=off`: a board's side column is folded ([`is_folded`]).
+pub const SIDE: &str = "side";
+pub const FOLDED: &str = "off";
+/// `?pick=<task>`: a board page in pick mode.
+pub const PICK: &str = "pick";
+/// `?moved=<task>`: a board page after a pick moved the card.
+pub const MOVED: &str = "moved";
+/// `?new=`: the pop-up open over a page, one of the `NEW_*` values.
+pub const NEW: &str = "new";
+pub const NEW_TASK: &str = "task";
+pub const NEW_PROJECT: &str = "project";
+pub const NEW_SESSION: &str = "session";
+pub const NEW_NOTE: &str = "note";
+pub const NEW_AGENT: &str = "agent";
+pub const NEW_INSTRUCTION: &str = "instruction";
+/// `?tab=`: the tab of a page with tabs.
+pub const TAB: &str = "tab";
+/// `?q=`: a list's search.
+pub const Q: &str = "q";
+/// `?from=` / `?to=`: a report's or retrospective's period.
+pub const FROM: &str = "from";
+pub const TO: &str = "to";
+/// `?date=`: a board's day.
+pub const DATE: &str = "date";
+
+/// Whether a board's `?side=` folds its side column: only [`FOLDED`] does.
+pub fn is_folded(side: Option<&str>) -> bool {
+    side == Some(FOLDED)
+}
+
 fn encode(value: &str) -> String {
     percent_encode(value, b"-._~")
 }
@@ -63,7 +96,7 @@ pub fn board_url(id: i64) -> String {
 }
 
 pub fn board_day_url(id: i64, day: NaiveDate) -> String {
-    page_url(&board_url(id), &[("date", Some(&fmt_date(day)))])
+    page_url(&board_url(id), &[(DATE, Some(&fmt_date(day)))])
 }
 
 /// `side=off` when `folded`: every link of a board keeps it, so the column stays as it was left.
@@ -75,7 +108,7 @@ pub fn with_side(url: String, folded: bool) -> String {
         Some((base, fragment)) => (base, Some(fragment)),
         None => (url.as_str(), None),
     };
-    let folded = page_url(base, &[("side", Some("off"))]);
+    let folded = page_url(base, &[(SIDE, Some(FOLDED))]);
     match fragment {
         Some(fragment) => format!("{folded}#{fragment}"),
         None => folded,
@@ -95,7 +128,7 @@ pub fn board_retro_url(id: i64, period: Option<NaiveDate>) -> String {
     let from = period.map(fmt_date);
     page_url(
         &format!("{}/retrospective", board_url(id)),
-        &[("from", from.as_deref())],
+        &[(FROM, from.as_deref())],
     )
 }
 
@@ -114,11 +147,11 @@ pub fn tasks_tab_url(base: &str) -> String {
 
 /// `None` (what an emptied search box sends) is no filter at all.
 pub fn tasks_list_url(base: &str, q: Option<&str>) -> String {
-    page_url(base, &[("tab", Some("tasks")), ("q", q)])
+    page_url(base, &[(TAB, Some("tasks")), (Q, q)])
 }
 
 fn tab(base: &str, name: &str) -> String {
-    page_url(base, &[("tab", Some(name))])
+    page_url(base, &[(TAB, Some(name))])
 }
 
 /// An organization's or project's Info tab; the bare URL is its Tasks tab (design/04 P2).
@@ -194,7 +227,7 @@ pub fn wiki_action_url(project_id: i64, action: WikiAction) -> String {
 pub fn task_step_url(id: i64, step: &str) -> String {
     page_url(
         &task_url(id),
-        &[("tab", Some("agent")), ("step", Some(step))],
+        &[(TAB, Some("agent")), ("step", Some(step))],
     )
 }
 
@@ -226,7 +259,7 @@ pub fn task_file_url(id: i64, kind: TaskFile, name: &str) -> String {
 /// The tab of a task note's page; the Info tab is the bare URL.
 pub fn task_file_tab_url(id: i64, kind: TaskFile, name: &str, tab: NoteTab) -> String {
     let tab = (tab != NoteTab::Info).then(|| tab.as_str());
-    page_url(&task_file_url(id, kind, name), &[("tab", tab)])
+    page_url(&task_file_url(id, kind, name), &[(TAB, tab)])
 }
 
 pub fn runs_url(id: i64) -> String {
@@ -312,14 +345,15 @@ impl std::str::FromStr for NoteTab {
 
 pub fn note_tab_url(base: &str, day: NaiveDate, tab: NoteTab) -> String {
     let name = (tab != NoteTab::Info).then(|| tab.as_str());
-    page_url(&note_url(base, day), &[("tab", name)])
+    page_url(&note_url(base, day), &[(TAB, name)])
 }
 
 pub fn notes_today_url(base: &str) -> String {
     format!("{base}/notes/today")
 }
 
-pub const NEW_TASK: &str = "/task/new";
+/// Where the New task form posts.
+pub const NEW_TASK_URL: &str = "/task/new";
 
 pub fn quick_board_project_url(id: i64) -> String {
     format!("{}/project/quick", board_url(id))

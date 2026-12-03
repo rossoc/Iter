@@ -501,7 +501,7 @@ impl Roster {
             return Roster::default();
         };
         let runs: Vec<RunRecord> = dir.runs().into_iter().rev().take(RUNS).collect();
-        if open.new == Some("agent") {
+        if open.new == Some(NEW_AGENT) {
             let compose = compose_new(app, name, open, layers, has_plan);
             return Roster {
                 runs,

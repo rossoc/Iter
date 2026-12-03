@@ -31,7 +31,7 @@ pub(super) async fn list_page(cx: &Cx) -> Result<impl View> {
     let db = fresh_db()?;
     let scope = Scope::global();
     let rows = rows(&scope, &usage(&db, None));
-    let adding = query.new.as_deref() == Some("instruction");
+    let adding = query.new.as_deref() == Some(NEW_INSTRUCTION);
     Ok(view! {
         list_screen(scope: &scope, rows: &rows, adding: adding)
     })
@@ -39,7 +39,7 @@ pub(super) async fn list_page(cx: &Cx) -> Result<impl View> {
 
 #[component]
 async fn list_screen(scope: &Scope, rows: &[ListRow], adding: bool) -> Result<impl View> {
-    let add = page_url(&instructions_url(), &[("new", Some("instruction"))]);
+    let add = page_url(&instructions_url(), &[(NEW, Some(NEW_INSTRUCTION))]);
     let dialog = adding.then(|| Child::new(view! { new_instruction_modal(scope: scope) }));
     Ok(view! {
         site_frame(title: &["Instructions"], current: "/instructions", dialog: dialog,

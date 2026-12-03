@@ -221,9 +221,9 @@ async fn prompt_part(a: &Loaded) -> Result<impl View> {
 async fn output_part(a: &Loaded, raw: bool) -> Result<impl View> {
     let base = agent_url(a.task_id, a.run.n);
     let other = if raw {
-        page_url(&base, &[("tab", Some("output"))])
+        page_url(&base, &[(TAB, Some("output"))])
     } else {
-        page_url(&base, &[("tab", Some("output")), ("raw", Some("1"))])
+        page_url(&base, &[(TAB, Some("output")), ("raw", Some("1"))])
     };
     Ok(view! {
         // the page follows a running agent's log on its own: the marker tells live.js to refresh
@@ -275,7 +275,7 @@ async fn detail_screen(a: &Loaded, part: Part, raw: bool) -> Result<impl View> {
     let run = &a.run;
     let base = agent_url(a.task_id, run.n);
     let tab =
-        |label: &'static str, key: &str| Tab::link(label, page_url(&base, &[("tab", Some(key))]));
+        |label: &'static str, key: &str| Tab::link(label, page_url(&base, &[(TAB, Some(key))]));
     let mut items = vec![
         tab("Prompt", "prompt").marked(part == Part::Prompt),
         tab("Output", "output").marked(part == Part::Output),

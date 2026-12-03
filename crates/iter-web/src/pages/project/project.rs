@@ -77,7 +77,7 @@ pub(super) async fn show(cx: &Cx) -> Result<impl View> {
         notes,
         wiki,
     } = page;
-    let create = (tab == Section::Tasks && query.new.as_deref() == Some("task"))
+    let create = (tab == Section::Tasks && query.new.as_deref() == Some(NEW_TASK))
         .then(|| TaskCreate::in_project(&project, q));
     Ok(view! {
         screen(project: &project, org: &org, tasks: &tasks, states: &states, task_count: task_count, notes: Some(&notes), wiki: wiki.as_ref(), section: tab, q: q, task_create: create.as_ref())

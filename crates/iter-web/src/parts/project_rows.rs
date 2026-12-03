@@ -53,7 +53,7 @@ pub fn project_search_in(base: String, tab: &'static str, q: Option<&str>) -> Se
     Search {
         clear: (!q.is_empty()).then(|| match tab {
             "" => base.clone(),
-            tab => page_url(&base, &[("tab", Some(tab))]),
+            tab => page_url(&base, &[(TAB, Some(tab))]),
         }),
         action: base,
         tab,

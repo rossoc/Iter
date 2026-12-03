@@ -101,7 +101,7 @@ async fn sessions_block(
     let caption = format!("Sessions of {}", task.name);
     let add = page_url(
         &sessions_tab_url(&task_url(task.id())),
-        &[("new", Some("session"))],
+        &[(NEW, Some(NEW_SESSION))],
     );
     Ok(view! {
         sessions_table(lines: &lines, caption: &caption, show_end: true, add: Some(add), empty: lines.is_empty().then_some("No sessions yet."))
@@ -148,7 +148,7 @@ pub async fn screen(
     let items = task_tabs(&task_url(task.id()), section, rows.len(), agents);
     let new_note = page_url(
         &notes_tab_url(&task_url(task.id())),
-        &[("new", Some("note"))],
+        &[(NEW, Some(NEW_NOTE))],
     );
     // The page has tabs, so the current tab is the current item and the
     // page's own crumb is plain text.

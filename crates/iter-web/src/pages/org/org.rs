@@ -102,11 +102,11 @@ pub(super) async fn show(cx: &Cx) -> Result<impl View> {
         now,
     )?;
     let task_create = match (section, query.new.as_deref()) {
-        (Section::Tasks, Some("task")) => TaskCreate::in_org(id, &page.projects, q),
+        (Section::Tasks, Some(NEW_TASK)) => TaskCreate::in_org(id, &page.projects, q),
         _ => None,
     };
     let project_create = match (section, query.new.as_deref()) {
-        (Section::Projects, Some("project")) => {
+        (Section::Projects, Some(NEW_PROJECT)) => {
             Some(Home::Org(id).create(query.name.as_deref(), query.base_path.as_deref())?)
         }
         _ => None,

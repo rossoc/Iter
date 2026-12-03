@@ -15,6 +15,22 @@ use iter_core::{
 };
 use std::collections::HashMap;
 
+/// The query of both board pages, the agenda and the matrix: the picked or moved card and the
+/// folded side; `date` is the agenda's day (the matrix has none and ignores it).
+#[query_params(error = bad_request)]
+pub struct BoardQuery {
+    pub date: Option<String>,
+    pub pick: Option<String>,
+    pub moved: Option<String>,
+    pub side: Option<String>,
+}
+
+impl BoardQuery {
+    pub fn is_folded(&self) -> bool {
+        is_folded(self.side.as_deref())
+    }
+}
+
 pub struct BoardPage<D, S> {
     pub board: Board,
     pub colors: Colors,

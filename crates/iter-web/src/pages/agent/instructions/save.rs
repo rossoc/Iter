@@ -84,7 +84,7 @@ fn unlink(path: &Path) -> Result<()> {
 
 /// Where a write leads: the instruction's Settings tab.
 fn settings_to(scope: &Scope, name: &str) -> topcoat::Error {
-    see_other(page_url(&scope.url(name), &[("tab", Some("settings"))])).into()
+    see_other(page_url(&scope.url(name), &[(TAB, Some("settings"))])).into()
 }
 
 #[route(POST "/instructions")]

@@ -81,7 +81,7 @@ pub fn load(
 
 /// The one place a report URL is built; `from` and `to` are given both or neither.
 pub(crate) fn report_link(base: &str, from: Option<&str>, to: Option<&str>) -> String {
-    page_url(base, &[("tab", Some("report")), ("from", from), ("to", to)])
+    page_url(base, &[(TAB, Some("report")), (FROM, from), (TO, to)])
 }
 
 /// The report of `range`; "All time" has an empty `from`.
@@ -189,9 +189,9 @@ async fn period_picker(base: &str, report: &Report, today: NaiveDate) -> Result<
                 }
             </nav>
             <form class="range" method="get" action=(base)>
-                <input type="hidden" name="tab" value="report">
-                <label>"From" <input type="date" class="control" name="from" value=(from.as_str())></label>
-                <label>"To" <input type="date" class="control" name="to" value=(to.as_str())></label>
+                <input type="hidden" name=(TAB) value="report">
+                <label>"From" <input type="date" class="control" name=(FROM) value=(from.as_str())></label>
+                <label>"To" <input type="date" class="control" name=(TO) value=(to.as_str())></label>
                 // Dates apply as they change (`org.js`); this button makes Enter submit, also without JavaScript.
                 <button type="submit" class="button small apply">"Apply"</button>
             </form>

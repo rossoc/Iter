@@ -52,8 +52,8 @@ pub async fn compose_form(task_id: i64, c: &Compose, harness: Harness) -> Result
         if !editing {
             // the prompt depends on the instruction: choosing one reloads the form
             <form id="pick-instruction" method="get" action=(tab.as_str())>
-                <input type="hidden" name="tab" value="agent">
-                <input type="hidden" name="new" value="agent">
+                <input type="hidden" name=(TAB) value="agent">
+                <input type="hidden" name=(NEW) value=(NEW_AGENT)>
                 // pressing Enter in the instruction field submits this form: without script it is how the prompt is loaded
             </form>
             <datalist id="instruction-list">

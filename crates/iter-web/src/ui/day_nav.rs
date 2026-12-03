@@ -35,12 +35,12 @@ pub async fn day_nav(
                 <h2 id=(id) class="day-title">
                     <label class="day-label" for=(DAY_INPUT)><time datetime=(iso)>(title)</time> (icon(CALENDAR))</label>
                 </h2>
-                <input class="day-input" type="date" id=(DAY_INPUT) name="date" value=(iso)>
+                <input class="day-input" type="date" id=(DAY_INPUT) name=(DATE) value=(iso)>
                 if let Some(task) = pick {
-                    <input type="hidden" name="pick" value=(task.to_string())>
+                    <input type="hidden" name=(PICK) value=(task.to_string())>
                 }
                 if folded {
-                    <input type="hidden" name="side" value="off">
+                    <input type="hidden" name=(SIDE) value=(FOLDED)>
                 }
                 <button class="sr" type="submit">"Go to this date"</button>
             </form>
