@@ -274,6 +274,14 @@ mod tests {
         assert_eq!(key.redact("bad token s3cr3t-token!"), "bad token ***!");
     }
 
+    /// A test build must never run `security` against the user's login keychain: a keychain
+    /// prompt during a test run once forced a reboot (task 445). Its Keychain panics instead.
+    #[test]
+    #[should_panic(expected = "real keychain")]
+    fn a_test_build_never_reaches_the_real_keychain() {
+        let _ = Keychain.get("iter-test-org-that-does-not-exist");
+    }
+
     #[test]
     fn the_keychain_refuses_names_it_cannot_quote() {
         assert!(quotable("a\"b").is_err());
