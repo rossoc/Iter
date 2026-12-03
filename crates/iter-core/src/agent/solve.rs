@@ -753,6 +753,34 @@ mod tests {
         assert_eq!(args.last().map(String::as_str), Some("--verbose"));
     }
 
+    /// R2 of task 456: a run that stored its lists when it began is started with exactly those,
+    /// whatever the project and the instruction say now, so the run page and the process agree.
+    /// Fails today: `harness_command` recomputes them from today's project and instruction.
+    #[test]
+    fn the_harness_is_given_the_lists_stored_on_the_run() {
+        crate::config::load_defaults();
+        let app = world("stored-permissions");
+        let name = "app/Fix it";
+        let (mut project, task, dir) = locate(&app, Some(name)).unwrap();
+        project.agent_commands = vec!["cargo test".into()];
+        app.db.update(project.id(), &project).unwrap();
+        let n = create(&app, name, "develop", &spec("haiku"), "", Some("Do it.")).unwrap();
+        crate::fixtures::store_permissions(&dir, n, &["Bash(make old *)"], &["Edit"]);
+        let run = dir.run(n).unwrap();
+
+        let (_, args) = harness_command(&app.db, &project, &task, &dir, &run, &[]).unwrap();
+        let after = |flag: &str| -> Vec<&str> {
+            args.iter()
+                .skip_while(|a| *a != flag)
+                .skip(1)
+                .take_while(|a| !a.starts_with("--"))
+                .map(String::as_str)
+                .collect()
+        };
+        assert_eq!(after("--allowedTools"), ["Bash(make old *)"], "{args:?}");
+        assert_eq!(after("--disallowedTools"), ["Edit"], "{args:?}");
+    }
+
     /// Characterisation: a run's stamp is the local time as `YYYY-MM-DD HH:MM:SS`.
     #[test]
     fn a_run_is_stamped_with_the_local_time_and_a_space() {

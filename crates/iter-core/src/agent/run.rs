@@ -634,6 +634,36 @@ mod tests {
         assert_eq!(d.read_run(9).unwrap(), None);
     }
 
+    /// R1 of task 456: a run's stored lists survive a read and a write (the detached worker reads
+    /// the record and writes it back); a record without them still reads and writes none.
+    /// Fails today: `RunRecord` has no `permissions`, so writing the record back drops them.
+    #[test]
+    fn stored_permissions_survive_a_read_and_a_write_and_old_records_have_none() {
+        let d = dir("permissions");
+        d.write_run(&run(1)).unwrap();
+        crate::fixtures::store_permissions(&d, 1, &["Bash(make old *)"], &["WebFetch"]);
+        let read = d
+            .read_run(1)
+            .unwrap()
+            .expect("a record with permissions reads");
+        d.write_run(&read).unwrap();
+        assert_eq!(
+            crate::fixtures::stored_permissions(&d, 1),
+            Some((vec!["Bash(make old *)".into()], vec!["WebFetch".into()])),
+            "{}",
+            std::fs::read_to_string(d.run_path(1)).unwrap()
+        );
+
+        d.write_run(&run(2)).unwrap();
+        let old = d.read_run(2).unwrap().expect("an old record reads");
+        d.write_run(&old).unwrap();
+        assert_eq!(
+            crate::fixtures::stored_permissions(&d, 2),
+            None,
+            "none written for an old run"
+        );
+    }
+
     fn ps(rows: &[&str]) -> crate::process::fake::FakeRunner {
         let runner = crate::process::fake::FakeRunner::default();
         runner.reply("ps ", &rows.join("\n"));
