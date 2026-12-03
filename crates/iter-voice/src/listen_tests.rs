@@ -2843,17 +2843,20 @@ fn live_a_reply_through_the_speakers_becomes_no_text() {
     assert_eq!(out.printed.matches("you:").count(), 1, "{}", out.printed);
 }
 
-/// R7 (b), #418: a second voice saying "stop" through the speakers about 2 s into the reply
-/// stops it within about 2 s; iter stays stopped (the reply is not said again) and nothing is
-/// sent.
+/// R7 (b), #418: a second voice saying "Stop." through the speakers mid-reply stops it; iter
+/// stays stopped (the reply is not said again) and nothing is sent. Task 442, R7b: the stop is
+/// asked for at 6.5 s, when iter's voice has been heard for about 1.5 s (the live log of check
+/// run 8: `say` asked at 2.0 s, its first words heard at 5.5-6.6 s), so it lands mid-sentence,
+/// not on the first word as at 4 s. `say -v` starts its sound late too (seen: up to 3 s), so the
+/// stop must come within 4.5 s of being asked, while the reply (about 8 s) still plays.
 #[test]
 #[ignore]
 fn live_a_second_voice_saying_stop_stops_the_reply() {
     let dir = scratch("live-stop");
-    let (out, mouth) = live_run(&dir, 20, Some((4.0, "Daniel", "Stop.")));
+    let (out, mouth) = live_run(&dir, 20, Some((6.5, "Daniel", "Stop.")));
     let stop = mouth.stops.first().copied();
     assert!(
-        stop.is_some_and(|at| (4.0..=7.0).contains(&at)),
+        stop.is_some_and(|at| (6.5..=11.0).contains(&at)),
         "the stop did not stop the reply in time: {:?}",
         mouth.stops
     );
