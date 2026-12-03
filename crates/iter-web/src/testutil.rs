@@ -755,3 +755,58 @@ pub(crate) fn seed(home: &Path) -> Store {
         unplaced,
     }
 }
+
+/// The day of [`page_files`]' daily notes and chat transcript.
+pub(crate) const FILES_DAY: &str = "2026-12-01";
+/// The name of [`page_files`]' instruction, task note and sketch.
+pub(crate) const FILES_NAME: &str = "seeded";
+
+/// What the agent, instruction, note and chat pages show, for `task` of `project` of `org`, each
+/// with `title` and `text` (markdown): run 1 of instruction [`FILES_NAME`] on the task (its log
+/// and prompt), that instruction (description and body), a note and a sketch of the task named
+/// [`FILES_NAME`], a daily note of [`FILES_DAY`] for the org and the project (each given its own
+/// notes folder) and a chat transcript of that day (`title` said, `text` answered on one line).
+/// All under the scratch config folder (task 437).
+pub(crate) fn page_files(org: i64, project: i64, task: i64, title: &str, text: &str) {
+    let db = db();
+    let config = iter_core::config::config_dir().expect("the scratch config folder");
+    let write = |path: &Path, text: &str| {
+        std::fs::create_dir_all(path.parent().expect("a folder")).expect("its folder");
+        std::fs::write(path, text).expect("written");
+    };
+    let (org_notes, project_notes) = (config.join("org-notes"), config.join("project-notes"));
+    let mut o: Organization = db.get(org).expect("reads").expect("the org");
+    o.notes_path = org_notes.display().to_string();
+    db.update(org, &o).expect("org updates");
+    let mut p: Project = db.get(project).expect("reads").expect("the project");
+    p.notes_path = project_notes.display().to_string();
+    db.update(project, &p).expect("project updates");
+    // single quotes: YAML keeps a title with `"`, `<`, `&` as it is
+    let note = format!("title: '{title}'\n---\n\n{title}\n\n{text}\n");
+    for dir in [&org_notes, &project_notes] {
+        write(&dir.join(format!("{FILES_DAY}.md")), &note);
+    }
+    // the task's folder, found after the notes paths it may follow
+    let t: Task = db.get(task).expect("reads").expect("the task");
+    let dir = iter_core::agent::taskdir::of(&db, &p, &t).expect("the task folder");
+    dir.ensure().expect("the folder is made");
+    let page = format!("# {title}\n\n{text}\n");
+    write(&dir.notes_dir().join(format!("{FILES_NAME}.md")), &page);
+    write(&dir.sketches_dir().join(format!("{FILES_NAME}.md")), &page);
+    dir.write_run(&iter_core::fixtures::run(1, FILES_NAME))
+        .expect("the run is written");
+    write(&dir.run_log_path(1), &page);
+    write(&dir.run_prompt_path(1), &page);
+    write(
+        &config.join("instructions").join(format!("{FILES_NAME}.md")),
+        &format!("---\ndescription: '{title}'\n---\n\n{title}\n\n{text}\n"),
+    );
+    let transcripts = iter_core::config::config()
+        .transcripts_dir()
+        .expect("a transcripts folder");
+    let answer = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    write(
+        &transcripts.join(FILES_DAY).join("0900.md"),
+        &format!("# {FILES_DAY} 09:00\n\n- 09:00:00 {title}\n- 09:00:03 **iter:** {answer}\n"),
+    );
+}

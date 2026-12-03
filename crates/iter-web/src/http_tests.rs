@@ -4,7 +4,10 @@
 //! Each test runs again in a child process whose config folder and database are a scratch folder
 //! (`testutil::isolated_in`); one child per requirement, the cases grouped inside it.
 
-use super::testutil::{Answer, HOST, board_with_a_project, db, get, isolated_in, post, send};
+use super::testutil::{
+    Answer, FILES_DAY, FILES_NAME, HOST, board_with_a_project, db, get, isolated_in, page_files,
+    post, send,
+};
 use iter_core::{
     fixtures,
     models::{IMPORTANT_TAG, Organization, Project, Settings, Tag, Task, URGENT_TAG},
@@ -312,64 +315,6 @@ fn hostile_text_is_escaped_on_every_page() {
     );
 }
 
-/// The day of the hostile daily notes and chat transcript.
-const HOSTILE_DAY: &str = "2026-12-01";
-
-/// [`hostile_world`] with what the agent, instruction, note and chat pages show, each holding
-/// [`HOSTILE`] and [`HOSTILE_PROSE`]: run 1 of instruction `hostile` (its report and prompt) on
-/// the task, that instruction (description and body), a note and a sketch of the task, a daily
-/// note of the org and of the project, and a chat transcript of [`HOSTILE_DAY`]. All in the
-/// scratch config folder: (org, project, task).
-fn hostile_files() -> (i64, i64, i64) {
-    use iter_core::agent::taskdir;
-    let (org, project, task, _) = hostile_world();
-    let db = db();
-    let config = iter_core::config::config_dir().expect("the scratch config folder");
-    let write = |path: &std::path::Path, text: &str| {
-        std::fs::create_dir_all(path.parent().expect("a folder")).expect("its folder");
-        std::fs::write(path, text).expect("written");
-    };
-    // daily notes: the org's and the project's own folders
-    let org_notes = config.join("org-notes");
-    let project_notes = config.join("project-notes");
-    let mut o: Organization = db.get(org).expect("reads").expect("the org");
-    o.notes_path = org_notes.display().to_string();
-    db.update(org, &o).expect("org updates");
-    let mut p: Project = db.get(project).expect("reads").expect("the project");
-    p.notes_path = project_notes.display().to_string();
-    db.update(project, &p).expect("project updates");
-    let note = format!("title: '{HOSTILE}'\n---\n\n{HOSTILE}\n\n{HOSTILE_PROSE}\n");
-    for dir in [&org_notes, &project_notes] {
-        write(&dir.join(format!("{HOSTILE_DAY}.md")), &note);
-    }
-    // the task's folder (found after the notes paths, which it may follow)
-    let t: Task = db.get(task).expect("reads").expect("the task");
-    let dir = taskdir::of(&db, &p, &t).expect("the task folder");
-    dir.ensure().expect("the folder is made");
-    let text = format!("# {HOSTILE}\n\n{HOSTILE_PROSE}\n");
-    write(&dir.notes_dir().join("hostile.md"), &text);
-    write(&dir.sketches_dir().join("hostile.md"), &text);
-    dir.write_run(&fixtures::run(1, "hostile"))
-        .expect("the run is written");
-    write(&dir.run_log_path(1), &text);
-    write(&dir.run_prompt_path(1), &text);
-    write(
-        &config.join("instructions").join("hostile.md"),
-        &format!("---\ndescription: '{HOSTILE}'\n---\n\n{HOSTILE}\n\n{HOSTILE_PROSE}\n"),
-    );
-    // a chat transcript: a line said, a line answered
-    let transcripts = iter_core::config::config()
-        .transcripts_dir()
-        .expect("a transcripts folder");
-    write(
-        &transcripts.join(HOSTILE_DAY).join("0900.md"),
-        &format!(
-            "# {HOSTILE_DAY} 09:00\n\n- 09:00:00 {HOSTILE}\n- 09:00:03 **iter:** {HOSTILE} <script>alert(1)</script> [x](javascript:alert(1))\n"
-        ),
-    );
-    (org, project, task)
-}
-
 /// R3 (task 437): the agent, instruction, note and chat pages escape what they show of a run, an
 /// instruction, a note or a transcript, as [`hostile_text_is_escaped_on_every_page`] checks the
 /// others.
@@ -382,8 +327,9 @@ fn hostile_text_is_escaped_on_the_agent_instruction_note_and_chat_pages() {
     ) {
         return;
     }
-    let (org, project, task) = hostile_files();
-    let day = HOSTILE_DAY;
+    let (org, project, task, _) = hostile_world();
+    page_files(org, project, task, HOSTILE, HOSTILE_PROSE);
+    let (day, name) = (FILES_DAY, FILES_NAME);
     for path in [
         "/agents".to_string(),
         format!("/agent/{task}/1"),
@@ -391,12 +337,12 @@ fn hostile_text_is_escaped_on_the_agent_instruction_note_and_chat_pages() {
         format!("/agent/{task}/1?tab=output&raw=1"),
         format!("/task/{task}?tab=agent"),
         "/instructions".into(),
-        "/instruction/hostile".into(),
-        "/instruction/hostile?tab=agents".into(),
-        "/instruction/hostile?tab=settings".into(),
-        format!("/task/{task}/notes/hostile"),
-        format!("/task/{task}/notes/hostile?tab=edit"),
-        format!("/task/{task}/sketches/hostile"),
+        format!("/instruction/{name}"),
+        format!("/instruction/{name}?tab=agents"),
+        format!("/instruction/{name}?tab=settings"),
+        format!("/task/{task}/notes/{name}"),
+        format!("/task/{task}/notes/{name}?tab=edit"),
+        format!("/task/{task}/sketches/{name}"),
         format!("/task/{task}?tab=notes"),
         format!("/org/{org}/notes/{day}"),
         format!("/org/{org}/notes/{day}?tab=edit"),
