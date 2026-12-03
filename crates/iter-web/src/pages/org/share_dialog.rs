@@ -98,8 +98,8 @@ impl ShareForm {
                 .unwrap_or_default()
         };
         ShareForm {
-            from: get("from"),
-            to: get("to"),
+            from: get(crate::url::FROM),
+            to: get(crate::url::TO),
             modality: get("modality"),
             format: get("format"),
             organization: get("organization"),

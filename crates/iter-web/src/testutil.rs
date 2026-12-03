@@ -9,7 +9,7 @@ use std::{path::Path, process::Command};
 use topcoat::router::{Body, Method, StatusCode, request::Request, to_bytes};
 
 /// Set in the child: the test body runs there.
-const CHILD: &str = "ITER_WEB_TEST_CHILD";
+pub(crate) const CHILD: &str = "ITER_WEB_TEST_CHILD";
 
 pub(crate) const HOST: &str = "127.0.0.1:3000";
 pub(crate) const ORIGIN: &str = "http://127.0.0.1:3000";

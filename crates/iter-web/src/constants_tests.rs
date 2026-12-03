@@ -6,7 +6,7 @@
 
 use super::{
     shots_tests::{CHROME, DEFAULT_CHROME, FLAGS},
-    testutil::{DAY, get, isolated_in, ok, rules, seed, source, sources},
+    testutil::{CHILD as TEST_CHILD, DAY, get, isolated_in, ok, rules, seed, source, sources},
 };
 use std::{
     collections::BTreeSet,
@@ -278,6 +278,18 @@ fn measure(chrome: &str, dir: &Path, name: &str, path: &str, extra: &str) -> Str
 /// made taller than the CSS fallback (76px, 164px). Skipped, and says so, without Chrome.
 #[test]
 fn the_sticky_heights_are_measured_not_guessed() {
+    let chrome = std::env::var(CHROME).unwrap_or_else(|_| DEFAULT_CHROME.into());
+    let has_chrome = Path::new(&chrome).exists();
+    if !has_chrome && std::env::var_os(TEST_CHILD).is_none() {
+        // Said by the parent, whose stderr is the terminal's: the child's goes into the parent's
+        // `output()` and is never shown. Straight to the handle, not `eprintln!`: the harness
+        // captures the macros' output of a passing test, and a skip nobody sees reads as a pass.
+        use std::io::Write;
+        let _ = writeln!(
+            std::io::stderr(),
+            "SKIPPED the Chrome half of R6: no Chrome at {chrome} (set {CHROME})"
+        );
+    }
     if isolated_in(
         module_path!(),
         "the_sticky_heights_are_measured_not_guessed",
@@ -302,15 +314,8 @@ fn the_sticky_heights_are_measured_not_guessed() {
             "{path}: no script it loads publishes {property} from a ResizeObserver"
         );
     }
-    let chrome = std::env::var(CHROME).unwrap_or_else(|_| DEFAULT_CHROME.into());
-    if !Path::new(&chrome).exists() {
-        // Straight to the stderr handle, not `eprintln!`: the harness captures the macros'
-        // output of a passing test, and a skip nobody sees reads as a pass.
-        use std::io::Write;
-        let _ = writeln!(
-            std::io::stderr(),
-            "SKIPPED the Chrome half of R6: no Chrome at {chrome} (set {CHROME})"
-        );
+    if !has_chrome {
+        // the parent said so before running this child
         return;
     }
     let dir = home.join("r6");
