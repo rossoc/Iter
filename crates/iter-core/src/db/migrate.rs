@@ -111,7 +111,23 @@ impl Db {
         Step::new(Self::add_missing_columns),
         Step::new(Self::index_unfinished_tasks),
         Step::new(Self::record_done_at),
+        // `boards.retro_grace`, declared in `add_missing_columns`, and `retrospectives`
+        Step::new(Self::add_retrospectives),
     ];
+
+    /// A board's grace and one comment per board and two-week period (task 152).
+    pub(super) fn add_retrospectives(&self) -> Result<()> {
+        self.add_missing_columns()?;
+        self.conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS retrospectives (
+                board_id     INTEGER NOT NULL REFERENCES boards(id) ON DELETE CASCADE,
+                period_start TEXT NOT NULL,
+                comment      TEXT NOT NULL,
+                PRIMARY KEY (board_id, period_start)
+             );",
+        )?;
+        Ok(())
+    }
 
     /// `tasks.done_at` (`%Y-%m-%d %H:%M`, local): when a task last became done (task 152). Kept by
     /// triggers, so every path (CLI, MCP, web, sync, a raw `UPDATE`) records it; it is not a
@@ -394,7 +410,7 @@ impl Db {
     /// `CASCADE`: groups are containers, so deleting one must not take its projects, tasks and
     /// sessions with it.
     pub(super) fn add_missing_columns(&self) -> Result<()> {
-        const ADDED: [(&str, &str, &str); 16] = [
+        const ADDED: [(&str, &str, &str); 17] = [
             ("tasks", "matrix_placed", "INTEGER NOT NULL DEFAULT 0"),
             ("tasks", "start_time", "TEXT"),
             ("tasks", "duration", "INTEGER"),
@@ -435,6 +451,7 @@ impl Db {
                 "TEXT NOT NULL DEFAULT ''",
             ),
             ("projects", "agent_commands", "TEXT NOT NULL DEFAULT ''"),
+            ("boards", "retro_grace", "TEXT NOT NULL DEFAULT 'day'"),
         ];
         for (table, column, decl) in ADDED {
             if !self.column_exists(table, column)? {

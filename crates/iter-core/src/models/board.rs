@@ -1,5 +1,6 @@
 //! [`Board`], a calendar of projects, and [`Card`], a task as a board shows it.
 
+use crate::front::retro::Grace;
 use crate::models::{Priority, Project, ProjectGroup, Task};
 use iter_macros::{MarkdownBody, Table};
 use serde::{Deserialize, Serialize};
@@ -15,6 +16,12 @@ pub struct Board {
 
     #[serde(skip)]
     pub description: String,
+
+    /// How long after a task's scheduled end its board's retrospective still calls it on time
+    /// (task 152); chosen on the board's Settings form, kept by an edit of the file (skipped:
+    /// carried over).
+    #[serde(skip)]
+    pub retro_grace: Grace,
 }
 
 impl Board {

@@ -4,4 +4,5 @@
 pub mod day;
 pub mod matrix;
 pub mod query;
+pub mod retro;
 pub mod search;
