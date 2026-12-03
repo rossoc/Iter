@@ -587,6 +587,45 @@ fn every_design_page_is_linked_from_the_design_index() {
     );
 }
 
+/// The voice design page says what is built: its header said "Nothing is built" after task
+/// 344 shipped `iter listen`, and its built section kept facts later tasks changed (`voice`
+/// became a default feature, transcripts hold both sides since task 347) (task 404).
+#[test]
+fn the_voice_design_page_says_iter_listen_is_built() {
+    let page = read(&root().join("design/06-voice-orchestrator.md"));
+    let header = page
+        .split("\n## 1.")
+        .next()
+        .expect("design/06 has a text before its section 1");
+    assert!(
+        !header.contains("Nothing is built"),
+        "design/06's header still says nothing is built"
+    );
+    assert!(
+        header.contains("iter listen"),
+        "design/06's header does not name iter listen as built"
+    );
+    assert!(
+        header.contains("What was built"),
+        "design/06's header does not point to the section \"What was built\""
+    );
+    assert!(
+        !header.contains("a way to answer an awaiting session"),
+        "design/06's header names answering an awaiting session as missing; iter session say does it"
+    );
+    for stale in [
+        "off by default",
+        "with only the user's words",
+        "only for a question",
+        "never into its shell",
+    ] {
+        assert!(
+            !page.contains(stale),
+            "design/06 still says {stale:?}, which the code no longer does"
+        );
+    }
+}
+
 /// The problems with the design index table in `index` for the sorted design `pages`
 /// (`NN-name.md`), one line each naming the page or line and what is wrong; empty when the
 /// table has one aligned row `[NN – Title](NN-name.md) | what it covers` per page, in order.
