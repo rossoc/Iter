@@ -5,6 +5,7 @@ use std::path::PathBuf;
 
 use chrono::{NaiveDate, NaiveDateTime};
 
+use crate::agent::run::{Harness, RunRecord, Status};
 use crate::db::Db;
 use crate::models::{Board, Project, Session, Settings, Task, TaskStatus};
 
@@ -43,6 +44,27 @@ pub fn task(project_id: i64, name: &str) -> Task {
 
 pub fn add_task(db: &Db, project_id: i64, name: &str) -> i64 {
     db.insert(&task(project_id, name)).expect("task inserts")
+}
+
+/// Run `n` of `instruction`, finished: Claude on haiku at low effort, done with exit 0 on
+/// 2026-12-01, no worktree, started by iter (not a subagent). Override with struct update.
+pub fn run(n: u32, instruction: &str) -> RunRecord {
+    RunRecord {
+        n,
+        agent: Harness::Claude,
+        model: "haiku".into(),
+        effort: "low".into(),
+        instruction: instruction.into(),
+        wants_worktree: false,
+        status: Status::Done,
+        started: "2026-12-01 10:00:00".into(),
+        ended: Some("2026-12-01 10:05:00".into()),
+        exit_code: Some(0),
+        branch: None,
+        worktree: None,
+        pid: None,
+        subagent: false,
+    }
 }
 
 pub fn session(task_id: i64, start: NaiveDateTime, end: Option<NaiveDateTime>) -> Session {

@@ -11,7 +11,7 @@
 
 use super::testutil::{get, isolated_in};
 use iter_core::{
-    agent::run::{Harness, RunRecord, Status},
+    agent::run::RunRecord,
     agent::taskdir,
     config::{config, config_dir},
     db::Db,
@@ -49,20 +49,8 @@ fn add_run(db: &Db, project: i64, instruction: &str, subagent: bool) -> i64 {
     let dir = taskdir::of(db, &owner, &stored).expect("the task folder");
     dir.ensure().expect("the folder is made");
     dir.write_run(&RunRecord {
-        n: 1,
-        agent: Harness::Claude,
-        model: "haiku".into(),
-        effort: "low".into(),
-        instruction: instruction.into(),
-        wants_worktree: false,
-        status: Status::Done,
-        started: "2026-12-01 10:00:00".into(),
-        ended: Some("2026-12-01 10:05:00".into()),
-        exit_code: Some(0),
-        branch: None,
-        worktree: None,
-        pid: None,
         subagent,
+        ..fixtures::run(1, instruction)
     })
     .expect("the run is written");
     task

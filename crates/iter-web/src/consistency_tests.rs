@@ -11,7 +11,6 @@ use super::{
     testutil::{Answer, Html, board_with_a_project, db, get, isolated_in, org, post},
 };
 use iter_core::{
-    agent::run::{Harness, RunRecord, Status},
     agent::taskdir,
     config::config,
     fixtures,
@@ -243,23 +242,8 @@ fn add_run(task: i64) {
         .expect("the project");
     let dir = taskdir::of(&db, &project, &task).expect("the task folder");
     dir.ensure().expect("the folder is made");
-    dir.write_run(&RunRecord {
-        n: 1,
-        agent: Harness::Claude,
-        model: "haiku".into(),
-        effort: "low".into(),
-        instruction: "review".into(),
-        wants_worktree: false,
-        status: Status::Done,
-        started: "2026-12-01 10:00:00".into(),
-        ended: Some("2026-12-01 10:05:00".into()),
-        exit_code: Some(0),
-        branch: None,
-        worktree: None,
-        pid: None,
-        subagent: false,
-    })
-    .expect("the run is written");
+    dir.write_run(&fixtures::run(1, "review"))
+        .expect("the run is written");
 }
 
 // ---------------------------------------------------------------- B1 dismiss
