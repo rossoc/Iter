@@ -128,9 +128,19 @@ fn spawn_error(source: std::io::Error) -> IterError {
     }
 }
 
+/// The `security` tool, the only way iter reaches the keychain. A test build (`cfg(test)` or the
+/// feature `test-support`) panics here instead: a keychain prompt during a test run once forced a
+/// reboot (task 445), so tests use `fake::MemoryKeys` and never the user's login keychain.
+fn security() -> Command {
+    #[cfg(any(test, feature = "test-support"))]
+    panic!("a test reached the real keychain: use secret::fake::MemoryKeys instead");
+    #[cfg(not(any(test, feature = "test-support")))]
+    Command::new("security")
+}
+
 impl Keychain {
     fn session(&self, command: &str) -> Result<bool> {
-        let mut child = Command::new("security")
+        let mut child = security()
             .arg("-i")
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
@@ -157,7 +167,7 @@ fn quotable(value: &str) -> Result<&str> {
 
 impl KeyStore for Keychain {
     fn get(&self, organization: &str) -> Result<Option<Secret>> {
-        let out = Command::new("security")
+        let out = security()
             .args([
                 "find-generic-password",
                 "-s",
