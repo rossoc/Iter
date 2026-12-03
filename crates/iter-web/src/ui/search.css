@@ -2,13 +2,13 @@
 /* 32px tall with the corner of .button, as the AI button beside it at rest (voice.css) */
 .search-btn{display:inline-flex;align-items:center;gap:7px;margin-left:auto;height:32px;padding:0 10px 0 12px;border:1px solid var(--line-2);border-radius:var(--r-md);
   background:transparent;color:var(--muted);font:inherit;font-size:var(--t-small);font-weight:500;cursor:pointer;
-  transition:background var(--fast) var(--ease-out),color var(--fast) var(--ease-out)}
+  transition:var(--t-bg),var(--t-color)}
 .search-btn:hover,.search-btn:focus-visible{background:var(--bg-2);color:var(--fg)}
 .search-btn[hidden],.palette[hidden]{display:none}
 kbd{display:inline-block;min-width:1.5em;padding:0 5px;border:1px solid var(--line-2);border-bottom-width:2px;border-radius:var(--r-sm);
   background:var(--bg-2);color:var(--muted);font:inherit;font-family:var(--mono);font-size:var(--t-small);line-height:1.5;text-align:center}
 
-.palette{position:fixed;inset:0;z-index:40;display:grid;justify-items:center;align-items:start;padding:10dvh 16px 16px}
+.palette{position:fixed;inset:0;z-index:var(--z-overlay);display:grid;justify-items:center;align-items:start;padding:10dvh 16px 16px}
 .palette-backdrop{position:fixed;inset:0;background:color-mix(in srgb,var(--bg) 55%,transparent);
   backdrop-filter:blur(6px) saturate(1.2);-webkit-backdrop-filter:blur(6px) saturate(1.2)}
 .palette-box{position:relative;display:grid;grid-template-rows:auto minmax(0,1fr) auto;width:min(1100px,100%);height:min(640px,78dvh);overflow:hidden;overflow:clip;

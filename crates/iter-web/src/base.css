@@ -1,8 +1,10 @@
 /* Tokens, themes, links, focus, motion. Component rules live in ui/*.css (concatenated, ui/mod.rs). */
 
-/* Breakpoints stay literal (a media query cannot read a token): max-width 900px (columns
-   stack, sticky parts turn static), max-width 600px (tables stack), max-height 600px
-   (landscape phone), pointer:coarse (a finger needs --touch). */
+/* Breakpoints stay literal (a media query cannot read a token), and only these, a test checks
+   (constants_tests.rs): max-width 900px (columns stack, sticky parts turn static) and its other
+   side min-width 901px, max-width 700px (the top bar wraps), max-width 600px (tables stack),
+   max-width 420px (the nav drops its icons), max-height 600px (landscape phone); and
+   pointer:coarse (a finger needs --touch). */
 :root{
   --r-sm:4px;--r-md:8px;--r-lg:12px;--r-pill:999px;
   /* the type scale (design/04 P12): labels and eyebrows, small text, body, titles; off it
@@ -10,6 +12,15 @@
   --t-label:.6875rem;--t-small:.8125rem;--t-body:.9375rem;--t-title:1.25rem;
   --ease-out:cubic-bezier(.22,1,.36,1);--fast:150ms;--med:250ms;--slow:350ms;
   --touch:44px;
+  /* a control's height (buttons, fields, the pop-up's close), and the larger one of the day and
+     search bars */
+  --control-h:36px;--control-h-lg:38px;
+  /* the page's layers, bottom to top: the sticky head, the top bar (and the AI button at rest),
+     pop-overs, a pop-up, a pop-up's menu, the palette and the toasts, the open chat. Inside a
+     component, 1-3 and -1 stay literal. */
+  --z-sticky:5;--z-bar:10;--z-pop:20;--z-modal:30;--z-menu:35;--z-overlay:40;--z-voice:45;
+  /* the hover transitions of a colour and a background */
+  --t-color:color var(--fast) var(--ease-out);--t-bg:background var(--fast) var(--ease-out);
   --card-w:15rem;
   --main-w:1180px;--main-pad-max:72px;--main-pad:clamp(20px,5vw,var(--main-pad-max));
   --measure:68ch
@@ -36,7 +47,7 @@
   --muted:#9699a8;
   --faint:#8c90a3;
   --accent:#ff9e64;
-  --on-accent:#24283b;
+  --on-accent:var(--bg);
   --ok:#9ece6a;
   --danger:#f7768e;
   --shadow:none;--shadow-lift:0 10px 28px -12px rgb(0 0 0/.55)
@@ -76,7 +87,7 @@ html:has(.pickbar){--sticky-h:var(--pickbar-h)}
 :root{--line-w:2px}  /* whole pixels: a fractional width rounds differently per link */
 .u{background:linear-gradient(var(--control-line),var(--control-line)) no-repeat left bottom/100% 1px,
     linear-gradient(var(--accent),var(--accent)) no-repeat right bottom/0 var(--line-w);padding-bottom:2px;
-  transition:background-size var(--slow) var(--ease-out),color var(--fast) var(--ease-out)}
+  transition:background-size var(--slow) var(--ease-out),var(--t-color)}
 a:hover .u,a.u:hover,a:focus-visible .u,a.u:focus-visible{background-position:left bottom,left bottom;background-size:100% 1px,100% var(--line-w)}
 a.u:hover,a:hover>.u{color:var(--accent)}
 /* forced colors drop backgrounds, so the gradient line is gone: underline */

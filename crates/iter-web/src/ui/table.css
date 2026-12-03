@@ -4,7 +4,7 @@
 .tbl td{padding:12px 14px;border-bottom:1px solid var(--line)}
 .tbl td:first-child{overflow-wrap:anywhere}  /* a long name wraps, also at 320px */
 .tbl th:first-child,.tbl td:first-child{padding-left:4px}
-.tbl tbody tr{position:relative;transition:background var(--fast) var(--ease-out)}
+.tbl tbody tr{position:relative;transition:var(--t-bg)}
 .tbl tbody tr:not(.add,.section,.no-rows):hover{background:var(--bg-2)}
 .tbl .muted{color:var(--muted)}
 .tbl a.cover::after{content:"";position:absolute;inset:0}
@@ -15,7 +15,7 @@
 .tbl .add-form{margin:0}
 .tbl .add-link{display:flex;width:100%;box-sizing:border-box;align-items:center;gap:8px;padding:12px 14px 12px 4px;
   border:0;background:none;font:inherit;font-weight:500;color:var(--fg);text-align:left;cursor:pointer;
-  transition:color var(--fast) var(--ease-out)}
+  transition:var(--t-color)}
 .tbl .add-link::after{content:"";position:absolute;inset:0}
 .tbl tr.add:hover .add-link{color:var(--accent)}
 .tbl:not(:has(tbody tr:not(.add,.section,.no-rows):hover)) tr.add{background:var(--bg-2)}

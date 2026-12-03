@@ -1,7 +1,7 @@
 /* one underline at a time: under the current tab; hovering or focusing another slides it there, as the links' line does (base.css .u) */
 .tabs{display:flex;flex-wrap:wrap;column-gap:24px;margin:0 0 var(--head-gap);border-bottom:1px solid var(--line)}
 .tabs a{position:relative;display:inline-flex;align-items:center;gap:8px;padding:10px 0 12px;color:var(--muted);font-weight:500;
-  transition:color var(--fast) var(--ease-out)}
+  transition:var(--t-color)}
 .tabs a::after{content:"";position:absolute;left:0;right:0;bottom:-1px;height:var(--line-w);background:var(--accent);
   transform:scaleX(0);transform-origin:right;transition:transform var(--slow) var(--ease-out)}
 .tabs a[aria-current],.tabs a:hover,.tabs a:focus-visible{color:var(--fg)}

@@ -3,7 +3,7 @@
 .day-pick{position:relative;margin:0}
 .day-title{margin:0;font-size:var(--t-title);font-weight:650;letter-spacing:-.02em}
 .day-label{display:inline-flex;align-items:center;gap:8px;padding:2px 8px;margin-inline:-8px;border-radius:var(--r-sm);cursor:pointer;
-  transition:background var(--fast) var(--ease-out),color var(--fast) var(--ease-out)}
+  transition:var(--t-bg),var(--t-color)}
 .day-label .i{color:var(--muted)}
 .day-label:hover,.day-pick:focus-within .day-label{background:var(--accent-tint);color:var(--accent)}
 .day-label:hover .i{color:inherit}
@@ -12,7 +12,7 @@
 .day-input{position:absolute;left:0;bottom:0;width:1px;height:1px;padding:0;border:0;opacity:0;pointer-events:none}
 .day-tools{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
 .day-nav{display:flex;gap:6px}
-.day-nav .button{justify-content:center;min-width:38px;min-height:38px;padding-block:0}
+.day-nav .button{justify-content:center;min-width:var(--control-h-lg);min-height:var(--control-h-lg);padding-block:0}
 .day-nav .button[aria-current]{background:var(--accent-tint);border-color:transparent;color:var(--accent)}
 @media (forced-colors:active){.day-nav .button[aria-current]{outline:2px solid Highlight;outline-offset:-2px}}
 @media (pointer:coarse){.day-nav .button{min-width:var(--touch);min-height:var(--touch)}}

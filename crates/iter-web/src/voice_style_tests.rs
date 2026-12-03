@@ -1600,9 +1600,14 @@ fn the_button_shows_the_icon_of_its_mode() {
 fn the_button_and_the_chat_stack_in_their_place() {
     let css = Sheet::at(&ALL, WIDE);
     let mut wrong = Vec::new();
+    // a layer is base.css's `var(--z-*)` (task 176): read through to its number
     let z = |chain: Vec<El>| {
-        css.get(&chain, &["z-index"])
-            .and_then(|z| z.parse::<i32>().ok())
+        let z = css.get(&chain, &["z-index"])?;
+        let z = match z.strip_prefix("var(").and_then(|r| r.strip_suffix(')')) {
+            Some(name) => css.var(&chain, name)?,
+            None => z,
+        };
+        z.parse::<i32>().ok()
     };
     let bar = z(path("html body header.bar")).expect(".bar has a z-index");
     let palette = z(path("html.palette-open body div.palette")).expect(".palette has a z-index");

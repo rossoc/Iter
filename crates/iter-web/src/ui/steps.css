@@ -26,7 +26,7 @@
 .plan-rail ol{list-style:none;margin:10px 0 0;padding:0}
 .plan-rail li+li{margin-top:2px}
 .toc a,.plan-rail a,.plan-rail .loose{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:baseline;gap:2px 12px;padding:8px 10px;border-radius:var(--r-md);
-  transition:background var(--fast) var(--ease-out)}
+  transition:var(--t-bg)}
 .plan-rail a:hover{background:var(--bg-2)}
 .plan-rail a[aria-current]{background:var(--bg-2);color:var(--accent)}
 .toc .name,.plan-rail .name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500}

@@ -43,7 +43,7 @@ main:has(.chat){max-width:none;padding:0}
   display:flex;flex-direction:column;justify-content:center;align-items:flex-end;padding:24px 14px 96px}
 .chat-index a{position:relative;display:flex;justify-content:flex-end;align-items:center;width:28px;min-height:14px}
 .chat-index a::before{content:"";width:12px;height:2px;border-radius:2px;background:var(--line-2);
-  transition:width var(--fast) var(--ease-out),background var(--fast) var(--ease-out)}
+  transition:width var(--fast) var(--ease-out),var(--t-bg)}
 .chat-index a:hover::before,.chat-index a:focus-visible::before{width:18px;background:var(--muted)}
 .chat-index a[aria-current]::before{width:22px;height:3px;background:var(--accent)}
 /* the session's time and first words, left of the tick, while pointed at or focused */

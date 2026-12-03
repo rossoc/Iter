@@ -14,7 +14,7 @@
 .prose li:has(>input[type=checkbox]){list-style:none;margin-left:-1.4em}
 .prose li>input[type=checkbox]{width:1em;height:1em;margin:0 .5em 0 0;vertical-align:-.125em;accent-color:var(--accent)}
 .prose a{text-decoration:underline;text-decoration-color:var(--control-line);text-underline-offset:.2em;
-  transition:color var(--fast) var(--ease-out),text-decoration-color var(--fast) var(--ease-out)}
+  transition:var(--t-color),text-decoration-color var(--fast) var(--ease-out)}
 .prose a:hover,.prose a:focus-visible{color:var(--accent);text-decoration-color:var(--accent)}
 .prose pre{padding:12px 14px;background:var(--bg-3);border-radius:var(--r-md);overflow-x:auto;line-height:1.5}
 .prose pre code{padding:0;background:none;font-size:.85em}

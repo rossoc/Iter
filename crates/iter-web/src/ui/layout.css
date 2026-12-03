@@ -6,7 +6,7 @@
 }
 .jump[hidden]{display:none}
 /* under the top bar (--bar-h); the heights anchors must clear (--sticky-h) are tokens in base.css */
-.sticky-head{position:sticky;top:var(--bar-h);z-index:5;background:var(--bg)}
+.sticky-head{position:sticky;top:var(--bar-h);z-index:var(--z-sticky);background:var(--bg)}
 @media (max-width:900px),(max-height:600px){.sticky-head{position:static}}
 /* sticky beside the day; scrolls inside itself when taller than the screen, plain when narrow or
    short. The padding leaves room for a card's shadow and lift, which scrolling would clip. */

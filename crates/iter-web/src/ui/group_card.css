@@ -6,7 +6,7 @@
 .group header{display:flex;align-items:baseline;gap:12px;padding-bottom:12px;margin-bottom:10px;border-bottom:1px solid var(--line)}
 .group h2{margin:0;font-size:var(--t-title);font-weight:600;letter-spacing:-.015em}
 .group h2 a{display:inline-flex;align-items:center;gap:6px}
-.group h2 a .i{width:.85em;height:.85em;color:var(--faint);transition:transform var(--fast) var(--ease-out),color var(--fast) var(--ease-out)}
+.group h2 a .i{width:.85em;height:.85em;color:var(--faint);transition:transform var(--fast) var(--ease-out),var(--t-color)}
 .group h2 a:hover .i{color:var(--accent)}
 /* the lift and the arrow's nudge are motion */
 @media (prefers-reduced-motion:no-preference){

@@ -1,4 +1,4 @@
-.bar{position:sticky;top:0;z-index:10;display:flex;align-items:center;gap:24px;height:var(--bar-h);padding:0 20px;
+.bar{position:sticky;top:0;z-index:var(--z-bar);display:flex;align-items:center;gap:24px;height:var(--bar-h);padding:0 20px;
   border-bottom:1px solid var(--line);
   background:color-mix(in srgb,var(--bg) 78%,transparent);backdrop-filter:saturate(1.4) blur(12px)}
 .brand{display:flex;align-items:center;gap:8px;font-weight:650;font-size:var(--t-title);letter-spacing:-.02em}
@@ -8,7 +8,7 @@
 /* The pill (design/04 P13): one sliding highlight behind the current link of a set of sibling
    pages or presets (the nav, the report's period presets), moving to the hovered/focused one. */
 .pills a{position:relative;isolation:isolate;border-radius:var(--r-pill);color:var(--muted);font-weight:500;
-  transition:color var(--fast) var(--ease-out)}
+  transition:var(--t-color)}
 .pills a::before{content:"";position:absolute;inset:0;z-index:-1;border-radius:inherit;background:var(--accent-tint);
   transform:scaleX(0);transform-origin:right;transition:transform var(--slow) var(--ease-out)}
 .pills a[aria-current],.pills a:hover,.pills a:focus-visible{color:var(--accent)}
@@ -17,7 +17,7 @@
 .pills:has(a:hover,a:focus-visible) a[aria-current]:not(:hover,:focus-visible)::before{transform:scaleX(0);transform-origin:right}
 @media (forced-colors:active){.pills a[aria-current]{text-decoration:underline;text-underline-offset:6px;outline:2px solid Highlight;outline-offset:-2px}}
 
-.skip{position:absolute;left:12px;top:-64px;z-index:20;padding:8px 14px;border-radius:var(--r-md);background:var(--accent);
+.skip{position:absolute;left:12px;top:-64px;z-index:var(--z-pop);padding:8px 14px;border-radius:var(--r-md);background:var(--accent);
   color:var(--on-accent);font-weight:500}
 .skip:focus{top:8px}
 

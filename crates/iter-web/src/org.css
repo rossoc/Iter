@@ -1,6 +1,6 @@
 /* The Organization report tab only (org_report.rs); bundled last, so these classes are global. */
 
-.period{--control-h:36px;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px 24px;margin-bottom:28px}
+.period{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px 24px;margin-bottom:28px}
 .period .day-nav .button[aria-disabled]{opacity:.4;pointer-events:none}
 .presets{box-sizing:border-box;height:var(--control-h);display:flex;align-items:stretch;gap:4px;padding:3px;border:1px solid var(--line);border-radius:var(--r-pill);background:var(--bg-2)}
 /* the pill is the nav's (`.pills`, ui/frame.css) */
@@ -19,7 +19,7 @@
 .sharing{display:grid;gap:16px}
 .share-modes[hidden]{display:none}
 .share-modes{position:relative;display:flex;gap:8px;margin:0;padding:0;border:0}
-.share-modes .mode{display:inline-flex;align-items:center;gap:8px;min-height:var(--control-h,36px);padding:0 14px;border:1px solid var(--line-2);border-radius:var(--r-md);
+.share-modes .mode{display:inline-flex;align-items:center;gap:8px;min-height:var(--control-h);padding:0 14px;border:1px solid var(--line-2);border-radius:var(--r-md);
   font-size:var(--t-small);font-weight:500;cursor:pointer}
 .share-modes .mode:hover{background:var(--bg-2)}
 .share-modes .mode:has(input:checked){border-color:var(--accent);background:var(--accent-tint);color:var(--accent)}

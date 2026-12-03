@@ -15,9 +15,9 @@ input[type=date]{--cal-w:14px;--cal-gap:8px}
 input[type=date]::-webkit-calendar-picker-indicator{width:var(--cal-w);height:var(--cal-w);margin:0 0 0 var(--cal-gap);padding:0;cursor:pointer;
   background:var(--muted);-webkit-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M8 2v3M16 2v3'/%3E%3Crect x='3' y='3' width='18' height='18' rx='2'/%3E%3Cpath d='M3 9h18'/%3E%3C/svg%3E") center/contain no-repeat;mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M8 2v3M16 2v3'/%3E%3Crect x='3' y='3' width='18' height='18' rx='2'/%3E%3Cpath d='M3 9h18'/%3E%3C/svg%3E") center/contain no-repeat;
   transition:background-color var(--fast) var(--ease-out)}
-input[type=date]::-webkit-datetime-edit{transition:color var(--fast) var(--ease-out)}
+input[type=date]::-webkit-datetime-edit{transition:var(--t-color)}
 input[type=date]::-webkit-datetime-edit-month-field,input[type=date]::-webkit-datetime-edit-day-field,
-input[type=date]::-webkit-datetime-edit-year-field{transition:color var(--fast) var(--ease-out)}
+input[type=date]::-webkit-datetime-edit-year-field{transition:var(--t-color)}
 input[type=date]::-webkit-datetime-edit-month-field:hover,input[type=date]::-webkit-datetime-edit-day-field:hover,
 input[type=date]::-webkit-datetime-edit-year-field:hover{color:var(--accent)}
 input[type=date].whole::-webkit-datetime-edit,input[type=date].whole::-webkit-datetime-edit-month-field,

@@ -1,13 +1,13 @@
 /* fixed over the page; the backdrop is itself the way out (a link); a sheet under 600px */
-.modal{position:fixed;inset:0;z-index:30;display:grid;place-items:center;padding:16px;overflow:auto}
+.modal{position:fixed;inset:0;z-index:var(--z-modal);display:grid;place-items:center;padding:16px;overflow:auto}
 .modal-backdrop{position:fixed;inset:0;cursor:default;
   background:color-mix(in srgb,var(--bg) 55%,transparent);backdrop-filter:blur(6px) saturate(1.2);-webkit-backdrop-filter:blur(6px) saturate(1.2)}
 .modal-box{position:relative;width:100%;max-width:40rem;max-height:calc(100dvh - 32px);overflow:auto;padding:22px 26px 26px;
   background:var(--bg);border:1px solid var(--line-2);border-radius:var(--r-lg);box-shadow:var(--shadow-lift)}
 .modal-head{display:flex;align-items:center;justify-content:space-between;gap:16px;margin:0 0 16px}
 .modal-head h2{margin:0;font-size:var(--t-title);font-weight:650;letter-spacing:-.02em}
-.modal-x{display:inline-flex;align-items:center;justify-content:center;width:36px;height:36px;border-radius:var(--r-md);color:var(--muted);
-  font-size:var(--t-title);transition:background var(--fast) var(--ease-out),color var(--fast) var(--ease-out)}
+.modal-x{display:inline-flex;align-items:center;justify-content:center;width:var(--control-h);height:var(--control-h);border-radius:var(--r-md);color:var(--muted);
+  font-size:var(--t-title);transition:var(--t-bg),var(--t-color)}
 .modal-x:hover{background:var(--bg-2);color:var(--fg)}
 .modal .form{max-width:none}
 @media (pointer:coarse){.modal-x{width:var(--touch);height:var(--touch)}}
