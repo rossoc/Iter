@@ -389,4 +389,109 @@ mod tests {
             "a file renamed over the database was read through the old connection"
         );
     }
+
+    /// The bytes of `<path>-wal`; 0 when there is none.
+    fn wal_len(path: &std::path::Path) -> u64 {
+        let mut wal = path.as_os_str().to_owned();
+        wal.push("-wal");
+        std::fs::metadata(wal).map_or(0, |m| m.len())
+    }
+
+    /// Another database file, with the organization `name` (checkpointed: its journal is gone),
+    /// renamed over the one at `path`, whose journal goes with it.
+    fn replace_with(path: &std::path::Path, name: &str) {
+        let other = path.with_file_name("other.db");
+        org_named(&Db::open(&other).expect("opens"), name);
+        remove_files(path, &["-wal", "-shm"]);
+        std::fs::rename(&other, path).expect("renames over the database");
+    }
+
+    /// The names of the organizations of a connection opened apart, as another process would.
+    fn org_names_apart(path: &std::path::Path) -> Vec<String> {
+        Db::open(path)
+            .expect("opens")
+            .list::<iter_core::models::Organization>()
+            .expect("the organizations read")
+            .into_iter()
+            .map(|o| o.name)
+            .collect()
+    }
+
+    /// Task 501 R1: a request holds its connection while the database file is replaced; a second
+    /// request opens the new file and commits a row, left in `<path>-wal`, and still holds its
+    /// connection; the first gives its connection back and a third request runs. The row stays:
+    /// `<path>-wal` is the new file's journal and was not deleted. Characterisation: passes today.
+    /// The first is given back with the old file's identity and the third closes it, but SQLite's
+    /// close skips its checkpoint and its delete of `<path>-wal`/`-shm` when the path no longer
+    /// names the file it opened (pager.c `databaseIsUnmoved`, `SQLITE_FCNTL_HAS_MOVED`).
+    #[test]
+    fn a_connection_held_across_a_replace_keeps_the_new_files_journal() {
+        let name = "a_connection_held_across_a_replace_keeps_the_new_files_journal";
+        if crate::testutil::isolated_in(module_path!(), name, None) {
+            return;
+        }
+        let path = iter_core::config::config()
+            .db_path()
+            .expect("a scratch database path");
+        let held = fresh_db().expect("opens");
+        org_named(&held, "old");
+
+        replace_with(&path, "new");
+        let second = fresh_db().expect("opens");
+        org_named(&second, "committed");
+        assert!(
+            wal_len(&path) > 0,
+            "the second request's row is not in <path>-wal, so the test shows nothing"
+        );
+
+        drop(held);
+        drop(fresh_db().expect("opens"));
+        assert!(
+            wal_len(&path) > 0,
+            "<path>-wal, the new file's journal, was deleted by closing the old file's connection"
+        );
+        assert_eq!(
+            org_names_apart(&path),
+            ["committed", "new"],
+            "the row committed into the new file was lost"
+        );
+        drop(second);
+    }
+
+    /// Task 501 R2: an idle connection over a replaced file is closed by the next request, while
+    /// a connection opened apart (another `iter` process) has the new file open with a committed
+    /// row in `<path>-wal`. The row stays. Characterisation: passes today, for the same reason as
+    /// R1 (SQLite does not clean up the journal of a file the path no longer names), not because
+    /// `kept_db` closes stale connections before it opens, which orders only this process's.
+    #[test]
+    fn closing_a_stale_idle_connection_keeps_another_connections_journal() {
+        let name = "closing_a_stale_idle_connection_keeps_another_connections_journal";
+        if crate::testutil::isolated_in(module_path!(), name, None) {
+            return;
+        }
+        let path = iter_core::config::config()
+            .db_path()
+            .expect("a scratch database path");
+        org_named(&fresh_db().expect("opens"), "old");
+
+        replace_with(&path, "new");
+        let apart = Db::open(&path).expect("opens");
+        org_named(&apart, "committed");
+        assert!(
+            wal_len(&path) > 0,
+            "the row opened apart is not in <path>-wal, so the test shows nothing"
+        );
+
+        drop(fresh_db().expect("opens"));
+        assert!(
+            wal_len(&path) > 0,
+            "<path>-wal, the new file's journal, was deleted by closing the stale idle connection"
+        );
+        assert_eq!(
+            org_names_apart(&path),
+            ["committed", "new"],
+            "the row committed apart into the new file was lost"
+        );
+        drop(apart);
+    }
 }
