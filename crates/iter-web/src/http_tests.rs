@@ -4,7 +4,10 @@
 //! Each test runs again in a child process whose config folder and database are a scratch folder
 //! (`testutil::isolated_in`); one child per requirement, the cases grouped inside it.
 
-use super::testutil::{Answer, HOST, board_with_a_project, db, get, isolated_in, post, send};
+use super::testutil::{
+    Answer, FILES_DAY, FILES_NAME, HOST, board_with_a_project, db, get, isolated_in, page_files,
+    post, send,
+};
 use iter_core::{
     fixtures,
     models::{IMPORTANT_TAG, Organization, Project, Settings, Tag, Task, URGENT_TAG},
@@ -139,6 +142,12 @@ fn the_http_surface_answers_pages_and_statuses() {
 const HOSTILE: &str = "<img src=x onerror=1>\"&";
 /// A description with raw HTML and a script link.
 const HOSTILE_PROSE: &str = "<script>alert(1)</script>\n\n[x](javascript:alert(1))";
+/// What [`page_files`] seeds as the title of its notes, run, instruction and chat line: hostile
+/// like [`HOSTILE`] but distinct from the row names, so a page is seen to show its own text, and
+/// with a single quote, which the YAML front matter must keep (task 437).
+const SEEDED: &str = "<b data-x=1>\"&seeded'";
+/// [`SEEDED`] as it reads escaped, up to the quotes, which escapers spell differently.
+const SEEDED_ESCAPED: [&str; 2] = ["&lt;b data-x=1&gt;", "&amp;seeded"];
 /// A tag colour written past validation: CSS that is not `#rrggbb`.
 const BAD_COLOR: &str = "red;background:url(x)";
 
@@ -224,6 +233,43 @@ fn styles(html: &str) -> Vec<&str> {
         .collect()
 }
 
+/// Page `path` answers 200, keeps raw HTML and script links out, and builds no `style=` from a
+/// colour that is not `#rrggbb`. Returns the page.
+fn assert_safe(path: &str) -> Answer {
+    let page = get(path);
+    assert_eq!(page.status, StatusCode::OK, "{path}: {}", page.body);
+    let markup = outside_attribute_values(&page.body);
+    assert!(
+        !markup.contains("<img src=x"),
+        "{path}: a raw <img> outside an attribute"
+    );
+    assert!(
+        !page.body.contains("onerror=1>\""),
+        "{path}: a raw quote after the name breaks out of an attribute"
+    );
+    assert!(!markup.contains("<script>alert"), "{path}: a raw <script>");
+    assert!(
+        !page.body.contains("href=\"javascript:"),
+        "{path}: a javascript: link"
+    );
+    for style in styles(&page.body) {
+        assert!(
+            !style.contains("url(x)") && !style.contains(BAD_COLOR),
+            "{path}: a tag colour that is not #rrggbb reached style=\"{style}\""
+        );
+    }
+    page
+}
+
+/// [`assert_safe`], and page `path` shows the hostile name escaped.
+fn assert_escaped(path: &str) {
+    let page = assert_safe(path);
+    assert!(
+        page.body.contains("&lt;img"),
+        "{path}: the name is shown, escaped"
+    );
+}
+
 /// R2: every page that shows the hostile rows escapes them, keeps the description's raw HTML and
 /// script link out, and builds no chip `style=` from a colour that is not `#rrggbb`.
 #[test]
@@ -253,32 +299,7 @@ fn hostile_text_is_escaped_on_every_page() {
         format!("/board/{board}/info"),
     ];
     for path in &pages {
-        let page = get(path);
-        assert_eq!(page.status, StatusCode::OK, "{path}: {}", page.body);
-        let markup = outside_attribute_values(&page.body);
-        assert!(
-            page.body.contains("&lt;img"),
-            "{path}: the name is shown, escaped"
-        );
-        assert!(
-            !markup.contains("<img src=x"),
-            "{path}: a raw <img> outside an attribute"
-        );
-        assert!(
-            !page.body.contains("onerror=1>\""),
-            "{path}: a raw quote after the name breaks out of an attribute"
-        );
-        assert!(!markup.contains("<script>alert"), "{path}: a raw <script>");
-        assert!(
-            !page.body.contains("href=\"javascript:"),
-            "{path}: a javascript: link"
-        );
-        for style in styles(&page.body) {
-            assert!(
-                !style.contains("url(x)") && !style.contains(BAD_COLOR),
-                "{path}: a tag colour that is not #rrggbb reached style=\"{style}\""
-            );
-        }
+        assert_escaped(path);
     }
 
     // the style check above passes on a page with no chip at all: the task page draws the
@@ -303,6 +324,64 @@ fn hostile_text_is_escaped_on_every_page() {
     assert!(
         !open.contains("style="),
         "a colour that is not #rrggbb gives the chip no style: {chip}"
+    );
+}
+
+/// R3, R6 (task 437): the agent, instruction, note and chat pages escape what they show of a run,
+/// an instruction, a note or a transcript, as [`hostile_text_is_escaped_on_every_page`] checks the
+/// others, and each shows its own seeded [`SEEDED`] text, escaped, not only the row names.
+#[test]
+fn hostile_text_is_escaped_on_the_agent_instruction_note_and_chat_pages() {
+    if isolated_in(
+        module_path!(),
+        "hostile_text_is_escaped_on_the_agent_instruction_note_and_chat_pages",
+        None,
+    ) {
+        return;
+    }
+    let (org, project, task, _) = hostile_world();
+    page_files(org, project, task, SEEDED, HOSTILE_PROSE);
+    let (day, name) = (FILES_DAY, FILES_NAME);
+    // (page, whether it shows the seeded text; a list page shows only names, given why)
+    let mut unseen = Vec::new();
+    for (path, shows_seeded) in [
+        // the runs list shows names (task, instruction), not a run's log or prompt
+        ("/agents".to_string(), false),
+        (format!("/agent/{task}/1"), true),
+        (format!("/agent/{task}/1?tab=prompt"), true),
+        (format!("/agent/{task}/1?tab=output&raw=1"), true),
+        // the task's agent tab lists its runs by instruction name
+        (format!("/task/{task}?tab=agent"), false),
+        ("/instructions".into(), true),
+        (format!("/instruction/{name}"), true),
+        // the Agents tab is a table of runs: agent, task and status
+        (format!("/instruction/{name}?tab=agents"), false),
+        (format!("/instruction/{name}?tab=settings"), true),
+        (format!("/task/{task}/notes/{name}"), true),
+        (format!("/task/{task}/notes/{name}?tab=edit"), true),
+        (format!("/task/{task}/sketches/{name}"), true),
+        (format!("/task/{task}?tab=notes"), true),
+        (format!("/org/{org}/notes/{day}"), true),
+        (format!("/org/{org}/notes/{day}?tab=edit"), true),
+        (format!("/org/{org}?tab=notes"), true),
+        (format!("/project/{project}/notes/{day}"), true),
+        (format!("/project/{project}/notes/{day}?tab=edit"), true),
+        (format!("/project/{project}?tab=notes"), true),
+        ("/".into(), true),
+        (format!("/chat/{day}"), true),
+    ] {
+        let page = assert_safe(&path);
+        assert!(
+            !outside_attribute_values(&page.body).contains("<b data-x"),
+            "{path}: the seeded text's raw <b> outside an attribute"
+        );
+        if shows_seeded && !SEEDED_ESCAPED.iter().all(|part| page.body.contains(part)) {
+            unseen.push(path);
+        }
+    }
+    assert!(
+        unseen.is_empty(),
+        "these pages do not show their seeded text, escaped: {unseen:?}"
     );
 }
 
@@ -411,9 +490,11 @@ fn head_is_a_get_and_options_is_not() {
     let head = send(Method::HEAD, "/style.css", &[("host", "evil.example")], "");
     assert_eq!(head.status, StatusCode::FORBIDDEN, "HEAD on a foreign host");
     for origin in ["http://evil.example", "null"] {
+        // a route with no side effect: never `/folders/pick`, whose handler opens the system's
+        // folder chooser (task 437); the POST's refusal is the guard's, not the route's 400
         let options = send(
             Method::OPTIONS,
-            "/folders/pick",
+            "/org/abc/edit",
             &[host, ("origin", origin)],
             "",
         );
@@ -425,9 +506,13 @@ fn head_is_a_get_and_options_is_not() {
         );
         let post = send(
             Method::POST,
-            "/folders/pick",
-            &[host, ("origin", origin)],
-            "",
+            "/org/abc/edit",
+            &[
+                host,
+                ("origin", origin),
+                ("content-type", "application/x-www-form-urlencoded"),
+            ],
+            "name=x",
         );
         assert_eq!(post.status, StatusCode::FORBIDDEN, "POST from {origin}");
     }
