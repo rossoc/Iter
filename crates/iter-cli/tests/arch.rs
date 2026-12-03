@@ -587,3 +587,134 @@ fn every_design_page_is_linked_from_the_design_index() {
         "design/README.md links no row for {missing:?}"
     );
 }
+
+/// The problems with the design index table in `index` for the sorted design `pages`
+/// (`NN-name.md`), one line each naming the page or line and what is wrong; empty when the
+/// table has one aligned row `[NN – Title](NN-name.md) | what it covers` per page, in order.
+///
+/// Stub (s1, #405): it only checks that each page is linked somewhere, which is what the
+/// test did before; s2 makes it read the table.
+fn design_index_problems(index: &str, pages: &[String]) -> Vec<String> {
+    pages
+        .iter()
+        .filter(|p| !index.contains(&format!("]({p})")))
+        .map(|p| format!("{p}: no row in the design index"))
+        .collect()
+}
+
+/// A small design index that is right: three pages, one aligned row each, in order, with a
+/// paragraph before and after the table.
+const DESIGN_INDEX: &str = "# Design
+
+Intro text.
+
+| Page                      | What it covers |
+| ------------------------- | -------------- |
+| [01 – Alpha](01-alpha.md) | First page     |
+| [02 – Beta](02-beta.md)   | Second page    |
+| [03 – Gamma](03-gamma.md) | Third page     |
+
+## More
+
+Closing text.
+";
+
+/// Each broken design index yields a problem naming what is wrong: a link in prose is not a
+/// row, a row for no page, a wrong NN, no en dash, an empty cell, rows out of order or
+/// duplicated, a shifted pipe, a separator with something other than dashes (task 405).
+#[test]
+fn design_index_problems_finds_each_broken_row() {
+    let pages: Vec<String> = ["01-alpha.md", "02-beta.md", "03-gamma.md"]
+        .iter()
+        .map(|p| p.to_string())
+        .collect();
+    let row1 = "| [01 – Alpha](01-alpha.md) | First page     |\n";
+    let row2 = "| [02 – Beta](02-beta.md)   | Second page    |\n";
+    let row3 = "| [03 – Gamma](03-gamma.md) | Third page     |\n";
+    let rows12 = format!("{row1}{row2}");
+    let rows21 = format!("{row2}{row1}");
+    let rows22 = format!("{row2}{row2}");
+    let rows3_4 = format!("{row3}| [04 – Delta](04-delta.md) | Fourth page    |\n");
+    // (case, each (from, to) replaced once in DESIGN_INDEX, the words one problem must hold)
+    let cases: &[(&str, &[(&str, &str)], &[&str])] = &[
+        (
+            "link only in prose above the table",
+            &[(row2, ""), ("Intro text.", "See [02 – Beta](02-beta.md).")],
+            &["02-beta.md", "no row"],
+        ),
+        (
+            "link only in prose below the table",
+            &[
+                (row2, ""),
+                ("Closing text.", "See [02 – Beta](02-beta.md)."),
+            ],
+            &["02-beta.md", "no row"],
+        ),
+        (
+            "row for a page that does not exist",
+            &[(row3, &rows3_4)],
+            &["04-delta.md", "no such page"],
+        ),
+        (
+            "NN in the link text is not the file's",
+            &[("[02 – Beta](02-beta.md)", "[07 – Beta](02-beta.md)")],
+            &["02-beta.md", "07"],
+        ),
+        (
+            "hyphen instead of en dash",
+            &[("[02 – Beta](02-beta.md)", "[02 - Beta](02-beta.md)")],
+            &["02-beta.md", "en dash"],
+        ),
+        (
+            "empty title",
+            &[("[02 – Beta](02-beta.md)   |", "[02 – ](02-beta.md)       |")],
+            &["02-beta.md", "title"],
+        ),
+        (
+            "empty description",
+            &[("| Second page    |", "|                |")],
+            &["02-beta.md", "description"],
+        ),
+        ("rows swapped", &[(&rows12, &rows21)], &["order"]),
+        (
+            "row duplicated",
+            &[(row2, &rows22)],
+            &["02-beta.md", "duplicate"],
+        ),
+        (
+            "row one character short",
+            &[(row2, "| [02 – Beta](02-beta.md)  | Second page    |\n")],
+            &["align"],
+        ),
+        (
+            "pipe shifted, same width",
+            &[(row2, "| [02 – Beta](02-beta.md)    | Second page   |\n")],
+            &["align"],
+        ),
+        (
+            "separator with a non-dash",
+            &[("| -------------- |", "| -------=------ |")],
+            &["separator"],
+        ),
+    ];
+    assert_eq!(
+        design_index_problems(DESIGN_INDEX, &pages),
+        Vec::<String>::new(),
+        "the right index has no problems"
+    );
+    let mut unseen = Vec::new();
+    for (case, edits, words) in cases {
+        let mut broken = DESIGN_INDEX.to_string();
+        for (from, to) in *edits {
+            assert!(broken.contains(from), "{case}: the fixture has no {from:?}");
+            broken = broken.replacen(from, to, 1);
+        }
+        let problems = design_index_problems(&broken, &pages);
+        if !problems.iter().any(|p| words.iter().all(|w| p.contains(w))) {
+            unseen.push(format!(
+                "{case}: no problem holds {words:?}; got {problems:?}"
+            ));
+        }
+    }
+    assert!(unseen.is_empty(), "{}", unseen.join("\n"));
+}
