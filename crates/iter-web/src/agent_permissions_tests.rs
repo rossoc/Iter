@@ -9,7 +9,7 @@
 //! project falls back to.
 //! Fails today: there is no `agent_commands`, and neither page shows any of it.
 
-use super::testutil::{get, isolated_in};
+use super::testutil::{isolated_in, ok};
 use iter_core::{
     agent::run::RunRecord,
     agent::taskdir,
@@ -18,16 +18,9 @@ use iter_core::{
     fixtures,
     models::{Project, Task},
 };
-use topcoat::router::StatusCode;
 
 fn db() -> Db {
     Db::open(config().db_path().expect("a scratch database path")).expect("opens")
-}
-
-fn ok(path: &str) -> String {
-    let page = get(path);
-    assert_eq!(page.status, StatusCode::OK, "{path}: {}", page.body);
-    page.body
 }
 
 /// Project `app` with `cargo test` and `npm run build` for its agents: its id.

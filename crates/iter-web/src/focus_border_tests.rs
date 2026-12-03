@@ -1,39 +1,7 @@
 //! The active form's border (task 320): a focused control shows one thick (2px) accent line on
 //! its own border and no ring outside it. Read from the stylesheets the controls are drawn with.
 
-use std::path::PathBuf;
-
-pub(super) fn source(path: &str) -> String {
-    let file = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("src")
-        .join(path);
-    std::fs::read_to_string(&file).unwrap_or_else(|e| panic!("{}: {e}", file.display()))
-}
-
-/// The `selector { declarations }` rules of a stylesheet, those inside `@media` included (with
-/// their own selector); the `@` rules themselves are left out.
-pub(super) fn rules(css: &str) -> Vec<(String, String)> {
-    let mut out = Vec::new();
-    for (open, _) in css.match_indices('{') {
-        let before = &css[..open];
-        let start = before.rfind(['{', '}']).map_or(0, |i| i + 1);
-        let selector = before[start..].trim();
-        // a comment before the selector
-        let selector = selector
-            .rsplit("*/")
-            .next()
-            .unwrap_or(selector)
-            .trim()
-            .to_string();
-        if selector.starts_with('@') {
-            continue;
-        }
-        let body = &css[open + 1..];
-        let end = body.find('}').unwrap_or(body.len());
-        out.push((selector, body[..end].to_string()));
-    }
-    out
-}
+pub(super) use super::testutil::{rules, source};
 
 /// The value of `property` in a rule's declarations, if it sets it.
 pub(super) fn value<'a>(declarations: &'a str, property: &str) -> Option<&'a str> {

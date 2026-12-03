@@ -178,6 +178,13 @@ pub(crate) fn get(path: &str) -> Answer {
     send(Method::GET, path, &[("host", HOST)], "")
 }
 
+/// The body of a page that answers 200 (else the test fails with what it got).
+pub(crate) fn ok(path: &str) -> String {
+    let page = get(path);
+    assert_eq!(page.status, StatusCode::OK, "{path}: {}", page.body);
+    page.body
+}
+
 /// A POST from a tab on `referer` (`None`: no `Referer`), as a form (`navigate`) or a
 /// script's `fetch` (`cors`).
 pub(crate) fn post(path: &str, body: &str, mode: &str, referer: Option<&str>) -> Answer {
@@ -223,6 +230,36 @@ impl<'a> Html<'a> {
 
     pub(crate) fn count(&self, name: &str) -> usize {
         self.tags(name).len()
+    }
+
+    /// The element opening at `at` (a `<name ...>` tag), up to its matching close tag.
+    pub(crate) fn element(&self, at: usize, name: &str) -> &'a str {
+        let html = self.0;
+        let open = format!("<{name}");
+        let close = format!("</{name}>");
+        let mut depth = 0usize;
+        let mut i = at;
+        while i < html.len() {
+            let rest = &html[i..];
+            if rest.starts_with(&close) {
+                depth -= 1;
+                if depth == 0 {
+                    return &html[at..i + close.len()];
+                }
+                i += close.len();
+            } else if rest.starts_with(&open)
+                && rest[open.len()..]
+                    .chars()
+                    .next()
+                    .is_some_and(|c| c.is_whitespace() || c == '>')
+            {
+                depth += 1;
+                i += open.len();
+            } else {
+                i += rest.chars().next().map_or(1, char::len_utf8);
+            }
+        }
+        &html[at..]
     }
 
     /// The value of attribute `name` in the opening tag `tag`.
@@ -387,6 +424,63 @@ impl<'a> Html<'a> {
         }
         out
     }
+}
+
+/// The text of a fragment: its tags dropped, the entities topcoat writes decoded, the spaces
+/// collapsed.
+pub(crate) fn text(fragment: &str) -> String {
+    let mut out = String::new();
+    let mut inside = false;
+    for c in fragment.chars() {
+        match c {
+            '<' => inside = true,
+            '>' => {
+                inside = false;
+                out.push(' ');
+            }
+            c if !inside => out.push(c),
+            _ => {}
+        }
+    }
+    let out = out
+        .replace("&amp;", "&")
+        .replace("&#x27;", "'")
+        .replace("&#39;", "'")
+        .replace("&quot;", "\"")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">");
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// The source file at `path` under `src`.
+pub(crate) fn source(path: &str) -> String {
+    let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("src").join(path);
+    std::fs::read_to_string(&file).unwrap_or_else(|e| panic!("{}: {e}", file.display()))
+}
+
+/// The `selector { declarations }` rules of a stylesheet, those inside `@media` included (with
+/// their own selector); the `@` rules themselves are left out.
+pub(crate) fn rules(css: &str) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    for (open, _) in css.match_indices('{') {
+        let before = &css[..open];
+        let start = before.rfind(['{', '}']).map_or(0, |i| i + 1);
+        let selector = before[start..].trim();
+        // a comment before the selector
+        let selector = selector
+            .rsplit("*/")
+            .next()
+            .unwrap_or(selector)
+            .trim()
+            .to_string();
+        if selector.starts_with('@') {
+            continue;
+        }
+        let body = &css[open + 1..];
+        let end = body.find('}').unwrap_or(body.len());
+        out.push((selector, body[..end].to_string()));
+    }
+    out
 }
 
 /// Every `.{ext}` file under `src/{dir}` (`""` for all of `src`), sorted: `(path under src, text)`,

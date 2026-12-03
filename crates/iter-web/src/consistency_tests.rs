@@ -8,7 +8,10 @@
 
 use super::{
     shots_tests::{DAY, PERIOD, Store, seed},
-    testutil::{Answer, Html, board_with_a_project, db, get, isolated_in, org, post, sources},
+    testutil::{
+        Answer, Html, board_with_a_project, db, get, isolated_in, ok, org, post, rules, sources,
+        text,
+    },
 };
 use iter_core::{
     agent::taskdir,
@@ -21,45 +24,10 @@ use topcoat::router::StatusCode;
 
 // ---------------------------------------------------------------- the scan
 
-fn ok(path: &str) -> String {
-    let page = get(path);
-    assert_eq!(page.status, StatusCode::OK, "{path}: {}", page.body);
-    page.body
-}
-
 /// The seeded store of the screenshots, in the child's scratch home.
 fn seeded() -> Store {
     let home = PathBuf::from(std::env::var_os("HOME").expect("the scratch home"));
     seed(&home)
-}
-
-/// The element opening at `at` (a `<name ...>` tag), up to its matching close tag.
-fn element<'a>(html: &'a str, at: usize, name: &str) -> &'a str {
-    let open = format!("<{name}");
-    let close = format!("</{name}>");
-    let mut depth = 0usize;
-    let mut i = at;
-    while i < html.len() {
-        let rest = &html[i..];
-        if rest.starts_with(&close) {
-            depth -= 1;
-            if depth == 0 {
-                return &html[at..i + close.len()];
-            }
-            i += close.len();
-        } else if rest.starts_with(&open)
-            && rest[open.len()..]
-                .chars()
-                .next()
-                .is_some_and(|c| c.is_whitespace() || c == '>')
-        {
-            depth += 1;
-            i += open.len();
-        } else {
-            i += rest.chars().next().map_or(1, char::len_utf8);
-        }
-    }
-    &html[at..]
 }
 
 /// The first `<name>` element whose opening tag holds `marker`.
@@ -68,33 +36,7 @@ fn first<'a>(html: &'a str, name: &str, marker: &str) -> Option<&'a str> {
         .tags(name)
         .into_iter()
         .find(|(_, tag)| tag.contains(marker))
-        .map(|(at, _)| element(html, at, name))
-}
-
-/// The text of a fragment: its tags dropped, the entities topcoat writes decoded, the spaces
-/// collapsed.
-fn text(fragment: &str) -> String {
-    let mut out = String::new();
-    let mut inside = false;
-    for c in fragment.chars() {
-        match c {
-            '<' => inside = true,
-            '>' => {
-                inside = false;
-                out.push(' ');
-            }
-            c if !inside => out.push(c),
-            _ => {}
-        }
-    }
-    let out = out
-        .replace("&amp;", "&")
-        .replace("&#x27;", "'")
-        .replace("&#39;", "'")
-        .replace("&quot;", "\"")
-        .replace("&lt;", "<")
-        .replace("&gt;", ">");
-    out.split_whitespace().collect::<Vec<_>>().join(" ")
+        .map(|(at, _)| Html(html).element(at, name))
 }
 
 fn unescape(href: &str) -> String {
@@ -116,7 +58,7 @@ fn tab_row(html: &str) -> Vec<TabLink> {
         .tags("a")
         .into_iter()
         .map(|(at, tag)| {
-            let link = element(nav, at, "a");
+            let link = Html(nav).element(at, "a");
             let inner = &link[tag.len()..];
             let label = inner.split("<span class=\"count\"").next().unwrap_or("");
             TabLink {
@@ -149,7 +91,7 @@ fn above_h1(html: &str) -> Option<Vec<String>> {
             Html(nav)
                 .tags("li")
                 .into_iter()
-                .map(|(at, _)| text(element(nav, at, "li")))
+                .map(|(at, _)| text(Html(nav).element(at, "li")))
                 .collect(),
         );
     }
@@ -187,7 +129,7 @@ fn submit_label(fragment: &str) -> String {
         .into_iter()
         .find(|(_, tag)| Html::attr(tag, "type").is_none_or(|t| t == "submit"))
         .unwrap_or_else(|| panic!("a submit button in {fragment}"));
-    text(element(fragment, at, "button"))
+    text(Html(fragment).element(at, "button"))
 }
 
 /// The ways out of a pop-up other than its ✕: a link or button reading Cancel or Close.
@@ -202,7 +144,7 @@ fn other_exits(modal: &str) -> Vec<String> {
                 .map(|(at, tag)| (at, tag, "button")),
         )
         .filter(|(_, tag, _)| Html::attr(tag, "class") != Some("modal-x"))
-        .map(|(at, _, name)| element(modal, at, name))
+        .map(|(at, _, name)| Html(modal).element(at, name))
         .filter(|el| matches!(text(el).as_str(), "Cancel" | "Close"))
         .map(String::from)
         .collect()
@@ -225,7 +167,7 @@ fn label_texts(html: &str) -> Vec<String> {
                     Html::attr(tag, "class").is_some_and(|c| c.split(' ').any(|c| c == "label"))
                 })
                 .map(move |(at, tag)| {
-                    let inner = &element(html, at, name)[tag.len()..];
+                    let inner = &Html(html).element(at, name)[tag.len()..];
                     text(inner.split("<span class=\"count\"").next().unwrap_or(""))
                 })
         })
@@ -271,7 +213,7 @@ fn a_pop_up_closes_by_its_x_and_cancel_is_a_text_link() {
         let cancel = Html(actions)
             .tags("a")
             .into_iter()
-            .find(|(at, _)| text(element(actions, *at, "a")) == "Cancel")
+            .find(|(at, _)| text(Html(actions).element(*at, "a")) == "Cancel")
             .map(|(_, tag)| tag)
             .unwrap_or_else(|| panic!("{path}: a Cancel link in {actions}"));
         if Html::attr(cancel, "class") != Some("u") {
@@ -841,25 +783,6 @@ fn every_font_size_is_a_type_token() {
 
 // ---------------------------------------------------------------- B9 one pill
 
-/// Every rule of a stylesheet (comments out): `(selector, body)` of the innermost blocks.
-fn rules(css: &str) -> Vec<(String, String)> {
-    let mut out = Vec::new();
-    for (close, _) in css.match_indices('}') {
-        let Some(open) = css[..close].rfind('{') else {
-            continue;
-        };
-        if css[open + 1..close].contains('}') {
-            continue;
-        }
-        let start = css[..open].rfind(['{', '}']).map_or(0, |i| i + 1);
-        out.push((
-            css[start..open].trim().to_string(),
-            css[open + 1..close].to_string(),
-        ));
-    }
-    out
-}
-
 /// B9 (P13): the report's period presets reuse the nav's pill: one rule draws the sliding
 /// highlight behind a link, and no `.presets` rule draws its own.
 #[test]
@@ -928,7 +851,7 @@ fn main_nav(html: &str) -> Vec<(String, String)> {
         .into_iter()
         .map(|(at, tag)| {
             (
-                text(element(nav, at, "a")),
+                text(Html(nav).element(at, "a")),
                 Html::attr(tag, "href").unwrap_or("").to_string(),
             )
         })
