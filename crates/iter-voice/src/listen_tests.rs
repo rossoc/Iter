@@ -1290,6 +1290,55 @@ fn a_wordless_turn_after_words_stopped_a_reply_heard_in_part_leaves_iter_stopped
     );
 }
 
+/// Task 442, R4a: after a lone "stop" left iter stopped, a later wordless turn (a cough, a door)
+/// does not take the cut: the reply is not said again, and the cut's note waits for the next
+/// turn with words. Fails today: the cough takes `stopped` and speaks R1 again.
+#[test]
+fn a_cough_after_a_lone_stop_does_not_say_the_reply_again() {
+    let dir = scratch("barge-stop-cough");
+    let mut events = barge(6600, "Stop.", 8500, "");
+    events.extend([
+        (11_000, speech(11_000)),
+        (12_500, turn(10_850, "")),
+        (21_000, speech(21_000)),
+        (23_000, turn(20_850, "The other project.")),
+    ]);
+    let out = go(&dir, script(events, 40_000), Run::default());
+    assert_eq!(
+        out.mouth.talks(),
+        [reply_sentences(1), reply_sentences(2)],
+        "R1 once, not said again after the cough, then the reply to the next turn"
+    );
+    let messages = out.brain.messages();
+    assert_eq!(messages.len(), 2, "{messages:?}");
+    assert!(
+        in_order(messages[1], &[THROWN_AWAY, FIRST, "The other project."]),
+        "the note waits for the turn with words: {:?}",
+        messages[1]
+    );
+}
+
+/// Task 442, R4b: the cut a lone "stop" left is forgotten when the conversation closes, so its
+/// note never reaches the fresh session of the next one. Fails today: `stopped` outlives the
+/// close and the first message of the next conversation starts with the note.
+#[test]
+fn a_lone_stop_is_forgotten_when_the_conversation_closes() {
+    let dir = scratch("barge-stop-close");
+    let mut events = barge(6600, "Stop.", 8500, "");
+    events.extend([
+        (700_000, speech(700_000)),
+        (702_000, turn(699_850, "The other project.")),
+    ]);
+    let out = go(&dir, script(events, 720_000), Run::default());
+    assert_eq!(out.closed.len(), 2, "{:?}", out.closed);
+    let messages = out.brain.messages();
+    assert_eq!(
+        messages.last().copied(),
+        Some("The other project."),
+        "{messages:?}"
+    );
+}
+
 /// After the brain was stopped while thinking, a wordless turn sends the same message again.
 #[test]
 fn a_wordless_turn_after_a_cancelled_run_sends_the_same_message_again() {
