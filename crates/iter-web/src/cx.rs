@@ -2,7 +2,12 @@
 
 use chrono::NaiveDateTime;
 use iter_core::{app::App, db::Db, error::IterError, secret::KeyStore};
-use std::{ops::Deref, path::PathBuf, sync::Mutex};
+use std::{
+    ops::Deref,
+    os::unix::fs::MetadataExt,
+    path::{Path, PathBuf},
+    sync::Mutex,
+};
 use topcoat::{Result, context::Cx, router::path_param};
 
 // The `{id}` of every route with one: a number, else a 400.
@@ -16,17 +21,28 @@ pub fn path_id(cx: &Cx) -> Result<i64> {
 /// connection goes back to the idle ones when it is dropped. An iter error, so a form's save
 /// (which answers one) can open it too.
 pub fn app() -> iter_core::error::Result<KeptApp> {
-    let mut kept = kept_db()?;
-    let db = kept.db.take().expect("held until dropped");
-    Ok(KeptApp {
-        app: Some(App::over(db, now())),
-        path: std::mem::take(&mut kept.path),
-    })
+    Ok(kept_db()?.map(|db| App::over(db, now())))
 }
 
-/// The connections no request holds, with the file each is over: opened and migrated once, so
-/// their `prepare_cached` statements serve request after request (task 171).
-static IDLE: Mutex<Vec<(PathBuf, Db)>> = Mutex::new(Vec::new());
+/// What a database file is on disk (device, inode): a file removed and made again, or another
+/// renamed over it, at the same path is another one.
+type FileId = (u64, u64);
+
+/// The identity of the file at `path` now; `None` when there is none.
+fn file_id(path: &Path) -> Option<FileId> {
+    std::fs::metadata(path).ok().map(|m| (m.dev(), m.ino()))
+}
+
+/// A connection no request holds, with the file it is over.
+struct Idle {
+    path: PathBuf,
+    id: FileId,
+    db: Db,
+}
+
+/// The connections no request holds: opened and migrated once, so their `prepare_cached`
+/// statements serve request after request (task 171).
+static IDLE: Mutex<Vec<Idle>> = Mutex::new(Vec::new());
 
 /// More idle connections than this (requests that ran at once) are closed when given back.
 const MOST_IDLE: usize = 8;
@@ -39,72 +55,112 @@ pub fn fresh_db() -> Result<KeptDb> {
 
 fn kept_db() -> iter_core::error::Result<KeptDb> {
     let path = iter_core::config::load()?.db_path()?;
-    let idle = IDLE.lock().ok().and_then(|mut idle| {
-        let at = idle.iter().rposition(|(file, _)| *file == path)?;
-        Some(idle.swap_remove(at).1)
-    });
-    // a file removed since (a scratch database made again) is opened anew
-    let db = match idle {
-        Some(db) if path.exists() => db,
-        _ => Db::open(&path).map_err(|source| IterError::OpenDb {
-            path: path.clone(),
-            source: Box::new(source),
-        })?,
+    // one stat a request: an idle connection serves only the file now at the path (task 453)
+    let id = file_id(&path);
+    let (idle, stale) = take_idle(&path, id);
+    // closed before a new connection opens: closing one over the old file deletes `<path>-wal`
+    // by name, which must not be the new file's journal yet
+    drop(stale);
+    let (db, id) = match idle {
+        Some(db) => (db, id),
+        None => {
+            let db = Db::open(&path).map_err(|source| IterError::OpenDb {
+                path: path.clone(),
+                source: Box::new(source),
+            })?;
+            (db, file_id(&path))
+        }
     };
-    Ok(KeptDb { db: Some(db), path })
+    Ok(Kept {
+        held: Some(db),
+        path,
+        id,
+    })
 }
 
-/// Puts `db` (over the file `path`) with the idle connections, unless there are enough.
-fn give_back(path: PathBuf, db: Db) {
+/// An idle connection over the file `id` at `path`, taken out of the idle ones, and the idle
+/// connections over a file the path no longer names (removed or replaced since), taken out to
+/// be closed.
+fn take_idle(path: &Path, id: Option<FileId>) -> (Option<Db>, Vec<Idle>) {
+    let Ok(mut idle) = IDLE.lock() else {
+        return (None, Vec::new());
+    };
+    let stale: Vec<Idle> = idle
+        .extract_if(.., |i| i.path == path && Some(i.id) != id)
+        .collect();
+    let at = idle.iter().rposition(|i| i.path == path);
+    (at.map(|at| idle.swap_remove(at).db), stale)
+}
+
+/// Puts `kept` with the idle connections, unless there are enough.
+fn give_back(kept: Idle) {
     if let Ok(mut idle) = IDLE.lock()
         && idle.len() < MOST_IDLE
     {
-        idle.push((path, db));
+        idle.push(kept);
     }
 }
 
-/// A connection held by one request; it derefs to [`Db`] and goes back to the idle ones when
-/// dropped.
-pub struct KeptDb {
-    db: Option<Db>,
+/// What a kept connection can be held as: the connection itself, or an app over it.
+pub trait OverDb {
+    /// The connection, to give back.
+    fn into_db(self) -> Db;
+}
+
+impl OverDb for Db {
+    fn into_db(self) -> Db {
+        self
+    }
+}
+
+impl OverDb for App {
+    fn into_db(self) -> Db {
+        self.db
+    }
+}
+
+/// A connection held by one request, as a `T` ([`Db`] or an [`App`] over it); it derefs to the
+/// `T` and its connection goes back to the idle ones when dropped.
+pub struct Kept<T: OverDb> {
+    held: Option<T>,
     path: PathBuf,
+    /// The file the connection opened; `None` (not given back) when it could not be read.
+    id: Option<FileId>,
 }
 
-impl Deref for KeptDb {
-    type Target = Db;
+/// A kept connection: what [`fresh_db`] gives.
+pub type KeptDb = Kept<Db>;
 
-    fn deref(&self) -> &Db {
-        self.db.as_ref().expect("held until dropped")
-    }
-}
+/// An [`App`] over a kept connection: what [`app`] gives.
+pub type KeptApp = Kept<App>;
 
-impl Drop for KeptDb {
-    fn drop(&mut self) {
-        if let Some(db) = self.db.take() {
-            give_back(std::mem::take(&mut self.path), db);
+impl<T: OverDb> Kept<T> {
+    /// The same connection, held as what `f` makes of it.
+    fn map<U: OverDb>(mut self, f: impl FnOnce(T) -> U) -> Kept<U> {
+        Kept {
+            held: self.held.take().map(f),
+            path: std::mem::take(&mut self.path),
+            id: self.id,
         }
     }
 }
 
-/// An [`App`] over a kept connection, held by one request; it derefs to the app and gives its
-/// connection back when dropped.
-pub struct KeptApp {
-    app: Option<App>,
-    path: PathBuf,
-}
+impl<T: OverDb> Deref for Kept<T> {
+    type Target = T;
 
-impl Deref for KeptApp {
-    type Target = App;
-
-    fn deref(&self) -> &App {
-        self.app.as_ref().expect("held until dropped")
+    fn deref(&self) -> &T {
+        self.held.as_ref().expect("held until dropped")
     }
 }
 
-impl Drop for KeptApp {
+impl<T: OverDb> Drop for Kept<T> {
     fn drop(&mut self) {
-        if let Some(app) = self.app.take() {
-            give_back(std::mem::take(&mut self.path), app.db);
+        if let (Some(held), Some(id)) = (self.held.take(), self.id) {
+            give_back(Idle {
+                path: std::mem::take(&mut self.path),
+                id,
+                db: held.into_db(),
+            });
         }
     }
 }
@@ -183,6 +239,154 @@ mod tests {
         assert!(
             !apart.connection_marked(),
             "a connection of its own is not marked"
+        );
+    }
+
+    /// The idle connections now: what the R2 test bounds.
+    fn idle_count() -> usize {
+        IDLE.lock().expect("the idle list locks").len()
+    }
+
+    /// Task 453 R1: `app()` takes and gives back the same kept connections as `fresh_db()`: an
+    /// `app()` after an `app()` gets its connection, and so does a `fresh_db()` after it (one
+    /// idle list). Characterisation: passes today.
+    #[test]
+    fn an_app_reuses_a_kept_connection() {
+        let name = "an_app_reuses_a_kept_connection";
+        if crate::testutil::isolated_in(module_path!(), name, None) {
+            return;
+        }
+        {
+            let first = app().expect("opens");
+            first.db.mark_connection();
+        }
+        {
+            let second = app().expect("opens");
+            assert!(
+                second.db.connection_marked(),
+                "the second app() opened its own connection"
+            );
+        }
+        let db = fresh_db().expect("opens");
+        assert!(
+            db.connection_marked(),
+            "fresh_db() after app() opened its own connection"
+        );
+    }
+
+    /// Task 453 R2: more requests than `MOST_IDLE` holding a connection at once each hold their
+    /// own (the one idle connection goes to exactly one of them); given back, at most
+    /// `MOST_IDLE` stay idle and the next request reuses one. Characterisation: passes today.
+    #[test]
+    fn many_requests_at_once_each_hold_their_own_connection() {
+        let name = "many_requests_at_once_each_hold_their_own_connection";
+        if crate::testutil::isolated_in(module_path!(), name, None) {
+            return;
+        }
+        // one marked connection idle before the rush
+        fresh_db().expect("opens").mark_connection();
+        assert_eq!(idle_count(), 1, "the first connection went back");
+
+        const AT_ONCE: usize = 2 * MOST_IDLE;
+        let held = std::sync::Barrier::new(AT_ONCE);
+        let checked = std::sync::Barrier::new(AT_ONCE);
+        let marked: usize = std::thread::scope(|s| {
+            let threads: Vec<_> = (0..AT_ONCE)
+                .map(|_| {
+                    s.spawn(|| {
+                        let db = fresh_db().expect("opens");
+                        held.wait(); // every request holds a connection now
+                        let was = db.connection_marked();
+                        checked.wait(); // every request has looked before any marks
+                        db.mark_connection();
+                        usize::from(was)
+                    })
+                })
+                .collect();
+            threads
+                .into_iter()
+                .map(|t| t.join().expect("the request ran"))
+                .sum()
+        });
+        assert_eq!(
+            marked, 1,
+            "the one idle connection was held by {marked} requests at once"
+        );
+        let idle = idle_count();
+        assert!(
+            idle <= MOST_IDLE,
+            "{idle} idle connections, more than {MOST_IDLE}"
+        );
+        assert!(idle > 0, "no connection was kept");
+        assert!(
+            fresh_db().expect("opens").connection_marked(),
+            "the next request opened its own instead of reusing one"
+        );
+    }
+
+    /// An organization named `name` in `db`.
+    fn org_named(db: &Db, name: &str) {
+        db.insert(&iter_core::models::Organization {
+            name: name.into(),
+            ..iter_core::models::Organization::template(&iter_core::models::Settings::default())
+        })
+        .expect("the organization inserts");
+    }
+
+    /// The names of the organizations of the request's database.
+    fn org_names() -> Vec<String> {
+        let db = fresh_db().expect("opens");
+        db.list::<iter_core::models::Organization>()
+            .expect("the organizations read")
+            .into_iter()
+            .map(|o| o.name)
+            .collect()
+    }
+
+    /// The files `path` + each of `suffixes`, removed (`""`: the database file itself).
+    fn remove_files(path: &std::path::Path, suffixes: &[&str]) {
+        for suffix in suffixes {
+            let mut file = path.as_os_str().to_owned();
+            file.push(suffix);
+            let _ = std::fs::remove_file(file);
+        }
+    }
+
+    /// Task 453 R3: a database file replaced at the same path between two requests (removed and
+    /// made again; another file renamed over it) is read anew by the next request, never through
+    /// the idle connection to the old file. Fails today: only a missing file is caught
+    /// (`path.exists()`), so the next request reads the old, unlinked file.
+    #[test]
+    fn a_database_replaced_at_the_same_path_is_read_anew() {
+        let name = "a_database_replaced_at_the_same_path_is_read_anew";
+        if crate::testutil::isolated_in(module_path!(), name, None) {
+            return;
+        }
+        let path = iter_core::config::config()
+            .db_path()
+            .expect("a scratch database path");
+        org_named(&fresh_db().expect("opens"), "first");
+        assert_eq!(org_names(), ["first"], "the first file's row");
+
+        // removed and made again
+        remove_files(&path, &["", "-wal", "-shm"]);
+        org_named(&Db::open(&path).expect("opens"), "remade");
+        assert_eq!(
+            org_names(),
+            ["remade"],
+            "a file removed and made again was read through the old connection"
+        );
+
+        // another file renamed over it
+        let other = path.with_file_name("other.db");
+        org_named(&Db::open(&other).expect("opens"), "renamed");
+        // the old file's journal goes with it, as a whole database copied in would
+        remove_files(&path, &["-wal", "-shm"]);
+        std::fs::rename(&other, &path).expect("renames over the database");
+        assert_eq!(
+            org_names(),
+            ["renamed"],
+            "a file renamed over the database was read through the old connection"
         );
     }
 }

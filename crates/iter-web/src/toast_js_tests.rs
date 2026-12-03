@@ -8,61 +8,22 @@
 //! the live region); an error toast is always shown. The region says which with `data-enabled`, and
 //! a success the server hands over in the page (a board move) is its `data-say`.
 
-use std::{io::ErrorKind, path::PathBuf, process::Command};
+use crate::testutil::NodeHarness;
 
-fn harness() -> (PathBuf, PathBuf) {
-    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    (
-        dir.join("tests/toast_js/harness.js"),
-        dir.join("src/ui/toast.js"),
-    )
-}
+/// `src/ui/toast.js` under `tests/toast_js/harness.js`.
+const NODE: NodeHarness = NodeHarness {
+    harness: "tests/toast_js/harness.js",
+    script: "src/ui/toast.js",
+};
 
-/// Runs one scenario of the harness against `src/ui/toast.js`; passes when it prints `ok`.
 fn scenario(name: &str) {
-    let (harness, script) = harness();
-    let out = match Command::new("node")
-        .arg(&harness)
-        .arg(&script)
-        .arg(name)
-        .output()
-    {
-        Ok(out) => out,
-        Err(e) if e.kind() == ErrorKind::NotFound => {
-            eprintln!("node is not installed: the toast.js scenario {name} is skipped");
-            return;
-        }
-        Err(e) => panic!("node runs: {e}"),
-    };
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(
-        out.status.success() && stdout.trim_end().ends_with("ok"),
-        "toast.js, {name}:\n{stdout}{stderr}"
-    );
+    NODE.scenario(name);
 }
 
 /// The harness has exactly the scenarios below, so none is left without a test.
 #[test]
 fn every_scenario_of_the_toast_harness_has_a_test() {
-    let (harness, script) = harness();
-    let Ok(out) = Command::new("node")
-        .arg(&harness)
-        .arg(&script)
-        .arg("--list")
-        .output()
-    else {
-        eprintln!("node is not installed: skipped");
-        return;
-    };
-    let mut listed: Vec<String> = String::from_utf8_lossy(&out.stdout)
-        .lines()
-        .map(str::to_string)
-        .collect();
-    listed.sort();
-    let mut tested = SCENARIOS.map(str::to_string).to_vec();
-    tested.sort();
-    assert_eq!(listed, tested);
+    NODE.lists(&SCENARIOS);
 }
 
 const SCENARIOS: [&str; 7] = [

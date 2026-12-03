@@ -13,7 +13,7 @@ use crate::{
 use chrono::{NaiveDate, NaiveDateTime, Timelike};
 use iter_core::{
     db::Table,
-    front::day::{Day, hour_label, hour_target, neighbours, order, split},
+    front::day::{Day, hour_label, hour_target, neighbours, split},
     reporting::{fmt_date, parse_day},
 };
 
@@ -45,7 +45,6 @@ pub(super) async fn show(cx: &Cx) -> Result<impl View> {
         query.pick.as_deref(),
         query.moved.as_deref(),
         folded,
-        order(day, today),
         |db| {
             Ok((
                 db.cards_on_day(id, day)?,
