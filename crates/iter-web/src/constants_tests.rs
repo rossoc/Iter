@@ -583,3 +583,14 @@ fn every_asset_path_is_one_constant_in_assets_rs() {
         wrong.join("\n")
     );
 }
+
+/// R1: `side=off` folds a board's column; no `side`, or any other value, leaves it open.
+#[test]
+fn only_side_off_is_folded() {
+    use crate::url::{FOLDED, SIDE, is_folded};
+    assert_eq!((SIDE, FOLDED), ("side", "off"));
+    assert!(is_folded(Some(FOLDED)));
+    assert!(!is_folded(None));
+    assert!(!is_folded(Some("on")));
+    assert!(!is_folded(Some("")));
+}
