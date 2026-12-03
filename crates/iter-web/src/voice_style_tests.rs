@@ -140,10 +140,11 @@ const WIDE: Window = window(1280.0, false);
 const PHONE: Window = window(390.0, false);
 const TOUCH: Window = window(390.0, true);
 /// The windows the geometry is measured in (task 403, R8): desktop, a phone and the narrowest
-/// phone, each with a fine and a coarse pointer.
-const WINDOWS: [Window; 6] = [
+/// phone, each with a fine and a coarse pointer; task 510 adds a ~420px phone.
+const WINDOWS: [Window; 7] = [
     WIDE,
     window(1280.0, true),
+    window(420.0, false),
     PHONE,
     TOUCH,
     window(320.0, false),
@@ -2074,12 +2075,15 @@ fn the_chats_tools_sit_top_left_like_buttons() {
     report(wrong);
 }
 
-/// R50, adapted by task 403 R1: the bottom chat and the chat page are one column: the field's box
-/// starts where the agent's bubbles do and ends where the user's do (within 1px), in every window.
-/// The chat's tools never cover the user's latest bubble, whose row they share: the widest it gets
-/// (its `max-width` of the list's content) leaves their room and one more gap.
+/// Task 510, R4 (was R50 and task 403 R1's one column): the field is wider than the messages: in
+/// every window, in the bottom chat and on the chat page, the field's box reaches at least 16px
+/// past the message column on each side: its left edge 16px or more left of where the agent's
+/// bubbles start, its right edge 16px or more right of where the user's bubbles end. Fails today:
+/// the field's edges are the list's (0px past). The chat's tools never cover the user's latest
+/// bubble, whose row they share: the widest it gets (its `max-width` of the list's content) leaves
+/// their room and one more gap.
 #[test]
-fn the_chat_is_one_column() {
+fn the_field_is_wider_than_the_messages() {
     let mut wrong = Vec::new();
     for w in WINDOWS {
         let css = Sheet::at(&ALL, w);
@@ -2088,17 +2092,17 @@ fn the_chat_is_one_column() {
             let at = format!("{}, {}", w.name(), c.what);
             check!(
                 wrong,
-                (g.user_right - g.right).abs() <= 1.0,
-                "{at}: the user's bubbles end {}px from the right, the field {}px",
+                g.user_right - g.right >= 16.0 - 0.5,
+                "{at}: the user's bubbles end {}px from the right, the field only {}px",
                 g.user_right,
                 g.right
             );
             check!(
                 wrong,
-                (g.left - g.agent_left).abs() <= 1.0,
-                "{at}: the field starts {}px from the left, the agent's bubbles {}px",
-                g.left,
-                g.agent_left
+                g.agent_left - g.left >= 16.0 - 0.5,
+                "{at}: the agent's bubbles start {}px from the left, the field only {}px",
+                g.agent_left,
+                g.left
             );
         }
         let c = Composer::of(false, false);
@@ -2124,6 +2128,57 @@ fn the_chat_is_one_column() {
             "{}: the tools reach {reach}px into the chat, a long user bubble starts at {bubble_left}px",
             w.name()
         );
+    }
+    report(wrong);
+}
+
+/// Task 510, R5: the field never leaves the window: on a phone (600px or less) the bottom chat's
+/// field is 16px from each side of the window, and on the chat page (900px or less, where the day
+/// column is the page's) the field is 16px from each side too; wider windows keep it centred (the
+/// bottom chat in the window, the chat page's in the day's cell between the days and the ticks).
+/// In every window and an 800px one. Fails today: 26px (4px of `--chat-w` and the list's 22px
+/// gutter) in the bottom chat; the page holds already and must keep it once the field widens.
+#[test]
+fn the_field_keeps_a_16px_gutter() {
+    let mut wrong = Vec::new();
+    for w in WINDOWS.into_iter().chain([window(800.0, false)]) {
+        let css = Sheet::at(&ALL, w);
+        for c in [Composer::of(false, false), Composer::of(true, false)] {
+            let g = geometry(&css, &c, w);
+            let at = format!("{}, {}", w.name(), c.what);
+            let narrow = w.width <= if c.page { 900.0 } else { 600.0 };
+            if narrow {
+                for (side, got) in [("left", g.left), ("right", g.right)] {
+                    check!(
+                        wrong,
+                        (got - 16.0).abs() <= 0.5,
+                        "{at}: the field is {got}px from the window's {side}, not 16px"
+                    );
+                }
+                continue;
+            }
+            let (before, after) = if c.page {
+                let var =
+                    |n: &str| css.len(&c.outside[..1], Some(format!("var({n})").as_str()), w.width);
+                (var("--chat-days-w"), var("--chat-index-w"))
+            } else {
+                (0.0, 0.0)
+            };
+            check!(
+                wrong,
+                ((g.left - before) - (g.right - after)).abs() <= 0.5,
+                "{at}: the field is {}px from its cell's left, {}px from its right",
+                g.left - before,
+                g.right - after
+            );
+            check!(
+                wrong,
+                g.left >= 16.0 - 0.5 && g.right >= 16.0 - 0.5,
+                "{at}: the field is {}px from the window's left, {}px from its right",
+                g.left,
+                g.right
+            );
+        }
     }
     report(wrong);
 }
@@ -2188,12 +2243,16 @@ fn the_ai_button_sits_in_the_fields_box() {
 /// the space between two messages (the list's row gap, within 2px): in the bottom chat (the list
 /// runs under the band to the core's bottom, its last item keeping room) and, R31, on the chat page
 /// (the log in the flow, the form stuck under it), where the field box's own row gap above the
-/// textarea counts unless its head is out of the flow. At 1280px.
+/// textarea counts unless its head is out of the flow. Task 510, R3: in every window, the list's
+/// room following the field's line.
 #[test]
 fn the_last_message_sits_on_the_field_as_on_a_message() {
-    let (w, mut wrong) = (WIDE, Vec::new());
-    let css = Sheet::at(&ALL, w);
-    for c in [Composer::of(false, false), Composer::of(true, false)] {
+    let mut wrong = Vec::new();
+    for (w, c) in WINDOWS
+        .into_iter()
+        .flat_map(|w| [Composer::of(false, false), Composer::of(true, false)].map(|c| (w, c)))
+    {
+        let css = Sheet::at(&ALL, w);
         let last = c.last();
         let room = css.side_px(&last, "margin", 2, w);
         let gap = css.get(&c.list, &["row-gap", "gap"]).unwrap_or_default();
@@ -2236,7 +2295,8 @@ fn the_last_message_sits_on_the_field_as_on_a_message() {
         check!(
             wrong,
             (space - gap).abs() <= 2.0,
-            "{}: {space}px from the last message to the field, {gap}px between two messages",
+            "{}, {}: {space}px from the last message to the field, {gap}px between two messages",
+            w.name(),
             c.what
         );
     }
