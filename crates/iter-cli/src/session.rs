@@ -1618,9 +1618,8 @@ mod tests {
         let calls = a.runner.calls();
         let target = iter_core::tmux::window_target(&a.session, "claude");
         assert!(
-            calls.contains(&format!(
-                "tmux display-message -p -t {target} #{{pane_current_command}}"
-            )),
+            calls.iter().any(|c| c.ends_with(" #{pane_current_command}")
+                && c.contains(&format!(" -t {target} "))),
             "asked what the claude pane runs: {calls:?}"
         );
         let at = |prefix: &str| {
@@ -1825,8 +1824,9 @@ mod tests {
     /// worktree, there when `worktree_lives`. The `claude` pane runs `pane` until a
     /// `respawn-pane` replaces it, then `claude`; claude takes the first Enter (its hook fires).
     /// An empty `pane` is a session with NO claude window (task 452: `iter internal restore`
-    /// recreated it bare): tmux answers nothing for its pane, a `respawn-pane` on it fails
-    /// ("can't find window"), and only a `new-window` brings a pane running `claude`.
+    /// recreated it bare): as tmux 3.7b does, `list-panes` and `respawn-pane` on it fail
+    /// ("can't find window") while `display-message` answers another pane's `zsh`, and only a
+    /// `new-window` brings a pane running `claude`.
     /// The `resume` instruction is installed with the shipped ones. Gives back the task and the
     /// worktree.
     fn restored(tag: &str, pane: &'static str, worktree_lives: bool) -> (Arranged, String) {
@@ -1858,21 +1858,30 @@ mod tests {
         config.worktree_path = Some(worktree.clone());
         a.app.db.update(config.id.unwrap(), &config).unwrap();
         let missing = pane.is_empty();
+        let started = move |calls: &[String]| {
+            calls.iter().any(|c| {
+                c.starts_with("tmux new-window")
+                    || (!missing && c.starts_with("tmux respawn-pane"))
+            })
+        };
         if missing {
             a.runner.fail("tmux respawn-pane");
+            // tmux 3.7b: list-panes on a missing window fails ("can't find window")...
+            a.runner
+                .fail_while("tmux list-panes", move |calls| !started(calls));
         }
-        a.runner
-            .reply_with("tmux display-message -p -t", move |calls| {
-                let started = calls.iter().any(|c| {
-                    c.starts_with("tmux new-window")
-                        || (!missing && c.starts_with("tmux respawn-pane"))
-                });
-                match started {
-                    true => "claude",
-                    false => pane,
-                }
-                .to_string()
-            });
+        // ...but display-message falls back to another pane of the session, exit 0: the shell
+        // of the window the bare session came with
+        let answer = move |calls: &[String]| {
+            match started(calls) {
+                true => "claude",
+                false if missing => "zsh",
+                false => pane,
+            }
+            .to_string()
+        };
+        a.runner.reply_with("tmux display-message -p -t", answer);
+        a.runner.reply_with("tmux list-panes", answer);
         hook_on_enter(&a, 1);
         (a, worktree)
     }

@@ -60,6 +60,7 @@ pub(super) fn arrange(
     let runner = FakeRunner::default();
     runner.reply("tmux list-sessions", &format!("{session}\n"));
     runner.reply("tmux display", &format!("{pane}\n"));
+    runner.reply("tmux list-panes", &format!("{pane}\n"));
     let (project, task) = app.db.task_with_project(task_id).unwrap().unwrap();
     let label = task.label(&project).to_string();
     Arranged {

@@ -690,7 +690,8 @@ mod tests {
     // ---- task 449: restore names the sessions whose claude window came back a shell ----
 
     /// A tracked tmux session as tmux-resurrect restores it (it exists), whose row names a
-    /// worktree, there when `worktree_lives`, and whose panes run `pane`.
+    /// worktree, there when `worktree_lives`, and whose panes run `pane`; an empty `pane` is no
+    /// claude window at all.
     fn restored(tag: &str, pane: &str, worktree_lives: bool) -> (App, FakeRunner, String, String) {
         let app = App::with_db(fixtures::db());
         let project_id = app
@@ -717,7 +718,15 @@ mod tests {
             .unwrap();
         let runner = FakeRunner::default();
         runner.reply("tmux list-sessions", &format!("{session}\n"));
-        runner.reply("tmux display", &format!("{pane}\n"));
+        if pane.is_empty() {
+            // no claude window, as tmux 3.7b answers it (task 452): list-panes fails ("can't
+            // find window"), display-message falls back to another pane, the bare shell
+            runner.fail("tmux list-panes");
+            runner.reply("tmux display", "zsh\n");
+        } else {
+            runner.reply("tmux display", &format!("{pane}\n"));
+            runner.reply("tmux list-panes", &format!("{pane}\n"));
+        }
         (app, runner, session, worktree.display().to_string())
     }
 
@@ -805,8 +814,8 @@ mod tests {
 
     // ---- task 452: restore names the sessions that have no claude window at all ----
 
-    /// R4 of task 452: after a restore, a tracked session with NO claude window (tmux answers
-    /// nothing for its pane) and a live worktree is named on stderr with the `iter session say`
+    /// R4 of task 452: after a restore, a tracked session with NO claude window (`list-panes`
+    /// fails on it, `display-message` answers the fallback `zsh`) and a live worktree is named on stderr with the `iter session say`
     /// that creates it, whether it was there already ("missing") or restore itself just started
     /// it again bare ("recreated": `has-session` fails until restore's `new-session`); a gone
     /// worktree ("gone") gets no note. Restore creates no window and types nothing. Run again

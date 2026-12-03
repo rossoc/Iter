@@ -511,6 +511,33 @@ mod tests {
         assert!(!calls[1].contains("claude"), "no command: {}", calls[1]);
     }
 
+    /// R7 of task 452: what a window's pane runs is asked with `list-panes` on exactly that
+    /// window, its first pane's answer taken; a window tmux cannot find (`list-panes` fails,
+    /// "can't find window") is none. Not `display-message`: tmux 3.7b answers it for a missing
+    /// window with ANOTHER pane of the session (exit 0, `zsh`), so a missing claude window
+    /// looked like a shell one. Fails today: `display-message` is asked.
+    #[test]
+    fn a_pane_command_is_asked_of_exactly_that_window_and_none_when_it_is_missing() {
+        let target = window_target("web/1 login", "claude");
+        let runner = FakeRunner::default();
+        runner.reply("tmux list-panes", "claude\nzsh\n");
+        runner.reply("tmux display-message", "zsh\n");
+        let tmux = client(&runner, false);
+        assert_eq!(tmux.pane_command(&target).as_deref(), Some("claude"));
+        assert_eq!(
+            runner.calls(),
+            [format!(
+                "tmux list-panes -t {target} -F #{{pane_current_command}}"
+            )]
+        );
+
+        // the window is missing: tmux's display-message would answer the fallback pane
+        let runner = FakeRunner::default();
+        runner.fail("tmux list-panes");
+        runner.reply("tmux display-message", "zsh\n");
+        assert_eq!(client(&runner, false).pane_command(&target), None);
+    }
+
     /// R4c: the prompt goes into a named buffer whole, and is pasted bracketed (`-p`, so a
     /// newline does not send it), the buffer then deleted (`-d`); nothing presses Enter.
     #[test]

@@ -165,6 +165,10 @@ pub mod fake {
         pub replies: RefCell<Vec<(String, String)>>,
         /// Prefixes of calls that exit nonzero.
         pub failing: RefCell<Vec<String>>,
+        /// `(prefix, while)`: calls starting with `prefix` exit nonzero while `while` holds of
+        /// the calls before them (a window tmux cannot find until a `new-window` makes it).
+        #[allow(clippy::type_complexity)]
+        pub failing_while: RefCell<Vec<(String, Box<dyn Fn(&[String]) -> bool>)>>,
         /// `(prefix, answers)`: answered in turn, the last repeating; before `replies`.
         pub in_turn: RefCell<Vec<(String, std::collections::VecDeque<String>)>>,
         /// `(prefix, answer)`: answered from the calls so far (a pane that shows what was
@@ -208,6 +212,12 @@ pub mod fake {
         pub fn fail(&self, prefix: &str) {
             self.failing.borrow_mut().push(prefix.into());
         }
+        /// Fails calls starting with `prefix` while `when` holds of the calls before them.
+        pub fn fail_while(&self, prefix: &str, when: impl Fn(&[String]) -> bool + 'static) {
+            self.failing_while
+                .borrow_mut()
+                .push((prefix.into(), Box::new(when)));
+        }
         pub fn calls(&self) -> Vec<String> {
             self.calls.borrow().clone()
         }
@@ -216,7 +226,12 @@ pub mod fake {
             // the space an empty last argument leaves goes; a newline ending an argument (a
             // pasted prompt) is the argument's own and stays
             let line = line.trim_end_matches(' ').to_string();
-            let ok = !self.failing.borrow().iter().any(|p| line.starts_with(p));
+            let ok = !self.failing.borrow().iter().any(|p| line.starts_with(p))
+                && !self
+                    .failing_while
+                    .borrow()
+                    .iter()
+                    .any(|(p, when)| line.starts_with(p.as_str()) && when(&self.calls.borrow()));
             let shown = match dir {
                 Some(dir) => format!("[{dir}] {line}"),
                 None => line.clone(),
