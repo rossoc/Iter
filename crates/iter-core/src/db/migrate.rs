@@ -132,8 +132,8 @@ impl Db {
     /// `tasks.done_at` (`%Y-%m-%d %H:%M`, local): when a task last became done (task 152). Kept by
     /// triggers, so every path (CLI, MCP, web, sync, a raw `UPDATE`) records it; it is not a
     /// [`Task`] column, so a generic update never overwrites it. The tasks already done are dated
-    /// by the end of their last session, if any. Idempotent: a task rebuild drops the column and
-    /// its triggers, and a later run puts them back.
+    /// by the end of their last session, if any (and if `sessions` has times). Idempotent: a task
+    /// rebuild drops the column and its triggers, and a later run puts them back.
     pub(super) fn record_done_at(&self) -> Result<()> {
         if !self.column_exists("tasks", "done_at")? {
             self.conn
@@ -156,13 +156,19 @@ impl Db {
                     ELSE NULL END
                 WHERE id = NEW.id;
              END;
-             UPDATE tasks SET done_at = (
-                    SELECT substr(MAX(COALESCE(s.end, s.start)), 1, 16) FROM sessions s
-                    WHERE s.task_id = tasks.id)
-                WHERE status = 'done' AND done_at IS NULL;
              CREATE INDEX IF NOT EXISTS idx_tasks_start ON tasks(start_time);
              CREATE INDEX IF NOT EXISTS idx_tasks_done_at ON tasks(done_at);",
         )?;
+        // a store older than the sessions' times (a legacy `sessions` of ids only) has nothing
+        // to date them by: they stay undated
+        if self.column_exists("sessions", "start")? && self.column_exists("sessions", "end")? {
+            self.conn.execute_batch(
+                "UPDATE tasks SET done_at = (
+                    SELECT substr(MAX(COALESCE(s.end, s.start)), 1, 16) FROM sessions s
+                    WHERE s.task_id = tasks.id)
+                 WHERE status = 'done' AND done_at IS NULL;",
+            )?;
+        }
         Ok(())
     }
 
