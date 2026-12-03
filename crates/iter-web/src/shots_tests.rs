@@ -3,8 +3,8 @@
 //! absolute): `ITER_SHOTS=design/04-shots/before cargo test -p iter-web shots_tests`.
 //! In a scratch `$HOME` and config (`testutil::isolated_in`) it seeds `testutil::seed`, renders
 //! each page through the router in process (no `iter serve`, no tmux), and shoots it with
-//! headless Chrome on a scratch profile at 1280x900, light (`ITER_SHOTS_THEME=dark`: dark).
-//! `ITER_SHOTS_CHROME` names another Chrome binary.
+//! headless Chrome on a scratch profile at 1280x900, light (`ITER_SHOTS_THEME=dark`: dark, task
+//! 448; anything else or unset: light). `ITER_SHOTS_CHROME` names another Chrome binary.
 
 use super::testutil::{DAY, PERIOD, Store, get, isolated_in, ok, seed, source};
 use std::{
@@ -14,7 +14,6 @@ use std::{
 
 const SHOTS: &str = "ITER_SHOTS";
 pub(super) const CHROME: &str = "ITER_SHOTS_CHROME";
-/// `dark` takes the shots in the dark theme (task 448); anything else, or unset, light.
 const THEME: &str = "ITER_SHOTS_THEME";
 /// A fresh profile (`--user-data-dir`) must never ask the macOS keychain for Chrome Safe Storage.
 const FLAGS: &str = "--headless=new --use-mock-keychain --password-store=basic --disable-gpu \
