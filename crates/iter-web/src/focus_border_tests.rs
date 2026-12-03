@@ -228,6 +228,76 @@ fn the_folder_picker_button_draws_no_line_of_its_own() {
     );
 }
 
+/// The arguments of every `:has(...)` in `selector`, outermost first.
+fn has_arguments(selector: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut rest = selector;
+    while let Some(at) = rest.find(":has(") {
+        let open = at + ":has(".len();
+        let mut depth = 1usize;
+        let close = rest[open..]
+            .char_indices()
+            .find_map(|(i, c)| {
+                match c {
+                    '(' => depth += 1,
+                    ')' => depth -= 1,
+                    _ => {}
+                }
+                (depth == 0).then_some(open + i)
+            })
+            .unwrap_or_else(|| panic!("an unclosed :has( in `{selector}`"));
+        out.push(&rest[open..close]);
+        rest = &rest[close + 1..];
+    }
+    out
+}
+
+/// Task 455 R1: the rules that join the input and the folder button into one bar (no gap, the
+/// input's end border and corners gone, the bar's focus-within line) apply only while the button
+/// is shown. Script off, or no folder chooser, leaves the button `hidden` and the input must stay
+/// a whole `.control`. So every `:has()` in ui/field.css that names `.path-pick` asks for a shown
+/// one: `.path-pick:not([hidden])`. Fails today: `.field-row:has(.path-pick)` matches the hidden
+/// button too, and the input loses its right border and rounded corners.
+#[test]
+fn the_folder_picker_bar_joins_only_while_its_button_is_shown() {
+    let mut joining = 0;
+    let mut on_a_hidden_button = Vec::new();
+    for (list, _) in rules(&source("ui/field.css")) {
+        for selector in selectors(&list) {
+            let picks: Vec<&str> = has_arguments(&selector)
+                .into_iter()
+                .filter(|a| a.contains(".path-pick"))
+                .collect();
+            if picks.is_empty() {
+                continue;
+            }
+            joining += 1;
+            if picks.iter().any(|a| a.trim() != ".path-pick:not([hidden])") {
+                on_a_hidden_button.push(selector);
+            }
+        }
+    }
+    // gap, the input's end, the button's start, the button's hover, the inner focus reset and
+    // the bar's focus-within line
+    assert!(
+        joining >= 6,
+        "ui/field.css: only {joining} bar-joining selectors found"
+    );
+    assert!(
+        on_a_hidden_button.is_empty(),
+        "ui/field.css: these join the bar while the folder button is hidden (script off, no \
+         chooser), taking the input's end border and corners: {on_a_hidden_button:?}"
+    );
+
+    // the reader of :has() arguments finds what it should
+    assert_eq!(
+        has_arguments(".field-row:has(.path-pick:not([hidden])) .control"),
+        [".path-pick:not([hidden])"]
+    );
+    assert_eq!(has_arguments(".a:has(.b):is(.c:has(.d))"), [".b", ".d"]);
+    assert!(has_arguments(".field-row .path-pick[hidden]").is_empty());
+}
+
 // ---- task 331: the remaining focus rings lie on their element's own edge ----
 
 /// R1: the notice's focus line lies on its own border. Fails today: `outline-offset:2px`.
