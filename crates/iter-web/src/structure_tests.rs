@@ -159,18 +159,22 @@ fn a_refused_edit_links_its_error_to_the_field() {
     }
 }
 
-/// The scan finds a missing label, a second `<h1>`, a missing skip link and two current tabs, so
-/// a page that passes above passes for a reason.
+/// The scan finds a missing label, a second `<h1>`, a missing skip link, two current tabs, a
+/// `<title>` in the body (F7, task 440) and a doubled document shell, so a page that passes
+/// above passes for a reason.
 #[test]
 fn the_scan_sees_what_it_checks() {
-    let good = "<html lang=\"en\"><a href=\"#main\">Skip</a><main id=\"main\"><h1>T</h1>\
+    let good = "<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>T</title>\
+        </head><body><a href=\"#main\">Skip</a><header></header><main id=\"main\"><h1>T</h1>\
         <label for=\"f-a\">A</label><input id=\"f-a\" name=\"a\">\
         <label>B <select name=\"b\"></select></label>\
         <textarea aria-label=\"C\"></textarea><input type=\"hidden\" name=\"h\">\
-        <nav><a aria-current=\"page\">x</a></nav></main></html>";
+        <nav><a aria-current=\"page\">x</a></nav></main></body></html>";
     assert_eq!(Html(good).problems(), Vec::<String>::new());
-    let bad = "<html><main><h1>T</h1><h1>U</h1><label>A</label><input id=\"x\" name=\"a\">\
-        <nav><a aria-current=\"page\">x</a><a aria-current=\"page\">y</a></nav></main></html>";
+    let bad = "<html><head></head><body><title>T</title><main><h1>T</h1><h1>U</h1>\
+        <label>A</label><input id=\"x\" name=\"a\">\
+        <nav><a aria-current=\"page\">x</a><a aria-current=\"page\">y</a></nav></main>\
+        <html><head></head><body></body></html></body></html>";
     let found = Html(bad).problems();
     for wanted in [
         "2 <h1>",
@@ -179,6 +183,10 @@ fn the_scan_sees_what_it_checks() {
         "lang",
         "unlabelled <input",
         "two aria-current",
+        "<title> outside <head>",
+        "2 <html>",
+        "2 <head>",
+        "2 <body>",
     ] {
         assert!(
             found.iter().any(|p| p.contains(wanted)),
