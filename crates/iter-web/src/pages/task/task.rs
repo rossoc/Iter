@@ -60,7 +60,7 @@ pub(super) async fn show(cx: &Cx) -> Result<impl View> {
     let agent = match section {
         TaskSection::Agent => {
             // the prompts of a new agent are made with the commands' own code, which wants an app
-            let app = iter_core::app::App::over(fresh_db()?, chrono::Local::now().naive_local());
+            let app = app()?;
             let open = task_agent::Open {
                 step: query.step.as_deref(),
                 run: query.run.as_deref(),
@@ -152,7 +152,7 @@ pub async fn screen(
     );
     // The page has tabs, so the current tab is the current item and the
     // page's own crumb is plain text.
-    let crumbs = trail(&parents.org, Some(&parents.project), Crumb::label("Task"));
+    let crumbs = trail(&parents.org, Some(&parents.project));
     let parts = [section.title("Task"), task.name.as_str()];
     let dialog = if add_session && section == TaskSection::Sessions {
         Some(Child::new(view! { session_modal(task_id: task.id()) }))

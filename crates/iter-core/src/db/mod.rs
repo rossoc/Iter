@@ -4,7 +4,7 @@
 use crate::error::{IterError, Result};
 use crate::models::Organization;
 use crate::models::{
-    Board, Card, IMPORTANT_TAG, Named, Priority, Project, ProjectGroup, Push, Session,
+    Board, Card, IMPORTANT_TAG, ListFilter, Named, Priority, Project, ProjectGroup, Push, Session,
     SessionConfig, Tag, Task, TaskLabel, TaskStatus, URGENT_TAG,
 };
 use chrono::NaiveDate;
@@ -93,6 +93,20 @@ fn select_sql<T: Table>(tail: &str) -> String {
         T::COLUMNS.join(", "),
         T::NAME
     )
+}
+
+/// A task's columns as `select_sql` lists them (`id, {COLUMNS}`), each prefixed with `alias`
+/// (`"t."`) for a join. When `listed`, the long text a list never shows (`description`,
+/// `branch_prefix`) is read as `''`: such a [`Task`] has both empty, whatever is stored.
+fn task_columns(alias: &str, listed: bool) -> String {
+    std::iter::once("id")
+        .chain(Task::COLUMNS.iter().copied())
+        .map(|column| match column {
+            "description" | "branch_prefix" if listed => "''".to_string(),
+            column => format!("{alias}{column}"),
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// `INSERT INTO {table} ({columns}) VALUES (?1, ..., ?n)` in `COLUMNS` order.
@@ -432,5 +446,34 @@ impl Db {
                  BEGIN SELECT RAISE(ABORT, 'injected tag failure'); END;",
             )
             .expect("the failure trigger installs");
+    }
+
+    /// Test support: drops the table of the tasks' tags, so any later query that reads it
+    /// errors; a test proves a path never reads tags this way (task 171 R6).
+    pub fn drop_task_tags(&self) {
+        self.conn
+            .execute_batch("DROP TABLE task_tags")
+            .expect("the tag table drops");
+    }
+
+    /// Test support: marks this connection with a `TEMP` table, which no other connection sees,
+    /// even to the same file; [`Self::connection_marked`] then tells whether a `Db` is this
+    /// connection again (task 171 R13).
+    pub fn mark_connection(&self) {
+        self.conn
+            .execute_batch("CREATE TEMP TABLE IF NOT EXISTS iter_test_mark (x)")
+            .expect("the mark is made");
+    }
+
+    /// Test support: whether [`Self::mark_connection`] was called on this connection.
+    pub fn connection_marked(&self) -> bool {
+        self.conn
+            .query_row(
+                "SELECT COUNT(*) FROM temp.sqlite_master WHERE name = 'iter_test_mark'",
+                [],
+                |row| row.get::<_, i64>(0),
+            )
+            .expect("temp.sqlite_master reads")
+            > 0
     }
 }

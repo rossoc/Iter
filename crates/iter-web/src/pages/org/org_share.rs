@@ -19,13 +19,13 @@ use iter_core::{
     platform::{JsonWebhook, TimePlatform},
     push::{self, Target},
     reporting::DateRange,
-    secret::{self, Keychain},
+    secret,
 };
 
 type Connect<'a> = &'a dyn Fn(&Organization) -> IterResult<Box<dyn TimePlatform>>;
 
 fn connect_real(org: &Organization) -> IterResult<Box<dyn TimePlatform>> {
-    let key = secret::resolve_env(&Keychain, &org.name)?;
+    let key = secret::resolve_env(crate::cx::keys(), &org.name)?;
     Ok(Box::new(JsonWebhook::new(&org.platform_url, key)?))
 }
 

@@ -1,5 +1,6 @@
 //! A run: one headless agent working on a task in its worktree, kept as `runs/<n>.yaml`, `.prompt.md` and `.log` in the task's folder.
 
+use crate::agent::permissions::Permissions;
 use crate::agent::taskdir::TaskDir;
 use crate::error::{AgentError, AgentResult};
 use crate::process::{Runner, SYSTEM};
@@ -17,7 +18,7 @@ pub enum Harness {
 }
 
 /// What one headless run of a harness is asked to do.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy)]
 pub struct Invocation<'a> {
     /// Empty: the harness's own default.
     pub model: &'a str,
@@ -25,11 +26,28 @@ pub struct Invocation<'a> {
     pub effort: &'a str,
     /// Extra folders the agent may read and write.
     pub dirs: &'a [&'a Path],
-    pub allowed: &'a [String],
-    /// Tools refused even where `allowed` would let them (see [`crate::agent::permissions`]).
-    pub disallowed: &'a [String],
+    /// The tools given and refused ([`crate::agent::permissions`]).
+    pub permissions: &'a Permissions,
     /// Goes last, for what the harness takes that iter does not know about.
     pub extra: &'a [String],
+}
+
+/// Nothing allowed or refused: what [`Invocation::default`] points at.
+static NO_PERMISSIONS: Permissions = Permissions {
+    allowed: Vec::new(),
+    disallowed: Vec::new(),
+};
+
+impl Default for Invocation<'_> {
+    fn default() -> Self {
+        Invocation {
+            model: "",
+            effort: "",
+            dirs: &[],
+            permissions: &NO_PERMISSIONS,
+            extra: &[],
+        }
+    }
 }
 
 impl Harness {
@@ -99,8 +117,11 @@ impl AgentBackend for ClaudeCode {
             model,
             effort,
             dirs,
-            allowed,
-            disallowed,
+            permissions:
+                Permissions {
+                    allowed,
+                    disallowed,
+                },
             extra,
         } = *job;
         // `-p` with no prompt argument reads it from standard input
@@ -521,14 +542,16 @@ mod tests {
     #[test]
     fn the_harness_dispatches_to_its_backend() {
         let dirs = [Path::new("/tasks/7")];
-        let allowed = ["Bash(git:*)".to_string()];
+        let permissions = Permissions {
+            allowed: vec!["Bash(git:*)".to_string()],
+            ..Permissions::default()
+        };
         let extra = ["--verbose".to_string()];
         let job = Invocation {
             model: "opus",
             effort: "",
             dirs: &dirs,
-            allowed: &allowed,
-            disallowed: &[],
+            permissions: &permissions,
             extra: &extra,
         };
         let (program, args) = Harness::Claude.command(&job);
@@ -692,8 +715,10 @@ mod tests {
             model: "haiku",
             effort: "low",
             dirs: &[dir],
-            allowed: &["Bash(git *)".into()],
-            disallowed: &[],
+            permissions: &Permissions {
+                allowed: vec!["Bash(git *)".into()],
+                ..Permissions::default()
+            },
             extra: &["--verbose".into()],
         });
         assert_eq!(program, "claude");
@@ -712,12 +737,13 @@ mod tests {
     /// list and before the extra arguments; nothing denied, no flag.
     #[test]
     fn what_is_denied_goes_to_disallowed_tools() {
-        let allowed = ["Bash(cargo test *)".to_string()];
-        let disallowed = ["Bash".to_string(), "WebFetch".to_string()];
+        let mut permissions = Permissions {
+            allowed: vec!["Bash(cargo test *)".to_string()],
+            disallowed: vec!["Bash".to_string(), "WebFetch".to_string()],
+        };
         let extra = ["--verbose".to_string()];
         let (_, args) = Harness::Claude.command(&Invocation {
-            allowed: &allowed,
-            disallowed: &disallowed,
+            permissions: &permissions,
             extra: &extra,
             ..Invocation::default()
         });
@@ -732,8 +758,9 @@ mod tests {
                 "--verbose",
             ]
         );
+        permissions.disallowed.clear();
         let (_, bare) = Harness::Claude.command(&Invocation {
-            allowed: &allowed,
+            permissions: &permissions,
             ..Invocation::default()
         });
         assert!(!bare.contains(&"--disallowedTools".to_string()), "{bare:?}");

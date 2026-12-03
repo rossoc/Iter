@@ -15,7 +15,7 @@ impl BoardSection {
     pub fn label(self) -> &'static str {
         match self {
             BoardSection::Agenda => "Agenda",
-            BoardSection::Matrix => "Eisenhower matrix",
+            BoardSection::Matrix => "Matrix",
             BoardSection::Info => "Info",
             BoardSection::Settings => "Settings",
         }
@@ -45,8 +45,8 @@ pub fn board_tabs(id: i64, current: BoardSection) -> Vec<Tab> {
 }
 
 #[component]
-pub(crate) async fn board_heading(board: &Board, here: &'static str) -> Result<impl View> {
-    let crumbs = [boards_crumb(), Crumb::label(here)];
+pub(crate) async fn board_heading(board: &Board) -> Result<impl View> {
+    let crumbs = [boards_crumb()];
     Ok(view! {
         page_header(title: board.name.as_str(), kicker: Kicker::Crumbs(&crumbs))
     })
@@ -56,7 +56,7 @@ pub(crate) async fn board_heading(board: &Board, here: &'static str) -> Result<i
 pub async fn board_header(board: &Board, section: BoardSection) -> Result<impl View> {
     let items = board_tabs(board.id(), section);
     Ok(view! {
-        board_heading(board: board, here: section.label())
+        board_heading(board: board)
         tabs(label: "Board sections", items: &items)
     })
 }
@@ -80,6 +80,6 @@ mod tests {
         assert_eq!(items.len(), 4);
         assert_eq!(items[3].href(), "/board/2/edit");
         assert_eq!(items.iter().filter(|t| t.is_current()).count(), 1);
-        assert_eq!(BoardSection::Matrix.label(), "Eisenhower matrix");
+        assert_eq!(BoardSection::Matrix.label(), "Matrix");
     }
 }

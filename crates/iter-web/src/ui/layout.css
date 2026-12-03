@@ -1,4 +1,4 @@
-.jump{display:inline-block;margin:10px 0 0;padding:4px 0;font-size:.8125rem;color:var(--muted);
+.jump{display:inline-block;margin:10px 0 0;padding:4px 0;font-size:var(--t-small);color:var(--muted);
   text-decoration:underline;text-underline-offset:.2em}
 .jump:hover{color:var(--accent)}
 @media (min-width:901px){

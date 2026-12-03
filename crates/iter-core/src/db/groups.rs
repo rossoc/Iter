@@ -171,27 +171,35 @@ impl Db {
         tasks.sort_by(|(a, x), (b, y)| (a, &x.name).cmp(&(b, &y.name)));
     }
 
-    /// [`Self::tasks_in`] unordered, skipping finished tasks when `unfinished`.
+    /// [`Self::tasks_in`] unordered, skipping finished tasks when `unfinished`; the project's name
+    /// comes from a join, one query.
     pub(super) fn tasks_of<G: ProjectGroup>(
         &self,
         id: i64,
         unfinished: bool,
     ) -> Result<Vec<(String, Task)>> {
-        let names: HashMap<i64, String> = self
-            .projects_in::<G>(id)?
-            .into_iter()
-            .map(|p| (p.id(), p.name))
-            .collect();
-        let tail = format!(
-            "WHERE project_id IN (SELECT id FROM projects WHERE {} = ?1){}",
+        self.tasks_of_where::<G>(id, &and_unfinished("t.", unfinished), [])
+    }
+
+    /// The tasks of group `id` (bound as `?1`) that `condition` (` AND ...` over `t`, its
+    /// parameters `?2` on, in `more`) keeps, each with its project's name, unordered.
+    pub(super) fn tasks_of_where<G: ProjectGroup>(
+        &self,
+        id: i64,
+        condition: &str,
+        more: impl IntoIterator<Item = Value>,
+    ) -> Result<Vec<(String, Task)>> {
+        let sql = format!(
+            "SELECT {}, p.name FROM tasks t JOIN projects p ON p.id = t.project_id
+             WHERE p.{} = ?1{condition}",
+            task_columns("t.", false),
             G::MEMBER_COLUMN,
-            and_unfinished("", unfinished)
         );
-        Ok(self
-            .find_all::<Task>(&tail, params![id])?
-            .into_iter()
-            .map(|t| (names.get(&t.project_id).cloned().unwrap_or_default(), t))
-            .collect())
+        let values: Vec<Value> = std::iter::once(Value::Integer(id)).chain(more).collect();
+        let name = Task::COLUMNS.len() + 1;
+        self.query_all(&sql, params_from_iter(values), |row| {
+            Ok((row.get(name)?, Task::from_row(row)?))
+        })
     }
 
     /// Task count for group `id` without reading them (badge).

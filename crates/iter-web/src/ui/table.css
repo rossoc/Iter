@@ -41,5 +41,5 @@
 
 .tasks td.project{min-width:0}
 @media (max-width:600px){
-  .tasks td.project{font-size:.875rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1 1 0}
+  .tasks td.project{font-size:var(--t-small);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1 1 0}
 }

@@ -9,7 +9,7 @@ use serde::Deserialize;
 pub async fn session_modal(task_id: i64) -> Result<impl View> {
     let task = task_url(task_id);
     Ok(view! {
-        form_modal(id: "session-title", title: "New session", close: sessions_tab_url(&task), action: format!("{task}/sessions"), submit: "Add session",
+        form_modal(id: "session-title", title: "New session", close: sessions_tab_url(&task), action: format!("{task}/sessions"), submit: "Create session",
             <div class="compose-pick">
                 field(name: "start", label: "Start", value: "", input_type: "datetime-local", required: true, autofocus: true)
                 field(name: "end", label: "End", value: "", input_type: "datetime-local", required: true)

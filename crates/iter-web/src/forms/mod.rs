@@ -96,6 +96,18 @@ impl SettingsForm {
         }
     }
 
+    /// The form holding `s` as it is: what a pop-up that does not ask the settings submits.
+    pub fn of(s: &Settings) -> SettingsForm {
+        SettingsForm {
+            github: s.github,
+            tmux: s.tmux,
+            auto_branch: s.auto_branch,
+            branch_template: s.branch_template.clone(),
+            default_branch: s.default_branch.clone(),
+            github_project: s.github_project.clone(),
+        }
+    }
+
     pub fn settings(&self) -> Settings {
         Settings {
             github: self.github,

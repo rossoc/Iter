@@ -6,15 +6,17 @@ use crate::{
     prelude::*,
 };
 use iter_core::{
-    agent::task::{self, Finish, Land},
-    db::{Db, Table},
+    agent::{
+        ingest_job::Auto,
+        task::{self, Finish, Land},
+    },
+    db::Db,
     error::{IterError, Result},
     models::{
-        Duration, Project, SessionConfig, Task, TaskStatus, duration_error, parse_start_time,
-        require_name, start_time_error,
+        Duration, Project, Task, TaskStatus, duration_error, parse_start_time, require_name,
+        start_time_error,
     },
     tmux::TmuxClient,
-    workspace::teardown_and_kill,
 };
 use serde::Deserialize;
 
@@ -114,21 +116,6 @@ impl TaskForm {
         Ok(Finish { land, keep })
     }
 
-    /// For a save that makes `stored` done: lands its branch as [`Self::finish`] says (refused
-    /// while a run works, unless it keeps), and hands back the session config to tear down once
-    /// the row is saved, `None` when it keeps or has none.
-    fn land(&self, db: &Db, project: &Project, stored: &Task) -> Result<Option<SessionConfig>> {
-        let finish = self.finish()?;
-        let session_config = db.find_session_config_by_task(stored.id())?;
-        if finish.keep && finish.land == Land::Nothing {
-            return Ok(None);
-        }
-        task::refuse_if_running(db, project, stored)?;
-        let label = stored.label(project).to_string();
-        task::land(project, session_config.as_ref(), &label, &finish.land)?;
-        Ok(session_config.filter(|_| !finish.keep))
-    }
-
     /// Checked before anything is written ([`Db::checked_tag_ids`]), so an unknown name writes nothing.
     fn tag_ids(&self, db: &Db, task: &Task) -> Result<Vec<i64>> {
         db.checked_tag_ids(task, &names(&self.tags))
@@ -204,16 +191,14 @@ impl EditForm for TaskForm {
     }
 
     /// Tags are resolved first, so an unknown tag is reported before a taken name (only the write checks the name).
-    /// A save that makes the task done bridges its notes as `iter task done` does (see [`became_done`]),
-    /// and does with its workspace what [`Self::finish`] says, as `iter task done` does: the
-    /// landing before the row is written (refused or stopped, the task stays as it was), the
-    /// teardown after. Anything but keep is refused while a run of the task works.
+    /// A save that makes the task done finishes it as `iter task done` does ([`task::done_writing`]),
+    /// with its workspace what [`Self::finish`] says: the row written, then the branch landed, in
+    /// one transaction (a failed write lands nothing; a refused or stopped landing leaves the task
+    /// as it was), its open clock session closed, its notes bridged, and the teardown after.
+    /// Anything but keep is refused while a run of the task works.
     fn save(&self, db: &Db, id: i64, task: &Task) -> Result<()> {
         let tag_ids = self.tag_ids(db, task)?;
         let stored = db.get::<Task>(id)?;
-        let was_done = stored
-            .as_ref()
-            .is_some_and(|stored| stored.status == TaskStatus::Done);
         let mut task = task.clone();
         let from = db
             .get::<Project>(task.project_id)?
@@ -230,54 +215,34 @@ impl EditForm for TaskForm {
             })?;
             db.move_task(id, &mut task, &from, &project)?;
         }
-        let becomes_done = !was_done && task.status == TaskStatus::Done;
-        // the workspace is the stored task's, in the project it was in: a task with one can't move
-        let teardown = match (becomes_done, &stored) {
-            (true, Some(stored)) => self.land(db, &from, stored)?,
-            _ => None,
+        let stored = match stored {
+            Some(stored)
+                if stored.status != TaskStatus::Done && task.status == TaskStatus::Done =>
+            {
+                stored
+            }
+            _ => return db.save_task(Some(id), &task, &tag_ids).map(|_| ()),
         };
-        db.save_task(Some(id), &task, &tag_ids)?;
-        if becomes_done {
-            became_done(db, id, &task);
+        // the workspace is the stored task's, in the project it was in: a task with one can't move
+        let finish = self.finish()?;
+        let app = crate::cx::app()?;
+        let done =
+            task::done_writing(&app, &TmuxClient::system(), &from, &stored, &finish, |db| {
+                db.write_task(Some(id), &task, &tag_ids)?;
+                Ok(task)
+            })?;
+        // the task is done: what did not follow is only reported in the server's log
+        if let Err(e) = done.bridged {
+            eprintln!("iter: the notes of task #{id} were not added to today's note: {e}");
         }
-        if let Some(session_config) = teardown {
-            teardown_and_kill(db, &TmuxClient::system(), &from, &session_config);
+        if let Auto::Failed(e) = done.ingest {
+            eprintln!("iter: the wiki ingest for task #{id} did not start: {e}");
         }
         Ok(())
     }
 
     fn insert(&self, db: &Db, task: &Task) -> Result<i64> {
         db.save_task(None, task, &self.tag_ids(db, task)?)
-    }
-}
-
-/// A task the form just made done gets what every done task gets (its notes into today's note
-/// of the project, maybe the wiki ingest). The row is already saved, so a problem here is only
-/// reported in the server's log, never a refusal of the form.
-fn became_done(db: &Db, id: i64, task: &Task) {
-    let outcome = (|| -> topcoat::Result<_> {
-        let project = db
-            .get::<Project>(task.project_id)?
-            .ok_or(IterError::NotFound {
-                kind: "project",
-                name: task.project_id.to_string(),
-            })?;
-        Ok(iter_core::agent::task::on_done(
-            &crate::cx::app()?,
-            &project,
-            task,
-        ))
-    })();
-    match outcome {
-        Ok(finished) => {
-            if let Err(e) = finished.bridged {
-                eprintln!("iter: the notes of task #{id} were not added to today's note: {e}");
-            }
-            if let iter_core::agent::ingest_job::Auto::Failed(e) = finished.ingest {
-                eprintln!("iter: the wiki ingest for task #{id} did not start: {e}");
-            }
-        }
-        Err(e) => eprintln!("iter: task #{id} is done but its notes were not bridged: {e}"),
     }
 }
 

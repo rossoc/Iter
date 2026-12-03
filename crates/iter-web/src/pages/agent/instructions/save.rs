@@ -23,7 +23,7 @@ pub async fn new_instruction_modal(scope: &Scope) -> Result<impl View> {
     Ok(view! {
         modal(id: "new-instruction-title", title: "New instruction", close: close.as_str(),
             <div class="new-instruction">
-                form_shell(action: "/instructions", error: None, cancel: close.as_str(), submit_label: "Create",
+                form_shell(action: "/instructions", error: None, submit_label: "Create instruction",
                     <input type="hidden" name="project" value=(project.as_str())>
                     field(name: "name", label: "Name", value: "", identifier: true, required: true, autofocus: true,
                         hint: "Lowercase letters, digits and dashes: it is the file name.")

@@ -19,6 +19,8 @@ mod board_toast_tests;
 mod chat_js_tests;
 #[cfg(test)]
 mod chat_tests;
+#[cfg(test)]
+mod consistency_tests;
 mod cx;
 #[cfg(test)]
 mod date_tests;
@@ -35,6 +37,8 @@ mod http_tests;
 mod input_tests;
 #[cfg(test)]
 mod js_contract_tests;
+#[cfg(test)]
+mod keys_tests;
 mod layers;
 #[cfg(test)]
 mod live_js_tests;
@@ -49,9 +53,15 @@ mod pages;
 mod parts;
 mod prelude;
 #[cfg(test)]
+mod quad_head_style_tests;
+#[cfg(test)]
+mod report_copy_tests;
+#[cfg(test)]
 mod script_tests;
 #[cfg(test)]
 mod serve_tests;
+#[cfg(test)]
+mod shots_tests;
 #[cfg(test)]
 mod structure_tests;
 #[cfg(test)]
@@ -88,7 +98,7 @@ fn router() -> Router {
         .layer(layers::flash::flash)
         .layer(LayerFn::new(
             None::<&'static str>,
-            layers::errors::error_pages,
+            pages::site::error_page::error_pages,
         ));
     [
         pages::site::routes,

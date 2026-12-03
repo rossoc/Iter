@@ -68,7 +68,7 @@ fn element<'a>(page: &'a str, tag: &str, marker: &str) -> &'a str {
 
 /// R2/R4: each quadrant is a section labelled by its `<h2>`, which reads number, label, count
 /// (in that order) and nothing else names it; no rule paragraph described by the section, no
-/// old name, and an empty quadrant says "Nothing placed here.".
+/// old name, and an empty quadrant says "No tasks in this quadrant." (design/04 P9).
 #[test]
 fn a_quadrant_is_headed_by_its_number_label_and_count() {
     if isolated_in(
@@ -117,7 +117,7 @@ fn a_quadrant_is_headed_by_its_number_label_and_count() {
         );
         if n > 0 {
             assert!(
-                section.contains("Nothing placed here."),
+                section.contains("No tasks in this quadrant."),
                 "the one empty line: {section}"
             );
         }
@@ -153,4 +153,57 @@ fn picking_a_placed_task_names_the_quadrants_by_their_label() {
     for old in OLD_NAMES {
         assert!(!bar.contains(old), "no {old} in the pick bar: {bar}");
     }
+}
+
+/// The class list of the element whose opening tag holds `marker`.
+fn classes<'a>(page: &'a str, marker: &str) -> Vec<&'a str> {
+    let at = page
+        .find(marker)
+        .unwrap_or_else(|| panic!("{marker} in: {page}"));
+    let open = page[..at].rfind('<').expect("the opening tag");
+    let tag = &page[open..open + page[open..].find('>').expect("the tag ends")];
+    tag.split_once("class=\"")
+        .and_then(|(_, rest)| rest.split_once('"'))
+        .map_or_else(Vec::new, |(list, _)| list.split_whitespace().collect())
+}
+
+/// Task 448 R1: each quadrant's `<h2>` reads like the breadcrumb, so it carries the shared
+/// `label` recipe (base.css `.label`: --t-label, 600, tracked, uppercase, muted) besides its own
+/// `quad-head` layout, and stays an `<h2>` with its id. Fails today: the class is only
+/// `quad-head`.
+#[test]
+fn a_quadrant_heading_is_a_label_like_the_breadcrumb() {
+    if isolated_in(
+        module_path!(),
+        "a_quadrant_heading_is_a_label_like_the_breadcrumb",
+        None,
+    ) {
+        return;
+    }
+    let (board, _) = board_with_a_placed_task();
+    let page = ok(&format!("/board/{board}/matrix"));
+    for (target, _) in QUADRANTS {
+        let id = format!("id=\"q-{target}\"");
+        let heading = element(&page, "h2", &id);
+        assert!(heading.starts_with("<h2"), "still an <h2>: {heading}");
+        let list = classes(&page, &id);
+        for class in ["quad-head", "label"] {
+            assert!(
+                list.contains(&class),
+                "the q-{target} heading has class {class}: {list:?} in {heading}"
+            );
+        }
+        // R3: the number keeps its own --t-small mono size inside the smaller label
+        let number = classes(heading, "class=\"quad-num");
+        assert!(
+            number.contains(&"mono"),
+            "the q-{target} number stays mono: {number:?} in {heading}"
+        );
+    }
+    // the reader of class lists finds what it should
+    assert_eq!(
+        classes("<h2 class=\"a label\" id=\"x\">", "id=\"x\""),
+        ["a", "label"]
+    );
+    assert!(classes("<h2 id=\"x\">", "id=\"x\"").is_empty());
 }

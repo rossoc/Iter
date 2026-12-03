@@ -140,7 +140,6 @@ pub struct ShareDialog {
     pub from: String,
     pub to: String,
     pub worklog: String,
-    pub status: String,
     pub target: Target,
     pub projects: Vec<PlatformItem>,
     pub activities: Vec<PlatformItem>,
@@ -148,12 +147,13 @@ pub struct ShareDialog {
 }
 
 impl ShareDialog {
-    /// `worklog` and `status` are the texts the Copy button hands over, per [`ShareFormat`].
+    /// `worklog` is the text the Copy button hands over in that format; the status list is not
+    /// carried (the page shows its rows already): `org.js` builds it from them.
     pub fn new(
         org: &Organization,
         base: &str,
         range: &DateRange,
-        texts: (String, String),
+        worklog: String,
         close: String,
     ) -> Self {
         let target = Target::of(org);
@@ -174,8 +174,7 @@ impl ShareDialog {
             activities_url: format!("{base}/platform-activities"),
             from: range.from.map(fmt_date).unwrap_or_default(),
             to: fmt_date(range.to),
-            worklog: texts.0,
-            status: texts.1,
+            worklog,
             target,
             projects,
             activities,
@@ -221,9 +220,10 @@ pub async fn share_modal(dialog: &ShareDialog) -> Result<impl View> {
     Ok(view! {
         modal(id: "share-title", title: "Share this period", close: dialog.close.as_str(),
             <form class="form sharing" method="post" action=(dialog.action.as_str())
-                data-worklog=(dialog.worklog.as_str()) data-status=(dialog.status.as_str())>
+                data-worklog=(dialog.worklog.as_str())>
                 <input type="hidden" name="from" value=(dialog.from.as_str())>
                 <input type="hidden" name="to" value=(dialog.to.as_str())>
+                required_note()
                 <fieldset class="share-modes" hidden="">
                     <legend class="sr">"How to share"</legend>
                     <label class="mode"><input type="radio" name="mode" value=(Modality::Copy.as_str()) checked="">(icon(COPY)) "Copy"</label>
@@ -248,7 +248,6 @@ pub async fn share_modal(dialog: &ShareDialog) -> Result<impl View> {
                         <span class="done">(icon(CLIPBOARD_CHECK)) "Copied"</span>
                     </button>
                     <button type="submit" name="modality" value=(Modality::Push.as_str()) class="button primary share-go" data-for=(Modality::Push.as_str())>(icon(PUSH)) "Push"</button>
-                    <a class="u" href=(dialog.close.as_str())>"Cancel"</a>
                     <span class="sr" id="copy-status" role="status"></span>
                 </div>
             </form>
@@ -262,6 +261,11 @@ pub async fn preview_modal(
     p: &Preview,
     #[into] close: String,
 ) -> Result<impl View> {
+    let push = if p.conflicts.is_empty() {
+        "Push"
+    } else {
+        "Push the other days"
+    };
     Ok(view! {
         modal(id: "push-preview-title", title: "Push preview", close: close.as_str(),
             <pre class="share-preview" aria-label="What would be pushed" tabindex="0">(p.text.as_str())</pre>
@@ -281,7 +285,7 @@ pub async fn preview_modal(
                     }
                 </ul>
             }
-            <form class="form" method="post" action=(format!("{base}/share"))>
+            form_shell(action: format!("{base}/share"), error: None, submit_label: push,
                 <input type="hidden" name="from" value=(p.form.from.as_str())>
                 <input type="hidden" name="to" value=(p.form.to.as_str())>
                 <input type="hidden" name="modality" value=(Modality::Push.as_str())>
@@ -290,13 +294,7 @@ pub async fn preview_modal(
                 <input type="hidden" name="activity" value=(p.form.activity.as_str())>
                 <input type="hidden" name="hash" value=(p.form.hash.as_str())>
                 <input type="hidden" name="confirm" value="1">
-                <div class="actions">
-                    <button class="button primary share-go" type="submit">
-                        (icon(PUSH)) (if p.conflicts.is_empty() { "Push" } else { "Push the other days" })
-                    </button>
-                    <a class="u" href=(close.as_str())>"Cancel"</a>
-                </div>
-            </form>
+            )
         )
     })
 }

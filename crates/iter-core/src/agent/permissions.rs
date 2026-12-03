@@ -82,16 +82,15 @@ pub fn effective(defaults: &[String], project: &Project, front: &Front) -> Permi
     p
 }
 
-/// [`effective`] for a run of the instruction `name` found under `layers`; an instruction found
-/// nowhere says nothing.
-pub fn for_instruction(
-    defaults: &[String],
-    project: &Project,
-    name: &str,
-    layers: &Layers,
-) -> Permissions {
+/// [`effective`] from the config's `agent.allowed_tools` for a run of the instruction `name`
+/// found under `layers`; an instruction found nowhere says nothing.
+pub fn for_instruction(project: &Project, name: &str, layers: &Layers) -> Permissions {
     let front = find(name, layers).map(|i| i.front).unwrap_or_default();
-    effective(defaults, project, &front)
+    effective(
+        &crate::config::config().agent.allowed_tools,
+        project,
+        &front,
+    )
 }
 
 impl Permissions {

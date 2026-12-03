@@ -1,10 +1,12 @@
 //! Lookups shared by several pages' `load` functions.
 
 use crate::prelude::*;
+#[cfg(test)]
+use iter_core::models::Card;
 use iter_core::{
     agent::state::task_states,
     db::{Db, Table},
-    models::{Board, Card, Organization, Project, ProjectGroup, Task, TaskState},
+    models::{Board, Organization, Project, ProjectGroup, Task, TaskState},
     tmux::TmuxClient,
 };
 use std::collections::HashMap;
@@ -45,7 +47,9 @@ pub fn board_of(db: &Db, id: i64) -> topcoat::Result<Board> {
     Ok(db.get::<Board>(id)?.ok_or_not_found()?)
 }
 
-/// Unfinished cards, urgent first, then by label; finished tasks are left out in the SQL.
+/// Unfinished cards, urgent first, then by label; finished tasks are left out in the SQL. A
+/// board page sorts its cards once by its own order instead (`board_page::load_board`).
+#[cfg(test)]
 pub fn unfinished(db: &Db, board_id: i64) -> iter_core::error::Result<Vec<Card>> {
     let mut cards = db.cards_unfinished(board_id)?;
     cards.sort_by(|a, b| (b.priority.urgent, &a.label).cmp(&(a.priority.urgent, &b.label)));
@@ -60,21 +64,6 @@ pub fn states_of<'a>(
 ) -> iter_core::error::Result<HashMap<i64, TaskState>> {
     let tasks: Vec<Task> = tasks.into_iter().cloned().collect();
     task_states(db, &TmuxClient::system(), &tasks)
-}
-
-/// Rows only when `wanted`; on other tabs just a `COUNT` for the badge.
-pub fn tasks_or_count<T>(
-    wanted: bool,
-    rows: impl FnOnce() -> iter_core::error::Result<Vec<T>>,
-    count: impl FnOnce() -> iter_core::error::Result<usize>,
-) -> iter_core::error::Result<(Vec<T>, usize)> {
-    if wanted {
-        let rows = rows()?;
-        let n = rows.len();
-        Ok((rows, n))
-    } else {
-        Ok((Vec::new(), count()?))
-    }
 }
 
 pub struct Parents {
@@ -177,6 +166,107 @@ mod tests {
             .map(|c| c.label)
             .collect();
         assert_eq!(labels, ["p/z #3", "p/a #2", "p/b #1"]);
+    }
+
+    /// Task 171 R9 (characterisation): sorting the cards once, with one composite key, keeps the
+    /// order of every bucket of the day and matrix splits; ties (same flags, status, start) and
+    /// names of two projects included.
+    #[test]
+    fn every_bucket_keeps_its_order() {
+        use iter_core::front::{day, matrix};
+        use iter_core::models::{Priority, Task, TaskStatus};
+        let db = fixtures::db();
+        let board = db.insert(&fixtures::board("b")).expect("board");
+        let mut ids = Vec::new();
+        for name in ["zed", "app"] {
+            let mut p = fixtures::project(name);
+            p.board_id = Some(board);
+            ids.push(db.insert(&p).expect("project"));
+        }
+        let (zed, app) = (ids[0], ids[1]);
+        let at = |s: &str| Some(fixtures::dt(s));
+        let w = TaskStatus::Wip;
+        let q = TaskStatus::Queue;
+        // (project, name, status, placed, start, urgent, important)
+        let rows = [
+            (zed, "k", q, false, None, false, false),
+            (app, "k", w, false, None, false, false),
+            (app, "b", q, false, None, true, false),
+            (zed, "a", w, false, None, true, true),
+            (app, "m", q, false, None, false, true),
+            (app, "c", w, false, None, false, true),
+            (zed, "n", q, false, None, true, true),
+            (app, "h1", q, false, at("2026-09-29 09:30"), false, false),
+            (zed, "h2", w, false, at("2026-09-29 09:00"), true, false),
+            (app, "h3", q, false, at("2026-09-29 09:30"), true, true),
+            (zed, "o1", q, false, at("2026-09-20 09:00"), false, false),
+            (app, "o2", w, false, at("2026-09-25 09:00"), false, true),
+            (zed, "o3", q, false, at("2026-09-21 09:00"), true, false),
+            (app, "o4", q, false, at("2026-09-21 09:00"), false, false),
+            (zed, "p1", q, true, None, true, true),
+            (app, "p2", w, true, None, true, true),
+            (app, "p3", q, true, None, false, true),
+            (zed, "p4", q, true, None, false, false),
+            (app, "p5", w, true, at("2026-09-29 10:00"), false, false),
+            (zed, "later", w, false, at("2026-10-09 09:00"), true, false),
+        ];
+        for (project, name, status, placed, start, urgent, important) in rows {
+            let task = Task {
+                status,
+                matrix_placed: placed,
+                start_time: start,
+                ..fixtures::task(project, name)
+            };
+            let id = db.insert(&task).expect("task");
+            db.set_priority(id, Priority { urgent, important })
+                .expect("flags");
+        }
+        let names = |cards: &[Card]| -> Vec<String> {
+            cards
+                .iter()
+                .map(|c| c.label.split(" #").next().unwrap_or("").to_string())
+                .collect()
+        };
+        let today = fixtures::day("2026-09-29");
+        let d = day::split(unfinished(&db, board).expect("cards"), today, today);
+        assert_eq!(
+            names(&d.important),
+            [
+                "app/p2", "zed/a", "zed/n", "zed/p1", "app/c", "app/m", "app/p3"
+            ]
+        );
+        assert_eq!(names(&d.other), ["app/b"]);
+        assert_eq!(names(&d.backlog), ["app/k", "zed/k", "zed/p4"]);
+        assert_eq!(names(&d.hours[9]), ["zed/h2", "app/h3", "app/h1"]);
+        assert_eq!(names(&d.hours[10]), ["app/p5"]);
+        assert_eq!(names(&d.overdue), ["zed/o3", "app/o2", "zed/o1", "app/o4"]);
+        assert_eq!(d.later, 1);
+        let m = matrix::split(unfinished(&db, board).expect("cards"));
+        // in progress first, then the board's order (urgent first, then by label)
+        assert_eq!(
+            names(&m.waiting),
+            [
+                "zed/a",
+                "zed/h2",
+                "zed/later",
+                "app/c",
+                "app/k",
+                "app/o2",
+                "app/b",
+                "app/h3",
+                "zed/n",
+                "zed/o3",
+                "app/h1",
+                "app/m",
+                "app/o4",
+                "zed/k",
+                "zed/o1"
+            ]
+        );
+        assert_eq!(names(&m.placed[0]), ["app/p2", "zed/p1"]);
+        assert_eq!(names(&m.placed[1]), ["app/p3"]);
+        assert!(m.placed[2].is_empty());
+        assert_eq!(names(&m.placed[3]), ["app/p5", "zed/p4"]);
     }
 
     #[test]

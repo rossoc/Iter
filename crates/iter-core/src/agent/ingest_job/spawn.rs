@@ -29,8 +29,7 @@ pub fn run_agent(
 fn agent_command(target: &Target, opts: &HarnessChoice) -> (&'static str, Vec<String>) {
     opts.agent.unwrap_or_default().command(&Invocation {
         model: opts.model.as_deref().unwrap_or(""),
-        allowed: &target.permissions.allowed,
-        disallowed: &target.permissions.disallowed,
+        permissions: &target.permissions,
         extra: &opts.extra,
         ..Invocation::default()
     })
@@ -150,26 +149,7 @@ mod tests {
 
         let (program, args) = agent_command(&target, &HarnessChoice::default());
         assert_eq!(program, "claude");
-        let at = args
-            .iter()
-            .position(|a| a == "--allowedTools")
-            .expect("allowed");
-        let config = &crate::config::config().agent.allowed_tools;
-        assert_eq!(
-            args[at + 1..at + 1 + config.len()],
-            config[..],
-            "the config's list first: {args:?}"
-        );
-        assert_eq!(
-            args[at + 1 + config.len()],
-            "Bash(cargo test *)",
-            "{args:?}"
-        );
-        assert!(
-            args.windows(2)
-                .any(|w| w == ["--disallowedTools", "WebFetch"]),
-            "{args:?}"
-        );
+        crate::agent::permissions_tests::assert_cargo_test_allowed_and_webfetch_denied(&args);
     }
 
     fn args_with(project: &Project, task: Option<&Task>, opts: &HarnessChoice) -> Vec<String> {

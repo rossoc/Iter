@@ -10,7 +10,7 @@ use iter_core::{
 pub(super) async fn info_page(cx: &Cx) -> Result<impl View> {
     let id = path_id(cx)?;
     let query = query_params::<InfoQuery>(cx)?;
-    let (board, projects) = load(&fresh_db()?, id)?;
+    let (board, projects) = load(&*fresh_db()?, id)?;
     let create = match query.new.as_deref() {
         Some("project") => {
             Some(Home::Board(id).create(query.name.as_deref(), query.base_path.as_deref())?)

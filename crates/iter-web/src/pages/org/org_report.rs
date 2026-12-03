@@ -106,6 +106,8 @@ fn plural(n: usize, one: &str) -> String {
     }
 }
 
+/// "{project}:" then "- {task}: {status}" per task. The Copy of the Share pop-up builds the same
+/// text from the rendered report in `org.js` (`statusList`), so the page holds the list once.
 fn status_list(report: &Report) -> String {
     let lines: Vec<String> = report
         .projects
@@ -181,7 +183,7 @@ async fn period_picker(base: &str, report: &Report, today: NaiveDate) -> Result<
                 step(to: prev.map(|r| report_url(base, &r)), label: "Previous period", rel: "prev", glyph: CHEVRON_LEFT)
                 step(to: next.map(|r| report_url(base, &r)), label: "Next period", rel: "next", glyph: CHEVRON_RIGHT)
             </nav>
-            <nav class="presets" aria-label="Period">
+            <nav class="presets pills" aria-label="Period">
                 for (label, range) in presets.iter() {
                     <a href=(report_url(base, range)) if *range == report.range { aria-current="true" }>(label.to_string())</a>
                 }
@@ -313,10 +315,7 @@ pub fn share_dialog(
         org,
         base,
         &report.range,
-        (
-            share_text(report, ShareFormat::Worklog),
-            share_text(report, ShareFormat::Status),
-        ),
+        share_text(report, ShareFormat::Worklog),
         close,
     )
 }

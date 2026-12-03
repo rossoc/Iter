@@ -68,7 +68,7 @@ pub async fn screen(
     #[default] error: Option<&FormError>,
 ) -> Result<impl View> {
     let base = task_url(stored.id());
-    let crumbs = trail(&parents.org, Some(&parents.project), Crumb::label("Task"));
+    let crumbs = trail(&parents.org, Some(&parents.project));
     let db = fresh_db()?;
     let sessions = db.sessions_for_task(stored.id())?.len();
     let agents = run_count(&db, &parents.project, stored);

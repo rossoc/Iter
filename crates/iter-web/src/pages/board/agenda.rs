@@ -13,7 +13,7 @@ use crate::{
 use chrono::{NaiveDate, NaiveDateTime, Timelike};
 use iter_core::{
     db::Table,
-    front::day::{Day, hour_label, hour_target, neighbours, split},
+    front::day::{Day, hour_label, hour_target, neighbours, order, split},
     reporting::{fmt_date, parse_day},
 };
 
@@ -37,10 +37,23 @@ pub(super) async fn show(cx: &Cx) -> Result<impl View> {
     let query = query_params::<AgendaQuery>(cx)?;
     let now = now();
     let day = day_from(query.date.as_deref(), now.date());
-    let page = load_board(id, query.pick.as_deref(), query.moved.as_deref(), |cards| {
-        split(cards, day, now.date())
-    })?;
     let folded = query.side.as_deref() == Some("off");
+    let today = now.date();
+    // folded, the side lists are counts: only the day's cards are read
+    let page = load_board(
+        id,
+        query.pick.as_deref(),
+        query.moved.as_deref(),
+        folded,
+        order(day, today),
+        |db| {
+            Ok((
+                db.cards_on_day(id, day)?,
+                db.count_unscheduled(id, day, today)?,
+            ))
+        },
+        |cards| split(cards, day, today),
+    )?;
     let lead = page
         .picked
         .as_ref()
@@ -75,7 +88,7 @@ fn moved_to(task: &Picked) -> String {
 
 #[component]
 async fn screen(
-    page: &BoardPage<Day>,
+    page: &BoardPage<Day, (usize, usize)>,
     day: NaiveDate,
     now: NaiveDateTime,
     folded: bool,
@@ -89,6 +102,7 @@ async fn screen(
         moved,
         states,
         data: split,
+        side: counted,
     } = page;
     let id = board.id();
     let pick = picked.as_ref().map(|p| p.id);
@@ -115,18 +129,20 @@ async fn screen(
         fold: with_side(day_url(id, day, pick), true),
         unfold: day_url(id, day, pick),
     };
-    let ctx = Cards {
-        board: id,
+    let ctx = Cards::new(
+        id,
         day,
         folded,
-        ctx: CardCtx {
+        CardCtx {
             picked: pick,
             states,
         },
-    };
+    );
+    // one for the side's view, one for the hours'
+    let side_cards = ctx.clone();
     Ok(view! {
         board_screen(board: board, section: BoardSection::Agenda, title: &title, post: &schedule, style: &style, said: &note, folded: folded,
-            side: Child::new(view! { side(split: split, ctx: &ctx, to: &fold) }),
+            side: Child::new(view! { side(split: split, counted: *counted, ctx: &side_cards, to: &fold) }),
             sticky_head(
                 if let Some(p) = picked {
                     pick_bar(verb: p.words().verb, title: &p.title, state: &state, prompt: "Choose an hour.", cancel: links(id, day).cancel(p.id),

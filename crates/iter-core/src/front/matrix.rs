@@ -61,6 +61,27 @@ impl Matrix {
     }
 }
 
+fn not_in_progress(card: &Card) -> bool {
+    card.task.status != crate::models::TaskStatus::Wip
+}
+
+/// The one order of a matrix's cards (task 171): waiting ones in progress first, then urgent
+/// first, then by label; placed ones urgent first, then by label. Sorted by it, the cards reach
+/// [`split`] with the backlog and every quadrant in order, and nothing is sorted again.
+pub fn order(a: &Card, b: &Card) -> std::cmp::Ordering {
+    // the placed and the waiting never share a list: the key needs no "placed" part
+    key(a).cmp(&key(b))
+}
+
+fn key(c: &Card) -> (bool, bool, &str) {
+    let waiting = !c.task.matrix_placed;
+    (
+        waiting && not_in_progress(c),
+        !c.priority.urgent,
+        c.label.as_str(),
+    )
+}
+
 pub fn split(cards: Vec<Card>) -> Matrix {
     let mut out = Matrix::default();
     for card in cards {
@@ -70,9 +91,11 @@ pub fn split(cards: Vec<Card>) -> Matrix {
             out.waiting.push(card);
         }
     }
-    // the tasks in progress first (stable: the rest keeps its order)
-    out.waiting
-        .sort_by_key(|c| c.task.status != crate::models::TaskStatus::Wip);
+    // the tasks in progress first (stable: the rest keeps its order); cards sorted by [`order`]
+    // are in it already
+    if !out.waiting.is_sorted_by_key(not_in_progress) {
+        out.waiting.sort_by_key(not_in_progress);
+    }
     out
 }
 

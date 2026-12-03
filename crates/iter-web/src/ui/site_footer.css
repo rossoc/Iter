@@ -13,12 +13,12 @@
 .site-foot li{margin:0 0 8px;overflow-wrap:anywhere}
 .foot-orgs>li{margin-bottom:16px}
 .foot-sub{margin:6px 0 0 2px}
-.foot-sub li{margin:0 0 3px;font-size:.875rem}
+.foot-sub li{margin:0 0 3px;font-size:var(--t-small)}
 .foot-sub a{color:var(--muted);transition:color var(--fast) var(--ease-out)}
 .foot-sub a:hover,.foot-sub a:focus-visible{color:var(--accent)}
 .foot-more{color:var(--muted);transition:color var(--fast) var(--ease-out)}
 .foot-more:hover,.foot-more:focus-visible{color:var(--accent)}
-.foot-none,.foot-note{margin:0;font-size:.875rem;color:var(--muted)}
+.foot-none,.foot-note{margin:0;font-size:var(--t-small);color:var(--muted)}
 .foot-note{margin-top:12px;overflow-wrap:anywhere}
 @media (max-width:900px){
   .foot-inner{grid-template-columns:minmax(0,1fr);gap:32px;padding-top:48px}

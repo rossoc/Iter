@@ -57,7 +57,7 @@ pub(super) async fn send(cx: &Cx, Form(form): Form<SendForm>) -> Result<Response
         inbox::put(&dir, text)?;
     } else {
         // the instruction now: a missing one is said to the user, not lost on a thread
-        let instruction = iter_core::voice::instruction(&fresh_db()?).map_err(refused)?;
+        let instruction = iter_core::voice::instruction(&*fresh_db()?).map_err(refused)?;
         ask_in_background(dir, instruction, text.to_string());
     }
     if navigation(cx) {

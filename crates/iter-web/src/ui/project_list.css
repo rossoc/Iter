@@ -3,7 +3,7 @@
 .projects td:first-child{white-space:nowrap}
 .projects td.path-cell{width:100%;max-width:0;padding-left:0}
 .path{display:block;min-width:3rem;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;direction:rtl;text-align:left;
-  font:.75rem var(--mono);color:var(--muted)}
+  font:var(--t-small) var(--mono);color:var(--muted)}
 .path-in{direction:ltr;unicode-bidi:isolate}
 .path .leaf{color:var(--fg);font-weight:600}
 /* with a mouse the path shows only on the row under the pointer or holding focus; its space
@@ -23,5 +23,5 @@
 .project-list{list-style:none;margin:0;padding:0}
 .project-list li{display:flex;align-items:baseline;gap:12px;padding:5px 0;border-top:1px dashed var(--line)}
 .project-list li:first-child{border-top:0}
-.project-list a{flex:0 1 auto;min-width:0;max-width:70%;overflow-wrap:anywhere;font-size:.9375rem}
+.project-list a{flex:0 1 auto;min-width:0;max-width:70%;overflow-wrap:anywhere;font-size:var(--t-body)}
 .project-list .path{flex:1 1 0}

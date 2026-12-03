@@ -46,7 +46,7 @@ pub async fn screen(
     #[default] error: Option<&FormError>,
 ) -> Result<impl View> {
     let base = org_url(stored.id());
-    let crumbs = [Crumb::label("Organization")];
+    let crumbs = trail(&None, None);
     let settings = org.settings();
     let db = fresh_db()?;
     let (projects_n, tasks_n) = (
@@ -55,7 +55,7 @@ pub async fn screen(
     );
     let key_hint = format!(
         "Where hours are pushed to. API key: {}. The key is never shown here; set or clear it with `iter org key {}`.",
-        if iter_core::secret::is_set(&iter_core::secret::Keychain, &stored.name) {
+        if iter_core::secret::is_set(crate::cx::keys(), &stored.name) {
             "set"
         } else {
             "not set"

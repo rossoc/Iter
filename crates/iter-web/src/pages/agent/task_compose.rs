@@ -19,14 +19,9 @@ fn options(values: &[String]) -> Vec<(String, String)> {
 }
 
 /// The form that writes an agent's run: new (`c.run` is `None`) or a queued one being amended.
-/// `close` adds a Close link (the pop-up has one; the settings tab has nowhere to go).
+/// In the pop-up its ✕ closes it: the form has no Close of its own (design/04 P1).
 #[component]
-pub async fn compose_form(
-    task_id: i64,
-    c: &Compose,
-    harness: Harness,
-    close: Option<&str>,
-) -> Result<impl View> {
+pub async fn compose_form(task_id: i64, c: &Compose, harness: Harness) -> Result<impl View> {
     let agents = vec![(harness.key().to_string(), "Claude".to_string())];
     let mut models = harness.models(&config().agent.models);
     // a queued run keeps its model even if the list changed since
@@ -95,9 +90,6 @@ pub async fn compose_form(
                     <button class="button" type="submit" name="do" value="save">"Save"</button>
                 }
                 <button class="button" type="submit" name="do" value="queue">"Queue"</button>
-                if let Some(close) = close {
-                    <a class="button" href=(close)>"Close"</a>
-                }
             </div>
         </form>
     })
@@ -113,7 +105,7 @@ pub async fn compose_modal(task_id: i64, c: &Compose) -> Result<impl View> {
     Ok(view! {
         modal(id: "compose-title", title: &title, close: close.clone(),
           <div class="compose">
-            compose_form(task_id: task_id, c: c, harness: Harness::Claude, close: Some(close.as_str()))
+            compose_form(task_id: task_id, c: c, harness: Harness::Claude)
             if let Some(n) = c.run {
                 <div class="compose-drop">
                     act(action: run_action_url(task_id, n, RunAction::Cancel), label: "Remove from the queue", svg: X)

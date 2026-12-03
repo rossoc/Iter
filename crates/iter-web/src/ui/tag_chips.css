@@ -3,5 +3,5 @@
 /* pill-shaped for one line; a fixed radius, not var(--r-pill), so a wrapped name stays a rounded box */
 /* the border is the ink at 35%: a hairline visible on light and dark chips */
 .tag{display:inline-block;padding:2px 10px;border:1px solid color-mix(in srgb,currentColor 35%,transparent);border-radius:14px;text-align:left;
-  background:var(--bg-3);color:var(--fg);font-size:.8125rem;font-weight:500;overflow-wrap:anywhere}
+  background:var(--bg-3);color:var(--fg);font-size:var(--t-small);font-weight:500;overflow-wrap:anywhere}
 @media (forced-colors:active){.tag{border-color:CanvasText}}

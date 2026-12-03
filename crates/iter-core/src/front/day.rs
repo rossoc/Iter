@@ -1,7 +1,7 @@
 //! Pure split of a board's cards for one day: waiting, per hour, overdue. Tasks of a later day are left out.
 
 use crate::models::{Card, START_TIME_FMT, TaskStatus};
-use chrono::{NaiveDate, Timelike};
+use chrono::{NaiveDate, NaiveDateTime, Timelike};
 
 #[derive(Default)]
 pub struct Day {
@@ -30,7 +30,46 @@ impl Day {
     }
 }
 
-/// Sorts `cards` in one pass; waiting lists and `overdue` put urgent cards first, then those in progress (`rank`); a later day is dropped.
+/// Where [`split`] puts a card and its place there, as one key: [`order`] compares two cards by
+/// it, so cards sorted once by it fall into every list already in order.
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+enum Place<'a> {
+    /// Unscheduled: urgent first, then in progress (`rank`), then by label.
+    Listed((bool, bool), &'a str),
+    /// On the day: by start, then urgent first, then by label.
+    Hour(NaiveDateTime, bool, &'a str),
+    /// Before today: urgent first, then in progress, then the oldest, then by label.
+    Overdue((bool, bool), NaiveDateTime, &'a str),
+    /// A later day: not listed.
+    Later,
+}
+
+fn place(card: &Card, day: NaiveDate, today: NaiveDate) -> Place<'_> {
+    let label = card.label.as_str();
+    match card.task.start_time {
+        None => Place::Listed(rank(card), label),
+        Some(start) if start.date() == day => Place::Hour(start, !card.priority.urgent, label),
+        Some(start) if start.date() < today => Place::Overdue(rank(card), start, label),
+        Some(_) => Place::Later,
+    }
+}
+
+/// The one order of an agenda's cards for `day` seen on `today` (task 171): sorted by it, the
+/// cards reach [`split`] with every list in its order, and no list is sorted again.
+pub fn order(day: NaiveDate, today: NaiveDate) -> impl Fn(&Card, &Card) -> std::cmp::Ordering {
+    move |a, b| place(a, day, today).cmp(&place(b, day, today))
+}
+
+/// `cards` stably sorted by `key`, unless they come in its order already ([`order`]'s do).
+fn in_order<K: Ord>(cards: &mut [Card], key: impl Fn(&Card) -> K) {
+    if !cards.is_sorted_by_key(&key) {
+        cards.sort_by_key(key);
+    }
+}
+
+/// Splits `cards` in one pass; waiting lists and `overdue` put urgent cards first, then those in
+/// progress (`rank`); a later day is dropped. Cards sorted by [`order`] are split as they come;
+/// any other order is sorted list by list, ties kept as given.
 pub fn split(cards: Vec<Card>, day: NaiveDate, today: NaiveDate) -> Day {
     let mut out = Day::default();
     for card in cards {
@@ -44,12 +83,12 @@ pub fn split(cards: Vec<Card>, day: NaiveDate, today: NaiveDate) -> Day {
         }
     }
     for hour in out.hours.iter_mut().filter(|h| h.len() > 1) {
-        hour.sort_by_key(|c| c.task.start_time);
+        in_order(hour, |c| c.task.start_time);
     }
-    out.overdue.sort_by_key(|c| (rank(c), c.task.start_time));
-    out.important.sort_by_key(rank);
-    out.other.sort_by_key(rank);
-    out.backlog.sort_by_key(rank);
+    in_order(&mut out.overdue, |c| (rank(c), c.task.start_time));
+    in_order(&mut out.important, rank);
+    in_order(&mut out.other, rank);
+    in_order(&mut out.backlog, rank);
     out
 }
 

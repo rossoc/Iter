@@ -2,7 +2,7 @@
 
 use crate::pages::project::project_wiki;
 use crate::{
-    load::{Parents, parents_of, states_of, tasks_or_count},
+    load::{Parents, parents_of, states_of},
     pages::project::project_wiki::{WikiTab, wiki_tab},
     parts::all::*,
     prelude::*,
@@ -14,10 +14,10 @@ use iter_core::{
 };
 use std::collections::HashMap;
 
-/// A project has no Report tab: that value falls to Info.
+/// A project has no Report tab: that value falls to Tasks, the default.
 pub fn section(tab: Option<&str>) -> Section {
     match Section::of(tab) {
-        Section::Report => Section::Info,
+        Section::Report => Section::Tasks,
         other => other,
     }
 }
@@ -35,17 +35,17 @@ pub struct Loaded {
 
 pub fn load(db: &Db, id: i64, section: Section, q: Option<&str>) -> Result<Loaded> {
     let parents = parents_of(db, id)?;
-    let (tasks, task_count) = tasks_or_count(
-        section == Section::Tasks,
-        || db.tasks_for_project(id),
-        || db.count_tasks_for_project(id),
-    )?;
-    // the badge keeps the total; the rows are the ones the search lets by
-    let tasks = TaskQuery::of(q).filter_tasks(
-        &|ids| db.tag_names_for_tasks(ids),
-        tasks,
-        &parents.project.name,
-    )?;
+    // only the Tasks tab lists (and filters) tasks; the badge is the total, the rows the ones
+    // the search lets by: its status and tag terms in SQL, the rest here
+    let tasks = match section {
+        Section::Tasks => {
+            let query = TaskQuery::of(q);
+            let rows = db.project_tasks_matching(id, &query.list_filter())?;
+            query.keep(rows).into_iter().map(|(_, task)| task).collect()
+        }
+        _ => Vec::new(),
+    };
+    let task_count = db.count_tasks_for_project(id)?;
     let states = states_of(db, &tasks)?;
     let notes = NotesTab::load(
         iter_core::notes::project_dir(&parents.project, &parents.org),
@@ -67,7 +67,8 @@ pub(super) async fn show(cx: &Cx) -> Result<impl View> {
     let id = path_id(cx)?;
     let query = query_params::<TabQuery>(cx)?;
     let tab = section(query.tab.as_deref());
-    let page = load(&fresh_db()?, id, tab, query.q.as_deref())?;
+    let q = landing_query(query.tab.as_deref(), query.q.as_deref());
+    let page = load(&*fresh_db()?, id, tab, q)?;
     let Loaded {
         parents: Parents { project, org },
         tasks,
@@ -76,7 +77,6 @@ pub(super) async fn show(cx: &Cx) -> Result<impl View> {
         notes,
         wiki,
     } = page;
-    let q = query.q.as_deref();
     let create = (tab == Section::Tasks && query.new.as_deref() == Some("task"))
         .then(|| TaskCreate::in_project(&project, q));
     Ok(view! {
@@ -119,9 +119,8 @@ pub async fn screen(
     let base = project_url(project.id());
     let items = project_tabs(&base, section, task_count, notes);
     let parts = [section.title("Project"), project.name.as_str()];
-    // The page has tabs, so the current tab is the current item; the crumb
-    // is plain text, and with no organization the kicker is just a label.
-    let crumbs = trail(org, None, Crumb::label("Project"));
+    // the page has tabs, so the current tab is the current item: the crumbs name the ancestors
+    let crumbs = trail(org, None);
     let rows = project_rows(tasks, states);
     let add = TaskHome::Project(project.id()).open_url(q);
     let dialog = task_create.map(|create| Child::new(view! { task_modal(create: create) }));
@@ -131,7 +130,7 @@ pub async fn screen(
             title: &parts,
             error: refused,
             dialog: dialog,
-            page_header(title: &project.name, kicker: if org.is_some() { Kicker::Crumbs(&crumbs) } else { Kicker::Eyebrow("Project") })
+            page_header(title: &project.name, kicker: Kicker::Crumbs(&crumbs))
             tabs(label: "Sections", items: &items)
             if section == Section::Tasks {
                 tasks_tab(rows: &rows, caption: "Tasks in this project", total: task_count, search: search(&base, q), add: Some(add))

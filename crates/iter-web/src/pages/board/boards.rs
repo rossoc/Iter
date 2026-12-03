@@ -8,7 +8,7 @@ use iter_core::{
 
 #[page("/boards")]
 pub(super) async fn boards_page() -> Result<impl View> {
-    let boards = grouped::<Board>(&fresh_db()?)?.groups;
+    let boards = grouped::<Board>(&*fresh_db()?)?.groups;
     Ok(view! { boards_view(boards: &boards) })
 }
 
@@ -32,7 +32,7 @@ async fn boards_view(boards: &[(Board, Vec<Project>)]) -> Result<impl View> {
         frame(
             title: &["Boards"],
             current: BOARDS,
-            page_header(title: "Boards", kicker: Kicker::Eyebrow("Board"))
+            page_header(title: "Boards")
             lede("Select a board to plan its tasks.")
             if boards.is_empty() {
                 empty_state(

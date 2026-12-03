@@ -5,6 +5,9 @@
    (landscape phone), pointer:coarse (a finger needs --touch). */
 :root{
   --r-sm:4px;--r-md:8px;--r-lg:12px;--r-pill:999px;
+  /* the type scale (design/04 P12): labels and eyebrows, small text, body, titles; off it
+     only the h1's and the chat's clamp, the footer's mark and the report's big number (P17) */
+  --t-label:.6875rem;--t-small:.8125rem;--t-body:.9375rem;--t-title:1.25rem;
   --ease-out:cubic-bezier(.22,1,.36,1);--fast:150ms;--med:250ms;--slow:350ms;
   --touch:44px;
   --card-w:15rem;
@@ -40,7 +43,7 @@
 }}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--fg);
-  font:15px/1.55 var(--font);font-feature-settings:"cv11","ss01";
+  font:var(--t-body)/1.55 var(--font);font-feature-settings:"cv11","ss01";
   -webkit-font-smoothing:antialiased}
 .page{min-height:100vh}
 
@@ -49,9 +52,9 @@ a{color:inherit;text-decoration:none}
 :focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:var(--r-sm)}
 .i{width:1em;height:1em;flex:none;vertical-align:-.125em;fill:none;stroke:currentColor;
   stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
-.label,th{margin:0;font-size:.6875rem;font-weight:600;letter-spacing:.09em;text-transform:uppercase;color:var(--muted)}
+.label,th{margin:0;font-size:var(--t-label);font-weight:600;letter-spacing:.09em;text-transform:uppercase;color:var(--muted)}
 th{text-align:left;border-bottom:1px solid var(--line)}
-.mono{font-family:var(--mono);font-size:.8125rem}
+.mono{font-family:var(--mono);font-size:var(--t-small)}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 /* colour set here, not inherited: --muted on --bg-3 would be 4.33:1 in light */
 code{font:.85em var(--mono);color:var(--fg);background:var(--bg-3);padding:1px 6px;border-radius:var(--r-sm)}

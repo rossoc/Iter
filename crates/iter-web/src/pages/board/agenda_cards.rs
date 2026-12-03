@@ -9,6 +9,7 @@ use crate::{
 };
 use chrono::NaiveDate;
 use iter_core::{db::Table, front::day::Day, models::Card};
+use std::sync::Arc;
 
 pub const NOT_SCHEDULED: &str = "not-scheduled";
 
@@ -46,25 +47,36 @@ pub fn day_url(id: i64, day: NaiveDate, picked: Option<i64>) -> String {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub struct Cards<'s> {
-    pub board: i64,
-    pub day: NaiveDate,
     pub folded: bool,
     pub ctx: CardCtx<'s>,
+    /// A card's pick link around its id, built once per page (task 171) and shared by the page's
+    /// views: what `with_side(links(board, day).pick(id), folded)` writes.
+    pick: Arc<(String, String)>,
 }
 
-impl Cards<'_> {
+impl<'s> Cards<'s> {
+    pub fn new(board: i64, day: NaiveDate, folded: bool, ctx: CardCtx<'s>) -> Self {
+        let kept = if folded { "&side=off" } else { "" };
+        Cards {
+            folded,
+            ctx,
+            pick: Arc::new((
+                format!("{}&pick=", board_day_url(board, day)),
+                format!("{kept}#{PICK_ANCHOR}"),
+            )),
+        }
+    }
+
     pub fn view<'a>(&self, card: &'a Card) -> CardView<'a> {
         let label = if card.task.start_time.is_some() {
             "Move"
         } else {
             "Schedule"
         };
-        let href = with_side(
-            links(self.board, self.day).pick(card.task.id()),
-            self.folded,
-        );
+        let (before, after) = &*self.pick;
+        let href = format!("{before}{}{after}", card.task.id());
         self.ctx.view(card, label, href)
     }
 
@@ -85,11 +97,18 @@ pub struct Fold {
 }
 
 /// The lists of tasks not on the day: overdue first, then waiting (drop zones that unschedule), or one hint when the board has no unfinished task.
+/// Folded, the rail shows `counted` (unscheduled, overdue) when the lists' cards were not read.
 #[component]
-pub async fn side(split: &Day, ctx: &Cards<'_>, to: &Fold) -> Result<impl View> {
+pub async fn side(
+    split: &Day,
+    counted: Option<(usize, usize)>,
+    ctx: &Cards<'_>,
+    to: &Fold,
+) -> Result<impl View> {
+    let (total, overdue) = counted.unwrap_or((split.unscheduled(), split.overdue.len()));
     Ok(view! {
         if ctx.folded {
-            side_rail(href: to.unfold.as_str(), label: LABEL, total: split.unscheduled(), overdue: split.overdue.len())
+            side_rail(href: to.unfold.as_str(), label: LABEL, total: total, overdue: overdue)
         } else {
             side_lists(id: NOT_SCHEDULED, label: LABEL,
                 side_fold(href: to.fold.as_str(), label: LABEL)
@@ -103,17 +122,17 @@ pub async fn side(split: &Day, ctx: &Cards<'_>, to: &Fold) -> Result<impl View> 
                             }
                         )
                     }
-                    unplaced_list(id: "important-title", title: "Important, not scheduled", empty: "No important tasks waiting.", count: split.important.len(), collapsible: true,
+                    unplaced_list(id: "important-title", title: "Important", empty: "No important tasks.", count: split.important.len(), collapsible: true,
                         for card in split.important.iter() {
                             task_card(card: ctx.view(card), draggable: true)
                         }
                     )
-                    unplaced_list(id: "other-title", title: "Urgent, not scheduled", empty: "No urgent tasks waiting.", count: split.other.len(), collapsible: true,
+                    unplaced_list(id: "urgent-title", title: "Urgent", empty: "No urgent tasks.", count: split.other.len(), collapsible: true,
                         for card in split.other.iter() {
                             task_card(card: ctx.view(card), draggable: true)
                         }
                     )
-                    unplaced_list(id: "backlog-title", title: "Backlog", empty: "Nothing in the backlog.", count: split.backlog.len(), collapsible: true,
+                    unplaced_list(id: "other-title", title: "Other", empty: "No other tasks.", count: split.backlog.len(), collapsible: true,
                         for card in split.backlog.iter() {
                             task_card(card: ctx.view(card), draggable: true)
                         }
@@ -177,6 +196,75 @@ mod tests {
             "/board/2?date=2026-09-29&pick=7&side=off#pick"
         );
         assert_eq!(with_side("/board/2".into(), true), "/board/2?side=off");
+    }
+
+    /// The links of the cards of `page`, in page order: each card's own and its action's (and,
+    /// in pick mode, the fold link, which also keeps the pick); not the day links, one of which
+    /// is today's.
+    fn card_links(page: &str) -> Vec<&str> {
+        page.split("href=\"")
+            .skip(1)
+            .filter_map(|rest| rest.split('"').next())
+            .filter(|href| href.starts_with("/task/") || href.contains("date=2026-09-29&amp;pick="))
+            .collect()
+    }
+
+    /// Task 171 R12 (characterisation): building the page's URL prefix once keeps every card's
+    /// links as they are, unfolded and folded, in pick mode too. Runs in a scratch config.
+    #[test]
+    fn the_agenda_cards_keep_their_links() {
+        use crate::testutil::{get, isolated_in};
+        use iter_core::{
+            config::config,
+            db::Db,
+            fixtures,
+            models::{Project, Task},
+        };
+        let name = "the_agenda_cards_keep_their_links";
+        if isolated_in(module_path!(), name, None) {
+            return;
+        }
+        let db = Db::open(config().db_path().expect("a scratch path")).expect("opens");
+        let board = db.insert(&fixtures::board("Week")).expect("board");
+        let project = db
+            .insert(&Project {
+                board_id: Some(board),
+                ..fixtures::project("app")
+            })
+            .expect("project");
+        for (name, start) in [
+            ("waiting", None),
+            ("due", Some("2026-09-20 09:00")),
+            ("at nine", Some("2026-09-29 09:00")),
+        ] {
+            db.insert(&Task {
+                start_time: start.map(fixtures::dt),
+                ..fixtures::task(project, name)
+            })
+            .expect("task");
+        }
+        let page = |query: &str| {
+            let page = get(&format!("/board/{board}?date=2026-09-29{query}"));
+            assert_eq!(page.status.as_u16(), 200, "{}", page.body);
+            page.body
+        };
+        let day = "/board/1?date=2026-09-29&amp;";
+        let open: Vec<String> = [3, 2, 1]
+            .iter()
+            .flat_map(|id| [format!("/task/{id}"), format!("{day}pick={id}#pick")])
+            .collect();
+        assert_eq!(card_links(&page("")), open);
+        // folded: the hour's card only, its action keeping the fold
+        assert_eq!(
+            card_links(&page("&side=off")),
+            [
+                "/task/3".to_string(),
+                format!("{day}pick=3&amp;side=off#pick")
+            ]
+        );
+        let mut picking = open.clone();
+        picking.insert(2, format!("{day}pick=1&amp;side=off#pick"));
+        assert_eq!(card_links(&page("&pick=1")), picking);
     }
 
     #[test]
