@@ -35,6 +35,32 @@ fn strings(items: &[&str]) -> Vec<String> {
     items.iter().map(|s| s.to_string()).collect()
 }
 
+/// The harness `args` of a run whose project has the command `cargo test` and whose instruction
+/// says `webfetch: deny`: `--allowedTools` lists the config's list, then `Bash(cargo test *)`;
+/// `--disallowedTools` names `WebFetch`. Shared by the solve and ingest tests (R4 of task 245).
+pub(crate) fn assert_cargo_test_allowed_and_webfetch_denied(args: &[String]) {
+    let at = args
+        .iter()
+        .position(|a| a == "--allowedTools")
+        .expect("allowed");
+    let config = &crate::config::config().agent.allowed_tools;
+    assert_eq!(
+        args[at + 1..at + 1 + config.len()],
+        config[..],
+        "the config's list first: {args:?}"
+    );
+    assert_eq!(
+        args[at + 1 + config.len()],
+        "Bash(cargo test *)",
+        "{args:?}"
+    );
+    assert!(
+        args.windows(2)
+            .any(|w| w == ["--disallowedTools", "WebFetch"]),
+        "{args:?}"
+    );
+}
+
 #[test]
 fn with_nothing_said_a_run_gets_the_config_list_and_nothing_denied() {
     let got = effective(&defaults(), &project(&[]), &Front::default());

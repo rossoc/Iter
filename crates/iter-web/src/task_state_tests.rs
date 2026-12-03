@@ -12,7 +12,7 @@
 use super::testutil::{board_with_a_project, db, get, isolated_in};
 use crate::ui::status::status_class;
 use iter_core::{
-    agent::run::{Harness, RunRecord, Status},
+    agent::run::{RunRecord, Status},
     agent::taskdir,
     db::Db,
     fixtures,
@@ -45,20 +45,12 @@ fn folder(db: &Db, task: i64) -> taskdir::TaskDir {
 fn start_run(db: &Db, task: i64) {
     folder(db, task)
         .write_run(&RunRecord {
-            n: 1,
-            agent: Harness::Claude,
-            model: "haiku".into(),
-            effort: "low".into(),
-            instruction: "develop".into(),
-            wants_worktree: false,
             status: Status::Running,
             started: "2026-11-29 10:00:00".into(),
             ended: None,
             exit_code: None,
-            branch: None,
-            worktree: None,
-            pid: None,
             subagent: true,
+            ..fixtures::run(1, "develop")
         })
         .expect("the run is written");
 }

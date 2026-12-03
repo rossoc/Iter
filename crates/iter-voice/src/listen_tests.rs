@@ -251,6 +251,9 @@ struct FakeMouth {
     stops: Vec<(NaiveDateTime, usize)>,
     /// What is being spoken: since when, how many sentences, and the count frozen by a stop.
     current: Option<(NaiveDateTime, usize, Option<usize>)>,
+    /// Task 442: up while the voice comes out of the speakers (spoken and not stopped, not all
+    /// done at the last poll), so a fake microphone can hear it.
+    playing: Rc<Cell<bool>>,
 }
 
 impl FakeMouth {
@@ -281,10 +284,14 @@ impl Mouth for FakeMouth {
         let now = self.now.get();
         self.spoken.push((now, sentences.to_vec()));
         self.current = Some((now, sentences.len(), None));
+        self.playing.set(!sentences.is_empty());
     }
 
     fn poll(&mut self) -> usize {
-        self.done()
+        let done = self.done();
+        self.playing
+            .set(matches!(self.current, Some((_, len, None)) if done < len));
+        done
     }
 
     fn stop(&mut self) -> usize {
@@ -292,6 +299,7 @@ impl Mouth for FakeMouth {
         if let Some((_, _, frozen)) = &mut self.current {
             *frozen = Some(done);
         }
+        self.playing.set(false);
         self.stops.push((self.now.get(), done));
         done
     }
@@ -367,6 +375,10 @@ struct Run<'a> {
     at_close: Box<dyn FnMut(&Path) + 'a>,
     /// The flag the loop shares with the ears (task 402).
     talking: Arc<AtomicBool>,
+    /// Task 442: the fake mouth's voice is coming out of the speakers (see [`FakeMouth`]).
+    playing: Rc<Cell<bool>>,
+    /// Task 442, R7: a mouth to use instead of the fake one (the real `say`).
+    mouth: Option<&'a mut dyn Mouth>,
 }
 
 impl Default for Run<'_> {
@@ -378,6 +390,8 @@ impl Default for Run<'_> {
             observe: Box::new(|_| {}),
             at_close: Box::new(|_| {}),
             talking: Arc::default(),
+            playing: Rc::default(),
+            mouth: None,
         }
     }
 }
@@ -409,6 +423,8 @@ fn go(dir: &Path, heard: impl IntoIterator<Item = Heard>, opts: Run) -> Outcome 
         mut observe,
         mut at_close,
         talking,
+        playing,
+        mouth: real_mouth,
     } = opts;
     let now = clock();
     let mut closed = Vec::new();
@@ -416,6 +432,7 @@ fn go(dir: &Path, heard: impl IntoIterator<Item = Heard>, opts: Run) -> Outcome 
     let mut printed: Vec<u8> = Vec::new();
     let mut mouth = FakeMouth {
         now: now.clone(),
+        playing,
         ..FakeMouth::default()
     };
     let mut silence = Silent::default();
@@ -452,7 +469,11 @@ fn go(dir: &Path, heard: impl IntoIterator<Item = Heard>, opts: Run) -> Outcome 
             } else {
                 None
             },
-            mouth: if silent { &mut silence } else { &mut mouth },
+            mouth: match real_mouth {
+                Some(real) => real,
+                None if silent => &mut silence,
+                None => &mut mouth,
+            },
             watch: &mut watch,
             out: &mut printed,
             on_close: &mut on_close,
@@ -1209,40 +1230,113 @@ fn an_interrupted_conversation_writes_each_speech_once_and_nothing_else() {
     }
 }
 
-/// A turn with no words after the reply was thrown away loses nothing: nothing is sent and the
-/// reply is spoken again from its start. (Task 402: only foreign words stop a reply, so here the
-/// ears' words a second in were foreign and the whole turn's transcript came out empty; once the
-/// reply was cut, the turn that follows is the user's, never dropped as echo.)
+/// Task 442, R4: after the user's words stopped the reply (a "Stop." over it, cut early: thrown
+/// away), a turn with no words leaves iter stopped: the reply is not spoken again and nothing is
+/// sent. The user's next turn carries the thrown-away note, the first words and the new ones.
+/// Fails today: the wordless turn speaks the reply again from its start.
 #[test]
-fn a_wordless_turn_after_a_thrown_away_reply_speaks_it_again_from_the_start() {
-    let dir = scratch("barge-cough-early");
-    let out = go(
-        &dir,
-        script(barge(6600, "Hang on.", 8500, ""), 30_000),
-        Run::default(),
+fn a_wordless_turn_after_words_stopped_the_reply_leaves_iter_stopped() {
+    let dir = scratch("barge-stop-early");
+    let mut events = barge(6600, "Stop.", 8500, "");
+    events.extend([
+        (12_000, speech(12_000)),
+        (14_000, turn(11_850, "The other project.")),
+    ]);
+    let out = go(&dir, script(events, 30_000), Run::default());
+    assert_eq!(out.mouth.stops.first().map(|s| s.0), Some(ms(7600)));
+    assert_eq!(
+        out.mouth.talks(),
+        [reply_sentences(1), reply_sentences(2)],
+        "R1 once, never resumed, then the reply to the next turn"
     );
-    assert_eq!(out.brain.messages(), [FIRST], "nothing more is sent");
-    assert_eq!(out.mouth.talks(), [reply_sentences(1), reply_sentences(1)]);
+    let messages = out.brain.messages();
+    assert_eq!(messages.len(), 2, "{messages:?}");
+    assert!(
+        in_order(messages[1], &[THROWN_AWAY, FIRST, "The other project."]),
+        "{:?}",
+        messages[1]
+    );
     assert_eq!(
         turn_lines(&out.closed[0]).len(),
-        1,
-        "the cough is not written"
+        2,
+        "the wordless turn is not written"
     );
 }
 
-/// After a reply heard in part, a wordless turn speaks it again from the first sentence not heard
-/// (cut by foreign words a second after the speech began, task 402).
+/// Task 442, R4, a reply heard in part (stopped over 5 s in): a wordless turn does not speak the
+/// unheard rest; the next turn carries the heard/unheard note. Fails today: the rest is spoken.
 #[test]
-fn a_wordless_turn_after_a_reply_heard_in_part_speaks_the_unheard_rest() {
-    let dir = scratch("barge-cough-late");
-    let out = go(
-        &dir,
-        script(barge(10_100, "Hang on.", 12_000, ""), 30_000),
-        Run::default(),
-    );
-    assert_eq!(out.brain.messages(), [FIRST]);
+fn a_wordless_turn_after_words_stopped_a_reply_heard_in_part_leaves_iter_stopped() {
+    let dir = scratch("barge-stop-late");
+    let mut events = barge(10_100, "Stop.", 12_000, "");
+    events.extend([
+        (15_000, speech(15_000)),
+        (17_000, turn(14_850, "The other project.")),
+    ]);
+    let out = go(&dir, script(events, 30_000), Run::default());
     let r1 = reply_sentences(1);
-    assert_eq!(out.mouth.talks(), [r1.clone(), r1[3..].to_vec()]);
+    assert_eq!(out.mouth.talks(), [r1.clone(), reply_sentences(2)]);
+    let messages = out.brain.messages();
+    assert_eq!(messages.len(), 2, "{messages:?}");
+    assert!(
+        messages[1].starts_with(&heard_in_part(&r1[..3], &r1[3..])),
+        "{:?}",
+        messages[1]
+    );
+    assert!(
+        messages[1].ends_with("The other project."),
+        "{:?}",
+        messages[1]
+    );
+}
+
+/// Task 442, R4a: after a lone "stop" left iter stopped, a later wordless turn (a cough, a door)
+/// does not take the cut: the reply is not said again, and the cut's note waits for the next
+/// turn with words. Fails today: the cough takes `stopped` and speaks R1 again.
+#[test]
+fn a_cough_after_a_lone_stop_does_not_say_the_reply_again() {
+    let dir = scratch("barge-stop-cough");
+    let mut events = barge(6600, "Stop.", 8500, "");
+    events.extend([
+        (11_000, speech(11_000)),
+        (12_500, turn(10_850, "")),
+        (21_000, speech(21_000)),
+        (23_000, turn(20_850, "The other project.")),
+    ]);
+    let out = go(&dir, script(events, 40_000), Run::default());
+    assert_eq!(
+        out.mouth.talks(),
+        [reply_sentences(1), reply_sentences(2)],
+        "R1 once, not said again after the cough, then the reply to the next turn"
+    );
+    let messages = out.brain.messages();
+    assert_eq!(messages.len(), 2, "{messages:?}");
+    assert!(
+        in_order(messages[1], &[THROWN_AWAY, FIRST, "The other project."]),
+        "the note waits for the turn with words: {:?}",
+        messages[1]
+    );
+}
+
+/// Task 442, R4b: the cut a lone "stop" left is forgotten when the conversation closes, so its
+/// note never reaches the fresh session of the next one. Fails today: `stopped` outlives the
+/// close and the first message of the next conversation starts with the note.
+#[test]
+fn a_lone_stop_is_forgotten_when_the_conversation_closes() {
+    let dir = scratch("barge-stop-close");
+    let mut events = barge(6600, "Stop.", 8500, "");
+    events.extend([
+        (700_000, speech(700_000)),
+        (702_000, turn(699_850, "The other project.")),
+    ]);
+    let out = go(&dir, script(events, 720_000), Run::default());
+    assert_eq!(out.closed.len(), 2, "{:?}", out.closed);
+    let messages = out.brain.messages();
+    assert_eq!(
+        messages.last().copied(),
+        Some("The other project."),
+        "{messages:?}"
+    );
 }
 
 /// After the brain was stopped while thinking, a wordless turn sends the same message again.
@@ -2178,13 +2272,14 @@ fn an_announcement_is_stopped_only_by_foreign_words() {
 // Task 417 (refactor of the echo guard): characterization tests that pass on 402's code and pin
 // the paths the refactor touches, so that behaviour does not move by accident.
 
-/// An announcement stopped by foreign words (at 1.5 s) still has its [`ECHO_TAIL`] from the stop:
-/// the flag stays up for a second, and speech that begins in it (2.2 s) with the announcement's
-/// words is dropped as echo; the foreign turn that stopped it is the user's.
+/// Task 442, R6 (changing 417's pin of a full [`ECHO_TAIL`] after a stop): an announcement stopped
+/// by the user's words (at 1.5 s) has only a short tail: the flag is up at the stop, down half a
+/// second later, so the ears keep the user's next words; the foreign turn that stopped it is the
+/// user's. Fails today: the flag stays up a whole second after the stop.
 ///
 /// [`ECHO_TAIL`]: crate::echo::ECHO_TAIL
 #[test]
-fn the_tail_runs_from_a_stopped_announcement() {
+fn the_tail_after_a_stopped_announcement_is_short() {
     let dir = scratch("echo-announce-tail");
     let out = go(
         &dir,
@@ -2194,23 +2289,36 @@ fn the_tail_runs_from_a_stopped_announcement() {
                 (1000, said_words(1000, "App fix it is waiting")),
                 (1500, said_words(1500, "Hold on, not now.")),
                 (1800, turn(400, "Hold on, not now.")),
-                (2200, speech(2200)),
-                (3500, turn(2100, "App fix it is waiting.")),
             ],
             6000,
         ),
         Run::default().brain(None).watch(&[&["app/fix-it"]]),
     );
     assert_eq!(out.mouth.stops.first().map(|s| s.0), Some(ms(1500)));
+    assert!(out.flag(1500), "not talking right at the stop");
     assert!(
-        out.flag(2400),
-        "not talking in the tail of the stopped announcement"
+        !out.flag(2100),
+        "still talking half a second after the user stopped iter"
     );
-    assert!(!out.flag(2600), "still talking a second after the stop");
-    assert_eq!(
-        turn_lines(&out.closed[0]),
-        ["- 14:05:00 Hold on, not now."],
-        "the echo in the tail was written as the user's"
+    assert_eq!(turn_lines(&out.closed[0]), ["- 14:05:00 Hold on, not now."]);
+}
+
+/// Task 442, R6: the same for a reply stopped by the user's words (at 7.6 s): half a second
+/// later iter is not talking any more, while a reply that ends by itself keeps its whole second
+/// of tail (see `the_talking_flag_covers_the_reply_and_its_tail`). Fails today: a 1 s tail.
+#[test]
+fn the_tail_after_a_stopped_reply_is_short() {
+    let dir = scratch("echo-reply-tail");
+    let out = go(
+        &dir,
+        script(barge(6600, "Stop.", 8500, ""), 20_000),
+        Run::default(),
+    );
+    assert_eq!(out.mouth.stops.first().map(|s| s.0), Some(ms(7600)));
+    assert!(out.flag(7600), "not talking right at the stop");
+    assert!(
+        !out.flag(8200),
+        "still talking half a second after the user stopped iter"
     );
 }
 
@@ -2255,10 +2363,11 @@ fn what_was_said_is_kept_while_an_echo_turn_is_open() {
     );
 }
 
-/// The known limit of 402, pinned: a "Stop." that whisper merges into the reply's echo is
-/// one foreign word in five, so the turn is echo and dropped; the reply goes on.
+/// Task 442, R3 (#418), changing 402's pin on purpose: a "Stop." that whisper merges into the
+/// reply's echo (one foreign word in five) stops the reply at those words, about a second after
+/// it was said. Fails today: the words are taken for echo and the reply goes on.
 #[test]
-fn a_lone_stop_merged_into_echo_is_dropped() {
+fn a_stop_merged_into_echo_stops_the_reply() {
     let dir = scratch("echo-lone-stop");
     let out = go(
         &dir,
@@ -2267,14 +2376,48 @@ fn a_lone_stop_merged_into_echo_is_dropped() {
                 (1500, turn(0, FIRST)),
                 (5000, speech(5000)),
                 (6000, said_words(6000, "R1 one.")),
-                (7000, turn(4900, "R1 one. R1 two. Stop.")),
+                (7000, said_words(7000, "R1 one. R1 two. Stop.")),
             ],
             25_000,
         ),
         Run::default(),
     );
-    assert!(out.mouth.stops.is_empty(), "{:?}", out.mouth.stops);
-    assert_eq!(out.mouth.all(), reply_sentences(1));
+    assert_eq!(
+        out.mouth.stops.first().map(|s| s.0),
+        Some(ms(7000)),
+        "the stop said over the reply did not stop it: {:?}",
+        out.mouth.stops
+    );
+}
+
+/// Task 442, R3c: while iter talks every `Words` is judged, also those of a gate turn that opened
+/// before iter began talking (on the live mic the gate opened on the room 0.4 s before the reply,
+/// its speech came only with iter's voice, so the loop saw no `Speech` while iter talked). Its
+/// "Stop." stops the reply at those words, and its turn, cut of iter's voice by the ears, adds no
+/// text. Fails today: the words are "ignored: no echo turn open" and the reply goes on.
+#[test]
+fn words_of_a_turn_opened_before_iter_talked_still_stop_it() {
+    let dir = scratch("echo-turn-before-talk");
+    let out = go(
+        &dir,
+        script(
+            vec![
+                (1500, turn(0, FIRST)),
+                (4500, said_words(4500, "R1 one.")),
+                (5500, said_words(5500, "R1 one. Stop.")),
+                (7500, turn(3100, "")),
+            ],
+            25_000,
+        ),
+        Run::default(),
+    );
+    assert_eq!(
+        out.mouth.stops.first().map(|s| s.0),
+        Some(ms(5500)),
+        "the stop said over the reply did not stop it: {:?}",
+        out.mouth.stops
+    );
+    assert_eq!(out.mouth.spoken.len(), 1, "{:?}", out.mouth.spoken);
     assert_eq!(out.brain.messages(), [FIRST]);
     assert_eq!(turn_lines(&out.closed[0]), ["- 14:05:00 List my tasks."]);
 }
@@ -2288,9 +2431,18 @@ fn models_dir() -> PathBuf {
 
 /// `text` said by macOS `say` into a mono 16 kHz WAV, read back as samples.
 fn said_by_say(dir: &Path, name: &str, text: &str) -> Vec<f32> {
+    said_by_voice(dir, name, None, text)
+}
+
+/// [`said_by_say`] in `say`'s `voice` (`-v`) when given, as a second person would say it.
+fn said_by_voice(dir: &Path, name: &str, voice: Option<&str>, text: &str) -> Vec<f32> {
     std::fs::create_dir_all(dir).expect("scratch folder");
     let file = dir.join(format!("{name}.wav"));
-    let status = std::process::Command::new("say")
+    let mut say = std::process::Command::new("say");
+    if let Some(voice) = voice {
+        say.args(["-v", voice]);
+    }
+    let status = say
         .args(["-r", "190", "-o"])
         .arg(&file)
         .args(["--data-format=LEI16@16000", text])
@@ -2308,13 +2460,22 @@ const RECORDED_REPLY: &str = "You have two tasks waiting. The first one fixes th
 /// `heard` played at 2.5 s (at half the level `say` wrote it, as a mic hears a speaker), with the
 /// `talking` flag shared between the loop and the ears.
 fn run_recorded(dir: &Path, heard: Vec<f32>) -> Outcome {
+    // never cut: the echo test wants all of it heard, the other words are the user's
+    run_recorded_over(dir, Vec::new(), heard)
+}
+
+/// [`run_recorded`] with iter's own voice `echo` and another voice `other` both played from
+/// 2.5 s, mixed. The echo is cut once the fake mouth is stopped, as the real `say` is killed
+/// (round 4): only `other` goes on.
+fn run_recorded_over(dir: &Path, echo: Vec<f32>, other: Vec<f32>) -> Outcome {
     use crate::audio::SAMPLE_RATE;
-    use crate::ears::{Chunk, Ears, THRESHOLD, Whisper};
+    use crate::ears::Whisper;
     let rate = SAMPLE_RATE as usize;
+    let len = echo.len().max(other.len());
     assert!(
-        heard.len() <= 7 * rate,
+        len <= 7 * rate,
         "the recording ({} s) must end within the fake reply",
-        heard.len() / rate
+        len / rate
     );
     let models = models_dir();
     let mut whisper = Whisper::load(
@@ -2322,17 +2483,72 @@ fn run_recorded(dir: &Path, heard: Vec<f32>) -> Outcome {
         &models.join(crate::models::VAD.file),
     )
     .expect("the models in ~/.config/iter/models");
-    let mut audio = vec![0.0f32; rate * 5 / 2];
-    audio.extend(heard.iter().map(|s| s * 0.5));
-    audio.extend(vec![0.0f32; rate * 8]);
+    let total = rate * 5 / 2 + len + rate * 8;
+    let track = |voice: Vec<f32>| {
+        let mut audio = vec![0.0f32; rate * 5 / 2];
+        audio.extend(voice.iter().map(|s| s * 0.5));
+        audio.resize(total, 0.0);
+        audio
+    };
+    let (echo, other) = (track(echo), track(other));
+    let run = Run::default();
+    let playing = run.playing.clone();
+    let mut played = false;
+    let mut at = 0;
+    let next = move |_| {
+        if at >= total {
+            return None;
+        }
+        played |= playing.get();
+        // the fake mouth stopped (or done): `say` is killed, its voice ends
+        let cut = played && !playing.get();
+        let end = (at + rate / 10).min(total);
+        let chunk = (at..end)
+            .map(|i| {
+                let echo = if cut { 0.0 } else { echo[i] };
+                (echo + other[i]).clamp(-1.0, 1.0)
+            })
+            .collect();
+        at = end;
+        Some(chunk)
+    };
+    run_on_ears(
+        dir,
+        RECORDED_REPLY,
+        next,
+        Box::new(move |turn: &[f32]| whisper.transcribe(turn)),
+        None,
+        // whisper's real words over the reply, for choosing the barge-in rule (task 442, R3d)
+        run.observe(|h| {
+            if let Heard::Words { at, text } = h {
+                eprintln!(
+                    "(words at {:.1} s: {text:?})",
+                    (*at - t0()).num_milliseconds() as f64 / 1000.0
+                );
+            }
+        }),
+    )
+}
+
+/// Runs the loop with a typed FIRST at 0 s, a fake brain whose first reply is `reply` (spoken by
+/// the fake mouth from about 2 s, a sentence every 2 s), and the real ears over the audio `next`
+/// gives (called with the samples fed so far, it gives the next ones; `None` ends the input),
+/// transcribed by `transcribe` and drafted by `draft` when given; the ears' clock is the audio
+/// fed, and `run`'s `talking` flag is shared between the loop and the ears.
+fn run_on_ears(
+    dir: &Path,
+    reply: &str,
+    mut next: impl FnMut(usize) -> Option<Vec<f32>> + 'static,
+    transcribe: crate::ears::Transcribe,
+    draft: Option<crate::ears::Transcribe>,
+    run: Run<'static>,
+) -> Outcome {
+    use crate::audio::SAMPLE_RATE;
+    use crate::ears::{Chunk, Ears, THRESHOLD};
+    let rate = SAMPLE_RATE as usize;
     let fed = Rc::new(Cell::new(0usize));
-    let mut chunks = audio
-        .chunks(rate / 10)
-        .map(<[f32]>::to_vec)
-        .collect::<Vec<_>>()
-        .into_iter();
     let counter = fed.clone();
-    let source = move || match chunks.next() {
+    let source = move || match next(counter.get()) {
         Some(chunk) => {
             counter.set(counter.get() + chunk.len());
             Chunk::Samples(chunk)
@@ -2340,17 +2556,14 @@ fn run_recorded(dir: &Path, heard: Vec<f32>) -> Outcome {
         None => Chunk::End,
     };
     let clock = move || t0() + Span::milliseconds((fed.get() * 1000 / rate) as i64);
-    let run = Run::default().brain(Some(FakeBrain {
-        replies: vec![RECORDED_REPLY.into()],
+    let run = run.brain(Some(FakeBrain {
+        replies: vec![reply.into()],
         ..FakeBrain::default()
     }));
-    let ears = Ears::new(
-        source,
-        THRESHOLD,
-        move |turn: &[f32]| whisper.transcribe(turn),
-        clock,
-        run.talking.clone(),
-    );
+    let mut ears = Ears::new(source, THRESHOLD, transcribe, clock, run.talking.clone());
+    if let Some(mut draft) = draft {
+        ears = ears.with_drafts(move |open: &[f32]| draft(open));
+    }
     let heard = std::iter::once(Heard::Typed {
         at: t0(),
         text: FIRST.into(),
@@ -2409,6 +2622,282 @@ fn recorded_other_words_interrupt() {
         "{:?}",
         messages[1]
     );
+}
+
+/// Task 442, R3d (#418): a second voice (`say -v Daniel`) saying "Stop." mid-sentence, 2 s into
+/// the reply's recorded echo and mixed into it at the same level, as the live mic heard it.
+/// Through the real ears and whisper it stops the reply within about 2.5 s (fed at 2.5 s, the
+/// stop at 4.5 s), iter stays stopped, and nothing is written or sent as the user's (the stop was
+/// said over iter: it cuts, never becomes text). The reply's echo ends when the fake mouth is
+/// stopped, as the killed `say` does (round 4). The Words whisper heard are printed. Fails today
+/// (seen live): whisper merges the stop into the echo as "so", "still" or "Store", one foreign
+/// word in a long echo, and the reply goes on.
+#[test]
+#[ignore]
+fn recorded_stop_over_the_reply_interrupts() {
+    let rate = crate::audio::SAMPLE_RATE as usize;
+    let dir = scratch("echo-recorded-stop");
+    let echo = said_by_say(&dir.join("audio"), "reply", RECORDED_REPLY);
+    let stop = said_by_voice(&dir.join("audio"), "stop", Some("Daniel"), "Stop.");
+    let mut other = vec![0.0f32; 2 * rate];
+    other.extend(stop);
+    let out = run_recorded_over(&dir.join("transcripts"), echo, other);
+    let stopped = out.mouth.stops.first().map(|s| s.0);
+    assert!(
+        stopped.is_some_and(|at| at >= ms(4500) && at <= ms(7000)),
+        "the stop said over the reply did not stop it in time: {:?}\n{}",
+        out.mouth.stops,
+        out.printed
+    );
+    assert_eq!(
+        out.mouth.spoken.len(),
+        1,
+        "the reply was said again: {:?}",
+        out.mouth.spoken
+    );
+    assert_eq!(out.brain.messages(), [FIRST], "{}", out.printed);
+    assert_eq!(
+        turn_lines(&out.closed[0]),
+        ["- 14:05:00 List my tasks."],
+        "{}",
+        out.printed
+    );
+}
+
+// ---- Task 442: what the mic hears of iter's own voice never becomes text ----
+//
+// The ears cut the audio heard while iter talks (and its tail) out of every turn and draft; while
+// iter talks their `Words` only decide a barge-in. These tests run the loop over the real ears
+// (fake transcribers) and a fake microphone that hears the fake mouth's voice while it plays.
+
+/// The reply of the user's screenshot (task 442), four sentences: about 8 s of the fake mouth.
+const BROWSER_REPLY: &str = "Correct, I have no access to your browser. I cannot open web pages \
+     for you. I can look at your tasks and projects. Ask me about one of those.";
+
+/// The speakers as a fake microphone hears them, 0.1 s at a time for `seconds`: a loud tone (0.3)
+/// while `playing` (the fake mouth's voice), else the room (a 0.001 hush).
+fn the_speakers(playing: Rc<Cell<bool>>, seconds: usize) -> impl FnMut(usize) -> Option<Vec<f32>> {
+    let rate = crate::audio::SAMPLE_RATE as usize;
+    move |fed| {
+        (fed < seconds * rate).then(|| {
+            let loud = playing.get();
+            (0..rate / 10)
+                .map(|i| match loud {
+                    true => {
+                        0.3 * (2.0 * std::f32::consts::PI * 440.0 * i as f32 / rate as f32).sin()
+                    }
+                    false if i % 2 == 0 => 0.001,
+                    false => -0.001,
+                })
+                .collect()
+        })
+    }
+}
+
+/// whisper mishearing iter's voice as it did on the user's speakers: any loud audio is
+/// "Correct I have no axe sess to your browsing" (three words iter never said), silence nothing.
+fn misheard() -> crate::ears::Transcribe {
+    Box::new(|audio: &[f32]| {
+        Ok(match crate::gate::rms(audio) > 0.05 {
+            true => "Correct I have no axe sess to your browsing".to_string(),
+            false => String::new(),
+        })
+    })
+}
+
+/// R2: the reply heard back through the speakers and misheard (two foreign words and more) is
+/// never the user's: nothing more is written to the transcript, printed as `you:`, drafted or
+/// sent to the agent. (Its words may still stop iter as a barge-in: that cuts the voice, never
+/// adds a turn.) Fails today: the turn is transcribed from the echo, its foreign words make it
+/// the user's, and it is written and sent.
+#[test]
+fn a_misheard_echo_of_the_reply_writes_and_sends_nothing() {
+    let dir = scratch("echo-misheard");
+    let drafts = Rc::new(RefCell::new(Vec::<String>::new()));
+    let seen = drafts.clone();
+    let run = Run::default().observe(move |h| {
+        if let Heard::Draft { text, .. } = h
+            && !text.is_empty()
+        {
+            seen.borrow_mut().push(text.clone());
+        }
+    });
+    let speakers = the_speakers(run.playing.clone(), 20);
+    let out = run_on_ears(
+        &dir,
+        BROWSER_REPLY,
+        speakers,
+        misheard(),
+        Some(misheard()),
+        run,
+    );
+    assert_eq!(out.mouth.talks()[0], sentences(BROWSER_REPLY));
+    assert_eq!(out.brain.messages(), [FIRST], "{}", out.printed);
+    assert_eq!(
+        turn_lines(&out.closed[0]),
+        ["- 14:05:00 List my tasks."],
+        "iter's echo was written as the user's"
+    );
+    assert_eq!(
+        out.printed.matches("you:").count(),
+        1,
+        "iter's echo was printed as the user's: {}",
+        out.printed
+    );
+    assert!(
+        drafts.borrow().is_empty(),
+        "iter's echo was drafted: {:?}",
+        drafts.borrow()
+    );
+}
+
+// ---- Task 442, R7: live, on this Mac's microphone and speakers, without headphones ----
+//
+// Run by hand with `cargo test -p iter-voice --lib -- --ignored live --test-threads 1`, in a quiet
+// room, headphones off, the volume up: the real `say` speaks the reply through the speakers and
+// the real microphone (cpal) hears it, with whisper and the models of `~/.config/iter/models`.
+
+/// The real `say`, recording when (seconds since `start`) it was asked to speak and was stopped.
+struct LiveMouth {
+    say: crate::mouth::Say,
+    start: std::time::Instant,
+    speaks: Vec<f64>,
+    stops: Vec<f64>,
+}
+
+impl Mouth for LiveMouth {
+    fn speak(&mut self, sentences: &[String]) {
+        self.speaks.push(self.start.elapsed().as_secs_f64());
+        self.say.speak(sentences);
+    }
+
+    fn poll(&mut self) -> usize {
+        self.say.poll()
+    }
+
+    fn stop(&mut self) -> usize {
+        self.stops.push(self.start.elapsed().as_secs_f64());
+        self.say.stop()
+    }
+}
+
+/// Runs the loop for `seconds` on the real microphone with the real `say`: FIRST typed at once,
+/// the fake brain's reply [`BROWSER_REPLY`] spoken from about 2 s. When `other` is given
+/// (`(after, voice, words)`), another `say -v <voice>` says `words` through the speakers `after`
+/// seconds in, as a second person would.
+fn live_run(
+    dir: &Path,
+    seconds: u64,
+    other: Option<(f64, &'static str, &'static str)>,
+) -> (Outcome, LiveMouth) {
+    use crate::ears::{Whisper, from_microphone};
+    let models = models_dir();
+    let load = |model: &str| {
+        Whisper::load(&models.join(model), &models.join(crate::models::VAD.file))
+            .expect("the models in ~/.config/iter/models")
+    };
+    let (whisper, draft) = (
+        load(crate::models::WHISPER.file),
+        load(crate::models::DRAFT.file),
+    );
+    let stop = Arc::new(AtomicBool::new(false));
+    let run = Run::default().brain(Some(FakeBrain {
+        replies: vec![BROWSER_REPLY.into()],
+        ..FakeBrain::default()
+    }));
+    let (_stream, ears) =
+        from_microphone(whisper, draft, stop.clone(), run.talking.clone()).expect("the microphone");
+    let mut mouth = LiveMouth {
+        say: crate::mouth::Say::new(PathBuf::from("say")),
+        start: std::time::Instant::now(),
+        speaks: Vec::new(),
+        stops: Vec::new(),
+    };
+    let ender = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(seconds));
+        stop.store(true, Ordering::SeqCst);
+    });
+    let speaker = other.map(|(after, voice, words)| {
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_secs_f64(after));
+            let status = std::process::Command::new("say")
+                .args(["-v", voice, words])
+                .status()
+                .expect("say runs");
+            assert!(status.success(), "say -v {voice} failed");
+        })
+    });
+    let heard = std::iter::once(Heard::Typed {
+        at: chrono::Local::now().naive_local(),
+        text: FIRST.into(),
+    })
+    .chain(ears);
+    let out = go(
+        dir,
+        heard,
+        Run {
+            mouth: Some(&mut mouth),
+            ..run
+        },
+    );
+    ender.join().expect("the timer");
+    if let Some(speaker) = speaker {
+        speaker.join().expect("the other voice");
+    }
+    eprintln!(
+        "spoken at {:?} s, stopped at {:?} s\n{}",
+        mouth.speaks, mouth.stops, out.printed
+    );
+    (out, mouth)
+}
+
+/// R7 (a): a whole reply spoken by `say` through the speakers and heard by the microphone gives
+/// no text: nothing written but FIRST, nothing printed as `you:`, nothing sent; and iter never
+/// stops itself on its own voice (check run 11 saw it stop on "I cannot open webp-").
+#[test]
+#[ignore]
+fn live_a_reply_through_the_speakers_becomes_no_text() {
+    let dir = scratch("live-echo");
+    let (out, mouth) = live_run(&dir, 20, None);
+    assert!(
+        mouth.stops.is_empty(),
+        "iter stopped itself on its own voice at {:?} s",
+        mouth.stops
+    );
+    assert_eq!(out.brain.messages(), [FIRST], "{}", out.printed);
+    assert_eq!(
+        turn_lines(&out.closed[0]).len(),
+        1,
+        "{}",
+        read(&out.closed[0])
+    );
+    assert_eq!(out.printed.matches("you:").count(), 1, "{}", out.printed);
+}
+
+/// R7 (b), #418: a second voice saying "Stop." through the speakers mid-reply stops it; iter
+/// stays stopped (the reply is not said again) and nothing is sent. Task 442, R7b: the stop is
+/// asked for at 6.5 s, when iter's voice has been heard for about 1.5 s (the live log of check
+/// run 8: `say` asked at 2.0 s, its first words heard at 5.5-6.6 s), so it lands mid-sentence,
+/// not on the first word as at 4 s. `say -v` starts its sound late too (seen: up to 3 s), so the
+/// stop must come within 4.5 s of being asked, while the reply (about 8 s) still plays.
+#[test]
+#[ignore]
+fn live_a_second_voice_saying_stop_stops_the_reply() {
+    let dir = scratch("live-stop");
+    let (out, mouth) = live_run(&dir, 20, Some((6.5, "Daniel", "Stop.")));
+    let stop = mouth.stops.first().copied();
+    assert!(
+        stop.is_some_and(|at| (6.5..=11.0).contains(&at)),
+        "the stop did not stop the reply in time: {:?}",
+        mouth.stops
+    );
+    assert_eq!(
+        mouth.speaks.len(),
+        1,
+        "the reply was said again: {:?}",
+        mouth.speaks
+    );
+    assert_eq!(out.brain.messages(), [FIRST], "{}", out.printed);
 }
 
 // ---- task 357, R3: the draft of what the user says, for the web ----------------------------------

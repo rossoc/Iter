@@ -4,6 +4,10 @@
 //! fix it"); a heard word is foreign when no spoken word equals it; the words are echo iff fewer
 //! than 2 are foreign and the foreign ones are under half of them. Nothing heard is echo.
 //!
+//! Task 442, R3 (#418): a foreign word that is a stop word (stop, wait, hold, pause, quiet,
+//! enough, iter) makes the words not echo, however long the echo around it: a "stop" said over
+//! iter must stop it. A stop word iter itself said is no foreign word, so still echo.
+//!
 //! The API these tests expect, in `src/echo.rs`:
 //!
 //! - `pub fn is_echo(heard: &str, spoken: &[String]) -> bool`
@@ -114,4 +118,94 @@ fn an_announced_label_heard_as_separate_words_is_echo() {
         "Iter fix the build is waiting for you.",
         &announcement
     ));
+}
+
+/// Task 442, R3 (#418): "stop" merged by whisper into a long echo (one foreign word in nine) is
+/// not echo, so it stops iter; so is each stop word. Fails today: one foreign word under half is
+/// echo, and the stop is dropped.
+#[test]
+fn a_stop_word_in_a_long_echo_is_not_echo() {
+    assert!(!is_echo(
+        "The first one fixes the build, stop, the second writes the docs.",
+        &reply()
+    ));
+    for word in ["stop", "Wait", "hold", "pause", "quiet", "enough", "iter"] {
+        let heard = format!("The first one fixes the build, {word}. The second writes the docs.");
+        assert!(!is_echo(&heard, &reply()), "{heard:?} is echo");
+    }
+}
+
+/// A stop word iter says itself, heard back, is still echo: it is no foreign word.
+#[test]
+fn a_stop_word_iter_says_is_echo() {
+    let announcement = spoken(&["Please wait, the build is still running."]);
+    assert!(is_echo(
+        "please wait the build is still running",
+        &announcement
+    ));
+}
+
+/// The reply of the live check (task 442) as the loop holds it.
+fn browser_reply() -> Vec<String> {
+    spoken(&[
+        "Correct, I have no access to your browser.",
+        "I cannot open web pages for you.",
+        "I can look at your tasks and projects.",
+        "Ask me about one of those.",
+    ])
+}
+
+/// The reply of the recorded tests (`listen_tests::RECORDED_REPLY`).
+fn recorded_reply() -> Vec<String> {
+    spoken(&[
+        "You have two tasks waiting.",
+        "The first one fixes the build.",
+        "The second one writes the docs.",
+        "Which one should I start?",
+    ])
+}
+
+/// Task 442, R3e: whisper's real readings of a "Stop." said over iter's reply, merged into the
+/// echo as one foreign word: live (Daniel's "Stop." over the browser reply: "so", "still",
+/// "Store"). Each is the user stopping iter, not echo. Fails today: one foreign word in a long
+/// echo is echo. (The recorded "is" at the end of the window is echo by choice: see the pure echo
+/// table.)
+#[test]
+fn whispers_misreads_of_a_stop_over_the_reply_are_not_echo() {
+    for heard in [
+        "Correct, so I have no",
+        "still correct I have",
+        "still correct I have no access to your",
+        "- Store. - Correct. I have no access to your browser.",
+    ] {
+        assert!(!is_echo(heard, &browser_reply()), "{heard:?} is echo");
+    }
+}
+
+/// Task 442, R3e, the other side: every window whisper wrote of the pure echo, live and
+/// recorded (cut mid-reply, unfinished), stays echo, and so does one misheard word inside an
+/// echo: widening the barge-in rule must not stop iter on its own voice. Passes today (guard).
+/// A foreign word last in the window is echo whatever it is (check run 11, live: "I cannot open
+/// webp-" stopped iter on its own voice): iter must never stop itself, a missed stop can be said
+/// again; so the recorded stop read as "is" at the window's end is echo too.
+#[test]
+fn whispers_windows_of_the_pure_echo_stay_echo() {
+    for heard in [
+        "Correct, I have no access to your browser.",
+        "Correct, I have no axe to your browser.",
+        "I cannot open webp-",
+        "Correct, I have no axe",
+    ] {
+        assert!(is_echo(heard, &browser_reply()), "{heard:?} is not echo");
+    }
+    for heard in [
+        "You have two tasks waiting.",
+        "have two tasks waiting. The first one fixes the build.",
+        "The second one.",
+        "The second one writes the docs. Which one should I--",
+        "one writes the docs. Which one should I start?",
+        "You have two tasks waiting. The first one is...",
+    ] {
+        assert!(is_echo(heard, &recorded_reply()), "{heard:?} is not echo");
+    }
 }

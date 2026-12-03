@@ -560,10 +560,28 @@ Built:
   while iter talks and for `ECHO_TAIL` (1 s) after, speech does not stop it; the loop sets a
   `talking` flag the ears share, the ears then transcribe the open turn's last 3 s every
   second (`Heard::Words`), and only words that are not what iter said (`echo::is_echo`: under
-  2 foreign words and under half of them is echo) interrupt. A turn begun while iter talked
-  whose text is only echo is dropped (not written, not sent). The cost: a barge-in on a
-  reply about a second later, and a one-word "stop" mixed into loud echo stops only at its
-  turn's end.
+  2 foreign words and under half of them, none a stop word, is echo) interrupt. A turn begun
+  while iter talked whose text is only echo is dropped (not written, not sent). Task 442
+  (folds in #418): on real speakers whisper mishears the echo (two foreign words and more), so
+  the echo still became a user turn; now the ears discard at the audio level: they remember up
+  to when the `talking` flag was up and transcribe a turn or a draft only from after it (a turn
+  with no speech left gives no words). `Heard::Words` still hear the whole open turn, but only
+  decide a barge-in, never text. A stop word (stop, wait, hold, pause, quiet, enough, iter) not
+  said by iter is never echo, so "stop" merged into the echo stops the reply. On real speakers
+  whisper rarely writes "stop" over iter's voice: it reads it as one short foreign word ("so",
+  "still", "Store", "is"). So the one foreign word's place decides: put between two words iter
+  said in a row or before the talk's first word, it is the user; in place of a spoken word
+  ("axe" for "access") or last in whisper's window it is echo. The last word is never trusted:
+  the window ends mid-speech every second and whisper reads the cut word there as anything
+  ("webp-", seen live stopping iter on its own voice). iter must never stop itself; a missed stop
+  can be said again. Every `Words` while iter talks is judged, also those of a turn the gate
+  opened just before iter began. Risk left: a misheard echo word whisper adds between two of
+  iter's words stops it falsely; it only stops it, never makes text. Open: a stop said over the
+  reply is often missed (whisper merges it into the echo). After a barge-in
+  the tail is `BARGE_TAIL` (0.3 s: `say` is killed at once) so the user's next words are kept;
+  if they say nothing more, iter stays stopped and the next turn carries the note. The cost: a
+  barge-in on a reply about a second later, and the words said over iter are lost (they only
+  stop it).
 - **Awaiting.** A poll every 10 s of `agent::state::task_states`; a task newly awaiting
   is said once.
 - **Answering a waiting session** (round 5, item 3). The claude hooks record what was

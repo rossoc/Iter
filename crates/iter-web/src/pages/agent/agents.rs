@@ -94,7 +94,6 @@ fn load(id: i64, n: u32) -> Result<Loaded> {
     let permissions = match run.subagent {
         true => None,
         false => Some(for_instruction(
-            &iter_core::config::config().agent.allowed_tools,
             &project,
             &run.instruction,
             &layers_for_task(&db, &project, &task)?,
