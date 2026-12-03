@@ -64,13 +64,18 @@ fn a_focused_control_draws_its_line_on_its_border() {
     );
 }
 
+/// The folder-picker bar: a field row whose folder button is shown (task 455: a hidden one,
+/// script off or no chooser, leaves the input a whole control, so no bar rule matches it).
+const BAR: &str = ".field-row:has(.path-pick:not([hidden]))";
+
 /// R2: the folder-picker bar (input and folder button as one bar) draws the same line over the
 /// bar's border while either has focus, and the input inside draws none of its own. Fails
 /// today: the bar's outline sits 1px outside it (`outline-offset:1px`).
 #[test]
 fn the_folder_picker_bar_draws_its_line_on_its_border() {
-    let bar = rule("ui/field.css", ".field-row:has(.path-pick):focus-within");
-    assert_line_on_the_border(".field-row:has(.path-pick):focus-within", &bar);
+    let focus_within = format!("{BAR}:focus-within");
+    let bar = rule("ui/field.css", &focus_within);
+    assert_line_on_the_border(&focus_within, &bar);
     // the reset may be its own rule or share an `:is(.control,.path-pick)` list with R4's
     let inner: Vec<String> = rules(&source("ui/field.css"))
         .into_iter()
@@ -155,8 +160,8 @@ pub(super) fn selectors(list: &str) -> Vec<String> {
 }
 
 /// Whether `selector` picks the Pick button inside the folder-picker bar while it has focus:
-/// `.field-row:has(.path-pick) <compound>` where the compound names `.path-pick` (on its own or
-/// in an `:is(...)`/`:where(...)` list) and carries `:focus` or `:focus-visible`.
+/// `<BAR> <compound>` ([`BAR`]) where the compound names `.path-pick` (on its own or in an
+/// `:is(...)`/`:where(...)` list) and carries `:focus` or `:focus-visible`.
 fn is_bar_button_focus(selector: &str) -> bool {
     is_bar_child_focus(selector, ".path-pick")
 }
@@ -164,7 +169,10 @@ fn is_bar_button_focus(selector: &str) -> bool {
 /// Whether `selector` picks a child of the folder-picker bar with class `class` while it has
 /// focus (see [`is_bar_button_focus`]).
 fn is_bar_child_focus(selector: &str, class: &str) -> bool {
-    let Some(inner) = selector.strip_prefix(".field-row:has(.path-pick) ") else {
+    let Some(inner) = selector
+        .strip_prefix(BAR)
+        .and_then(|rest| rest.strip_prefix(' '))
+    else {
         return false;
     };
     let inner = inner.trim();
@@ -193,7 +201,7 @@ fn the_folder_picker_button_draws_no_line_of_its_own() {
     assert!(
         !resets.is_empty(),
         "ui/field.css: no rule resets the Pick button's focus outline inside the bar \
-         (`.field-row:has(.path-pick) .path-pick:focus-visible` or the like)"
+         (`{BAR} .path-pick:focus-visible` or the like)"
     );
     for (selector, declarations) in &resets {
         let outline = value(declarations, "outline");
@@ -203,25 +211,20 @@ fn the_folder_picker_button_draws_no_line_of_its_own() {
         );
     }
     // the bar keeps its own line, so the button still shows focus
-    let bar = rule("ui/field.css", ".field-row:has(.path-pick):focus-within");
-    assert_line_on_the_border(".field-row:has(.path-pick):focus-within", &bar);
+    let focus_within = format!("{BAR}:focus-within");
+    let bar = rule("ui/field.css", &focus_within);
+    assert_line_on_the_border(&focus_within, &bar);
 
     // the matcher finds the forms the plan allows and not the bar or the input
-    assert!(is_bar_button_focus(
-        ".field-row:has(.path-pick) .path-pick:focus-visible"
-    ));
-    assert!(is_bar_button_focus(
-        ".field-row:has(.path-pick) :is(.control,.path-pick):focus"
-    ));
-    assert!(!is_bar_button_focus(
-        ".field-row:has(.path-pick) .control:focus"
-    ));
-    assert!(!is_bar_button_focus(
-        ".field-row:has(.path-pick):focus-within"
-    ));
-    assert!(!is_bar_button_focus(
-        ".field-row:has(.path-pick) .path-pick:hover"
-    ));
+    assert!(is_bar_button_focus(&format!(
+        "{BAR} .path-pick:focus-visible"
+    )));
+    assert!(is_bar_button_focus(&format!(
+        "{BAR} :is(.control,.path-pick):focus"
+    )));
+    assert!(!is_bar_button_focus(&format!("{BAR} .control:focus")));
+    assert!(!is_bar_button_focus(&format!("{BAR}:focus-within")));
+    assert!(!is_bar_button_focus(&format!("{BAR} .path-pick:hover")));
     assert_eq!(
         selectors(".a:is(.b,.c):focus,.d"),
         [".a:is(.b,.c):focus", ".d"]
