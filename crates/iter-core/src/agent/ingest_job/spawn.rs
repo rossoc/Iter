@@ -29,8 +29,7 @@ pub fn run_agent(
 fn agent_command(target: &Target, opts: &HarnessChoice) -> (&'static str, Vec<String>) {
     opts.agent.unwrap_or_default().command(&Invocation {
         model: opts.model.as_deref().unwrap_or(""),
-        allowed: &target.permissions.allowed,
-        disallowed: &target.permissions.disallowed,
+        permissions: &target.permissions,
         extra: &opts.extra,
         ..Invocation::default()
     })

@@ -380,8 +380,7 @@ pub fn harness_command(
         model: &run.model,
         effort: &run.effort,
         dirs: &[writable.as_path()],
-        allowed: &permissions.allowed,
-        disallowed: &permissions.disallowed,
+        permissions: &permissions,
         extra,
     }))
 }
