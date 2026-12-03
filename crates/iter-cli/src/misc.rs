@@ -193,11 +193,17 @@ impl Run for InternalCommand {
 const PAYLOAD_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// What Claude Code hands a hook on standard input; empty when standard input is a terminal,
-/// cannot be read, or stays open past [`PAYLOAD_WAIT`].
+/// cannot be read, or is a pipe that stays open past [`PAYLOAD_WAIT`]. A regular file always
+/// ends, so it is read whole with no bound (task 500): a loaded machine must not turn it into "".
 fn hook_payload() -> String {
     use std::io::{IsTerminal, Read};
     if std::io::stdin().is_terminal() {
         return String::new();
+    }
+    if stdin_is_file() {
+        let mut bytes = Vec::new();
+        let _ = std::io::stdin().read_to_end(&mut bytes);
+        return String::from_utf8_lossy(&bytes).into_owned();
     }
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
@@ -206,6 +212,17 @@ fn hook_payload() -> String {
         let _ = tx.send(String::from_utf8_lossy(&bytes).into_owned());
     });
     rx.recv_timeout(PAYLOAD_WAIT).unwrap_or_default()
+}
+
+/// Whether standard input is a regular file (a redirect, `< payload.json`), not a pipe.
+fn stdin_is_file() -> bool {
+    use std::os::fd::AsFd;
+    std::io::stdin()
+        .as_fd()
+        .try_clone_to_owned()
+        .map(std::fs::File::from)
+        .and_then(|file| file.metadata())
+        .is_ok_and(|meta| meta.is_file())
 }
 
 /// Makes (`awaiting`, holding what the hook's `payload` says was asked) or removes (`working`)
