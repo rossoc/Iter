@@ -1703,7 +1703,9 @@ fn the_waiting_badge_is_a_small_accent_dot() {
 /// `left` and `right`), never reaching the top, and draws no rectangle (no border, no box shadow
 /// on it or its pseudo-elements); the agent's bubbles sit on the left, the user's on the right.
 /// R6: scrolled back (`data-expanded`) it takes half the page; R18: its history fades out at the
-/// top through a mask (`-webkit-` too). R35: no scroller ends its content where it cannot scroll
+/// top through a mask (`-webkit-` too) of some rule of the expanded chat (task 446, R3: no longer
+/// necessarily the list's own, which hides the page from the bubbles' blur; see
+/// [`nothing_above_a_bubble_hides_the_page_from_its_blur`]). R35: no scroller ends its content where it cannot scroll
 /// (`align-content:end`, or `justify-content:end` in a column, without `safe`).
 #[test]
 fn the_chat_sits_at_the_bottom_centred() {
@@ -1777,13 +1779,14 @@ fn the_chat_sits_at_the_bottom_centred() {
         half,
         "scrolled back the chat does not take half the page"
     );
-    let history = path(&format!("{expanded} div.voice-core ol.voice-list"));
     for p in MASKS {
-        let m = get(&history, p);
+        let fades = raw
+            .rules_where(|s| s.contains("data-expanded"))
+            .any(|r| value(&r.decls, p).is_some_and(fades_in_from_the_top));
         check!(
             wrong,
-            m.as_deref().is_some_and(fades_in_from_the_top),
-            "the expanded history's {p} is {m:?}, no fade at its top"
+            fades,
+            "no {p} of the expanded chat fades its history in from the top"
         );
     }
     let class = |r: &Rule| r.last().iter().find(|x| x.starts_with('.')).cloned();
@@ -2469,7 +2472,11 @@ fn the_button_in_the_field_has_no_border_or_fill() {
                 check!(wrong, ok, "{at}, {state}: its icon is {colour:?}");
                 let fill = css.get(&h, &BG);
                 let ok = fill.as_deref() == Some("var(--bg-3)");
-                check!(wrong, ok, "{at}, {state}: its fill is {fill:?}, not var(--bg-3)");
+                check!(
+                    wrong,
+                    ok,
+                    "{at}, {state}: its fill is {fill:?}, not var(--bg-3)"
+                );
                 let ok = !draws_border(&css, &h, w);
                 let border = css.get(&h, &["border", "border-color"]);
                 check!(wrong, ok, "{at}, {state}: it draws a border: {border:?}");
@@ -2643,6 +2650,83 @@ fn the_field_is_a_reply_box() {
                 "{sheet} `{}` sizes the placeholder apart",
                 r.selector
             );
+        }
+    }
+    report(wrong);
+}
+
+/// Task 446, R3: a bubble's `backdrop-filter` blurs what is drawn behind it up to its backdrop
+/// root, the nearest ancestor with a mask, a filter, a backdrop filter, a clip path, a blend mode
+/// or an opacity under 1 (Filter Effects 2). So no element between the page and a bubble of the
+/// bottom chat (`#voice`, the chat, its core, its list), collapsed or expanded, light or dark, is
+/// one: the page itself is blurred behind the bubble. The browser check is
+/// `voice_blur_tests::the_page_behind_a_bubble_reads_blurred`. Fails today: expanded, the list's
+/// `mask-image` (R18's fade at its top) makes it the bubbles' backdrop root, so they blur only the
+/// list's own transparent content and the page shows sharp through their 88% fill.
+#[test]
+fn nothing_above_a_bubble_hides_the_page_from_its_blur() {
+    let mut wrong = Vec::new();
+    let roots = [
+        "mask-image",
+        "-webkit-mask-image",
+        "mask",
+        "-webkit-mask",
+        "filter",
+        "backdrop-filter",
+        "-webkit-backdrop-filter",
+        "clip-path",
+        "mix-blend-mode",
+    ];
+    for dark in [false, true] {
+        let css = Sheet::at(&ALL, Window { dark, ..WIDE });
+        for state in ["", "[data-expanded]"] {
+            for who in ["iter", "user"] {
+                let chain = path(&format!(
+                    "{} section.voice-chat#voice-chat{state} div.voice-core ol.voice-list \
+                     li.voice-bubble.{who}",
+                    voice(OPEN)
+                ));
+                let at = format!(
+                    "{}, {}, the {who} bubble",
+                    if dark { "dark" } else { "light" },
+                    if state.is_empty() {
+                        "collapsed"
+                    } else {
+                        "expanded"
+                    }
+                );
+                for k in 1..chain.len() {
+                    let above = &chain[..k];
+                    let name = above[k - 1].0.join("");
+                    for p in roots {
+                        let v = css.get(above, &[p]);
+                        check!(
+                            wrong,
+                            matches!(v.as_deref(), None | Some("none" | "normal" | "initial")),
+                            "{at}: `{name}` is its backdrop root: {p}:{}",
+                            v.unwrap_or_default()
+                        );
+                    }
+                    let o = css.get(above, &["opacity"]);
+                    let ok = o.as_deref().is_none_or(|o| {
+                        o.trim_end_matches('%').parse::<f64>().is_ok_and(|n| {
+                            if o.ends_with('%') {
+                                n >= 100.0
+                            } else {
+                                n >= 1.0
+                            }
+                        })
+                    });
+                    check!(
+                        wrong,
+                        ok,
+                        "{at}: `{name}` is its backdrop root: opacity {o:?}"
+                    );
+                }
+                let blur = css.get(&chain, &["backdrop-filter"]);
+                let ok = blur.as_deref().and_then(blur_px).is_some_and(|b| b > 0.0);
+                check!(wrong, ok, "{at}: it blurs nothing: {blur:?}");
+            }
         }
     }
     report(wrong);
@@ -3022,10 +3106,7 @@ fn the_field_geometry_is_declared_once() {
                     continue;
                 }
                 let px = lengths_in(v);
-                for l in px
-                    .iter()
-                    .filter(|l| field && literal.contains(*l))
-                {
+                for l in px.iter().filter(|l| field && literal.contains(*l)) {
                     wrong.push(format!("{sheet} `{s}` {n}:{v}: {l}px is literal"));
                 }
                 check!(

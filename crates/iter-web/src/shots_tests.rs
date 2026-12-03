@@ -27,10 +27,11 @@ use std::{
 use topcoat::router::StatusCode;
 
 const SHOTS: &str = "ITER_SHOTS";
-const CHROME: &str = "ITER_SHOTS_CHROME";
+pub(super) const CHROME: &str = "ITER_SHOTS_CHROME";
 /// `dark` takes the shots in the dark theme (task 448); anything else, or unset, light.
 const THEME: &str = "ITER_SHOTS_THEME";
-const DEFAULT_CHROME: &str = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
+pub(super) const DEFAULT_CHROME: &str =
+    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 
 /// The day the agenda shows and the report's period: fixed, so two runs draw the same pages.
 pub(super) const DAY: &str = "2026-12-02";
@@ -277,7 +278,7 @@ fn pages(s: &Store) -> Vec<(&'static str, String, StatusCode)> {
 
 /// The stylesheet with the dark theme's media queries made to never match: the shots are light
 /// whatever the machine's setting.
-fn light(css: &str) -> String {
+pub(super) fn light(css: &str) -> String {
     css.replace("prefers-color-scheme:dark", "prefers-color-scheme:none")
         .replace("prefers-color-scheme: dark", "prefers-color-scheme:none")
 }
@@ -285,18 +286,18 @@ fn light(css: &str) -> String {
 /// Task 448: the stylesheet with the dark theme's media queries made to always match
 /// (`@media all`), so the shots are dark whatever the machine's setting. Chosen by
 /// `ITER_SHOTS_THEME=dark`.
-fn dark(css: &str) -> String {
+pub(super) fn dark(css: &str) -> String {
     css.replace("@media (prefers-color-scheme:dark)", "@media all")
         .replace("@media (prefers-color-scheme: dark)", "@media all")
 }
 
 /// The page as a file next to `style.css`; the server's other assets (scripts, favicon) are
 /// left out, so a shot shows the page as it is before any script runs.
-fn local(html: &str) -> String {
+pub(super) fn local(html: &str) -> String {
     html.replace("href=\"/style.css\"", "href=\"style.css\"")
 }
 
-fn shoot(chrome: &str, profile: &Path, html: &Path, png: &Path) -> Result<(), String> {
+pub(super) fn shoot(chrome: &str, profile: &Path, html: &Path, png: &Path) -> Result<(), String> {
     let out = Command::new(chrome)
         .args([
             "--headless=new",
@@ -326,7 +327,7 @@ fn shoot(chrome: &str, profile: &Path, html: &Path, png: &Path) -> Result<(), St
     }
 }
 
-fn target(value: &std::ffi::OsStr) -> PathBuf {
+pub(super) fn target(value: &std::ffi::OsStr) -> PathBuf {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     root.join(value)
 }
