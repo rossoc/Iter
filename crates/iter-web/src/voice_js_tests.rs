@@ -5,66 +5,22 @@
 //! scenario of the harness; it is skipped (and says so) when `node` is not installed. Every
 //! scenario fails today: 347's `voice.js` looks for `#voice-panel`, which the chat replaced.
 
-use std::{io::ErrorKind, path::PathBuf, process::Command};
+use crate::testutil::NodeHarness;
 
-fn harness() -> (PathBuf, PathBuf) {
-    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    (
-        dir.join("tests/voice_js/harness.js"),
-        dir.join("src/ui/voice.js"),
-    )
-}
+/// `src/ui/voice.js` under `tests/voice_js/harness.js`.
+const NODE: NodeHarness = NodeHarness {
+    harness: "tests/voice_js/harness.js",
+    script: "src/ui/voice.js",
+};
 
-/// Runs one scenario of the harness against `src/ui/voice.js`; passes when it prints `ok`.
 fn scenario(name: &str) {
-    let (harness, script) = harness();
-    assert!(
-        script.exists(),
-        "{} does not exist: the voice button has no script",
-        script.display()
-    );
-    let out = match Command::new("node")
-        .arg(&harness)
-        .arg(&script)
-        .arg(name)
-        .output()
-    {
-        Ok(out) => out,
-        Err(e) if e.kind() == ErrorKind::NotFound => {
-            eprintln!("node is not installed: the voice.js scenario {name} is skipped");
-            return;
-        }
-        Err(e) => panic!("node runs: {e}"),
-    };
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(
-        out.status.success() && stdout.trim_end().ends_with("ok"),
-        "voice.js, {name}:\n{stdout}{stderr}"
-    );
+    NODE.scenario(name);
 }
 
 /// The harness has exactly the scenarios below, so none is left without a test.
 #[test]
 fn every_scenario_of_the_voice_harness_has_a_test() {
-    let (harness, script) = harness();
-    let Ok(out) = Command::new("node")
-        .arg(&harness)
-        .arg(&script)
-        .arg("--list")
-        .output()
-    else {
-        eprintln!("node is not installed: skipped");
-        return;
-    };
-    let mut listed: Vec<String> = String::from_utf8_lossy(&out.stdout)
-        .lines()
-        .map(str::to_string)
-        .collect();
-    listed.sort();
-    let mut tested = SCENARIOS.map(str::to_string).to_vec();
-    tested.sort();
-    assert_eq!(listed, tested);
+    NODE.lists(&SCENARIOS);
 }
 
 const SCENARIOS: [&str; 83] = [

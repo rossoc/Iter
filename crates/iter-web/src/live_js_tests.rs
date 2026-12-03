@@ -2,56 +2,22 @@
 //! hand-made DOM, fake stream, fetch and clock in `tests/live_js/harness.js`. Each test is one
 //! scenario of the harness; it is skipped (and says so) when `node` is not installed.
 
-use std::{io::ErrorKind, path::PathBuf, process::Command};
+use crate::testutil::NodeHarness;
 
-/// Runs one scenario of the harness against `src/ui/live.js`; passes when it prints `ok`.
+/// `src/ui/live.js` under `tests/live_js/harness.js`.
+const NODE: NodeHarness = NodeHarness {
+    harness: "tests/live_js/harness.js",
+    script: "src/ui/live.js",
+};
+
 fn scenario(name: &str) {
-    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let harness = dir.join("tests/live_js/harness.js");
-    let script = dir.join("src/ui/live.js");
-    let out = match Command::new("node")
-        .arg(&harness)
-        .arg(&script)
-        .arg(name)
-        .output()
-    {
-        Ok(out) => out,
-        Err(e) if e.kind() == ErrorKind::NotFound => {
-            eprintln!("node is not installed: the live.js scenario {name} is skipped");
-            return;
-        }
-        Err(e) => panic!("node runs: {e}"),
-    };
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(
-        out.status.success() && stdout.trim_end().ends_with("ok"),
-        "live.js, {name}:\n{stdout}{stderr}"
-    );
+    NODE.scenario(name);
 }
 
 /// The harness has exactly the scenarios below, so none is left without a test.
 #[test]
 fn every_scenario_of_the_harness_has_a_test() {
-    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let Ok(out) = Command::new("node")
-        .arg(dir.join("tests/live_js/harness.js"))
-        .arg(dir.join("src/ui/live.js"))
-        .arg("--list")
-        .output()
-    else {
-        eprintln!("node is not installed: skipped");
-        return;
-    };
-    let listed: Vec<String> = String::from_utf8_lossy(&out.stdout)
-        .lines()
-        .map(str::to_string)
-        .collect();
-    let mut tested = SCENARIOS.map(str::to_string).to_vec();
-    tested.sort();
-    let mut listed_sorted = listed.clone();
-    listed_sorted.sort();
-    assert_eq!(listed_sorted, tested);
+    NODE.lists(&SCENARIOS);
 }
 
 const SCENARIOS: [&str; 13] = [

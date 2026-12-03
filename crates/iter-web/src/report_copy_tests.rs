@@ -3,7 +3,7 @@
 //! `pages/org/org.js`, run under node against `tests/org_js/harness.js` (skipped, and says so,
 //! when `node` is not installed).
 
-use super::testutil::{DAY, Html, PERIOD, db, get, isolated_in, ok, seed, text};
+use super::testutil::{DAY, Html, NodeHarness, PERIOD, db, get, isolated_in, ok, seed, text};
 use crate::pages::org::{
     org_report::{self, share_text},
     share_dialog::ShareFormat,
@@ -14,67 +14,28 @@ use iter_core::{
     fixtures::{self, dt},
     models::{Organization, Settings, Task, TaskStatus},
 };
-use std::{io::ErrorKind, path::PathBuf, process::Command};
+use std::path::PathBuf;
 
-fn harness() -> (PathBuf, PathBuf) {
-    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    (
-        dir.join("tests/org_js/harness.js"),
-        dir.join("src/pages/org/org.js"),
-    )
+/// `src/pages/org/org.js` under `tests/org_js/harness.js`.
+const NODE: NodeHarness = NodeHarness {
+    harness: "tests/org_js/harness.js",
+    script: "src/pages/org/org.js",
+};
+
+fn scenario(name: &str) {
+    NODE.scenario(name);
 }
 
-/// Runs one scenario of the harness against `org.js`; passes when it prints `ok`.
-fn scenario(name: &str) {
-    let (harness, script) = harness();
-    let out = match Command::new("node")
-        .arg(&harness)
-        .arg(&script)
-        .arg(name)
-        .output()
-    {
-        Ok(out) => out,
-        Err(e) if e.kind() == ErrorKind::NotFound => {
-            eprintln!("node is not installed: the org.js scenario {name} is skipped");
-            return;
-        }
-        Err(e) => panic!("node runs: {e}"),
-    };
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(
-        out.status.success() && stdout.trim_end().ends_with("ok"),
-        "org.js, {name}:\n{stdout}{stderr}"
-    );
+/// The harness has exactly the scenarios below, so none is left without a test.
+#[test]
+fn every_scenario_of_the_org_harness_has_a_test() {
+    NODE.lists(&SCENARIOS);
 }
 
 const SCENARIOS: [&str; 2] = [
     "the_status_copy_is_built_from_the_rows",
     "the_worklog_copy_is_the_form_text",
 ];
-
-/// The harness has exactly the scenarios below, so none is left without a test.
-#[test]
-fn every_scenario_of_the_org_harness_has_a_test() {
-    let (harness, script) = harness();
-    let Ok(out) = Command::new("node")
-        .arg(&harness)
-        .arg(&script)
-        .arg("--list")
-        .output()
-    else {
-        eprintln!("node is not installed: skipped");
-        return;
-    };
-    let mut listed: Vec<String> = String::from_utf8_lossy(&out.stdout)
-        .lines()
-        .map(str::to_string)
-        .collect();
-    listed.sort();
-    let mut tested = SCENARIOS.map(str::to_string).to_vec();
-    tested.sort();
-    assert_eq!(listed, tested);
-}
 
 /// R5: Copy with the "Status list" format copies what `status_list` wrote, built from the
 /// report's rows. Fails today: the form carries no `data-status` in the harness, so "" is copied.
