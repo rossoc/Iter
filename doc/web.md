@@ -1,7 +1,7 @@
 # iter serve: pages
 
 ## Shared frame (every page)
-- `ui::frame::frame`: skip link, top bar (brand link to the chat at `/`; nav Projects, Board, Agents, Instructions, Settings; the current section has `aria-current`), one `main`, the document title "part - part - iter" ("Error: " first on a refused form). One `h1` per page. The stylesheet is `/style.css` (`base.css` tokens and themes, every component sheet, `org.css`); a page may add its own (`/org.css`).
+- `ui::frame::frame`: the whole document (doctype, `<html lang="en">`, a `<head>` with charset, viewport, favicon, stylesheet and the `<title>`, the body, the site footer; task 440: topcoat 0.9 has no head slot and a layout renders before the page knows its title, so there is no root layout), skip link, top bar (brand link to the chat at `/`; nav Projects, Board, Agents, Instructions, Settings; the current section has `aria-current`), one `main`, the document title "part - part - iter" ("Error: " first on a refused form). One `h1` per page. The stylesheet is `/style.css` (`base.css` tokens and themes, every component sheet, `org.css`); a page may add its own (`/org.css`).
 - No sidebar and no design switch: the old design, its `?design=old` switch and `/style.css` were removed (`doc/web_cleanup.md`). `?design=` is now just an ignored query parameter.
 
 ## `/` Chat (home) and `/chat/{YYYY-MM-DD}`
@@ -98,7 +98,7 @@ GET `/` (the chat), `/chat/{YYYY-MM-DD}`, `/projects`, `/voice` (303 to `/`, wit
 
 ## Update: the footer
 
-Every page ends with a large footer (`ui/site_footer.rs`, loaded by `pages/site/footer.rs` and rendered by the layout after the page, so it needs no change in `frame`): the wordmark, then columns for the organizations with their projects, the boards, the projects in no organization (only when there are some), a Settings column linking to `/settings` and About (GitHub link, version). Its root is `<footer class="site-foot">` (it sits outside frame's `.page`), with `content-visibility:auto`. It costs three queries (`grouped::<Organization>` and the boards); if they fail the footer is left out. The 400/404 pages (`pages/site/error_page.rs`) render the frame and this footer too (design/04 P15), and non-page routes (`/style.css`, `/board.js`) are not wrapped by the layout.
+Every page ends with a large footer (`ui/site_footer.rs`, loaded by `pages/site/footer.rs` and written by `frame` after `.page`, left out on the chat page): the wordmark, then columns for the organizations with their projects, the boards, the projects in no organization (only when there are some), a Settings column linking to `/settings` and About (GitHub link, version). Its root is `<footer class="site-foot">` (it sits outside frame's `.page`), with `content-visibility:auto`. It costs three queries (`grouped::<Organization>` and the boards); if they fail the footer is left out. The 400/404 pages (`pages/site/error_page.rs`) render the frame and this footer too (design/04 P15), and non-page routes (`/style.css`, `/board.js`) are not pages, so they have no document around them.
 
 ### Task lists (filter bar and quick add)
 
