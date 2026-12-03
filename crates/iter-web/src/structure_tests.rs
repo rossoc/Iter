@@ -210,6 +210,9 @@ fn head_title(head: &str) -> Option<&str> {
     Some(&head[start..end])
 }
 
+/// A page of the head test: its name, its body and what its title must be.
+type TitledPage<'a> = (&'a str, &'a str, fn(&str) -> bool);
+
 /// F7 (task 440), R2: with the title moved into `<head>`, the head keeps what the shell writes
 /// today (charset, viewport, favicon, stylesheet) and each title keeps its text: a page's ends with
 /// " - iter", the 404 is "Not found - iter", a refused edit starts "Error: ". The footer on/off per
@@ -239,7 +242,7 @@ fn the_head_holds_the_title_and_the_shell_it_always_had() {
         None,
     );
     assert_eq!(refused.status, StatusCode::OK, "{edit}: {}", refused.body);
-    let pages: [(&str, &str, fn(&str) -> bool); 3] = [
+    let pages: [TitledPage; 3] = [
         ("/settings", &settings.body, |t| {
             t.ends_with(" - iter") && !t.starts_with("Error")
         }),

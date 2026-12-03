@@ -17,7 +17,7 @@ fn heading(kind: &str, subject: &str, creating: bool) -> (String, [String; 2]) {
     }
 }
 
-/// A component only so the two parts can borrow from its parameters (`frame` takes `&str`s).
+/// A component only so the two parts can borrow from its parameters (`site_frame` takes `&str`s).
 #[component]
 async fn titled(
     head: &str,

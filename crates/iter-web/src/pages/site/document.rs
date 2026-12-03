@@ -1,6 +1,6 @@
 //! The files the document of every page links that no component owns: the favicon and the script
-//! the board pages load. The document itself (`<html>`, head, footer) is written by `ui/frame.rs`,
-//! which knows the page's title (task 440).
+//! the board pages load. The document itself (`<html>`, head) is written by `ui/frame.rs`,
+//! which knows the page's title (task 440); the footer is added by `parts/site_frame.rs`.
 
 use crate::{
     assets::{Asset, serve},
