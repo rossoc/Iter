@@ -1702,10 +1702,9 @@ fn the_waiting_badge_is_a_small_accent_dot() {
 /// R4: the chat is fixed at the bottom, centred (`left:50%` and a `-50%` translation, or equal
 /// `left` and `right`), never reaching the top, and draws no rectangle (no border, no box shadow
 /// on it or its pseudo-elements); the agent's bubbles sit on the left, the user's on the right.
-/// R6: scrolled back (`data-expanded`) it takes half the page; R18: its history fades out at the
-/// top through a mask (`-webkit-` too) of some rule of the expanded chat (task 446, R3: no longer
-/// necessarily the list's own, which hides the page from the bubbles' blur; see
-/// [`nothing_above_a_bubble_hides_the_page_from_its_blur`]). R35: no scroller ends its content where it cannot scroll
+/// R6: scrolled back (`data-expanded`) it takes half the page (R18's fade at the top of its history
+/// is gone since task 504: see [`nothing_is_drawn_above_the_expanded_history`]). R35: no scroller
+/// ends its content where it cannot scroll
 /// (`align-content:end`, or `justify-content:end` in a column, without `safe`).
 #[test]
 fn the_chat_sits_at_the_bottom_centred() {
@@ -1779,16 +1778,6 @@ fn the_chat_sits_at_the_bottom_centred() {
         half,
         "scrolled back the chat does not take half the page"
     );
-    for p in MASKS {
-        let fades = raw
-            .rules_where(|s| s.contains("data-expanded"))
-            .any(|r| value(&r.decls, p).is_some_and(fades_in_from_the_top));
-        check!(
-            wrong,
-            fades,
-            "no {p} of the expanded chat fades its history in from the top"
-        );
-    }
     let class = |r: &Rule| r.last().iter().find(|x| x.starts_with('.')).cloned();
     let scrollers: Vec<String> = raw
         .0
@@ -2556,6 +2545,53 @@ fn the_band_hugs_the_field() {
     report(wrong);
 }
 
+/// Task 504, R1: the band's blur is rounded like the field: each of its four corners (the
+/// `border-radius` shorthand's, or a corner's long form) is the field's radius plus the band's 6px,
+/// in the bottom chat and on the chat page, in every window. Fails today: the band has no
+/// `border-radius`, so its blurred area has square corners.
+#[test]
+fn the_band_is_rounded_like_the_field() {
+    let mut wrong = Vec::new();
+    let corners = ["top-left", "top-right", "bottom-right", "bottom-left"];
+    for w in WINDOWS {
+        let css = Sheet::at(&ALL, w);
+        for c in [Composer::of(false, false), Composer::of(true, false)] {
+            let at = format!("{}, {}'s band", w.name(), c.what);
+            let field = css.px(&c.field, &["border-radius"], w);
+            for (i, corner) in corners.iter().enumerate() {
+                let long = format!("border-{corner}-radius");
+                let v = css.by(&c.outside, |d| {
+                    let mut found = None;
+                    for (n, v) in declarations(d) {
+                        if n == long {
+                            found = Some(v.to_string());
+                        } else if n == "border-radius" {
+                            let round = v.split('/').next().unwrap_or_default();
+                            let parts = compounds(round);
+                            let pick = match (parts.len(), i) {
+                                (1, _) | (2, 0 | 2) | (3, 0) | (4, 0) => 0,
+                                (2, _) | (3, 1 | 3) | (4, 1) => 1,
+                                (3 | 4, 2) => 2,
+                                (4, 3) => 3,
+                                _ => continue,
+                            };
+                            found = parts.get(pick).cloned();
+                        }
+                    }
+                    found
+                });
+                let got = css.len(&c.outside, v.as_deref(), w.width);
+                check!(
+                    wrong,
+                    (got - (field + 6.0)).abs() <= 0.5,
+                    "{at}: its {corner} corner is {v:?} ({got}px), not the field's {field}px + 6px"
+                );
+            }
+        }
+    }
+    report(wrong);
+}
+
 /// Task 446, R4: the field is a reply box's: `:root` declares `--voice-line:56px` and
 /// `--voice-inset:12px`; one line of the field is 56px with its border, in the bottom chat and on
 /// the chat page, in every window; its box is rounded `var(--r-lg)`; the text starts 16px in from
@@ -2648,6 +2684,47 @@ fn the_field_is_a_reply_box() {
                 wrong,
                 value(&r.decls, "font-size").is_none() && value(&r.decls, "font").is_none(),
                 "{sheet} `{}` sizes the placeholder apart",
+                r.selector
+            );
+        }
+    }
+    report(wrong);
+}
+
+/// Task 504, R2: nothing is drawn over the top of the expanded history: no `::before`/`::after` of
+/// the chat, its core or its list has content, a mask, a backdrop filter or a background, and no
+/// rule of the expanded chat (`data-expanded`) masks, filters or fills anything but a bubble. The
+/// bubbles keep their own blur ([`nothing_above_a_bubble_hides_the_page_from_its_blur`]). Fails
+/// today: `.voice-chat[data-expanded] .voice-core::after` is a frosted strip over the list's top
+/// 3rem (task 446), with a hard edge where the messages come from.
+#[test]
+fn nothing_is_drawn_above_the_expanded_history() {
+    let mut wrong = Vec::new();
+    let paints = |n: &str| {
+        n.starts_with("background")
+            || n.contains("mask")
+            || n.contains("backdrop-filter")
+            || n == "filter"
+    };
+    for r in Sheet::raw(&[VOICE, CHAT]).0 {
+        let last = compounds(&r.selector).last().cloned().unwrap_or_default();
+        let pseudo = last.contains(":before") || last.contains(":after");
+        let ours = [".voice-chat", ".voice-core", ".voice-list"]
+            .iter()
+            .any(|c| last.contains(c));
+        let expanded = r.selector.contains("data-expanded") && !last.contains(".voice-bubble");
+        for (n, v) in declarations(&r.decls) {
+            let drawn = (n == "content" && !matches!(v, "none" | "normal")) || paints(n);
+            check!(
+                wrong,
+                !(pseudo && ours && drawn),
+                "`{}` draws over the chat: {n}:{v}",
+                r.selector
+            );
+            check!(
+                wrong,
+                !(expanded && paints(n)),
+                "`{}` paints over the expanded history: {n}:{v}",
                 r.selector
             );
         }
