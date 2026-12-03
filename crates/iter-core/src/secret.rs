@@ -209,22 +209,29 @@ impl KeyStore for Keychain {
 #[cfg(any(test, feature = "test-support"))]
 pub mod fake {
     use super::*;
-    use std::cell::RefCell;
     use std::collections::HashMap;
+    use std::sync::{Mutex, MutexGuard};
 
+    /// Keys in memory. `Sync`, so a process-wide static can hold one (the web's test store).
     #[derive(Default)]
-    pub struct MemoryKeys(pub RefCell<HashMap<String, Secret>>);
+    pub struct MemoryKeys(Mutex<HashMap<String, Secret>>);
+
+    impl MemoryKeys {
+        fn keys(&self) -> MutexGuard<'_, HashMap<String, Secret>> {
+            self.0.lock().unwrap_or_else(|e| e.into_inner())
+        }
+    }
 
     impl KeyStore for MemoryKeys {
         fn get(&self, organization: &str) -> Result<Option<Secret>> {
-            Ok(self.0.borrow().get(organization).cloned())
+            Ok(self.keys().get(organization).cloned())
         }
         fn set(&self, organization: &str, key: &Secret) -> Result<()> {
-            self.0.borrow_mut().insert(organization.into(), key.clone());
+            self.keys().insert(organization.into(), key.clone());
             Ok(())
         }
         fn delete(&self, organization: &str) -> Result<()> {
-            self.0.borrow_mut().remove(organization);
+            self.keys().remove(organization);
             Ok(())
         }
     }
