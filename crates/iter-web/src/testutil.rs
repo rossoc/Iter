@@ -478,6 +478,21 @@ impl<'a> Html<'a> {
         if lang.is_none_or(str::is_empty) {
             out.push("no <html lang>".into());
         }
+        // one document shell, the title in its head (a11y F7, task 440)
+        for shell in ["html", "head", "body", "title"] {
+            let n = self.count(shell);
+            if n != 1 {
+                out.push(format!("{n} <{shell}>"));
+            }
+        }
+        let head = self.tags("head").first().map(|(at, _)| *at);
+        let head_end = self.0.find("</head>");
+        let in_head = |at: usize| head.is_some_and(|h| h < at) && head_end.is_some_and(|e| at < e);
+        for (at, _) in self.tags("title") {
+            if !in_head(at) {
+                out.push("<title> outside <head>".into());
+            }
+        }
         for control in self.unlabelled() {
             out.push(format!("unlabelled {control}"));
         }

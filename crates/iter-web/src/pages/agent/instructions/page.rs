@@ -211,7 +211,7 @@ async fn detail_screen(
         ""
     };
     Ok(view! {
-        frame(title: &parts, current: current,
+        site_frame(title: &parts, current: current,
             page_header(title: &heading, kicker: Kicker::Crumbs(&crumbs))
             tabs(label: "Sections", items: &items)
             if part == Part::Agents {

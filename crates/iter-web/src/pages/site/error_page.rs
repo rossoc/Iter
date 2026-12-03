@@ -3,7 +3,7 @@
 //! footer (design/04 P15). Only GET is rewritten here: the drop script's `fetch` wants the status,
 //! and a refused form POST is sent back to its page with an error toast by `layers/flash.rs`.
 
-use crate::{pages::site::document::document, prelude::*};
+use crate::{parts::site_frame::site_frame, prelude::*};
 use topcoat::{
     router::{
         Body, LayerFuture, Next, StatusCode,
@@ -18,12 +18,10 @@ use topcoat::{
 async fn error_screen(title: &str, message: &str) -> Result<impl View> {
     let parts = [title];
     Ok(view! {
-        document(footer: true,
-            frame(title: &parts,
-                page_header(title: title)
-                <p>(message)</p>
-                <p><a class="u" href="/">"Back to the home page"</a></p>
-            )
+        site_frame(title: &parts,
+            page_header(title: title)
+            <p>(message)</p>
+            <p><a class="u" href="/">"Back to the home page"</a></p>
         )
     })
 }

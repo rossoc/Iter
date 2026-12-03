@@ -246,7 +246,7 @@ async fn note_screen(page: &NotePage) -> Result<impl View> {
     let items = note_tabs(base, note.date, *tab);
     let here = note_tab_url(base, note.date, NoteTab::Info);
     Ok(view! {
-        frame(
+        site_frame(
             title: &parts,
             error: error.as_ref(),
             page_header(title: note.title.as_str(), kicker: Kicker::Crumbs(crumbs))

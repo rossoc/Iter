@@ -1,6 +1,6 @@
 //! The footer of every page: wordmark and a second menu of organizations with
 //! their projects, boards, loose projects and settings. Markup and CSS only; data
-//! comes from `pages/site/footer.rs`.
+//! comes from `parts/footer.rs`, and `parts/site_frame.rs` passes it to `frame`'s footer slot.
 
 use super::kit::*;
 

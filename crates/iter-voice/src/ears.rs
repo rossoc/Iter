@@ -354,13 +354,7 @@ impl<S: FnMut() -> Chunk> Iterator for Ears<S> {
                     if talking {
                         self.talked_until = self.gate.seen();
                     }
-                    let closed = match turn {
-                        Some(turn) => {
-                            self.hold(turn);
-                            true
-                        }
-                        None => false,
-                    };
+                    let closed = turn.map(|turn| self.hold(turn)).is_some();
                     if self.gate.began() {
                         let at = (self.clock)();
                         self.ready.push_back(Heard::Speech { at });

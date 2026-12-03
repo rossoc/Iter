@@ -1,6 +1,6 @@
 //! Shared components, one file per feature with its rules in a `.css` next to
 //! it; see `doc/web_components.md`. `/style.css` is `base.css`, every component
-//! sheet and `org.css`, concatenated at compile time (`pages/site/document.rs` links it).
+//! sheet and `org.css`, concatenated at compile time (`ui/frame.rs` links it).
 
 pub mod breadcrumb;
 pub mod button;

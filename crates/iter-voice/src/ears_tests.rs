@@ -880,3 +880,67 @@ fn drafts_hold_none_of_the_audio_heard_while_iter_talked() {
         out.items
     );
 }
+
+// Task 460 (simplify 442), characterization: pass on 442's code and pin the paths the cuts in
+// `Ears::clean`, `Ears::hold` and the words/drafts due-tracking touch.
+
+/// A turn whose only audio after the talk is the gate's closing silence (iter's echo to 2.5 s,
+/// the flag down from 2.6 s) gives an empty Turn and is never transcribed as a turn: only the
+/// words heard while iter talked reach the main transcriber.
+#[test]
+fn a_turn_with_only_silence_after_the_talk_gives_no_words() {
+    let out = hear_over_a_talk([hush(0.5), tone(2.0, 0.3), hush(3.0)].concat(), 2.6, false);
+    let turns: Vec<&str> = out
+        .items
+        .iter()
+        .filter_map(|(item, _)| match item {
+            Item::Turn(text) => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(turns, [""], "{:?}", out.items);
+    let words = out
+        .items
+        .iter()
+        .filter(|(item, _)| matches!(item, Item::Words(_)))
+        .count();
+    assert_eq!(
+        out.main.len(),
+        words,
+        "the silence after the talk was transcribed: {:?}",
+        out.items
+    );
+}
+
+/// Unlike the words (see `a_flag_raised_over_a_long_open_turn_gives_its_words_at_once`), a
+/// draft's due time moves on while iter talks: the stretch opened at 0.5 s, iter talked to 2.0 s,
+/// and the first draft comes on the stretch's beat (about 2.5 s), not at the first chunk after
+/// the talk; then about every second.
+#[test]
+fn after_a_talk_the_first_draft_keeps_the_stretchs_beat() {
+    let audio = [hush(0.5), tone(1.5, 0.3), tone(2.5, 0.1), hush(3.0)].concat();
+    let out = hear_over_a_talk(audio, 2.0, true);
+    let drafts: Vec<f64> = out
+        .items
+        .iter()
+        .filter(|(item, _)| matches!(item, Item::Draft(t) if t == "rough"))
+        .map(|(_, when)| *when)
+        .collect();
+    assert!(
+        !drafts.is_empty(),
+        "no draft after the talk: {:?}",
+        out.items
+    );
+    assert!(
+        (2.35..=2.65).contains(&drafts[0]),
+        "the first draft came {} s in, expected about 2.5 s: {drafts:?}",
+        drafts[0]
+    );
+    for pair in drafts.windows(2) {
+        let gap = pair[1] - pair[0];
+        assert!(
+            (0.85..=1.2).contains(&gap),
+            "drafts {gap} s apart: {drafts:?}"
+        );
+    }
+}

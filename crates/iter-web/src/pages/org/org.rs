@@ -207,7 +207,7 @@ pub async fn screen(
         .and_then(|c| c.error.as_ref())
         .or_else(|| project_create.and_then(|c| c.error.as_ref()));
     Ok(view! {
-        frame(
+        site_frame(
             title: &parts,
             error: refused,
             dialog: dialog,

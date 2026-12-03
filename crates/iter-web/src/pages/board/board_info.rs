@@ -39,7 +39,7 @@ pub async fn screen(
     let search = project_search(board_info_url(board.id()), q);
     let title = [BoardSection::Info.label(), board.name.as_str()];
     Ok(view! {
-        frame(
+        site_frame(
             title: &title,
             current: BOARDS,
             error: refused,

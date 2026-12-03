@@ -210,8 +210,8 @@ struct State {
     /// The time the items have reached.
     now: NaiveDateTime,
     /// When iter last stopped talking (a reply or an announcement ended or was stopped), and the
-    /// tail its echo may still come in: set only by [`State::take_flight`], the tail shortened by
-    /// [`State::interrupt`].
+    /// tail its echo may still come in: set only by [`State::take_flight`], [`ECHO_TAIL`] or, when
+    /// the user stopped iter, [`BARGE_TAIL`].
     hushed: Option<(NaiveDateTime, Duration)>,
     /// Task 442: the user's words over iter stopped it, and their turn has not come yet.
     barged: bool,
@@ -268,10 +268,11 @@ fn message(note: Option<String>, words: &[String]) -> String {
 }
 
 impl State {
-    /// Takes the flight, leaving `Idle`; iter stops talking now if it talked.
-    fn take_flight(&mut self) -> Flight {
+    /// Takes the flight, leaving `Idle`; iter stops talking now if it talked, its echo heard for
+    /// `tail` after.
+    fn take_flight(&mut self, tail: Duration) -> Flight {
         if self.flight.talks() {
-            self.hushed = Some((self.now, ECHO_TAIL));
+            self.hushed = Some((self.now, tail));
         }
         std::mem::replace(&mut self.flight, Flight::Idle)
     }
@@ -285,7 +286,7 @@ impl State {
         self.speaking = false;
         self.echo_turn = false;
         self.barged = false;
-        self.flight = match self.take_flight() {
+        self.flight = match self.take_flight(ECHO_TAIL) {
             Flight::Speaking { sentences, .. } => {
                 let done = parts.mouth.stop();
                 if done >= sentences.len() {
@@ -309,7 +310,7 @@ impl State {
     fn resume(&mut self, parts: &mut Parts) {
         self.paused = false;
         if matches!(self.flight, Flight::Held { .. })
-            && let Flight::Held { sentences } = self.take_flight()
+            && let Flight::Held { sentences } = self.take_flight(ECHO_TAIL)
         {
             self.speak(sentences, self.now, parts);
         }
@@ -319,13 +320,8 @@ impl State {
     /// needs.
     fn interrupt(&mut self, at: NaiveDateTime, parts: &mut Parts) {
         let heard_after = chrono::Duration::from_std(HEARD_AFTER).expect("five seconds");
-        let talked = self.flight.talks();
-        let flight = self.take_flight();
-        if talked {
-            // `say` is stopped at once: a short tail, so the user's next words are kept (R6)
-            self.hushed = Some((self.now, BARGE_TAIL));
-        }
-        self.flight = match flight {
+        // `say` is stopped at once: a short tail, so the user's next words are kept (R6)
+        self.flight = match self.take_flight(BARGE_TAIL) {
             Flight::Thinking { message } => {
                 if let Some(brain) = parts.brain.as_deref_mut() {
                     brain.cancel();
@@ -451,7 +447,7 @@ impl State {
         }
         let barged = std::mem::take(&mut self.barged);
         let stopped = self.stopped.take();
-        let flown = match self.take_flight() {
+        let flown = match self.take_flight(ECHO_TAIL) {
             Flight::Interrupted(cut) => Some(cut),
             _ => None,
         };
@@ -528,7 +524,7 @@ impl State {
         if let Flight::Speaking { sentences, .. } | Flight::Announcing { sentences } = &self.flight
             && parts.mouth.poll() >= sentences.len()
         {
-            let reply = matches!(self.take_flight(), Flight::Speaking { .. });
+            let reply = matches!(self.take_flight(ECHO_TAIL), Flight::Speaking { .. });
             if reply {
                 self.pending.clear();
             }
