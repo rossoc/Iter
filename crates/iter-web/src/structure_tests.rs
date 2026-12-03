@@ -5,7 +5,10 @@
 //! (`testutil::isolated_in`); one child per requirement, the pages checked inside it. The HTML is
 //! read with a string scan (`Html`), no parser crate.
 
-use super::testutil::{Answer, Html, board_with_a_project, db, get, isolated_in, org, post};
+use super::testutil::{
+    Answer, FILES_DAY, FILES_NAME, Html, board_with_a_project, db, get, isolated_in, org,
+    page_files, post,
+};
 use iter_core::{
     fixtures,
     models::{Tag, Task},
@@ -53,6 +56,9 @@ fn every_page_has_one_h1_a_main_a_skip_link_and_labelled_controls() {
         return;
     }
     let (org, board, project, task) = filled_world();
+    // a run, an instruction, task notes, daily notes and a chat day for their pages (task 437)
+    page_files(org, project, task, "Kickoff", "Some *words*.");
+    let (day, name) = (FILES_DAY, FILES_NAME);
     let (o, b, p, t) = (
         format!("/org/{org}"),
         format!("/board/{board}"),
@@ -92,6 +98,20 @@ fn every_page_has_one_h1_a_main_a_skip_link_and_labelled_controls() {
         format!("{t}?tab=notes"),
         format!("{t}?tab=agent"),
         format!("{t}/edit"),
+        format!("{t}/notes/{name}"),
+        format!("{t}/notes/{name}?tab=edit"),
+        format!("{t}/sketches/{name}"),
+        format!("{o}/notes/{day}"),
+        format!("{o}/notes/{day}?tab=edit"),
+        format!("{p}/notes/{day}"),
+        format!("{p}/notes/{day}?tab=edit"),
+        format!("/agent/{task}/1"),
+        format!("/agent/{task}/1?tab=prompt"),
+        format!("/agent/{task}/1?tab=output&raw=1"),
+        format!("/instruction/{name}"),
+        format!("/instruction/{name}?tab=agents"),
+        format!("/instruction/{name}?tab=settings"),
+        format!("/chat/{day}"),
     ];
     let mut wrong = Vec::new();
     for path in &pages {
