@@ -896,7 +896,8 @@ It always listens, also while the agent thinks and speaks, so you can think
 aloud and talk over it. No headphones needed: through loudspeakers the
 microphone hears the agent too, but while it talks (and for a second after) it
 stops only when the words it hears are not the ones it is saying, or hold a
-stop word (stop, wait, hold, pause, quiet, enough, iter). What the microphone
+stop word (stop, wait, hold, pause, quiet, enough, iter), or a word put
+between its own (as whisper often reads a "stop" said over it). What the microphone
 hears while the agent talks is never turned into your text: its own voice never
 becomes a turn of yours, and the words you say over it only stop it. Talking
 over a reply therefore stops it about a second after you begin, once your
