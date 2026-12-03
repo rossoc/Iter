@@ -58,8 +58,10 @@ fn kept_db() -> iter_core::error::Result<KeptDb> {
     // one stat a request: an idle connection serves only the file now at the path (task 453)
     let id = file_id(&path);
     let (idle, stale) = take_idle(&path, id);
-    // closed before a new connection opens: closing one over the old file deletes `<path>-wal`
-    // by name, which must not be the new file's journal yet
+    // closed at once, to free the old file's descriptors. Closing one never touches the new
+    // file's journal: SQLite skips the checkpoint and the delete of `<path>-wal`/`-shm` when the
+    // path no longer names the file it opened (pager.c `databaseIsUnmoved`); a held connection
+    // given back with the old identity is closed by the next request just as safely (task 501)
     drop(stale);
     let (db, id) = match idle {
         Some(db) => (db, id),
