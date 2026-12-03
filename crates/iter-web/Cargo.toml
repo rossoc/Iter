@@ -21,3 +21,5 @@ serde_yaml.workspace = true
 iter-core = { workspace = true, features = ["test-support"] }
 # A trigger on the scratch database that refuses a write, to fail a save on purpose.
 rusqlite.workspace = true
+# Inflates the PNGs headless Chrome takes, to read the pixels behind a bubble (task 446, R3).
+flate2 = "1"

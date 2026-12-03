@@ -130,21 +130,20 @@ impl Home {
 
     /// Runs `iter <args>` with `input` on standard input.
     fn run_with_input(&self, args: &[&str], input: &str) -> Output {
-        use std::io::Write;
-        let mut child = self
-            .command(args)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .expect("the iter binary runs");
-        child
-            .stdin
-            .take()
-            .expect("a pipe")
-            .write_all(input.as_bytes())
-            .expect("the input is written");
-        child.wait_with_output().expect("the iter binary ends")
+        self.output_with_input(self.command(args), input)
+    }
+
+    /// Runs `command` with `input` on standard input, handed over as a file written before the
+    /// child starts (task 500): a pipe written after spawn fails with BrokenPipe when the child
+    /// has already exited without reading it, which a loaded machine makes happen.
+    fn output_with_input(&self, mut command: Command, input: &str) -> Output {
+        let path = self.root.join(".stdin");
+        std::fs::write(&path, input).expect("the input is written");
+        let file = std::fs::File::open(&path).expect("the input opens");
+        command
+            .stdin(Stdio::from(file))
+            .output()
+            .expect("the iter binary runs")
     }
 
     fn db(&self) -> Db {
@@ -820,23 +819,11 @@ fn internal_agent_under_a_headless_claude_leaves_the_marker_alone() {
             .unwrap_or_default()
     };
     let run = |word: &str, entrypoint: &str| {
-        use std::io::Write;
-        let mut child = home
-            .command(&["internal", "agent", word])
+        let mut command = home.command(&["internal", "agent", word]);
+        command
             .env("ITER_TASK", "app/Fix it")
-            .env("CLAUDE_CODE_ENTRYPOINT", entrypoint)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .expect("the iter binary runs");
-        child
-            .stdin
-            .take()
-            .expect("a pipe")
-            .write_all(stop.as_bytes())
-            .expect("the input is written");
-        let out = child.wait_with_output().expect("the iter binary ends");
+            .env("CLAUDE_CODE_ENTRYPOINT", entrypoint);
+        let out = home.output_with_input(command, &stop);
         let stdout = ok(
             &out,
             &format!("CLAUDE_CODE_ENTRYPOINT={entrypoint} iter internal agent {word}"),

@@ -79,6 +79,68 @@ fn read(path: &Path) -> String {
     std::fs::read_to_string(path).unwrap_or_default()
 }
 
+/// A script of the pages run under node by its harness: `harness` (`tests/<x>_js/harness.js`)
+/// against `script` (`src/...js`), both from the crate's folder.
+pub(crate) struct NodeHarness {
+    pub harness: &'static str,
+    pub script: &'static str,
+}
+
+impl NodeHarness {
+    /// `node <harness> <script> <args>`; `None` (the caller skips and says so) when node is not
+    /// installed.
+    fn run(&self, args: &[&str]) -> Option<std::process::Output> {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let script = dir.join(self.script);
+        assert!(script.exists(), "{} does not exist", script.display());
+        match Command::new("node")
+            .arg(dir.join(self.harness))
+            .arg(&script)
+            .args(args)
+            .output()
+        {
+            Ok(out) => Some(out),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(e) => panic!("node runs: {e}"),
+        }
+    }
+
+    /// Runs scenario `name` of the harness; passes when it prints `ok`. Skipped, and says so,
+    /// when node is not installed.
+    pub fn scenario(&self, name: &str) {
+        let Some(out) = self.run(&[name]) else {
+            eprintln!(
+                "node is not installed: the {} scenario {name} is skipped",
+                self.script
+            );
+            return;
+        };
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            out.status.success() && stdout.trim_end().ends_with("ok"),
+            "{}, {name}:\n{stdout}{stderr}",
+            self.script
+        );
+    }
+
+    /// The harness's `--list` is exactly `tested`, so no scenario is left without a test.
+    pub fn lists(&self, tested: &[&str]) {
+        let Some(out) = self.run(&["--list"]) else {
+            eprintln!("node is not installed: skipped");
+            return;
+        };
+        let mut listed: Vec<String> = String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .map(str::to_string)
+            .collect();
+        listed.sort();
+        let mut tested: Vec<String> = tested.iter().map(|s| s.to_string()).collect();
+        tested.sort();
+        assert_eq!(listed, tested);
+    }
+}
+
 /// The scratch database of the child (after [`isolated_in`]).
 pub(crate) fn db() -> iter_core::db::Db {
     let path = iter_core::config::config()
