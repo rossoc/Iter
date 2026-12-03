@@ -304,7 +304,13 @@ fn the_sticky_heights_are_measured_not_guessed() {
     }
     let chrome = std::env::var(CHROME).unwrap_or_else(|_| DEFAULT_CHROME.into());
     if !Path::new(&chrome).exists() {
-        eprintln!("SKIPPED the Chrome half of R6: no Chrome at {chrome} (set {CHROME})");
+        // Straight to the stderr handle, not `eprintln!`: the harness captures the macros'
+        // output of a passing test, and a skip nobody sees reads as a pass.
+        use std::io::Write;
+        let _ = writeln!(
+            std::io::stderr(),
+            "SKIPPED the Chrome half of R6: no Chrome at {chrome} (set {CHROME})"
+        );
         return;
     }
     let dir = home.join("r6");
@@ -334,7 +340,7 @@ fn the_sticky_heights_are_measured_not_guessed() {
             published.parse().unwrap_or(f64::NAN),
             real.parse().expect("a height"),
         );
-        if !((published - real).abs() <= 1.0) {
+        if published.is_nan() || (published - real).abs() > 1.0 {
             wrong.push(format!(
                 "{name}: {property} is {published}px, the element is {real}px"
             ));
