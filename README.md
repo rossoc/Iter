@@ -539,8 +539,12 @@ after every restore:
 
 ```tmux
 # above the `run '~/.tmux/plugins/tpm/tpm'` line
-set -g @resurrect-hook-post-restore-all '~/bin/iter internal restore'
+set -g @resurrect-hook-post-restore-all '~/.cargo/bin/iter internal restore'
 ```
+
+Name a binary whose path survives a rebuild (`cargo install` puts it in
+`~/.cargo/bin`), not one under a `target/` directory, which a `cargo clean`
+removes.
 
 It's safe to run by hand too: a clock the running server opened is left
 alone.
@@ -553,11 +557,19 @@ such session whose worktree is still there, on stderr:
 note: claude is not running in '=Iter/431 Fix it:claude': `iter session say 'Iter/Fix it'` resumes it (claude --continue)
 ```
 
+A session it had to start again (newer than resurrect's last save) comes
+back bare, with no claude window at all; it is named too:
+
+```text
+note: 'Iter/431 Fix it' has no claude window: `iter session say 'Iter/Fix it'` creates it (claude --continue)
+```
+
 `iter session say <task> [-m <message>]` to such a session starts
-`claude --continue` in that window, in its worktree (the conversation
-comes back), waits for its input box, and sends the `resume` instruction
-with the message after it. A session whose worktree is gone is refused as
-before: the text would run in the shell.
+`claude --continue` in that window (or opens the missing window running
+it), in its worktree (the conversation comes back), waits for its input
+box, and sends the `resume` instruction with the message after it. A
+session whose worktree is gone is refused: the text would run in the
+shell, or there is no window to send it to.
 
 `iter task done` closes any open session, kills the tmux session (if any),
 removes the worktree (if any), deletes its branch (if any), and deletes the
@@ -895,10 +907,14 @@ only once it is reinstalled (`cargo install --path crates/iter-cli`).
 It always listens, also while the agent thinks and speaks, so you can think
 aloud and talk over it. No headphones needed: through loudspeakers the
 microphone hears the agent too, but while it talks (and for a second after) it
-stops only when the words it hears are not the ones it is saying, and its own
-words heard back are never taken for yours. Talking over a reply therefore
-stops it about a second after you begin, once your words are heard; a single
-short word ("stop") stops it when your turn ends. When you speak
+stops only when the words it hears are not the ones it is saying, or hold a
+stop word (stop, wait, hold, pause, quiet, enough, iter), or a word put
+between its own (as whisper often reads a "stop" said over it). What the microphone
+hears while the agent talks is never turned into your text: its own voice never
+becomes a turn of yours, and the words you say over it only stop it. Talking
+over a reply therefore stops it about a second after you begin, once your
+words are heard; what you say after it fell silent is your turn. Saying only
+"stop" leaves it stopped, and your next turn tells it what was cut. When you speak
 while it thinks, or in the first 5 seconds of its spoken reply, it falls silent
 at once, the reply is thrown away, and everything you said before and after
 goes to it as one request after your next 1.5 s of quiet. When you speak later

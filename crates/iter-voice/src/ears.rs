@@ -116,9 +116,11 @@ pub const DRAFT_EVERY: Duration = Duration::from_secs(1);
 /// How much of the open stretch's end a draft transcribes: whisper's window.
 const DRAFT_OF: Duration = Duration::from_secs(30);
 
-/// The words in `audio`; a failure is a warning and no words. With `ITER_LISTEN_TIMING` set, how
-/// long whisper took is printed.
-fn transcribed(transcribe: &mut Transcribe, audio: &[f32]) -> String {
+/// The words in `audio`; a failure is a warning and no words. With `ITER_LISTEN_TIMING` set, what
+/// was transcribed (`what`: words, draft or turn) at the audio time `seen` (samples), how long
+/// whisper took and the words it heard are printed (task 442: to tell why a stop said over iter
+/// is heard late).
+fn transcribed(transcribe: &mut Transcribe, audio: &[f32], what: &str, seen: usize) -> String {
     let started = Instant::now();
     let text = match transcribe(audio) {
         Ok(text) => text,
@@ -129,7 +131,8 @@ fn transcribed(transcribe: &mut Transcribe, audio: &[f32]) -> String {
     };
     if std::env::var_os("ITER_LISTEN_TIMING").is_some() {
         eprintln!(
-            "(whisper: {:.1} s of audio in {:.2} s)",
+            "(whisper {what} at {:.1} s: {:.1} s of audio in {:.2} s: {text:?})",
+            seen as f32 / SAMPLE_RATE as f32,
             audio.len() as f32 / SAMPLE_RATE as f32,
             started.elapsed().as_secs_f32()
         );
@@ -168,6 +171,9 @@ pub struct Ears<S: FnMut() -> Chunk> {
     draft: Option<Transcribe>,
     /// While a stretch is open, the audio time (samples) its next draft is due.
     draft_due: Option<usize>,
+    /// Task 442: the audio time (samples) up to which the mic heard iter talk (the end of the last
+    /// chunk fed while `talking` was set). Audio before it is never a turn's nor a draft's.
+    talked_until: usize,
 }
 
 /// The ears hand out an item (a Quiet when nothing else) at least this often in audio time, so
@@ -198,7 +204,14 @@ impl<S: FnMut() -> Chunk> Ears<S> {
             words_due: None,
             draft: None,
             draft_due: None,
+            talked_until: 0,
         }
+    }
+
+    /// The part of `turn` (starting at the audio time `start`) heard after iter last talked.
+    fn clean<'t>(&self, turn: &'t [f32], start: usize) -> &'t [f32] {
+        let cut = self.talked_until.saturating_sub(start).min(turn.len());
+        &turn[cut..]
     }
 
     /// The same ears, also giving drafts of what the user says (task 357): while a stretch is
@@ -248,9 +261,14 @@ impl<S: FnMut() -> Chunk> Ears<S> {
         if !self.drafting() {
             return None;
         }
-        let audio = self.gate.open_audio(samples_in(DRAFT_OF))?;
+        // only what was heard after iter talked (task 442): its echo is no draft
+        let open = self.clean(self.gate.open_audio(usize::MAX)?, self.gate.turn_start());
+        let audio = &open[open.len().saturating_sub(samples_in(DRAFT_OF))..];
+        if audio.is_empty() {
+            return None;
+        }
         let draft = self.draft.as_mut()?;
-        let open = transcribed(draft, audio);
+        let open = transcribed(draft, audio, "draft", seen);
         Some(self.draft_of(&open))
     }
 
@@ -269,7 +287,7 @@ impl<S: FnMut() -> Chunk> Ears<S> {
         }
         self.words_due = Some(seen + samples_in(WORDS_EVERY));
         let audio = self.gate.open_audio(samples_in(WORDS_OF))?;
-        let text = transcribed(&mut self.transcribe, audio);
+        let text = transcribed(&mut self.transcribe, audio, "words", seen);
         Some(Heard::Words {
             at: (self.clock)(),
             text,
@@ -277,9 +295,17 @@ impl<S: FnMut() -> Chunk> Ears<S> {
     }
 
     /// Transcribes a turn of the gate at once and holds it, joined to the one already held (which
-    /// keeps its time).
+    /// keeps its time). Only the part heard after iter talked is transcribed (task 442): a turn
+    /// that straddles the end of the talk from the first sample after it; one with no speech
+    /// after it (all iter's echo) gives no words.
     fn hold(&mut self, turn: Vec<f32>) {
-        let text = transcribed(&mut self.transcribe, &turn);
+        let start = self.gate.turn_start();
+        let clean = self.clean(&turn, start);
+        let text = if clean.len() == turn.len() || self.gate.is_speech(clean) {
+            transcribed(&mut self.transcribe, clean, "turn", self.gate.seen())
+        } else {
+            String::new()
+        };
         let end = self.gate.speech_end();
         match &mut self.held {
             Some(held) => {
@@ -323,7 +349,12 @@ impl<S: FnMut() -> Chunk> Iterator for Ears<S> {
         while !self.ended && self.ready.is_empty() {
             match (self.source)() {
                 Chunk::Samples(samples) => {
-                    let closed = match self.gate.push(&samples) {
+                    let talking = self.talking.load(Ordering::SeqCst);
+                    let turn = self.gate.push(&samples);
+                    if talking {
+                        self.talked_until = self.gate.seen();
+                    }
+                    let closed = match turn {
                         Some(turn) => {
                             self.hold(turn);
                             true

@@ -437,9 +437,10 @@ fn hear_talking(audio: Vec<f32>, talking_from: f64) -> (Vec<(Item, f64)>, Vec<us
 }
 
 /// R2: told that iter talks, 3 s of speech give its words about every second while the gate is
-/// open (the first about 1 s after it opened at 0.5 s), each the transcript of the open turn,
-/// all before the turn's own text, which comes as before. Each transcription for words is of 3 s
-/// of audio at most. Fails today: `Ears::new` takes no flag and there is no `Heard::Words`.
+/// open (the first about 1 s after it opened at 0.5 s), each the transcript of the open turn.
+/// Each transcription for words is of 3 s of audio at most. Task 442, R1: the turn was heard
+/// wholly while iter talked, so it is never transcribed as a turn and gives no Turn text (an
+/// empty Turn, or none).
 #[test]
 fn while_iter_talks_the_open_turn_gives_its_words_every_second() {
     let (items, lengths) = hear_talking([hush(0.5), tone(3.0, 0.3), hush(3.0)].concat(), 0.0);
@@ -467,25 +468,20 @@ fn while_iter_talks_the_open_turn_gives_its_words_every_second() {
             "words {gap} s apart, expected about 1 s: {words:?}"
         );
     }
-    let turn = items
-        .iter()
-        .position(|(item, _)| matches!(item, Item::Turn(_)))
-        .expect("the turn's text still comes");
-    assert_eq!(items[turn].0, Item::Turn("Make a task".into()));
-    let last_words = items
-        .iter()
-        .rposition(|(item, _)| matches!(item, Item::Words(_)))
-        .unwrap();
-    assert!(last_words < turn, "words after the turn: {items:?}");
+    assert!(
+        !items
+            .iter()
+            .any(|(item, _)| matches!(item, Item::Turn(text) if !text.is_empty())),
+        "iter's own voice became a turn's text: {items:?}"
+    );
     let three_seconds = 3 * SAMPLE_RATE as usize;
-    let for_words = &lengths[..lengths.len() - 1];
     assert_eq!(
-        for_words.len(),
+        lengths.len(),
         words.len(),
-        "one transcription per words item, then the turn's: {lengths:?}"
+        "one transcription per words item, none for the turn: {lengths:?}"
     );
     assert!(
-        for_words.iter().all(|n| *n <= three_seconds && *n > 0),
+        lengths.iter().all(|n| *n <= three_seconds && *n > 0),
         "words are of the open turn's last 3 s at most: {lengths:?}"
     );
 }
@@ -714,7 +710,8 @@ fn while_the_user_speaks_drafts_come_every_second_and_each_pause_refreshes_them(
 }
 
 /// R1: while iter talks (its own voice may be what is heard) and without `with_drafts`, no
-/// Draft at all and the draft transcriber is never called; the turn comes as before.
+/// Draft at all and the draft transcriber is never called. Without drafts the turn comes as
+/// before; task 442, R1: heard wholly while iter talks, it gives no Turn text.
 #[test]
 fn no_drafts_while_iter_talks_or_without_a_draft_transcriber() {
     for (talking, drafts) in [(true, true), (false, false)] {
@@ -724,14 +721,162 @@ fn no_drafts_while_iter_talks_or_without_a_draft_transcriber() {
             "talking {talking}, drafts {drafts}: {items:?}"
         );
         assert_eq!(draft_calls, 0);
-        if !talking {
+        if talking {
+            assert!(
+                !items
+                    .iter()
+                    .any(|(item, _)| matches!(item, Item::Turn(text) if !text.is_empty())),
+                "iter's own voice became a turn's text: {items:?}"
+            );
+        } else {
             assert_eq!(main_calls, 2);
+            assert!(
+                items
+                    .iter()
+                    .any(|(item, _)| *item == Item::Turn("good good".into())),
+                "{items:?}"
+            );
         }
+    }
+}
+
+// ---- Task 442, R1: the audio heard while iter talks is never a turn's nor a draft's ----
+//
+// The ears cut the audio taken while `talking` is set out of the open turn before the turn or a
+// draft is transcribed: a turn that straddles the end of the talk is transcribed from the first
+// sample after it. `Heard::Words` still hear the whole open turn (they only decide a barge-in).
+
+/// What [`hear_over_a_talk`] saw: the items, with the audio fed (in seconds) when each was handed
+/// out, and the audio each transcriber was given, in order.
+struct OverATalk {
+    items: Vec<(Item, f64)>,
+    main: Vec<Vec<f32>>,
+    drafts: Vec<Vec<f32>>,
+}
+
+/// The ears over `audio` (0.1 s chunks) with the `talking` flag up while less than
+/// `talking_until` seconds were fed, the fake main transcriber of [`fake_transcriber`] (by
+/// loudness) and, when `drafts`, a draft transcriber that hears "rough"; both keep the audio
+/// they were given.
+fn hear_over_a_talk(audio: Vec<f32>, talking_until: f64, drafts: bool) -> OverATalk {
+    let fed = Rc::new(Cell::new(0usize));
+    let mut chunks = audio
+        .chunks(SAMPLE_RATE as usize / 10)
+        .map(<[f32]>::to_vec)
+        .collect::<Vec<_>>()
+        .into_iter();
+    let counter = fed.clone();
+    let talking = Arc::new(AtomicBool::new(talking_until > 0.0));
+    let flag = talking.clone();
+    let source = move || match chunks.next() {
+        Some(chunk) => {
+            let seconds = counter.get() as f64 / f64::from(SAMPLE_RATE);
+            flag.store(seconds < talking_until, Ordering::SeqCst);
+            counter.set(counter.get() + chunk.len());
+            Chunk::Samples(chunk)
+        }
+        None => Chunk::End,
+    };
+    let clock_fed = fed.clone();
+    let clock: Box<dyn FnMut() -> NaiveDateTime> =
+        Box::new(move || at(clock_fed.get() as f64 / f64::from(SAMPLE_RATE)));
+    let main = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let kept = main.clone();
+    let transcribe: Transcribe = Box::new(move |samples: &[f32]| {
+        kept.borrow_mut().push(samples.to_vec());
+        let loud = crate::gate::rms(samples) > 0.1;
+        Ok(if loud { "Make a task" } else { "for the web." }.to_string())
+    });
+    let mut ears = Ears::new(source, THRESHOLD, transcribe, clock, talking);
+    let rough = Rc::new(std::cell::RefCell::new(Vec::new()));
+    if drafts {
+        let kept = rough.clone();
+        ears = ears.with_drafts(move |samples: &[f32]| {
+            kept.borrow_mut().push(samples.to_vec());
+            Ok("rough".to_string())
+        });
+    }
+    let items = ears
+        .map(|heard| {
+            let when = fed.get() as f64 / f64::from(SAMPLE_RATE);
+            let item = match heard {
+                Heard::Words { text, .. } => Item::Words(text),
+                Heard::Turn { text, .. } => Item::Turn(text),
+                Heard::Speech { .. } => Item::Speech,
+                Heard::Quiet { .. } => Item::Quiet,
+                Heard::Typed { .. } => Item::Typed,
+                Heard::Draft { text, .. } => Item::Draft(text),
+            };
+            (item, when)
+        })
+        .collect();
+    let (main, drafts) = (main.borrow().clone(), rough.borrow().clone());
+    OverATalk {
+        items,
+        main,
+        drafts,
+    }
+}
+
+/// The loudest sample of `audio`.
+fn peak(audio: &[f32]) -> f32 {
+    audio.iter().fold(0.0, |m, s| m.max(s.abs()))
+}
+
+/// iter's echo (a 0.3 tone) from 0.5 s while it talks, up to 2.5 s; the user (a 0.1 tone) right
+/// after, to 4.0 s: one turn of the gate that straddles the end of the talk.
+fn echo_then_the_user() -> Vec<f32> {
+    [hush(0.5), tone(2.0, 0.3), tone(1.5, 0.1), hush(3.0)].concat()
+}
+
+/// R1: a turn that straddles the end of the talk is transcribed from the first sample after it:
+/// its text is the user's alone ("for the web.") and the audio given for it holds none of the
+/// echo. Fails today: the whole turn, echo first, is transcribed ("Make a task").
+#[test]
+fn a_turn_straddling_the_end_of_the_talk_is_transcribed_from_after_it() {
+    let out = hear_over_a_talk(echo_then_the_user(), 2.5, false);
+    let turns: Vec<&str> = out
+        .items
+        .iter()
+        .filter_map(|(item, _)| match item {
+            Item::Turn(text) => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(turns, ["for the web."], "{:?}", out.items);
+    let turn = out.main.last().expect("the turn was transcribed");
+    assert!(!turn.is_empty(), "the user's audio was cut too");
+    assert!(
+        peak(turn) <= 0.1 + 1e-3,
+        "the turn's audio holds iter's echo (peak {})",
+        peak(turn)
+    );
+}
+
+/// R1, drafts: a stretch that straddles the end of the talk is drafted from after it only; every
+/// draft transcription is of the user's audio, and no draft holds the echo's words. Fails today:
+/// the draft transcribes the open stretch's last 30 s, echo included.
+#[test]
+fn drafts_hold_none_of_the_audio_heard_while_iter_talked() {
+    let out = hear_over_a_talk(echo_then_the_user(), 2.5, true);
+    assert!(
+        !out.drafts.is_empty(),
+        "the user's speech after the talk is drafted: {:?}",
+        out.items
+    );
+    for audio in &out.drafts {
+        assert!(!audio.is_empty(), "a draft of no audio");
         assert!(
-            items
-                .iter()
-                .any(|(item, _)| *item == Item::Turn("good good".into())),
-            "{items:?}"
+            peak(audio) <= 0.1 + 1e-3,
+            "a draft of iter's echo (peak {})",
+            peak(audio)
         );
     }
+    assert!(
+        !out.items
+            .iter()
+            .any(|(item, _)| matches!(item, Item::Draft(t) if t.contains("Make a task"))),
+        "{:?}",
+        out.items
+    );
 }

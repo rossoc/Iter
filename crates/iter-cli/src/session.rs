@@ -439,12 +439,13 @@ fn claude_window() -> Option<WindowConfig> {
 /// with none, presses Enter on a prompt pasted there but unsent (iter's own lost-Enter marker,
 /// or the box showing `[Pasted text`). Enter is checked and pressed once more when lost (a
 /// twice-lost one leaves the marker and fails); sent, the marker goes, so the same answer is
-/// never sent twice. A claude window that runs only its shell (tmux-resurrect restored it) in a
-/// session whose worktree lives gets claude back first, resumed ([`resume_in_shell`]). Refused,
-/// with nothing typed, when the session is gone, a dialog is open (typed letters would pick a
-/// choice), no window runs claude or claude no longer runs in it and its worktree is gone (the
-/// text would run in its shell), a message would be added to an unsent paste, or there is
-/// nothing to send.
+/// never sent twice. A claude window that runs only its shell (tmux-resurrect restored it), or
+/// that is missing (`iter internal restore` started the session again bare), in a session whose
+/// worktree lives gets claude back first, resumed ([`resume_in_shell`]). Refused, with nothing
+/// typed, when the session is gone, a dialog is open (typed letters would pick a choice), no
+/// window runs claude or claude no longer runs in it (or its window is missing) and its worktree
+/// is gone (the text would run in its shell), a message would be added to an unsent paste, or
+/// there is nothing to send.
 fn session_say(
     app: &App,
     tmux: &dyn Multiplexer,
@@ -468,9 +469,13 @@ fn session_say(
         refused("no window of session.windows runs claude: nothing was sent".to_string())
     })?;
     let target = iter_core::tmux::window_target(&session, &window.name);
-    if !program_runs(tmux.pane_command(&target).as_deref()) {
-        // tmux-resurrect restored the window as a shell (task 449): claude comes back in a
-        // worktree that lives, else the text would run in the shell
+    let current = tmux.pane_command(&target);
+    if !program_runs(current.as_deref()) {
+        // the session lives (checked above), so no answer is no such window: `iter internal
+        // restore` started the session again bare (task 452); an answer is a shell
+        // tmux-resurrect restored there (task 449). Either way claude comes back in a worktree
+        // that lives, else the text would go nowhere or run in the shell
+        let missing = current.is_none();
         return match live_worktree(app, &task)? {
             Some(worktree) => {
                 let resumed = Resumed {
@@ -480,9 +485,13 @@ fn session_say(
                     window: &window,
                     target: &target,
                     worktree: &worktree,
+                    missing,
                 };
-                resume_in_shell(app, tmux, &resumed, message)
+                resume_in_shell(app, tmux, &session, &resumed, message)
             }
+            None if missing => Err(refused(format!(
+                "'{session}' has no claude window ('{target}') and its worktree is gone, so claude cannot be resumed there: nothing was sent"
+            ))),
             None => Err(refused(format!(
                 "claude no longer runs in '{target}': the text would run in its shell, so nothing was sent"
             ))),
@@ -537,10 +546,11 @@ fn live_worktree(app: &App, task: &Task) -> Result<Option<String>> {
 }
 
 /// The note `iter internal restore` prints for the tmux session `session` of `task` when its
-/// claude window runs only its shell and its worktree lives (task 449): which pane, and the
-/// `iter session say` that resumes claude there. Nothing is typed: a restore never starts
-/// claude in many sessions at once without the user asking.
-pub(crate) fn restored_shell_note(
+/// worktree lives and its claude window runs only its shell (task 449) or is missing (task 452:
+/// restore started the session again bare): which window, and the `iter session say` that
+/// resumes claude there. Nothing is typed: a restore never starts claude in many sessions at
+/// once without the user asking.
+pub(crate) fn restored_note(
     app: &App,
     tmux: &dyn Multiplexer,
     project: &Project,
@@ -551,22 +561,26 @@ pub(crate) fn restored_shell_note(
         return Ok(None);
     };
     let target = iter_core::tmux::window_target(session, &window.name);
-    // none: no such window (or no tmux), nothing to say
-    let shell = tmux
-        .pane_command(&target)
-        .is_some_and(|c| !program_runs(Some(&c)));
-    if !shell || live_worktree(app, task)?.is_none() {
+    // the caller saw the session live, so no answer is no such window
+    let current = tmux.pane_command(&target);
+    if program_runs(current.as_deref()) || live_worktree(app, task)?.is_none() {
         return Ok(None);
     }
-    let label = task.label(project).to_string();
+    let say = format!(
+        "iter session say {}",
+        iter_core::process::shell_word(&task.label(project).to_string())
+    );
     let command = resumed_command(window.command.as_deref().unwrap_or("claude"));
-    Ok(Some(format!(
-        "note: claude is not running in '{target}': `iter session say {}` resumes it ({command})",
-        iter_core::process::shell_word(&label)
-    )))
+    Ok(Some(match current {
+        Some(_) => {
+            format!("note: claude is not running in '{target}': `{say}` resumes it ({command})")
+        }
+        None => format!("note: '{session}' has no claude window: `{say}` creates it ({command})"),
+    }))
 }
 
-/// A claude window tmux-resurrect restored as a shell, in a session whose worktree lives.
+/// A claude window tmux-resurrect restored as a shell (task 449), or missing from a session
+/// `iter internal restore` started again bare (task 452), in a session whose worktree lives.
 struct Resumed<'a> {
     project: &'a Project,
     task: &'a Task,
@@ -574,15 +588,19 @@ struct Resumed<'a> {
     window: &'a WindowConfig,
     target: &'a str,
     worktree: &'a str,
+    /// No such window in the session: it is created, not respawned.
+    missing: bool,
 }
 
-/// `session say` to a claude window that runs only its shell (task 449): replaces the shell with
-/// the window's command resumed (`claude --continue`, as a session the reboot killed runs it) in
-/// the worktree, waits for claude and its input box, then pastes ONE prompt, the `resume`
-/// instruction with `message` after it (a blank line between), and sends it as `say` sends.
+/// `session say` to a claude window that runs only its shell (task 449) or is not there (task
+/// 452): replaces the shell with, or opens the window running, the window's command resumed
+/// (`claude --continue`, as a session the reboot killed runs it) in the worktree, waits for
+/// claude and its input box, then pastes ONE prompt, the `resume` instruction with `message`
+/// after it (a blank line between), and sends it as `say` sends.
 fn resume_in_shell(
     app: &App,
     tmux: &dyn Multiplexer,
+    session: &str,
     resumed: &Resumed,
     message: Option<&str>,
 ) -> Result<String> {
@@ -593,6 +611,7 @@ fn resume_in_shell(
         window,
         target,
         worktree,
+        missing,
     } = *resumed;
     // rendered first: an instruction that will not render leaves the shell as it was
     let resume =
@@ -603,7 +622,13 @@ fn resume_in_shell(
     };
     let command = resumed_command(window.command.as_deref().unwrap_or("claude"));
     let dir = iter_core::agent::taskdir::of(&app.db, project, task)?;
-    tmux.respawn_window(target, worktree, &command)?;
+    let how = if missing {
+        tmux.new_window(session, &window.name, worktree, Some(&command))?;
+        format!("created the missing window '{target}' and resumed claude there")
+    } else {
+        tmux.respawn_window(target, worktree, &command)?;
+        format!("resumed claude in '{target}'")
+    };
     send::wait_for_program(tmux, target, &window.name, "resume")?;
     let before = send::wait_for_box(tmux, target);
     let buffer = format!("iter-say-{}", task.id());
@@ -614,12 +639,10 @@ fn resume_in_shell(
     dir.set_awaiting(None)?;
     dir.restamp_transcript()?;
     Ok(match message {
-        Some(_) => format!(
-            "resumed claude in '{target}' ({command}) and sent it the resume prompt and the message for {label}"
-        ),
-        None => format!(
-            "resumed claude in '{target}' ({command}) and sent it the resume prompt for {label}"
-        ),
+        Some(_) => {
+            format!("{how} ({command}) and sent it the resume prompt and the message for {label}")
+        }
+        None => format!("{how} ({command}) and sent it the resume prompt for {label}"),
     })
 }
 
@@ -1595,9 +1618,8 @@ mod tests {
         let calls = a.runner.calls();
         let target = iter_core::tmux::window_target(&a.session, "claude");
         assert!(
-            calls.contains(&format!(
-                "tmux display-message -p -t {target} #{{pane_current_command}}"
-            )),
+            calls.iter().any(|c| c.ends_with(" #{pane_current_command}")
+                && c.contains(&format!(" -t {target} "))),
             "asked what the claude pane runs: {calls:?}"
         );
         let at = |prefix: &str| {
@@ -1801,6 +1823,10 @@ mod tests {
     /// A task whose tmux session lives (tmux-resurrect restored it) and whose row names a
     /// worktree, there when `worktree_lives`. The `claude` pane runs `pane` until a
     /// `respawn-pane` replaces it, then `claude`; claude takes the first Enter (its hook fires).
+    /// An empty `pane` is a session with NO claude window (task 452: `iter internal restore`
+    /// recreated it bare): as tmux 3.7b does, `list-panes` and `respawn-pane` on it fail
+    /// ("can't find window") while `display-message` answers another pane's `zsh`, and only a
+    /// `new-window` brings a pane running `claude`.
     /// The `resume` instruction is installed with the shipped ones. Gives back the task and the
     /// worktree.
     fn restored(tag: &str, pane: &'static str, worktree_lives: bool) -> (Arranged, String) {
@@ -1831,14 +1857,30 @@ mod tests {
             .unwrap();
         config.worktree_path = Some(worktree.clone());
         a.app.db.update(config.id.unwrap(), &config).unwrap();
-        a.runner
-            .reply_with("tmux display-message -p -t", move |calls| {
-                match calls.iter().any(|c| c.starts_with("tmux respawn-pane")) {
-                    true => "claude",
-                    false => pane,
-                }
-                .to_string()
-            });
+        let missing = pane.is_empty();
+        let started = move |calls: &[String]| {
+            calls.iter().any(|c| {
+                c.starts_with("tmux new-window") || (!missing && c.starts_with("tmux respawn-pane"))
+            })
+        };
+        if missing {
+            a.runner.fail("tmux respawn-pane");
+            // tmux 3.7b: list-panes on a missing window fails ("can't find window")...
+            a.runner
+                .fail_while("tmux list-panes", move |calls| !started(calls));
+        }
+        // ...but display-message falls back to another pane of the session, exit 0: the shell
+        // of the window the bare session came with
+        let answer = move |calls: &[String]| {
+            match started(calls) {
+                true => "claude",
+                false if missing => "zsh",
+                false => pane,
+            }
+            .to_string()
+        };
+        a.runner.reply_with("tmux display-message -p -t", answer);
+        a.runner.reply_with("tmux list-panes", answer);
         hook_on_enter(&a, 1);
         (a, worktree)
     }
@@ -1983,6 +2025,149 @@ mod tests {
             positions(&calls, "tmux respawn-pane").is_empty(),
             "{calls:?}"
         );
+        assert!(typed(&calls).is_empty(), "{calls:?}");
+        assert!(a.dir.is_awaiting());
+    }
+
+    // ---- task 452: a restored session with no claude window at all ----
+
+    /// R1 of task 452: the session lives but has NO claude window (`iter internal restore`
+    /// recreated it bare) and the worktree lives. `say -m x` opens the window with `new-window
+    /// -t =<session>: -n claude -c <worktree> claude --continue`, no respawn-pane, then pastes
+    /// ONE prompt, the `resume` instruction and x after a blank line, into that window and sends
+    /// it with Enter; the output says it created the window. Fails today: `respawn-pane` on the
+    /// missing window, tmux's "can't find window" (#451).
+    #[test]
+    fn session_say_creates_a_missing_claude_window() {
+        if fixtures::in_scratch_config(
+            module_path!(),
+            "session_say_creates_a_missing_claude_window",
+            None,
+        ) {
+            return;
+        }
+        let (a, worktree) = restored("say-452-missing", "", true);
+        let message = "Ship the fix.";
+        let out = session_say(
+            &a.app,
+            &TmuxClient::new(&a.runner, false),
+            Some("app/Fix it"),
+            Some(message),
+        );
+        let calls = a.runner.calls();
+        let out = out.unwrap_or_else(|e| panic!("{e}: {calls:?}"));
+        assert!(
+            out.contains("created"),
+            "says the window was created: {out:?}"
+        );
+        assert!(out.to_lowercase().contains("resum"), "{out:?}");
+
+        let new_window = format!(
+            "tmux new-window -t ={}: -n claude -c {worktree} claude --continue",
+            a.session
+        );
+        let created = calls
+            .iter()
+            .position(|c| *c == new_window)
+            .unwrap_or_else(|| panic!("{new_window}: {calls:?}"));
+        assert_eq!(positions(&calls, "tmux new-window").len(), 1, "{calls:?}");
+        assert!(
+            positions(&calls, "tmux respawn-pane").is_empty(),
+            "no respawn of a window that is not there: {calls:?}"
+        );
+        let sets = positions(&calls, "tmux set-buffer");
+        assert_eq!(sets.len(), 1, "one prompt: {calls:?}");
+        assert!(
+            created < sets[0],
+            "claude starts before the paste: {calls:?}"
+        );
+        let set = &calls[sets[0]];
+        let resume = set
+            .find("restarted")
+            .unwrap_or_else(|| panic!("the resume instruction: {set}"));
+        assert!(set.contains("Fix it"), "rendered for the task: {set}");
+        assert!(
+            set.ends_with(&format!("\n\n{message}")) && resume < set.len() - message.len(),
+            "the message after the resume instruction, a blank line between: {set}"
+        );
+        let target = iter_core::tmux::window_target(&a.session, "claude");
+        let pasted = positions(&calls, "tmux paste-buffer");
+        assert_eq!(pasted.len(), 1, "{calls:?}");
+        assert!(
+            calls[pasted[0]].ends_with(&format!("-t {target}")),
+            "{calls:?}"
+        );
+        assert_eq!(
+            typed(&calls).last().map(|c| c.as_str()),
+            Some(format!("tmux send-keys -t {target} Enter").as_str()),
+            "sent with Enter: {calls:?}"
+        );
+        assert!(!a.dir.awaiting_path().exists(), "the marker is cleared");
+        let _ = std::fs::remove_dir_all(&worktree);
+    }
+
+    /// R2 of task 452: without -m, the created window's claude gets the `resume` instruction
+    /// alone, sent. Fails today: `respawn-pane` on the missing window fails.
+    #[test]
+    fn session_say_without_a_message_creates_the_window_with_resume_alone() {
+        if fixtures::in_scratch_config(
+            module_path!(),
+            "session_say_without_a_message_creates_the_window_with_resume_alone",
+            None,
+        ) {
+            return;
+        }
+        let (a, worktree) = restored("say-452-bare", "", true);
+        let out = session_say(
+            &a.app,
+            &TmuxClient::new(&a.runner, false),
+            Some("app/Fix it"),
+            None,
+        );
+        let calls = a.runner.calls();
+        out.unwrap_or_else(|e| panic!("{e}: {calls:?}"));
+        assert_eq!(positions(&calls, "tmux new-window").len(), 1, "{calls:?}");
+        assert!(
+            positions(&calls, "tmux respawn-pane").is_empty(),
+            "{calls:?}"
+        );
+        let sets = positions(&calls, "tmux set-buffer");
+        assert_eq!(sets.len(), 1, "{calls:?}");
+        let set = &calls[sets[0]];
+        assert!(set.contains("restarted"), "{set}");
+        assert!(
+            !set.contains("\n\nShip"),
+            "no message was given, none is added: {set}"
+        );
+        assert!(
+            typed(&calls).last().is_some_and(|c| c.ends_with("Enter")),
+            "sent with Enter: {calls:?}"
+        );
+        assert!(!a.dir.awaiting_path().exists(), "the marker is cleared");
+        let _ = std::fs::remove_dir_all(&worktree);
+    }
+
+    /// R3 of task 452 (closes #451): no claude window and the worktree gone: refused with a
+    /// message that names the missing window, not tmux's raw "can't find window"; nothing
+    /// created, respawned nor typed; still waiting. Fails today: refused as "claude no longer
+    /// runs in ...", which reads as if a window were there.
+    #[test]
+    fn session_say_to_a_missing_window_with_its_worktree_gone_is_refused() {
+        let (a, _) = restored("say-452-gone", "", false);
+        let e = session_say(
+            &a.app,
+            &TmuxClient::new(&a.runner, false),
+            Some("app/Fix it"),
+            Some("Ship the fix."),
+        )
+        .unwrap_err();
+        let said = one_line(&e);
+        assert!(said.contains("no claude window"), "{said}");
+        assert!(!said.contains("can't find window"), "{said}");
+        let calls = a.runner.calls();
+        for kind in ["tmux new-window", "tmux respawn-pane"] {
+            assert!(positions(&calls, kind).is_empty(), "{kind}: {calls:?}");
+        }
         assert!(typed(&calls).is_empty(), "{calls:?}");
         assert!(a.dir.is_awaiting());
     }

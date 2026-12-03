@@ -86,12 +86,10 @@ fn restore_cmd(app: &App, tmux: &dyn Multiplexer) -> Result<()> {
         .collect();
 
     // a session newer than resurrect's last save is started again
-    let mut recreated = Vec::new();
     for (config, name) in &tracked {
         if tmux.session_exists(name) {
             continue;
         }
-        recreated.push(name.clone());
         let base_path = match db.get::<Task>(config.task_id)? {
             Some(task) => db.get::<Project>(task.project_id)?.map(|p| p.base_path),
             None => None,
@@ -123,10 +121,10 @@ fn restore_cmd(app: &App, tmux: &dyn Multiplexer) -> Result<()> {
         }
     }
 
-    // resurrect brings a claude window back as a shell (task 449): each is named with what
-    // resumes it, nothing is typed (a session started again above has no claude window)
+    // resurrect brings a claude window back as a shell (task 449), and a session started again
+    // above has none at all (task 452): each is named with what resumes it, nothing is typed
     for (config, name) in &tracked {
-        if recreated.contains(name) || !tmux.session_exists(name) {
+        if !tmux.session_exists(name) {
             continue;
         }
         let Some(task) = db.get::<Task>(config.task_id)? else {
@@ -135,7 +133,7 @@ fn restore_cmd(app: &App, tmux: &dyn Multiplexer) -> Result<()> {
         let Some(project) = db.get::<Project>(task.project_id)? else {
             continue;
         };
-        if let Some(note) = crate::session::restored_shell_note(app, tmux, &project, &task, name)? {
+        if let Some(note) = crate::session::restored_note(app, tmux, &project, &task, name)? {
             eprintln!("{note}");
         }
     }
@@ -692,7 +690,8 @@ mod tests {
     // ---- task 449: restore names the sessions whose claude window came back a shell ----
 
     /// A tracked tmux session as tmux-resurrect restores it (it exists), whose row names a
-    /// worktree, there when `worktree_lives`, and whose panes run `pane`.
+    /// worktree, there when `worktree_lives`, and whose panes run `pane`; an empty `pane` is no
+    /// claude window at all.
     fn restored(tag: &str, pane: &str, worktree_lives: bool) -> (App, FakeRunner, String, String) {
         let app = App::with_db(fixtures::db());
         let project_id = app
@@ -719,7 +718,15 @@ mod tests {
             .unwrap();
         let runner = FakeRunner::default();
         runner.reply("tmux list-sessions", &format!("{session}\n"));
-        runner.reply("tmux display", &format!("{pane}\n"));
+        if pane.is_empty() {
+            // no claude window, as tmux 3.7b answers it (task 452): list-panes fails ("can't
+            // find window"), display-message falls back to another pane, the bare shell
+            runner.fail("tmux list-panes");
+            runner.reply("tmux display", "zsh\n");
+        } else {
+            runner.reply("tmux display", &format!("{pane}\n"));
+            runner.reply("tmux list-panes", &format!("{pane}\n"));
+        }
         (app, runner, session, worktree.display().to_string())
     }
 
@@ -791,6 +798,121 @@ mod tests {
             restore_cmd(&app, &TmuxClient::new(&runner, false)).unwrap();
             let calls = runner.calls();
             for kind in [
+                "tmux respawn-pane",
+                "tmux send-keys",
+                "tmux set-buffer",
+                "tmux paste-buffer",
+            ] {
+                assert!(
+                    !calls.iter().any(|c| c.starts_with(kind)),
+                    "{name}: {kind}: {calls:?}"
+                );
+            }
+            let _ = std::fs::remove_dir_all(&worktree);
+        }
+    }
+
+    // ---- task 452: restore names the sessions that have no claude window at all ----
+
+    /// R4 of task 452: after a restore, a tracked session with NO claude window (`list-panes`
+    /// fails on it, `display-message` answers the fallback `zsh`) and a live worktree is named on stderr with the `iter session say`
+    /// that creates it, whether it was there already ("missing") or restore itself just started
+    /// it again bare ("recreated": `has-session` fails until restore's `new-session`); a gone
+    /// worktree ("gone") gets no note. Restore creates no window and types nothing. Run again
+    /// in a child of the test binary (scratch HOME and config, no TMUX) so its stderr can be
+    /// read; the child marks each case on stderr. Fails today: no note for either.
+    #[test]
+    fn restore_names_a_session_with_no_claude_window() {
+        const CHILD: &str = "ITER_TEST_452_RESTORE_CHILD";
+        let cases = [
+            ("missing", false, true),
+            ("recreated", true, true),
+            ("gone", false, false),
+        ];
+        if std::env::var_os(CHILD).is_none() {
+            let home = fixtures::scratch("restore-452-home");
+            std::fs::create_dir_all(home.join("config")).unwrap();
+            let module = module_path!().split_once("::").map_or("", |(_, m)| m);
+            let test = format!("{module}::restore_names_a_session_with_no_claude_window");
+            let out = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([test.as_str(), "--exact", "--nocapture", "--test-threads=1"])
+                .env(CHILD, "1")
+                .env("HOME", &home)
+                .env("XDG_CONFIG_HOME", home.join("config"))
+                .env("TMUX_TMPDIR", &home)
+                .env_remove("TMUX")
+                .output()
+                .expect("the test binary runs");
+            let _ = std::fs::remove_dir_all(&home);
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            assert!(
+                out.status.success() && stdout.contains("1 passed"),
+                "the child failed:\n--- stdout\n{stdout}\n--- stderr\n{stderr}"
+            );
+            let mut case = "";
+            let mut noted: Vec<(&str, &str)> = Vec::new();
+            for line in stderr.lines() {
+                if let Some(name) = line.strip_prefix("== case ") {
+                    case = cases
+                        .iter()
+                        .map(|c| c.0)
+                        .find(|c| *c == name)
+                        .unwrap_or_default();
+                } else if line.starts_with("note: '") && line.contains("has no claude window") {
+                    noted.push((case, line));
+                }
+            }
+            let names: Vec<&str> = noted.iter().map(|n| n.0).collect();
+            assert_eq!(
+                names,
+                ["missing", "recreated"],
+                "one note each, none for the gone worktree:\n{stderr}"
+            );
+            for (_, note) in &noted {
+                for piece in [
+                    "Fix it'",
+                    "has no claude window",
+                    "`iter session say ",
+                    "creates it",
+                    "claude --continue",
+                ] {
+                    assert!(note.contains(piece), "`{piece}` in {note}");
+                }
+            }
+            return;
+        }
+
+        for (name, recreated, lives) in cases {
+            eprintln!("== case {name}");
+            let (app, runner, session, worktree) =
+                restored(&format!("restore-452-{name}"), "", lives);
+            let runner = std::rc::Rc::new(runner);
+            if recreated {
+                // the session is gone until restore starts it again
+                runner.fail("tmux has-session");
+                let weak = std::rc::Rc::downgrade(&runner);
+                runner.on_call("tmux new-session", move |_| {
+                    if let Some(runner) = weak.upgrade() {
+                        runner
+                            .failing
+                            .borrow_mut()
+                            .retain(|p| p != "tmux has-session");
+                    }
+                });
+            }
+            restore_cmd(&app, &TmuxClient::new(&*runner, false)).unwrap();
+            let calls = runner.calls();
+            if recreated {
+                assert!(
+                    calls
+                        .iter()
+                        .any(|c| c.starts_with(&format!("tmux new-session -d -s {session}"))),
+                    "{name}: restore starts it again: {calls:?}"
+                );
+            }
+            for kind in [
+                "tmux new-window",
                 "tmux respawn-pane",
                 "tmux send-keys",
                 "tmux set-buffer",
