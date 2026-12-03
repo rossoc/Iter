@@ -118,13 +118,28 @@ fn the_verdict_holds_on_the_grace_boundaries() {
     }
 }
 
-/// R8: how far the completion was from the scheduled end, in words.
+/// R8 (task 502 R1): how far the completion was from the scheduled end, its minutes spelled
+/// `hh:mm` as every other duration on the page.
 #[test]
 fn the_offset_says_how_late_or_early() {
     let end = dt("2026-09-29 10:00");
-    assert_eq!(offset(end, dt("2026-09-29 12:10")), "2h 10m late");
-    assert_eq!(offset(end, dt("2026-09-29 09:25")), "35m early");
-    assert_eq!(offset(end, dt("2026-09-29 11:00")), "1h late");
+    for (done, said) in [
+        ("2026-09-29 12:10", "02:10 late"),
+        ("2026-09-29 09:25", "00:35 early"),
+        ("2026-09-29 11:00", "01:00 late"),
+        ("2026-09-29 10:00", "At the end"),
+    ] {
+        assert_eq!(offset(end, dt(done)), said, "{done}");
+    }
+}
+
+/// Task 502 R5: `Verdict::ALL` lists the verdicts in declaration order, so a verdict's place
+/// in it is its discriminant.
+#[test]
+fn the_verdicts_are_listed_in_declaration_order() {
+    for (i, v) in Verdict::ALL.into_iter().enumerate() {
+        assert_eq!(v as usize, i, "{v:?}");
+    }
 }
 
 // ---------------------------------------------------------------- R8, R10 rows

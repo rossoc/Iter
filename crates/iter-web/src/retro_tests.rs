@@ -118,7 +118,7 @@ fn the_retrospective_compares_the_period_with_what_was_done() {
     );
 
     let done = row(&page, "write docs");
-    assert!(done.contains("1h 10m late"), "{done}");
+    assert!(done.contains("01:10 late"), "{done}");
     assert!(done.contains("On time"), "within the day's grace: {done}");
     let open = row(&page, "fix login");
     assert!(open.contains("Not done"), "{open}");
