@@ -4,11 +4,11 @@
 //!
 //! Like every router test, a test runs again in a child process whose config folder, `$HOME` and
 //! database are a scratch folder (`testutil::isolated_in`) and seeds the store the screenshots
-//! use (`shots_tests::seed`). The HTML is read with a plain string scan.
+//! use (`testutil::seed`). The HTML is read with a plain string scan.
 
-use super::{
-    shots_tests::{DAY, PERIOD, Store, seed},
-    testutil::{Answer, Html, board_with_a_project, db, get, isolated_in, org, post},
+use super::testutil::{
+    Answer, DAY, Html, PERIOD, Store, board_with_a_project, db, get, isolated_in, ok, org, post,
+    rules, seed, sources, text,
 };
 use iter_core::{
     agent::taskdir,
@@ -21,45 +21,10 @@ use topcoat::router::StatusCode;
 
 // ---------------------------------------------------------------- the scan
 
-fn ok(path: &str) -> String {
-    let page = get(path);
-    assert_eq!(page.status, StatusCode::OK, "{path}: {}", page.body);
-    page.body
-}
-
 /// The seeded store of the screenshots, in the child's scratch home.
 fn seeded() -> Store {
     let home = PathBuf::from(std::env::var_os("HOME").expect("the scratch home"));
     seed(&home)
-}
-
-/// The element opening at `at` (a `<name ...>` tag), up to its matching close tag.
-fn element<'a>(html: &'a str, at: usize, name: &str) -> &'a str {
-    let open = format!("<{name}");
-    let close = format!("</{name}>");
-    let mut depth = 0usize;
-    let mut i = at;
-    while i < html.len() {
-        let rest = &html[i..];
-        if rest.starts_with(&close) {
-            depth -= 1;
-            if depth == 0 {
-                return &html[at..i + close.len()];
-            }
-            i += close.len();
-        } else if rest.starts_with(&open)
-            && rest[open.len()..]
-                .chars()
-                .next()
-                .is_some_and(|c| c.is_whitespace() || c == '>')
-        {
-            depth += 1;
-            i += open.len();
-        } else {
-            i += rest.chars().next().map_or(1, char::len_utf8);
-        }
-    }
-    &html[at..]
 }
 
 /// The first `<name>` element whose opening tag holds `marker`.
@@ -68,33 +33,7 @@ fn first<'a>(html: &'a str, name: &str, marker: &str) -> Option<&'a str> {
         .tags(name)
         .into_iter()
         .find(|(_, tag)| tag.contains(marker))
-        .map(|(at, _)| element(html, at, name))
-}
-
-/// The text of a fragment: its tags dropped, the entities topcoat writes decoded, the spaces
-/// collapsed.
-fn text(fragment: &str) -> String {
-    let mut out = String::new();
-    let mut inside = false;
-    for c in fragment.chars() {
-        match c {
-            '<' => inside = true,
-            '>' => {
-                inside = false;
-                out.push(' ');
-            }
-            c if !inside => out.push(c),
-            _ => {}
-        }
-    }
-    let out = out
-        .replace("&amp;", "&")
-        .replace("&#x27;", "'")
-        .replace("&#39;", "'")
-        .replace("&quot;", "\"")
-        .replace("&lt;", "<")
-        .replace("&gt;", ">");
-    out.split_whitespace().collect::<Vec<_>>().join(" ")
+        .map(|(at, _)| Html(html).element(at, name))
 }
 
 fn unescape(href: &str) -> String {
@@ -116,7 +55,7 @@ fn tab_row(html: &str) -> Vec<TabLink> {
         .tags("a")
         .into_iter()
         .map(|(at, tag)| {
-            let link = element(nav, at, "a");
+            let link = Html(nav).element(at, "a");
             let inner = &link[tag.len()..];
             let label = inner.split("<span class=\"count\"").next().unwrap_or("");
             TabLink {
@@ -149,7 +88,7 @@ fn above_h1(html: &str) -> Option<Vec<String>> {
             Html(nav)
                 .tags("li")
                 .into_iter()
-                .map(|(at, _)| text(element(nav, at, "li")))
+                .map(|(at, _)| text(Html(nav).element(at, "li")))
                 .collect(),
         );
     }
@@ -187,7 +126,7 @@ fn submit_label(fragment: &str) -> String {
         .into_iter()
         .find(|(_, tag)| Html::attr(tag, "type").is_none_or(|t| t == "submit"))
         .unwrap_or_else(|| panic!("a submit button in {fragment}"));
-    text(element(fragment, at, "button"))
+    text(Html(fragment).element(at, "button"))
 }
 
 /// The ways out of a pop-up other than its ✕: a link or button reading Cancel or Close.
@@ -202,7 +141,7 @@ fn other_exits(modal: &str) -> Vec<String> {
                 .map(|(at, tag)| (at, tag, "button")),
         )
         .filter(|(_, tag, _)| Html::attr(tag, "class") != Some("modal-x"))
-        .map(|(at, _, name)| element(modal, at, name))
+        .map(|(at, _, name)| Html(modal).element(at, name))
         .filter(|el| matches!(text(el).as_str(), "Cancel" | "Close"))
         .map(String::from)
         .collect()
@@ -225,7 +164,7 @@ fn label_texts(html: &str) -> Vec<String> {
                     Html::attr(tag, "class").is_some_and(|c| c.split(' ').any(|c| c == "label"))
                 })
                 .map(move |(at, tag)| {
-                    let inner = &element(html, at, name)[tag.len()..];
+                    let inner = &Html(html).element(at, name)[tag.len()..];
                     text(inner.split("<span class=\"count\"").next().unwrap_or(""))
                 })
         })
@@ -271,7 +210,7 @@ fn a_pop_up_closes_by_its_x_and_cancel_is_a_text_link() {
         let cancel = Html(actions)
             .tags("a")
             .into_iter()
-            .find(|(at, _)| text(element(actions, *at, "a")) == "Cancel")
+            .find(|(at, _)| text(Html(actions).element(*at, "a")) == "Cancel")
             .map(|(_, tag)| tag)
             .unwrap_or_else(|| panic!("{path}: a Cancel link in {actions}"));
         if Html::attr(cancel, "class") != Some("u") {
@@ -841,25 +780,6 @@ fn every_font_size_is_a_type_token() {
 
 // ---------------------------------------------------------------- B9 one pill
 
-/// Every rule of a stylesheet (comments out): `(selector, body)` of the innermost blocks.
-fn rules(css: &str) -> Vec<(String, String)> {
-    let mut out = Vec::new();
-    for (close, _) in css.match_indices('}') {
-        let Some(open) = css[..close].rfind('{') else {
-            continue;
-        };
-        if css[open + 1..close].contains('}') {
-            continue;
-        }
-        let start = css[..open].rfind(['{', '}']).map_or(0, |i| i + 1);
-        out.push((
-            css[start..open].trim().to_string(),
-            css[open + 1..close].to_string(),
-        ));
-    }
-    out
-}
-
 /// B9 (P13): the report's period presets reuse the nav's pill: one rule draws the sliding
 /// highlight behind a link, and no `.presets` rule draws its own.
 #[test]
@@ -928,7 +848,7 @@ fn main_nav(html: &str) -> Vec<(String, String)> {
         .into_iter()
         .map(|(at, tag)| {
             (
-                text(element(nav, at, "a")),
+                text(Html(nav).element(at, "a")),
                 Html::attr(tag, "href").unwrap_or("").to_string(),
             )
         })
@@ -973,6 +893,172 @@ fn an_error_page_is_a_page_like_the_others() {
         }
         for problem in Html(&page.body).problems() {
             wrong.push(format!("{path}: {problem}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+// ---------------------------------------------------------------- task 454: one helper each
+
+/// `file:line: text` of every line of the `.rs` sources under `dir` holding `needle`, but in the
+/// files `allowed`.
+fn lines_with(dir: &str, needle: &str, allowed: &[&str]) -> Vec<String> {
+    sources(dir, "rs")
+        .into_iter()
+        .filter(|(name, _)| !allowed.contains(&name.as_str()))
+        .flat_map(|(name, text)| {
+            text.lines()
+                .enumerate()
+                .filter(|(_, line)| line.contains(needle))
+                .map(|(n, line)| format!("{name}:{}: {}", n + 1, line.trim()))
+                .collect::<Vec<_>>()
+        })
+        .collect()
+}
+
+/// Task 454 R3 (P3): one helper builds every trail and the line above the h1. The crumbs'
+/// markup is `ui/breadcrumb.rs`'s, no page writes an eyebrow, and the crumbs every trail shares
+/// (the nav pages that root it, a Notes or Instructions section) are made in `parts/crumbs.rs`,
+/// as `trail` and `boards_crumb` are, not by each page.
+#[test]
+fn every_trail_is_built_by_the_crumbs_helper() {
+    let mut wrong = Vec::new();
+    for markup in ["class=\"crumbs\"", "aria-label=\"Breadcrumb\""] {
+        wrong.extend(lines_with("", markup, &["ui/breadcrumb.rs"]));
+    }
+    for markup in ["class=\"eyebrow\"", "class=\"kicker\""] {
+        wrong.extend(lines_with("", markup, &[]));
+    }
+    for shared in ["Projects", "Boards", "Agents", "Instructions", "Notes"] {
+        wrong.extend(lines_with(
+            "",
+            &format!("Crumb::link(\"{shared}\""),
+            &["parts/crumbs.rs"],
+        ));
+    }
+    assert!(
+        wrong.is_empty(),
+        "crumbs made by hand, not by parts/crumbs.rs and ui/breadcrumb.rs:\n{}",
+        wrong.join("\n")
+    );
+}
+
+/// Task 454 R4 (P9): every empty or quiet line renders through `ui/empty_line.rs`; no page
+/// writes its `<p class="empty-line">` by hand.
+#[test]
+fn every_empty_line_renders_through_its_helper() {
+    let wrong = lines_with("", "class=\"empty-line", &["ui/empty_line.rs"]);
+    assert!(
+        wrong.is_empty(),
+        "empty lines written by hand, not by ui/empty_line.rs:\n{}",
+        wrong.join("\n")
+    );
+}
+
+/// The opening `<form ...>` tags of a source: `(line, tag)`.
+fn form_tags(text: &str) -> Vec<(usize, &str)> {
+    text.match_indices("<form")
+        .filter(|(at, _)| {
+            text[at + 5..]
+                .chars()
+                .next()
+                .is_some_and(|c| c.is_whitespace() || c == '>')
+        })
+        .map(|(at, _)| {
+            let end = text[at..].find('>').map_or(text.len(), |e| at + e + 1);
+            (text[..at].matches('\n').count() + 1, &text[at..end])
+        })
+        .collect()
+}
+
+#[test]
+fn the_form_scan_sees_what_it_checks() {
+    let text = "a\nview! { <form class=\"form\" method=\"post\"\n action=(x)>\n<formula>\
+        <form method=\"get\" action=(y)> }";
+    let tags = form_tags(text);
+    assert_eq!(tags.len(), 2, "{tags:?}");
+    assert_eq!(tags[0].0, 2);
+    assert!(tags[0].1.contains("method=\"post\"") && tags[0].1.ends_with('>'));
+    assert!(tags[1].1.contains("method=\"get\""));
+}
+
+/// Task 454 R5 (P14): a page's form that posts is a `form_shell` (or a `form_modal`, or one of
+/// `ui/button.rs`'s one-button forms), never its own `<form method="post">`, but for the share
+/// pop-up P17 lists (two submits that script shows one at a time), and the two forms P17 lists
+/// for their several `do` submits (the agent's run form, an instruction's Settings). A GET form
+/// (a filter, a day pick, a period) is no form to fill in and is left alone.
+#[test]
+fn every_page_form_that_posts_is_a_form_shell() {
+    let allowed = [
+        "pages/org/share_dialog.rs",
+        "pages/agent/task_compose.rs",
+        "pages/agent/instructions/page.rs",
+    ];
+    let mut wrong = Vec::new();
+    for dir in ["pages", "parts"] {
+        for (name, text) in sources(dir, "rs") {
+            if allowed.contains(&name.as_str()) {
+                continue;
+            }
+            for (line, tag) in form_tags(&text) {
+                if tag.contains("method=\"post\"") {
+                    wrong.push(format!("{name}:{line}: {tag}"));
+                }
+            }
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "post forms built by hand, not by form_shell, form_modal or post_button:\n{}",
+        wrong.join("\n")
+    );
+}
+
+/// Task 454 R6: the tests task 179 added read the HTML and fetch pages with `testutil`'s
+/// helpers, not with copies of their own of what other test files also define (`ok`, `element`,
+/// `text`, `rules`).
+#[test]
+fn the_179_tests_use_testutils_helpers() {
+    let src = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut wrong = Vec::new();
+    for file in ["consistency_tests.rs", "shots_tests.rs"] {
+        let text = std::fs::read_to_string(src.join(file)).expect("the test file reads");
+        for helper in ["ok", "element", "text", "rules"] {
+            if [format!("fn {helper}("), format!("fn {helper}<")]
+                .iter()
+                .any(|def| text.contains(def.as_str()))
+            {
+                wrong.push(format!("{file} defines its own `{helper}`"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// Task 454 R7: the screenshot harness stays small, and keeps what makes it safe to run: it does
+/// nothing unless asked (`ITER_SHOTS`), runs on a scratch home, and starts Chrome on a scratch
+/// profile that never asks the macOS keychain.
+#[test]
+fn the_shots_harness_is_small_and_safe() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src/shots_tests.rs");
+    let text = std::fs::read_to_string(path).expect("shots_tests.rs reads");
+    let mut wrong = Vec::new();
+    let lines = text.lines().count();
+    if lines > 200 {
+        wrong.push(format!(
+            "shots_tests.rs is {lines} lines, wanted at most 200"
+        ));
+    }
+    for kept in [
+        "--use-mock-keychain",
+        "--password-store=basic",
+        "--user-data-dir=",
+        "--headless",
+        "\"ITER_SHOTS\"",
+        "isolated_",
+    ] {
+        if !text.contains(kept) {
+            wrong.push(format!("shots_tests.rs lost {kept}"));
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));

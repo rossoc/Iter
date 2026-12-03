@@ -46,7 +46,7 @@ fn open(cx: &Cx, kind: TaskFile) -> Result<(FilePage, PathBuf)> {
     let org = db.org_of(&project)?;
     let mut crumbs = trail(&org, Some(&project));
     crumbs.push(Crumb::link(task.name.as_str(), task_url(id)));
-    crumbs.push(Crumb::link("Notes", notes_tab_url(&task_url(id))));
+    crumbs.push(notes_crumb(&task_url(id)));
     crumbs.push(Crumb::here(name.clone()));
     let tab = match kind {
         TaskFile::Note => NoteTab::of(query_params::<NoteQuery>(cx)?.tab.as_deref()),

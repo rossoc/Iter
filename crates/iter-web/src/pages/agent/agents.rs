@@ -241,13 +241,13 @@ async fn output_part(a: &Loaded, raw: bool) -> Result<impl View> {
             <span hidden="" data-follows-log=""></span>
         }
         if let Some(why) = a.run.lost_reason() {
-            <p class="empty-line">"Lost. " (why)</p>
+            empty_line("Lost. " (why))
         }
         if a.log.is_empty() {
             empty_line("Nothing printed yet.")
         } else {
             if a.cut {
-                <p class="empty-line">"The start of the log is not shown."</p>
+                empty_line("The start of the log is not shown.")
             }
             if raw {
                 <pre class="log" tabindex="0">(a.log.as_str())</pre>
@@ -294,7 +294,7 @@ async fn detail_screen(a: &Loaded, part: Part, raw: bool) -> Result<impl View> {
     }
     let title = heading(run);
     let crumbs = [
-        Crumb::link("Agents", agents_url()),
+        agents_crumb(),
         Crumb::link(a.task.as_str(), agent_tab_url(&task_url(a.task_id))),
     ];
     let parts = [a.task.as_str(), "Agent"];

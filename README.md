@@ -539,8 +539,12 @@ after every restore:
 
 ```tmux
 # above the `run '~/.tmux/plugins/tpm/tpm'` line
-set -g @resurrect-hook-post-restore-all '~/bin/iter internal restore'
+set -g @resurrect-hook-post-restore-all '~/.cargo/bin/iter internal restore'
 ```
+
+Name a binary whose path survives a rebuild (`cargo install` puts it in
+`~/.cargo/bin`), not one under a `target/` directory, which a `cargo clean`
+removes.
 
 It's safe to run by hand too: a clock the running server opened is left
 alone.
@@ -553,11 +557,19 @@ such session whose worktree is still there, on stderr:
 note: claude is not running in '=Iter/431 Fix it:claude': `iter session say 'Iter/Fix it'` resumes it (claude --continue)
 ```
 
+A session it had to start again (newer than resurrect's last save) comes
+back bare, with no claude window at all; it is named too:
+
+```text
+note: 'Iter/431 Fix it' has no claude window: `iter session say 'Iter/Fix it'` creates it (claude --continue)
+```
+
 `iter session say <task> [-m <message>]` to such a session starts
-`claude --continue` in that window, in its worktree (the conversation
-comes back), waits for its input box, and sends the `resume` instruction
-with the message after it. A session whose worktree is gone is refused as
-before: the text would run in the shell.
+`claude --continue` in that window (or opens the missing window running
+it), in its worktree (the conversation comes back), waits for its input
+box, and sends the `resume` instruction with the message after it. A
+session whose worktree is gone is refused: the text would run in the
+shell, or there is no window to send it to.
 
 `iter task done` closes any open session, kills the tmux session (if any),
 removes the worktree (if any), deletes its branch (if any), and deletes the

@@ -1,7 +1,7 @@
 //! The form that writes an agent's run, as a pop-up over the task's Agent tab and as the Settings
 //! tab of a queued run (`pages/agent/agents.rs`). The routes that receive it are `pages/agent/task_runs.rs`.
 
-use crate::{pages::agent::task_runs::act, prelude::*};
+use crate::prelude::*;
 use iter_core::{agent::run::Harness, config::config};
 
 pub struct Compose {
@@ -68,7 +68,7 @@ pub async fn compose_form(task_id: i64, c: &Compose, harness: Harness) -> Result
             }
         </datalist>
         if let Some(e) = &c.error {
-            <p class="empty-line">"The prompt could not be made: " (e.as_str())</p>
+            empty_line("The prompt could not be made: " (e.as_str()))
         }
         <form class="settings-form" method="post" action=(action.as_str())>
             <input type="hidden" name="instruction" value=(c.instruction.as_str())>
@@ -108,7 +108,7 @@ pub async fn compose_modal(task_id: i64, c: &Compose) -> Result<impl View> {
             compose_form(task_id: task_id, c: c, harness: Harness::Claude)
             if let Some(n) = c.run {
                 <div class="compose-drop">
-                    act(action: run_action_url(task_id, n, RunAction::Cancel), label: "Remove from the queue", svg: X)
+                    icon_post_button(action: run_action_url(task_id, n, RunAction::Cancel), label: "Remove from the queue", svg: X)
                 </div>
             }
           </div>

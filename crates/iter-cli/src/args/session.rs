@@ -68,8 +68,8 @@ pub enum SessionCommand {
     /// a prompt pasted there but left unsent is sent. Checks claude started
     /// and presses Enter once more if not. Refused when a dialog is open (the
     /// user answers it in the session) or claude no longer runs there and its
-    /// worktree is gone; a window back at its shell (a reboot) with its
-    /// worktree gets `claude --continue` and the resume prompt first
+    /// worktree is gone; a window back at its shell (a reboot), or missing,
+    /// with its worktree gets `claude --continue` and the resume prompt first
     Say {
         #[clap(flatten)]
         task: TaskRef,

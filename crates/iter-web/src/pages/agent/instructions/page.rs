@@ -66,7 +66,7 @@ async fn edit_form(scope: &Scope, i: &Instruction) -> Result<impl View> {
                     hint: "Optional, YAML: edit: deny, bash: deny.")
                 textarea(name: "prompt", label: "Prompt", value: &prompt, hint: &hint)
                 if !note.is_empty() {
-                    <p class="empty-line">(note)</p>
+                    empty_line((note))
                 }
                 <div class="actions">
                     if scope.home.is_some() {
@@ -119,7 +119,7 @@ async fn info_part(i: &Instruction) -> Result<impl View> {
         info_columns(
             <div>
                 if let Some(problem) = &i.problem {
-                    <p class="empty-line">"The front matter cannot be read: " (problem.as_str())</p>
+                    empty_line("The front matter cannot be read: " (problem.as_str()))
                 }
                 prose_text(text: &i.front.description)
                 <h2 class="label prompt-head">"Prompt"</h2>
@@ -195,17 +195,14 @@ async fn detail_screen(
             .marked(part == Part::Settings),
     ];
     let heading = label_of(name);
+    // the trail stops at the list above the page, never its own name (design/04 P3)
     let crumbs = match &scope.project {
         Some(p) => {
             let mut c = trail(&scope.org, Some(p));
-            c.push(Crumb::link("Instructions", instructions_target(scope)));
-            c.push(Crumb::label(heading.as_str()));
+            c.push(instructions_crumb(instructions_target(scope)));
             c
         }
-        None => vec![
-            Crumb::link("Instructions", instructions_url()),
-            Crumb::label(heading.as_str()),
-        ],
+        None => vec![instructions_crumb(instructions_url())],
     };
     let parts = [name, "Instruction"];
     let current = if scope.project.is_none() {

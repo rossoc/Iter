@@ -178,6 +178,13 @@ pub(crate) fn get(path: &str) -> Answer {
     send(Method::GET, path, &[("host", HOST)], "")
 }
 
+/// The body of a page that answers 200 (else the test fails with what it got).
+pub(crate) fn ok(path: &str) -> String {
+    let page = get(path);
+    assert_eq!(page.status, StatusCode::OK, "{path}: {}", page.body);
+    page.body
+}
+
 /// A POST from a tab on `referer` (`None`: no `Referer`), as a form (`navigate`) or a
 /// script's `fetch` (`cors`).
 pub(crate) fn post(path: &str, body: &str, mode: &str, referer: Option<&str>) -> Answer {
@@ -223,6 +230,36 @@ impl<'a> Html<'a> {
 
     pub(crate) fn count(&self, name: &str) -> usize {
         self.tags(name).len()
+    }
+
+    /// The element opening at `at` (a `<name ...>` tag), up to its matching close tag.
+    pub(crate) fn element(&self, at: usize, name: &str) -> &'a str {
+        let html = self.0;
+        let open = format!("<{name}");
+        let close = format!("</{name}>");
+        let mut depth = 0usize;
+        let mut i = at;
+        while i < html.len() {
+            let rest = &html[i..];
+            if rest.starts_with(&close) {
+                depth -= 1;
+                if depth == 0 {
+                    return &html[at..i + close.len()];
+                }
+                i += close.len();
+            } else if rest.starts_with(&open)
+                && rest[open.len()..]
+                    .chars()
+                    .next()
+                    .is_some_and(|c| c.is_whitespace() || c == '>')
+            {
+                depth += 1;
+                i += open.len();
+            } else {
+                i += rest.chars().next().map_or(1, char::len_utf8);
+            }
+        }
+        &html[at..]
     }
 
     /// The value of attribute `name` in the opening tag `tag`.
@@ -386,5 +423,258 @@ impl<'a> Html<'a> {
             out.push(format!("two aria-current=\"page\" in {nav}"));
         }
         out
+    }
+}
+
+/// The text of a fragment: its tags dropped, the entities topcoat writes decoded, the spaces
+/// collapsed.
+pub(crate) fn text(fragment: &str) -> String {
+    let mut out = String::new();
+    let mut inside = false;
+    for c in fragment.chars() {
+        match c {
+            '<' => inside = true,
+            '>' => {
+                inside = false;
+                out.push(' ');
+            }
+            c if !inside => out.push(c),
+            _ => {}
+        }
+    }
+    let out = out
+        .replace("&amp;", "&")
+        .replace("&#x27;", "'")
+        .replace("&#39;", "'")
+        .replace("&quot;", "\"")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">");
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// The source file at `path` under `src`.
+pub(crate) fn source(path: &str) -> String {
+    let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("src").join(path);
+    std::fs::read_to_string(&file).unwrap_or_else(|e| panic!("{}: {e}", file.display()))
+}
+
+/// The `selector { declarations }` rules of a stylesheet, those inside `@media` included (with
+/// their own selector); the `@` rules themselves are left out.
+pub(crate) fn rules(css: &str) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    for (open, _) in css.match_indices('{') {
+        let before = &css[..open];
+        let start = before.rfind(['{', '}']).map_or(0, |i| i + 1);
+        let selector = before[start..].trim();
+        // a comment before the selector
+        let selector = selector
+            .rsplit("*/")
+            .next()
+            .unwrap_or(selector)
+            .trim()
+            .to_string();
+        if selector.starts_with('@') {
+            continue;
+        }
+        let body = &css[open + 1..];
+        let end = body.find('}').unwrap_or(body.len());
+        out.push((selector, body[..end].to_string()));
+    }
+    out
+}
+
+/// Every `.{ext}` file under `src/{dir}` (`""` for all of `src`), sorted: `(path under src, text)`,
+/// the test files (`*_tests.rs`, `testutil.rs`) left out. For the scans that hold the source to a
+/// rule (task 454).
+pub(crate) fn sources(dir: &str, ext: &str) -> Vec<(String, String)> {
+    fn walk(path: &Path, root: &Path, ext: &str, out: &mut Vec<(String, String)>) {
+        let mut entries: Vec<_> = std::fs::read_dir(path)
+            .unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+            .map(|e| e.expect("an entry").path())
+            .collect();
+        entries.sort();
+        for path in entries {
+            let name = path
+                .strip_prefix(root)
+                .expect("under src")
+                .to_string_lossy()
+                .replace('\\', "/");
+            if path.is_dir() {
+                walk(&path, root, ext, out);
+            } else if path.extension().is_some_and(|e| e == ext)
+                && !name.ends_with("_tests.rs")
+                && name != "testutil.rs"
+            {
+                let text = std::fs::read_to_string(&path).expect("the source reads");
+                out.push((name, text));
+            }
+        }
+    }
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut out = Vec::new();
+    walk(&root.join(dir), &root, ext, &mut out);
+    out
+}
+
+// ---------------------------------------------------------------- the seeded store
+
+use iter_core::models::{
+    Board, Duration, IMPORTANT_TAG, Organization, Project, Session, Settings, Tag, Task,
+    TaskStatus, URGENT_TAG,
+};
+
+/// The day the agenda shows and the report's period: fixed, so two runs draw the same pages.
+pub(crate) const DAY: &str = "2026-12-02";
+pub(crate) const PERIOD: &str = "from=2026-11-01&to=2026-12-31";
+
+/// The ids of the seeded rows the pages are about (the screenshots and `consistency_tests`).
+pub(crate) struct Store {
+    pub(crate) org: i64,
+    pub(crate) app: i64,
+    pub(crate) loose: i64,
+    pub(crate) board: i64,
+    pub(crate) empty_board: i64,
+    pub(crate) task: i64,
+    pub(crate) unplaced: i64,
+}
+
+fn tag_ids(names: &[&str]) -> Vec<i64> {
+    let tags: Vec<Tag> = db().list().expect("tags");
+    names
+        .iter()
+        .map(|name| {
+            tags.iter()
+                .find(|t| t.name == *name)
+                .and_then(|t| t.id)
+                .unwrap_or_else(|| panic!("the seeded tag {name}"))
+        })
+        .collect()
+}
+
+/// A task of `project` named `name`, changed by `edit`, tagged `tags`: its id.
+fn add_task(
+    db: &iter_core::db::Db,
+    project: i64,
+    name: &str,
+    edit: fn(&mut Task),
+    tags: &[&str],
+) -> i64 {
+    let mut row = Task {
+        description: format!("{name}: what is to be done, in a sentence or two."),
+        ..iter_core::fixtures::task(project, name)
+    };
+    edit(&mut row);
+    let id = db.insert(&row).expect("task inserts");
+    if !tags.is_empty() {
+        db.set_task_tags(id, &tag_ids(tags)).expect("tagged");
+    }
+    id
+}
+
+fn at(text: &str) -> chrono::NaiveDateTime {
+    iter_core::fixtures::dt(text)
+}
+
+/// An organization with two projects (one on the board), a project of no organization, a
+/// board, an empty board, and tasks in every place the board has: scheduled, overdue,
+/// important, urgent, neither, placed in the matrix, done; sessions in the report's period.
+pub(crate) fn seed(home: &Path) -> Store {
+    let db = db();
+    let org = db
+        .insert(&Organization {
+            name: "Acme".into(),
+            description: "The client work: the app and its website.".into(),
+            ..Organization::template(&Settings::default())
+        })
+        .expect("org inserts");
+    let board = db
+        .insert(&iter_core::fixtures::board("Week"))
+        .expect("board inserts");
+    let empty_board = db
+        .insert(&Board {
+            name: "Later".into(),
+            ..Board::template()
+        })
+        .expect("board inserts");
+    let project = |name: &str, org: Option<i64>, board: Option<i64>, description: &str| {
+        db.insert(&Project {
+            organization_id: org,
+            board_id: board,
+            description: description.into(),
+            base_path: home.join("src").join(name).display().to_string(),
+            ..iter_core::fixtures::project(name)
+        })
+        .expect("project inserts")
+    };
+    let app = project("app", Some(org), Some(board), "The mobile app.");
+    project("website", Some(org), None, "The marketing site.");
+    let loose = project("dotfiles", None, Some(board), "My own configuration.");
+
+    let task = |project: i64, name: &str, edit: fn(&mut Task), tags: &[&str]| {
+        add_task(&db, project, name, edit, tags)
+    };
+    let both = [URGENT_TAG, IMPORTANT_TAG];
+    let main = task(
+        app,
+        "Fix the login screen",
+        |t| {
+            t.status = TaskStatus::Wip;
+            t.matrix_placed = true;
+            t.start_time = Some(at(&format!("{DAY} 10:00")));
+            t.duration = Some(Duration(90));
+            t.github_issue = Some(42);
+        },
+        &both,
+    );
+    task(
+        app,
+        "Plan the release",
+        |t| t.start_time = Some(at("2026-11-20 09:00")),
+        &[IMPORTANT_TAG],
+    );
+    task(
+        app,
+        "Write the onboarding copy",
+        |t| t.matrix_placed = true,
+        &[IMPORTANT_TAG],
+    );
+    let unplaced = task(app, "Answer the support mail", |_| {}, &[URGENT_TAG]);
+    task(app, "Tidy the icons", |_| {}, &[]);
+    task(
+        app,
+        "Ship 1.2",
+        |t| t.status = TaskStatus::Done,
+        &[IMPORTANT_TAG],
+    );
+    task(
+        loose,
+        "Update the shell prompt",
+        |t| {
+            t.start_time = Some(at(&format!("{DAY} 15:00")));
+            t.duration = Some(Duration(30));
+        },
+        &[],
+    );
+    for (start, end) in [
+        ("2026-12-01 09:00", "2026-12-01 11:30"),
+        ("2026-11-28 14:00", "2026-11-28 15:15"),
+    ] {
+        db.insert(&Session {
+            id: None,
+            task_id: main,
+            start: at(start),
+            end: Some(at(end)),
+            message: Some("Worked on the form's errors.".into()),
+        })
+        .expect("session inserts");
+    }
+    Store {
+        org,
+        app,
+        loose,
+        board,
+        empty_board,
+        task: main,
+        unplaced,
     }
 }

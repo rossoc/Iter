@@ -1,6 +1,5 @@
-//! A trail of crumbs (built in `parts/crumbs.rs`), the last being the page.
-//! `aria-current="page"` goes on the current tab if the page has tabs
-//! (`Crumb::label`), else on the last crumb (`Crumb::here`).
+//! A trail of crumbs (built in `parts/crumbs.rs`): the page's ancestors, and the page itself
+//! only as `Crumb::here` (`aria-current="page"`) when it has no tabs to mark.
 
 use super::kit::*;
 
@@ -16,15 +15,6 @@ impl Crumb {
         Crumb {
             label: label.into(),
             href: Some(href.into()),
-            current: false,
-        }
-    }
-
-    /// The page itself, as plain text (its tab is the current item).
-    pub fn label(label: impl Into<String>) -> Crumb {
-        Crumb {
-            label: label.into(),
-            href: None,
             current: false,
         }
     }

@@ -358,7 +358,7 @@ pub async fn agent_tab(task_id: i64, agent: &AgentTab) -> Result<impl View> {
             }
             <div class="agent-main">
                 if let Some(step) = missing {
-                    <p class="empty-line">"There is no step " <code>(step)</code> " in the plan."</p>
+                    empty_line("There is no step " <code>(step)</code> " in the plan.")
                 }
                 roster_block(task_id: task_id, roster: &agent.roster, step: open,
                     note: if agent.in_notes { None } else { Some("The project has no notes folder (`notes_path`), so the task is kept in iter's config folder and the wiki does not see it.") })
@@ -576,7 +576,7 @@ pub async fn roster_block(
             }
             agents_table(task_id: task_id, roster: roster)
             if let Some(note) = note {
-                <p class="empty-line note">(note)</p>
+                empty_line(class: "note", (note))
             }
         </div>
     })
