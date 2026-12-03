@@ -8,7 +8,11 @@ use crate::{
     parts::all::*,
     prelude::*,
 };
-use iter_core::{db::Table, models::Board};
+use iter_core::{db::Table, front::retro::Grace, models::Board};
+
+/// What the grace changes, under its select (task 152).
+const GRACE_HINT: &str =
+    "How long after a task's scheduled end the Retrospective still counts it on time.";
 
 #[component]
 pub async fn screen(
@@ -20,6 +24,10 @@ pub async fn screen(
     let base = board_info_url(stored.id());
     let crumbs = [boards_crumb()];
     let sections = board_tabs(stored.id(), BoardSection::Settings);
+    let graces: Vec<(String, String)> = Grace::ALL
+        .iter()
+        .map(|g| (g.as_str().to_string(), g.label().to_string()))
+        .collect();
     Ok(view! {
         edit_page(
             kind: "board",
@@ -33,6 +41,7 @@ pub async fn screen(
             error: error,
             current: BOARDS,
             project_checklist(options: projects, noun: "board", error: error)
+            select(name: BoardForm::RETRO_GRACE, label: "Retrospective grace", options: &graces, current: board.retro_grace.as_str(), hint: GRACE_HINT, error: error)
         )
     })
 }

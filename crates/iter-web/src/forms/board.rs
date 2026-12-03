@@ -5,6 +5,7 @@ use crate::{forms::edit::EditForm, prelude::*};
 use iter_core::{
     db::Db,
     error::Result,
+    front::retro::Grace,
     models::{Board, Named},
 };
 
@@ -12,15 +13,20 @@ pub struct BoardForm {
     pub name: String,
     pub description: String,
     pub projects: Vec<i64>,
+    /// None when the field is absent or not a grace: the board keeps its own.
+    pub retro_grace: Option<Grace>,
 }
 
 impl BoardForm {
+    pub const RETRO_GRACE: &'static str = "retro_grace";
+
     pub fn parse(pairs: &[(String, String)]) -> BoardForm {
         let pairs = Pairs(pairs);
         BoardForm {
             name: pairs.first(NAME),
             description: pairs.first(DESCRIPTION),
             projects: pairs.ids(PROJECTS),
+            retro_grace: Grace::parse(&pairs.first(Self::RETRO_GRACE)),
         }
     }
 }
@@ -35,6 +41,9 @@ impl EditForm for BoardForm {
     fn apply(&self, mut board: Board) -> (Board, Result<()>) {
         board.name = self.name.trim().to_string();
         board.description = text(&self.description);
+        if let Some(grace) = self.retro_grace {
+            board.retro_grace = grace;
+        }
         let valid = board.validate();
         (board, valid)
     }

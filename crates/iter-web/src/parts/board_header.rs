@@ -7,6 +7,7 @@ use iter_core::{db::Table, models::Board};
 pub enum BoardSection {
     Agenda,
     Matrix,
+    Retrospective,
     Info,
     Settings,
 }
@@ -16,6 +17,7 @@ impl BoardSection {
         match self {
             BoardSection::Agenda => "Agenda",
             BoardSection::Matrix => "Matrix",
+            BoardSection::Retrospective => "Retrospective",
             BoardSection::Info => "Info",
             BoardSection::Settings => "Settings",
         }
@@ -38,6 +40,7 @@ pub fn board_tabs(id: i64, current: BoardSection) -> Vec<Tab> {
         [
             tab(BoardSection::Agenda, board_url(id)),
             tab(BoardSection::Matrix, board_matrix_url(id)),
+            tab(BoardSection::Retrospective, board_retro_url(id, None)),
             tab(BoardSection::Info, board_info_url(id)),
             tab(BoardSection::Settings, board_edit_url(id)),
         ],

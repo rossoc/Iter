@@ -90,6 +90,15 @@ pub fn board_info_url(id: i64) -> String {
     format!("{}/info", board_url(id))
 }
 
+/// A board's Retrospective tab (task 152); `period` (its start) is `?from=`, none this period.
+pub fn board_retro_url(id: i64, period: Option<NaiveDate>) -> String {
+    let from = period.map(fmt_date);
+    page_url(
+        &format!("{}/retrospective", board_url(id)),
+        &[("from", from.as_deref())],
+    )
+}
+
 pub fn board_schedule_url(id: i64) -> String {
     format!("{}/schedule", board_url(id))
 }
@@ -390,6 +399,11 @@ mod tests {
         assert_eq!(board_info_url(2), "/board/2/info");
         assert_eq!(board_edit_url(2), "/board/2/edit");
         assert_eq!(board_schedule_url(2), "/board/2/schedule");
+        assert_eq!(board_retro_url(2, None), "/board/2/retrospective");
+        assert_eq!(
+            board_retro_url(2, Some(day)),
+            "/board/2/retrospective?from=2026-09-05"
+        );
         assert_eq!(tasks_tab_url("/org/3"), "/org/3?tab=tasks&q=is%3Aopen");
         assert_eq!(project_tasks_url(4), "/project/4?tab=tasks&q=is%3Aopen");
         assert_eq!(tasks_list_url("/org/3", None), "/org/3?tab=tasks");

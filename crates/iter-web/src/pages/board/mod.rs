@@ -1,4 +1,4 @@
-//! Board pages: the board list, one board (agenda, matrix), its settings and the drops onto it.
+//! Board pages: the board list, one board (agenda, matrix, retrospective), its settings and the drops onto it.
 
 use crate::prelude::*;
 
@@ -13,6 +13,7 @@ pub mod boards;
 pub mod drop;
 pub mod matrix;
 pub mod pick;
+pub mod retrospective;
 
 pub fn routes(builder: RouterBuilder) -> RouterBuilder {
     builder
@@ -24,4 +25,6 @@ pub fn routes(builder: RouterBuilder) -> RouterBuilder {
         .page(boards::boards_page)
         .page(matrix::matrix_page)
         .route(matrix::place_task)
+        .page(retrospective::retro_page)
+        .route(retrospective::save_comment)
 }
