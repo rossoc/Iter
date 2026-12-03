@@ -1801,6 +1801,9 @@ mod tests {
     /// A task whose tmux session lives (tmux-resurrect restored it) and whose row names a
     /// worktree, there when `worktree_lives`. The `claude` pane runs `pane` until a
     /// `respawn-pane` replaces it, then `claude`; claude takes the first Enter (its hook fires).
+    /// An empty `pane` is a session with NO claude window (task 452: `iter internal restore`
+    /// recreated it bare): tmux answers nothing for its pane, a `respawn-pane` on it fails
+    /// ("can't find window"), and only a `new-window` brings a pane running `claude`.
     /// The `resume` instruction is installed with the shipped ones. Gives back the task and the
     /// worktree.
     fn restored(tag: &str, pane: &'static str, worktree_lives: bool) -> (Arranged, String) {
@@ -1831,9 +1834,17 @@ mod tests {
             .unwrap();
         config.worktree_path = Some(worktree.clone());
         a.app.db.update(config.id.unwrap(), &config).unwrap();
+        let missing = pane.is_empty();
+        if missing {
+            a.runner.fail("tmux respawn-pane");
+        }
         a.runner
             .reply_with("tmux display-message -p -t", move |calls| {
-                match calls.iter().any(|c| c.starts_with("tmux respawn-pane")) {
+                let started = calls.iter().any(|c| {
+                    c.starts_with("tmux new-window")
+                        || (!missing && c.starts_with("tmux respawn-pane"))
+                });
+                match started {
                     true => "claude",
                     false => pane,
                 }
@@ -1983,6 +1994,143 @@ mod tests {
             positions(&calls, "tmux respawn-pane").is_empty(),
             "{calls:?}"
         );
+        assert!(typed(&calls).is_empty(), "{calls:?}");
+        assert!(a.dir.is_awaiting());
+    }
+
+    // ---- task 452: a restored session with no claude window at all ----
+
+    /// R1 of task 452: the session lives but has NO claude window (`iter internal restore`
+    /// recreated it bare) and the worktree lives. `say -m x` opens the window with `new-window
+    /// -t =<session>: -n claude -c <worktree> claude --continue`, no respawn-pane, then pastes
+    /// ONE prompt, the `resume` instruction and x after a blank line, into that window and sends
+    /// it with Enter; the output says it created the window. Fails today: `respawn-pane` on the
+    /// missing window, tmux's "can't find window" (#451).
+    #[test]
+    fn session_say_creates_a_missing_claude_window() {
+        if fixtures::in_scratch_config(
+            module_path!(),
+            "session_say_creates_a_missing_claude_window",
+            None,
+        ) {
+            return;
+        }
+        let (a, worktree) = restored("say-452-missing", "", true);
+        let message = "Ship the fix.";
+        let out = session_say(
+            &a.app,
+            &TmuxClient::new(&a.runner, false),
+            Some("app/Fix it"),
+            Some(message),
+        );
+        let calls = a.runner.calls();
+        let out = out.unwrap_or_else(|e| panic!("{e}: {calls:?}"));
+        assert!(out.contains("created"), "says the window was created: {out:?}");
+        assert!(out.to_lowercase().contains("resum"), "{out:?}");
+
+        let new_window = format!(
+            "tmux new-window -t ={}: -n claude -c {worktree} claude --continue",
+            a.session
+        );
+        let created = calls
+            .iter()
+            .position(|c| *c == new_window)
+            .unwrap_or_else(|| panic!("{new_window}: {calls:?}"));
+        assert_eq!(positions(&calls, "tmux new-window").len(), 1, "{calls:?}");
+        assert!(
+            positions(&calls, "tmux respawn-pane").is_empty(),
+            "no respawn of a window that is not there: {calls:?}"
+        );
+        let sets = positions(&calls, "tmux set-buffer");
+        assert_eq!(sets.len(), 1, "one prompt: {calls:?}");
+        assert!(created < sets[0], "claude starts before the paste: {calls:?}");
+        let set = &calls[sets[0]];
+        let resume = set
+            .find("restarted")
+            .unwrap_or_else(|| panic!("the resume instruction: {set}"));
+        assert!(set.contains("Fix it"), "rendered for the task: {set}");
+        assert!(
+            set.ends_with(&format!("\n\n{message}")) && resume < set.len() - message.len(),
+            "the message after the resume instruction, a blank line between: {set}"
+        );
+        let target = iter_core::tmux::window_target(&a.session, "claude");
+        let pasted = positions(&calls, "tmux paste-buffer");
+        assert_eq!(pasted.len(), 1, "{calls:?}");
+        assert!(
+            calls[pasted[0]].ends_with(&format!("-t {target}")),
+            "{calls:?}"
+        );
+        assert_eq!(
+            typed(&calls).last().map(|c| c.as_str()),
+            Some(format!("tmux send-keys -t {target} Enter").as_str()),
+            "sent with Enter: {calls:?}"
+        );
+        assert!(!a.dir.awaiting_path().exists(), "the marker is cleared");
+        let _ = std::fs::remove_dir_all(&worktree);
+    }
+
+    /// R2 of task 452: without -m, the created window's claude gets the `resume` instruction
+    /// alone, sent. Fails today: `respawn-pane` on the missing window fails.
+    #[test]
+    fn session_say_without_a_message_creates_the_window_with_resume_alone() {
+        if fixtures::in_scratch_config(
+            module_path!(),
+            "session_say_without_a_message_creates_the_window_with_resume_alone",
+            None,
+        ) {
+            return;
+        }
+        let (a, worktree) = restored("say-452-bare", "", true);
+        let out = session_say(
+            &a.app,
+            &TmuxClient::new(&a.runner, false),
+            Some("app/Fix it"),
+            None,
+        );
+        let calls = a.runner.calls();
+        out.unwrap_or_else(|e| panic!("{e}: {calls:?}"));
+        assert_eq!(positions(&calls, "tmux new-window").len(), 1, "{calls:?}");
+        assert!(
+            positions(&calls, "tmux respawn-pane").is_empty(),
+            "{calls:?}"
+        );
+        let sets = positions(&calls, "tmux set-buffer");
+        assert_eq!(sets.len(), 1, "{calls:?}");
+        let set = &calls[sets[0]];
+        assert!(set.contains("restarted"), "{set}");
+        assert!(
+            !set.contains("\n\nShip"),
+            "no message was given, none is added: {set}"
+        );
+        assert!(
+            typed(&calls).last().is_some_and(|c| c.ends_with("Enter")),
+            "sent with Enter: {calls:?}"
+        );
+        assert!(!a.dir.awaiting_path().exists(), "the marker is cleared");
+        let _ = std::fs::remove_dir_all(&worktree);
+    }
+
+    /// R3 of task 452 (closes #451): no claude window and the worktree gone: refused with a
+    /// message that names the missing window, not tmux's raw "can't find window"; nothing
+    /// created, respawned nor typed; still waiting. Fails today: refused as "claude no longer
+    /// runs in ...", which reads as if a window were there.
+    #[test]
+    fn session_say_to_a_missing_window_with_its_worktree_gone_is_refused() {
+        let (a, _) = restored("say-452-gone", "", false);
+        let e = session_say(
+            &a.app,
+            &TmuxClient::new(&a.runner, false),
+            Some("app/Fix it"),
+            Some("Ship the fix."),
+        )
+        .unwrap_err();
+        let said = one_line(&e);
+        assert!(said.contains("no claude window"), "{said}");
+        assert!(!said.contains("can't find window"), "{said}");
+        let calls = a.runner.calls();
+        for kind in ["tmux new-window", "tmux respawn-pane"] {
+            assert!(positions(&calls, kind).is_empty(), "{kind}: {calls:?}");
+        }
         assert!(typed(&calls).is_empty(), "{calls:?}");
         assert!(a.dir.is_awaiting());
     }
