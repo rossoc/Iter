@@ -1,8 +1,6 @@
 //! Lookups shared by several pages' `load` functions.
 
 use crate::prelude::*;
-#[cfg(test)]
-use iter_core::models::Card;
 use iter_core::{
     agent::state::task_states,
     db::{Db, Table},
@@ -45,15 +43,6 @@ pub fn grouped<G: Table + ProjectGroup>(db: &Db) -> iter_core::error::Result<Gro
 
 pub fn board_of(db: &Db, id: i64) -> topcoat::Result<Board> {
     Ok(db.get::<Board>(id)?.ok_or_not_found()?)
-}
-
-/// Unfinished cards, urgent first, then by label; finished tasks are left out in the SQL. A
-/// board page sorts its cards once by its own order instead (`board_page::load_board`).
-#[cfg(test)]
-pub fn unfinished(db: &Db, board_id: i64) -> iter_core::error::Result<Vec<Card>> {
-    let mut cards = db.cards_unfinished(board_id)?;
-    cards.sort_by(|a, b| (b.priority.urgent, &a.label).cmp(&(a.priority.urgent, &b.label)));
-    Ok(cards)
 }
 
 /// What each of `tasks` is doing now (task 340): one `list-sessions` asked of tmux per page,
@@ -133,48 +122,14 @@ mod tests {
         assert!(orgs.groups.is_empty() && orgs.loose.len() == 2);
     }
 
-    #[test]
-    fn unfinished_cards_come_urgent_first_then_by_label() {
-        use iter_core::models::{Priority, Task, TaskStatus};
-        let db = fixtures::db();
-        let board = db.insert(&fixtures::board("b")).expect("board");
-        let mut p = fixtures::project("p");
-        p.board_id = Some(board);
-        let project = db.insert(&p).expect("project");
-        let mut ids = Vec::new();
-        for (name, status) in [
-            ("b", TaskStatus::Queue),
-            ("a", TaskStatus::Queue),
-            ("z", TaskStatus::Queue),
-            ("gone", TaskStatus::Done),
-        ] {
-            let mut task = Task::template(project, String::new(), status);
-            task.name = name.into();
-            ids.push(db.insert(&task).expect("task"));
-        }
-        db.set_priority(
-            ids[2],
-            Priority {
-                urgent: true,
-                important: false,
-            },
-        )
-        .expect("flag");
-        let labels: Vec<String> = unfinished(&db, board)
-            .expect("cards")
-            .into_iter()
-            .map(|c| c.label)
-            .collect();
-        assert_eq!(labels, ["p/z #3", "p/a #2", "p/b #1"]);
-    }
-
-    /// Task 171 R9 (characterisation): sorting the cards once, with one composite key, keeps the
-    /// order of every bucket of the day and matrix splits; ties (same flags, status, start) and
+    /// Task 171 R9 (characterisation): the board's label sort, then each split's own stable sort
+    /// (task 453), keeps the order of every bucket of the day and matrix splits; ties (same flags, status, start) and
     /// names of two projects included.
     #[test]
     fn every_bucket_keeps_its_order() {
+        use crate::pages::board::board_page::by_label;
         use iter_core::front::{day, matrix};
-        use iter_core::models::{Priority, Task, TaskStatus};
+        use iter_core::models::{Card, Priority, Task, TaskStatus};
         let db = fixtures::db();
         let board = db.insert(&fixtures::board("b")).expect("board");
         let mut ids = Vec::new();
@@ -228,7 +183,11 @@ mod tests {
                 .collect()
         };
         let today = fixtures::day("2026-09-29");
-        let d = day::split(unfinished(&db, board).expect("cards"), today, today);
+        let d = day::split(
+            by_label(db.cards_unfinished(board).expect("cards")),
+            today,
+            today,
+        );
         assert_eq!(
             names(&d.important),
             [
@@ -241,7 +200,7 @@ mod tests {
         assert_eq!(names(&d.hours[10]), ["app/p5"]);
         assert_eq!(names(&d.overdue), ["zed/o3", "app/o2", "zed/o1", "app/o4"]);
         assert_eq!(d.later, 1);
-        let m = matrix::split(unfinished(&db, board).expect("cards"));
+        let m = matrix::split(by_label(db.cards_unfinished(board).expect("cards")));
         // in progress first, then the board's order (urgent first, then by label)
         assert_eq!(
             names(&m.waiting),

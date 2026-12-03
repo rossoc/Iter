@@ -13,7 +13,7 @@ use iter_core::{
     db::Db,
     models::{Board, Card, TaskState},
 };
-use std::{cmp::Ordering, collections::HashMap};
+use std::collections::HashMap;
 
 pub struct BoardPage<D, S> {
     pub board: Board,
@@ -28,7 +28,8 @@ pub struct BoardPage<D, S> {
     pub side: Option<S>,
 }
 
-/// Unfinished cards of board `id`, sorted once by `order` and split by `split`; a `pick`/`moved`
+/// Unfinished cards of board `id`, by label (`by_label`) and split by `split`, which sorts each
+/// part by its own key, ties kept by label; a `pick`/`moved`
 /// task not on the board is ignored. With the side `folded` and nothing picked or moved (which
 /// may be a card of the side), only the main part's cards are read, the side counted: `lean`.
 pub fn load_board<D, S>(
@@ -36,21 +37,20 @@ pub fn load_board<D, S>(
     pick: Option<&str>,
     moved: Option<&str>,
     folded: bool,
-    order: impl Fn(&Card, &Card) -> Ordering,
     lean: impl FnOnce(&Db) -> iter_core::error::Result<(Vec<Card>, S)>,
     split: impl FnOnce(Vec<Card>) -> D,
 ) -> topcoat::Result<BoardPage<D, S>> {
     let db = fresh_db()?;
     let board = board_of(&db, id)?;
     let colors = Colors::load(&db)?;
-    let (mut cards, side) = match folded && pick.is_none() && moved.is_none() {
+    let (cards, side) = match folded && pick.is_none() && moved.is_none() {
         true => {
             let (cards, side) = lean(&db)?;
             (cards, Some(side))
         }
         false => (db.cards_unfinished(id)?, None),
     };
-    cards.sort_by(order);
+    let cards = by_label(cards);
     let states = states_of(&db, cards.iter().map(|c| &c.task))?;
     Ok(BoardPage {
         states,
@@ -61,6 +61,12 @@ pub fn load_board<D, S>(
         data: split(cards),
         side,
     })
+}
+
+/// `cards` sorted by label: the order a board page's splits keep among cards their own key ties.
+pub fn by_label(mut cards: Vec<Card>) -> Vec<Card> {
+    cards.sort_by(|a, b| a.label.cmp(&b.label));
+    cards
 }
 
 #[component]
