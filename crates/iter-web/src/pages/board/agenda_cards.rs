@@ -8,7 +8,11 @@ use crate::{
     prelude::*,
 };
 use chrono::NaiveDate;
-use iter_core::{db::Table, front::day::Day, models::Card};
+use iter_core::{
+    db::Table,
+    front::day::Day,
+    models::{Card, MOMENT_FMT},
+};
 use std::sync::Arc;
 
 pub const NOT_SCHEDULED: &str = "not-scheduled";
@@ -31,7 +35,7 @@ impl Picked {
 
     pub fn state(&self) -> String {
         self.start
-            .map(|s| s.format("%a %-d %b, %H:%M").to_string())
+            .map(|s| s.format(MOMENT_FMT).to_string())
             .unwrap_or_default()
     }
 }

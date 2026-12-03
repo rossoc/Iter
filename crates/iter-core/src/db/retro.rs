@@ -2,7 +2,10 @@
 //! in it, and one comment per board and period.
 
 use super::*;
-use crate::models::retro::{Period, Row, parse_done_at};
+use crate::models::{
+    parse_start_time,
+    retro::{Period, Row},
+};
 use chrono::NaiveDateTime;
 
 impl Db {
@@ -33,7 +36,7 @@ impl Db {
                 let done_at = row
                     .get::<_, Option<String>>(name + 1)?
                     .as_deref()
-                    .and_then(parse_done_at);
+                    .and_then(parse_start_time);
                 Ok(Row {
                     label: TaskLabel {
                         id: task.id(),
@@ -54,10 +57,7 @@ impl Db {
                AND start < ?3 AND (end IS NULL OR end > ?2)",
             params![json_ids(&ids), from, to],
         )?;
-        let (start, end) = (
-            period.start.and_time(chrono::NaiveTime::MIN),
-            period.end().and_time(chrono::NaiveTime::MIN),
-        );
+        let (start, end) = period.bounds();
         let mut seconds: HashMap<i64, i64> = HashMap::new();
         for s in sessions {
             let (a, b) = (s.start.max(start), s.end.unwrap_or(now).min(end));

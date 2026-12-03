@@ -103,6 +103,9 @@ pub struct Task {
 /// The format `start_time` is typed and shown in (chrono's ISO 8601 `T` form isn't hand-editable).
 pub const START_TIME_FMT: &str = "%Y-%m-%d %H:%M";
 
+/// How a moment is shown to read (an agenda pick, a retrospective row): "Wed 30 Sep, 09:00".
+pub const MOMENT_FMT: &str = "%a %-d %b, %H:%M";
+
 /// When a span from `start` ended, as shown: just the time on the start's day, else the full
 /// [`START_TIME_FMT`].
 pub fn end_text(start: NaiveDateTime, end: NaiveDateTime) -> String {

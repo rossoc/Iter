@@ -7,81 +7,42 @@
 //! database (`testutil::isolated_in`).
 
 use super::testutil::{Html, board_with_a_project, db, get, isolated_in, ok, post};
+use crate::url::board_retro_url;
 use iter_core::{
-    config::config,
-    fixtures,
+    fixtures::{self, day},
     models::{Duration, Task, TaskStatus},
 };
 use topcoat::router::StatusCode;
 
-/// A second connection to the scratch database, for what no page writes (a `done_at` at a
-/// chosen time, a count of the comment rows).
-fn raw() -> rusqlite::Connection {
-    rusqlite::Connection::open(config().db_path().expect("a scratch database path")).expect("opens")
-}
-
-struct World {
-    board: i64,
-}
-
 /// Board `Week` with project `app`. In the period 2026-09-21 to 2026-10-05: `write docs` (Tue
 /// 29 09:00 for 1h, done 11:10), `fix login` (Wed 30 14:00 for 30m, still queued),
-/// `answer mail` (no schedule, done Thu 1 Oct 08:00); `next sprint` outside it.
-fn world() -> World {
+/// `answer mail` (no schedule, done Thu 1 Oct 08:00); `next sprint` outside it. The board's id.
+fn world() -> i64 {
     let (board, project) = board_with_a_project("Week", "app", None);
     let db = db();
-    let raw = raw();
-    let add =
-        |name: &str, status, start: Option<&str>, minutes: Option<i64>, done: Option<&str>| {
-            let id = db
-                .insert(&Task {
-                    status,
-                    start_time: start.map(fixtures::dt),
-                    duration: minutes.map(Duration),
-                    ..fixtures::task(project, name)
-                })
-                .expect("task");
-            if let Some(at) = done {
-                raw.execute(
-                    "UPDATE tasks SET done_at = ?2 WHERE id = ?1",
-                    rusqlite::params![id, at],
-                )
-                .expect("sets done_at");
-            }
-        };
-    add(
-        "write docs",
-        TaskStatus::Done,
-        Some("2026-09-29 09:00"),
-        Some(60),
-        Some("2026-09-29 11:10"),
-    );
-    add(
-        "fix login",
-        TaskStatus::Queue,
-        Some("2026-09-30 14:00"),
-        Some(30),
-        None,
-    );
-    add(
-        "answer mail",
-        TaskStatus::Done,
-        None,
-        None,
-        Some("2026-10-01 08:00"),
-    );
-    add(
-        "next sprint",
-        TaskStatus::Done,
-        Some("2026-10-05 09:00"),
-        Some(60),
-        Some("2026-10-05 10:00"),
-    );
-    World { board }
-}
-
-fn retro_path(board: i64, from: &str) -> String {
-    format!("/board/{board}/retrospective?from={from}")
+    // (name, scheduled start, minutes, done at); "" or 0: none; done when it has a done_at
+    for (name, start, minutes, done_at) in [
+        ("write docs", "2026-09-29 09:00", 60, "2026-09-29 11:10"),
+        ("fix login", "2026-09-30 14:00", 30, ""),
+        ("answer mail", "", 0, "2026-10-01 08:00"),
+        ("next sprint", "2026-10-05 09:00", 60, "2026-10-05 10:00"),
+    ] {
+        let id = db
+            .insert(&Task {
+                status: match done_at {
+                    "" => TaskStatus::Queue,
+                    _ => TaskStatus::Done,
+                },
+                start_time: (!start.is_empty()).then(|| fixtures::dt(start)),
+                duration: (minutes > 0).then_some(Duration(minutes)),
+                ..fixtures::task(project, name)
+            })
+            .expect("task");
+        if !done_at.is_empty() {
+            db.set_done_at(id, done_at);
+        }
+    }
+    board
 }
 
 /// The `<tr>` of the page holding `title`.
@@ -108,8 +69,8 @@ fn the_retrospective_compares_the_period_with_what_was_done() {
     ) {
         return;
     }
-    let w = world();
-    let page = ok(&retro_path(w.board, "2026-09-29"));
+    let board = world();
+    let page = ok(&board_retro_url(board, Some(day("2026-09-29"))));
     let problems = Html(&page).problems();
     assert!(problems.is_empty(), "{problems:?}");
     assert!(
@@ -118,7 +79,7 @@ fn the_retrospective_compares_the_period_with_what_was_done() {
     );
 
     let done = row(&page, "write docs");
-    assert!(done.contains("1h 10m late"), "{done}");
+    assert!(done.contains("01:10 late"), "{done}");
     assert!(done.contains("On time"), "within the day's grace: {done}");
     let open = row(&page, "fix login");
     assert!(open.contains("Not done"), "{open}");
@@ -127,7 +88,7 @@ fn the_retrospective_compares_the_period_with_what_was_done() {
     assert!(unplanned.contains("Unplanned"), "{unplanned}");
 
     for from in ["2026-09-07", "2026-10-05"] {
-        let link = format!("href=\"/board/{}/retrospective?from={from}", w.board);
+        let link = format!("href=\"/board/{}/retrospective?from={from}", board);
         assert!(page.contains(&link), "a period link {link}");
     }
 }
@@ -164,14 +125,14 @@ fn a_retrospective_comment_round_trips_and_empty_deletes() {
     ) {
         return;
     }
-    let w = world();
-    let path = retro_path(w.board, "2026-09-29");
+    let board = world();
+    let path = board_retro_url(board, Some(day("2026-09-29")));
     let (action, body) = comment_form(&ok(&path), "Too many meetings.");
     let saved = post(&action, &body, "navigate", Some(&path));
     assert_eq!(saved.status, StatusCode::SEE_OTHER, "{}", saved.body);
     let back = saved.header("location").unwrap_or_default().to_string();
     assert!(
-        back.contains(&format!("/board/{}/retrospective", w.board)) && back.contains("2026-09-21"),
+        back.contains(&format!("/board/{board}/retrospective")) && back.contains("2026-09-21"),
         "lands on the same period: {back}"
     );
     let page = ok(&back);
@@ -179,16 +140,17 @@ fn a_retrospective_comment_round_trips_and_empty_deletes() {
     // R20: the comment is optional, so the form says nothing is required
     assert!(!page.contains("required-note"), "no \"* Required\" note");
     // another period has no comment
-    assert!(!ok(&retro_path(w.board, "2026-10-05")).contains("Too many meetings."));
+    assert!(!ok(&board_retro_url(board, Some(day("2026-10-05")))).contains("Too many meetings."));
 
     let (action, body) = comment_form(&page, "");
     let cleared = post(&action, &body, "navigate", Some(&back));
     assert_eq!(cleared.status, StatusCode::SEE_OTHER, "{}", cleared.body);
     assert!(!ok(&back).contains("Too many meetings."));
-    let rows: i64 = raw()
-        .query_row("SELECT COUNT(*) FROM retrospectives", [], |r| r.get(0))
-        .expect("counts");
-    assert_eq!(rows, 0, "an empty comment deletes its row");
+    assert_eq!(
+        db().retro_comment(board, day("2026-09-21")).expect("reads"),
+        None,
+        "an empty comment deletes its row"
+    );
 }
 
 /// The options of the `retro_grace` select of `page`: (value, selected).
@@ -213,15 +175,15 @@ fn grace_options(page: &str) -> Vec<(String, bool)> {
 }
 
 /// R9: the board's Settings form chooses the grace (`day` by default); saved as `1h`, it is kept
-/// and the retrospective judges with it: done 1h 10m after its end is late.
+/// and the retrospective judges with it: done 01:10 after its end is late.
 /// Fails today: the form has no such field.
 #[test]
 fn the_board_settings_choose_the_grace() {
     if isolated_in(module_path!(), "the_board_settings_choose_the_grace", None) {
         return;
     }
-    let w = world();
-    let edit = format!("/board/{}/edit", w.board);
+    let board = world();
+    let edit = format!("/board/{board}/edit");
     let form = ok(&edit);
     let options = grace_options(&form);
     let values: Vec<&str> = options.iter().map(|(v, _)| v.as_str()).collect();
@@ -243,7 +205,7 @@ fn the_board_settings_choose_the_grace() {
         .collect();
     assert_eq!(chosen, ["1h"]);
 
-    let page = ok(&retro_path(w.board, "2026-09-29"));
+    let page = ok(&board_retro_url(board, Some(day("2026-09-29"))));
     let done = row(&page, "write docs");
     assert!(done.contains("Late"), "{done}");
     assert!(!done.contains("On time"), "{done}");
@@ -255,10 +217,10 @@ fn a_bad_from_is_this_period() {
     if isolated_in(module_path!(), "a_bad_from_is_this_period", None) {
         return;
     }
-    let w = world();
+    let board = world();
     for path in [
-        format!("/board/{}/retrospective", w.board),
-        retro_path(w.board, "nonsense"),
+        format!("/board/{board}/retrospective"),
+        format!("/board/{board}/retrospective?from=nonsense"),
     ] {
         assert_eq!(get(&path).status, StatusCode::OK, "{path}");
     }

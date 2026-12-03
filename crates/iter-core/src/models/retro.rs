@@ -1,13 +1,13 @@
 //! The retrospective's stored and read types (task 152): two-week [`Period`]s, the [`Grace`] a
-//! board allows (a `boards` column), a period's [`Row`] as `Db::retro_rows` reads it, and how a
-//! `done_at` is spelled. What they mean (verdicts, offsets, the summary) is `front::retro`.
+//! board allows (a `boards` column), and a period's [`Row`] as `Db::retro_rows` reads it (its
+//! `done_at` parsed by `models::parse_start_time`). What they mean (verdicts, offsets, the summary) is `front::retro`.
 
-use super::{START_TIME_FMT, Task};
+use super::Task;
 use chrono::{Days, NaiveDate, NaiveDateTime, NaiveTime, TimeDelta};
 use rusqlite::types::{FromSql, FromSqlResult, ToSql, ToSqlOutput, ValueRef};
 
 /// How long a period is, in days.
-pub const PERIOD_DAYS: u64 = 14;
+const PERIOD_DAYS: u64 = 14;
 
 /// Fourteen days from a Monday, counted from Monday 2024-01-01: the retrospective's unit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -32,7 +32,7 @@ impl Period {
     /// The period a page's `from` (`YYYY-MM-DD`) names, snapped; none, or not a date, is the one
     /// of `today`.
     pub fn parse(from: Option<&str>, today: NaiveDate) -> Period {
-        let day = from.and_then(|d| NaiveDate::parse_from_str(d.trim(), "%Y-%m-%d").ok());
+        let day = from.and_then(|d| d.trim().parse::<NaiveDate>().ok());
         Period::of(day.unwrap_or(today))
     }
 
@@ -44,6 +44,14 @@ impl Period {
     /// The period's last day.
     pub fn last_day(self) -> NaiveDate {
         self.start + Days::new(PERIOD_DAYS - 1)
+    }
+
+    /// The period as moments: its first midnight and the one after its last day (exclusive).
+    pub fn bounds(self) -> (NaiveDateTime, NaiveDateTime) {
+        (
+            self.start.and_time(NaiveTime::MIN),
+            self.end().and_time(NaiveTime::MIN),
+        )
     }
 
     pub fn previous(self) -> Period {
@@ -152,11 +160,6 @@ impl Row {
             None => 0,
         }
     }
-}
-
-/// A `done_at` as stored (`START_TIME_FMT`); anything else is unknown.
-pub fn parse_done_at(text: &str) -> Option<NaiveDateTime> {
-    NaiveDateTime::parse_from_str(text.trim(), START_TIME_FMT).ok()
 }
 
 #[cfg(test)]

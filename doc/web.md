@@ -66,7 +66,7 @@
 
 ## `/board/{id}/retrospective` Board: retrospective (`?from=`, POST saves the comment)
 - Header as on the agenda, tab Retrospective between Matrix and Info (task 152).
-- A two-week period (14 days from a Monday, counted from Monday 2024-01-01; `from` snaps to its period, none or a bad one is this period) with previous / This period / next links; a summary line (count per verdict, planned and recorded time, the board's grace); a table of the board's tasks scheduled or done in the period: scheduled start–end or "Not scheduled", done at or "Not done", the offset from the scheduled end ("1h 10m late", "35m early"), the verdict (On time, Late, Not done, Pending, Unplanned; "Done, time unknown" for a task done before iter recorded when), planned and recorded time (sessions clipped to the period).
+- A two-week period (14 days from a Monday, counted from Monday 2024-01-01; `from` snaps to its period, none or a bad one is this period) with previous / This period / next links; a summary line (count per verdict, planned and recorded time, the board's grace); a table of the board's tasks scheduled or done in the period: scheduled start–end or "Not scheduled", done at or "Not done", the offset from the scheduled end ("01:10 late", "00:35 early"), the verdict (On time, Late, Not done, Pending, Unplanned; "Done, time unknown" for a task done before iter recorded when), planned and recorded time (sessions clipped to the period).
 - The verdict uses the board's grace, chosen on its Settings form: by the scheduled end, 15 minutes, 1 hour, or the end of the scheduled day (default). A comment per board and period (`retrospectives` table), saved by a `form_shell`; saved empty it is removed.
 
 ## `/board/{id}/matrix` Board: Eisenhower matrix
