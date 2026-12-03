@@ -587,3 +587,37 @@ fn every_design_page_is_linked_from_the_design_index() {
         "design/README.md links no row for {missing:?}"
     );
 }
+
+/// The voice design page says what is built: its header said "Nothing is built" after task
+/// 344 shipped `iter listen`, and its built section kept facts later tasks changed (`voice`
+/// became a default feature, transcripts hold both sides since task 347) (task 404).
+#[test]
+fn the_voice_design_page_says_iter_listen_is_built() {
+    let page = read(&root().join("design/06-voice-orchestrator.md"));
+    let header = page
+        .split("\n## 1.")
+        .next()
+        .expect("design/06 has a text before its section 1");
+    assert!(
+        !header.contains("Nothing is built"),
+        "design/06's header still says nothing is built"
+    );
+    assert!(
+        header.contains("iter listen"),
+        "design/06's header does not name iter listen as built"
+    );
+    assert!(
+        header.contains("What was built"),
+        "design/06's header does not point to the section \"What was built\""
+    );
+    assert!(
+        !header.contains("a way to answer an awaiting session"),
+        "design/06's header names answering an awaiting session as missing; iter session say does it"
+    );
+    for stale in ["off by default", "with only the user's words"] {
+        assert!(
+            !page.contains(stale),
+            "design/06 still says {stale:?}, which the code no longer does"
+        );
+    }
+}
