@@ -781,8 +781,9 @@ pub(crate) fn page_files(org: i64, project: i64, task: i64, title: &str, text: &
     let mut p: Project = db.get(project).expect("reads").expect("the project");
     p.notes_path = project_notes.display().to_string();
     db.update(project, &p).expect("project updates");
-    // single quotes: YAML keeps a title with `"`, `<`, `&` as it is
-    let note = format!("title: '{title}'\n---\n\n{title}\n\n{text}\n");
+    // single quotes: YAML keeps a title with `"`, `<`, `&` as it is, and `''` is a quote in it
+    let quoted = format!("'{}'", title.replace('\'', "''"));
+    let note = format!("title: {quoted}\n---\n\n{title}\n\n{text}\n");
     for dir in [&org_notes, &project_notes] {
         write(&dir.join(format!("{FILES_DAY}.md")), &note);
     }
@@ -799,7 +800,7 @@ pub(crate) fn page_files(org: i64, project: i64, task: i64, title: &str, text: &
     write(&dir.run_prompt_path(1), &page);
     write(
         &config.join("instructions").join(format!("{FILES_NAME}.md")),
-        &format!("---\ndescription: '{title}'\n---\n\n{title}\n\n{text}\n"),
+        &format!("---\ndescription: {quoted}\n---\n\n{title}\n\n{text}\n"),
     );
     let transcripts = iter_core::config::config()
         .transcripts_dir()
