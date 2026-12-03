@@ -411,9 +411,11 @@ fn head_is_a_get_and_options_is_not() {
     let head = send(Method::HEAD, "/style.css", &[("host", "evil.example")], "");
     assert_eq!(head.status, StatusCode::FORBIDDEN, "HEAD on a foreign host");
     for origin in ["http://evil.example", "null"] {
+        // a route with no side effect: never `/folders/pick`, whose handler opens the system's
+        // folder chooser (task 437); the POST's refusal is the guard's, not the route's 400
         let options = send(
             Method::OPTIONS,
-            "/folders/pick",
+            "/org/abc/edit",
             &[host, ("origin", origin)],
             "",
         );
@@ -425,9 +427,13 @@ fn head_is_a_get_and_options_is_not() {
         );
         let post = send(
             Method::POST,
-            "/folders/pick",
-            &[host, ("origin", origin)],
-            "",
+            "/org/abc/edit",
+            &[
+                host,
+                ("origin", origin),
+                ("content-type", "application/x-www-form-urlencoded"),
+            ],
+            "name=x",
         );
         assert_eq!(post.status, StatusCode::FORBIDDEN, "POST from {origin}");
     }
